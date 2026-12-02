@@ -9,7 +9,6 @@ const WEST := -37.02
 const EAST := -28.42
 const SOUTH := -17.04
 var e: Geometry
-var hinge := Transform3D.IDENTITY
 
 
 static func build(estate: Geometry, joinery) -> void:
@@ -20,6 +19,8 @@ static func build(estate: Geometry, joinery) -> void:
 	suite._bath()
 	suite._washstand()
 	suite._linen_alcove()
+	suite._shower()
+	suite._water_closet()
 
 
 func _profile(name: String, outline: Array, segments := 64) -> void:
@@ -69,6 +70,9 @@ func _ceramics() -> void:
 		Vector2(.20,.43),Vector2(.33,.56),Vector2(.36,.63),Vector2(.23,.72),Vector2(.31,1)],24)
 	_profile("fringed_shade",[Vector2(.30,0),Vector2(.49,0.03),Vector2(.51,.08),
 		Vector2(.35,.76),Vector2(.27,.97),Vector2(.25,1),Vector2(.24,.95)],48)
+	_profile("closet_bowl",[Vector2(.01,.0),Vector2(.48,.0),Vector2(.54,.04),Vector2(.49,.14),
+		Vector2(.68,.27),Vector2(.93,.36),Vector2(1,.373),Vector2(1.02,.405),Vector2(.99,.429),
+		Vector2(.82,.428),Vector2(.77,.402),Vector2(.66,.32),Vector2(.43,.218),Vector2(.018,.19)],48)
 	var textile := StandardMaterial3D.new()
 	textile.albedo_color = Color("#d0bfa6")
 	textile.albedo_texture = preload("res://assets/estate/domestic/flax.jpg")
@@ -257,3 +261,59 @@ func _linen_alcove() -> void:
 	e.piece("draped_towel",Vector3(-.12,0,.14),Vector3.ONE,"huck_towel")
 	e.furniture_frame = Transform3D.IDENTITY
 	e.lamp(Vector3(-34.9,3.50,-21.86),7.3,1.34,Color("#ffe6c9"))
+
+
+func _shower() -> void:
+	e.furniture_frame = Transform3D(Basis.IDENTITY, Vector3(-34.72,0,SOUTH-1.11))
+	e.box(0,.068,0,2.1,.105,1.62,"marble",true)
+	e.box(0,.125,0,1.97,.016,1.49,"flor_azul")
+	e.box(0,.15,-.76,2.08,.066,.094,"ivory_glaze")
+	e.box(.84,.141,.49,.15,.016,.15,"bronze")
+	for i in 5:
+		e.box(.79+i*.025,.151,.49,.012,.008,.115,"iron")
+	var glass := StandardMaterial3D.new()
+	glass.cull_mode = BaseMaterial3D.CULL_DISABLED
+	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass.albedo_color = Color(.48,.67,.64,.20)
+	glass.roughness = .095
+	e.materials["shower_glass"] = glass
+	# Front screen finishes partway across the tray to leave a 90 cm entrance.
+	e.box(-.425,1.17,-.76,1.12,2.02,.018,"shower_glass",true)
+	e.box(-1.0,1.17,-.02,.016,2.02,1.52,"shower_glass",true)
+	for x:float in [-1.0,.13]:
+		e.box(x,1.17,-.762,.030,2.065,.038,"bronze")
+	e.box(-.431,2.19,-.76,1.17,.029,.039,"bronze")
+	e.box(-1,2.19,0,.033,.031,1.53,"bronze")
+	e.rod(Vector3(-.44,1.0,-.806),Vector3(-.04,1.0,-.806),.023,"bronze")
+	e.rod(Vector3(.15,.80,.825),Vector3(.15,2.32,.825),.032,"bronze")
+	_tube([Vector3(.15,2.30,.825),Vector3(.15,2.39,.75),Vector3(.15,2.39,.52),
+		Vector3(.15,2.33,.44)],.036,"bronze")
+	e.piece("cyl",Vector3(.15,2.307,.44),Vector3(.30,.037,.30),"bronze")
+	e.piece("cyl",Vector3(.15,2.284,.44),Vector3(.277,.012,.277),"walnut")
+	for rad:float in [.065,.106]:
+		for i in 14:
+			var a := i*TAU/14
+			e.piece("sphere",Vector3(.15+cos(a)*rad,2.279,.44+sin(a)*rad),Vector3(.012,.009,.012),"ivory_glaze")
+	for x:float in [-.04,.34]:
+		e.piece("cyl",Vector3(x,1.10,.81),Vector3(.11,.06,.11),"bronze",Vector3(PI/2,0,0))
+		e.rod(Vector3(x,1.1,.77),Vector3(x+.08,1.126,.70),.022,"ivory_glaze")
+	e.box(.70,1.22,.74,.46,.046,.16,"marble")
+	for i in 2:
+		e.piece("fluted_flask",Vector3(.61+i*.17,1.245,.72),Vector3(.082,.18+i*.06,.082),"patina" if i else "blue_glaze")
+	e.furniture_frame = Transform3D.IDENTITY
+
+
+func _water_closet() -> void:
+	# The low privacy wall hides the cistern from the bedroom but admits daylight.
+	e.box(-29.62,.76,-21.19,2.0,1.50,.17,"bath_lime",true)
+	e.box(-29.62,1.53,-21.19,2.09,.075,.22,"marble")
+	e.box(-29.62,.52,-21.092,1.89,.81,.025,"flor_azul")
+	e.furniture_frame = Transform3D(Basis(Vector3.UP,-PI/2),Vector3(-29.10,0,-22.59))
+	e.piece("closet_bowl",Vector3(0,.028,0),Vector3(.217,1,.34),"ivory_glaze")
+	e.shape_on(e.masonry,Vector3(.42,.43,.65),Vector3(0,.24,.0))
+	e.box(0,.685,-.31,.445,.40,.19,"ivory_glaze")
+	e.box(0,.900,-.31,.474,.046,.215,"marble")
+	e.rod(Vector3(.11,.80,-.20),Vector3(.18,.79,-.193),.026,"bronze")
+	e.piece("cyl",Vector3(.26,.86,-.25),Vector3(.032,.118,.032),"bronze")
+	e.piece("cyl",Vector3(-.48,.61,-.32),Vector3(.14,.125,.14),"huck_towel",Vector3(0,0,PI/2))
+	e.furniture_frame = Transform3D.IDENTITY

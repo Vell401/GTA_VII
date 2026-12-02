@@ -1,6 +1,9 @@
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled;
 
+#include "res://shaders/coastal_twilight.gdshaderinc"
+
+global uniform float city_twilight;
 uniform sampler2D wave_field : repeat_enable, filter_linear_mipmap;
 
 void fragment() {
@@ -14,6 +17,9 @@ void fragment() {
 	float churning = 1.0 - smoothstep(0.045, 0.145 + 0.18 * run, lateral);
 	churning *= 1.0 - smoothstep(0.12, 0.87, run);
 	float translucency = (line * (0.22 + 0.65 * pulse) + churning * 0.77) * (1.0 - smoothstep(0.25, 1.0, run));
-	ALBEDO = mix(vec3(0.26, 0.57, 0.55), vec3(0.88, 0.94, 0.86), smoothstep(-0.27, 0.3, cells.y + foam.r));
+	float bubbles = smoothstep(-0.27, 0.3, cells.y + foam.r);
+	vec3 day = mix(vec3(0.26, 0.57, 0.55), vec3(0.88, 0.94, 0.86), bubbles);
+	vec3 dusk = mix(vec3(0.038, 0.078, 0.092), TWILIGHT_FOAM, bubbles);
+	ALBEDO = mix(day, coastal_output(dusk), city_twilight);
 	ALPHA = clamp(translucency * (0.77 + 0.72 * foam.b + 0.35 * cells.x), 0.0, 0.94);
 }

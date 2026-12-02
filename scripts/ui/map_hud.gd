@@ -118,7 +118,7 @@ func _make_controls(parent: Control) -> void:
 	card.add_child(rows)
 	_label(rows, "WASD движение  ·  Клик и мышь обзор  ·  F пешком / полёт", 15, PAPER)
 	_details = _label(rows, "", 13, MIST)
-	_label(rows, "M карта  ·  1–%d районы  ·  Tab скрыть интерфейс" % Layout.DISTRICTS.size(), 13, MIST)
+	_label(rows, "M карта  ·  1–%d районы  ·  L день / вечер  ·  Tab скрыть интерфейс" % Layout.DISTRICTS.size(), 13, MIST)
 
 
 func _make_overview(parent: Control, elevation: Texture2D) -> void:

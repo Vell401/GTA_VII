@@ -27,6 +27,8 @@ func wall(origin: Vector3, yaw: float, length: float, openings: Array, depth := 
 		elif opening[2] == "door":
 			e.box(station,(WALL_HEIGHT+DOOR_HEAD)/2,0,wide,WALL_HEIGHT-DOOR_HEAD,depth,"lime",true)
 			_door(station,wide,depth)
+		elif opening[2] == "wardrobe":
+			e.box(station,(WALL_HEIGHT+2.55)/2,0,wide,WALL_HEIGHT-2.55,depth,"lime",true)
 		else:
 			var sill: float = opening[3]
 			var head: float = opening[4]
@@ -114,7 +116,7 @@ func _arched_passage(center: float, width: float, depth: float) -> void:
 				st.add_vertex(face[j])
 		var throat := [Vector3(p.x,p.y,-depth*.5),Vector3(q.x,q.y,-depth*.5),
 			Vector3(q.x,q.y,depth*.5),Vector3(p.x,p.y,depth*.5)]
-		for k in [0,2,1,0,3,2]:
+		for k in [0,1,2,0,2,3]:
 			var t := a if k in [0,3] else b
 			st.set_normal(Vector3(-rise*cos(t),-r*sin(t),0).normalized())
 			st.add_vertex(throat[k])
@@ -141,7 +143,7 @@ func _arched_passage(center: float, width: float, depth: float) -> void:
 
 func rooms() -> void:
 	wall(Vector3(0,0,-27),0,57.0,[
-		[-25.55,2.65,"sash",1.01,3.39],[-6.58,2.45,"sash",1.39,3.38],
+		[-25.55,2.65,"sash",1.01,3.39],[-13.05,2.15,"wardrobe"],[-6.58,2.45,"sash",1.39,3.38],
 		[6.58,2.45,"sash",1.39,3.38],[25.58,2.52,"sash",1.01,3.39]])
 	wall(Vector3(-28.4,0,-21.5),TURN,11.0,[[1.75,1.78,"door"]])
 	wall(Vector3(-9.5,0,-21.5),TURN,11.0,[[2.8,1.89,"door"]])
@@ -289,7 +291,10 @@ func contact() -> void:
 		[-34.92,-20.28,1.53,.73,.041,0],[-30.1,-17.8,2.79,1.09,.040,0],
 		[-7.3,5.6,4.38,2.51,-4.778,0],[7.92,9.43,3.46,2.23,-4.778,-.27],
 		[10.55,-3.40,2.70,8.05,-4.778,0],[-11.40,-3.40,2.70,8.05,-4.778,0],
-		[-5.71,-6.78,2.35,1.88,-4.778,.34]]:
+		[-5.71,-6.78,2.35,1.88,-4.778,.34],
+		[-25.07,13.42,2.88,1.39,-5.989,0],[-21.96,13.42,2.88,1.39,-5.989,0],
+		[-26.04,11.19,1.43,3.98,-5.983,0],[-26.01,7.07,1.61,3.82,-5.988,0],
+		[-23.64,3.89,4.14,1.44,-5.988,0],[-23.32,4.88,.97,1.04,-5.985,0]]:
 		e.piece("floor_contact",Vector3(patch[0],patch[4],patch[1]),
 			Vector3(patch[2],1,patch[3]),"contact",Vector3(0,patch[5],0))
 	for side:int in [-1,1]:

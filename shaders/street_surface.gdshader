@@ -51,6 +51,7 @@ void fragment() {
 		variation *= (0.94 + 0.13 * panel) * (1.0 + (arris * 0.075 - seam * 0.35) * distance_factor);
 	}
 	if (carriageway && UV2.y > 0.0) {
+		// RoadBuilder supplies lateral position, wear eligibility, half-width and lane count.
 		float lane = (UV.x + 1.0) * UV2.y * 0.5;
 		float wheel = abs(abs(fract(lane) - 0.5) - 0.16);
 		float traffic = 1.0 - smoothstep(0.035, 0.155, wheel);
@@ -62,13 +63,13 @@ void fragment() {
 		float rim = max(patch.x, patch.y);
 		float filled = (1.0 - smoothstep(0.36, 0.385, rim)) * step(0.78, chance);
 		float seal = filled * smoothstep(0.33, 0.358, rim);
-		worn = traffic * smoothstep(0.11, 0.33, medium) * distance_factor * UV.y;
-		variation *= 1.0 - worn * 0.14 + (gutter * 0.14 - filled * 0.12 - seal * 0.10) * distance_factor;
+		worn = traffic * (0.32 + smoothstep(0.052, 0.19, medium) * 0.68) * distance_factor * UV.y;
+		variation *= 1.0 - worn * 0.19 + (gutter * 0.14 - filled * 0.091 - seal * 0.081) * distance_factor;
 	}
 	float tone = variation * mix(1.0, normalized_grit, tone_detail * (0.26 + 0.74 * distance_factor));
 	ALBEDO = base * (OUTPUT_IS_SRGB ? pow(tone, 0.62) : tone);
-	ROUGHNESS = clamp(rough + (0.2 - detail) * 0.24 - worn * 0.09, 0.72, 0.97);
+	ROUGHNESS = clamp(rough + (0.2 - detail) * 0.24 - worn * 0.19, 0.66, 0.97);
 	vec2 relief = (texture(normal_map, p * texel_scale).rg * 2.0 - 1.0) * normal_depth * distance_factor;
 	NORMAL = normalize(NORMAL + relief.x * TANGENT + relief.y * BINORMAL);
-	SPECULAR = 0.17;
+	SPECULAR = 0.17 + worn * 0.07;
 }

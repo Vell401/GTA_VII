@@ -36,7 +36,9 @@ static func road(kind: String, tint: Color) -> Material:
 		"promenade":
 			return surface(tint, PAVING, PAVING_NORMAL, 0.49, 0.45, 0.65)
 		"trail":
-			return surface(tint, SAND, SAND_NORMAL, 0.38, 0.47, 0.57)
+			var compatibility := RenderingServer.get_current_rendering_method() == "gl_compatibility"
+			var sand_tint := tint.darkened(0.14) if compatibility else tint
+			return surface(sand_tint, SAND, SAND_NORMAL, 0.38, 0.47, 0.57)
 		"street", "avenue", "service", "highway", "ramp":
 			var pavement := surface(tint, ASPHALT, ASPHALT_NORMAL, 0.62, 0.52, 0.74)
 			pavement.set_shader_parameter("carriageway", true)

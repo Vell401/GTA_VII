@@ -272,24 +272,6 @@ func _bedroom() -> void:
 	e.rod(Vector3(-.60,.91,-.02),Vector3(-.56,.99,-.02),.031,"walnut")
 	e.rod(Vector3(-.56,.99,-.02),Vector3(-.39,.99,-.02),.031,"walnut")
 	e.rod(Vector3(-.39,.99,-.02),Vector3(-.35,.91,-.02),.031,"walnut")
-	# Tall linen press and open shelves show folded household textiles.
-	_frame(-12.98,-26.12)
-	e.box(0,.16,0,3.98,.24,.84,"walnut",true)
-	for side:int in [-1,1]:
-		e.box(side*1.91,1.48,-.008,.13,2.60,.80,"oak",true)
-	e.box(0,1.43,-.36,3.78,2.48,.08,"walnut")
-	e.box(0,2.82,-.02,4.03,.14,.90,"oak")
-	for j in 3:
-		var x := -1.32+j*.89
-		e.box(x,1.53,.39,.86,2.41,.10,"oak",true)
-		for y:float in [.88,2.01]:
-			e.box(x,y,.46,.70,.90,.04,"walnut")
-			e.box(x,y,.489,.61,.80,.028,"oak")
-		e.rod(Vector3(x+.26,1.36,.52),Vector3(x+.26,1.55,.52),.032,"gold")
-	for j in 4:
-		e.box(1.40,.43+j*.60,.02,.88,.056,.71,"oak")
-		for k in 3:
-			_pillow(1.40,.53+j*.60+k*.088,.06,.67,.102,.41,"dove_linen" if (k+j)%3 else "rust_linen")
 	_frame(-24.6,-25.78)
 	# Cedar travelling chest under the rear window.
 	e.box(0,.42,0,1.63,.69,.76,"oak",true)
@@ -669,7 +651,7 @@ func _palm_leaf() -> ArrayMesh:
 	return st.commit()
 
 func _screen_wall() -> void:
-	_frame(10.03,-22.21,PI/2)
+	_frame(10.03,-23.51,PI/2)
 	# The black-glass CRT sits across from the long sofa, in a low cabinet with video tapes.
 	e.box(0,.37,0,3.52,.52,.67,"oak",true)
 	e.box(0,.65,.01,3.60,.075,.73,"walnut")
@@ -699,7 +681,7 @@ func _screen_wall() -> void:
 		e.box(x,1.96,-.38,.22,.52,.095,"gold")
 		e.rod(Vector3(x,1.89,-.35),Vector3(x,1.91,-.12),.040,"gold")
 		_turn("shade",x,1.95,-.10,.38,.33,"dove_linen")
-	e.lamp(Vector3(11.02,2.1,-22.22),4.6,.59,Color("#ffe5bd"))
+	e.lamp(Vector3(11.02,2.1,-23.52),4.6,.59,Color("#ffe5bd"))
 	_frame(0,0)
 
 func _writing_desk() -> void:

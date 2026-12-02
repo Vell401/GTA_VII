@@ -1,5 +1,6 @@
 extends Node3D
 
+const Cast := preload("res://scripts/life/walker_batches.gd")
 const Paths := preload("res://scripts/life/street_routes.gd")
 const Terrain := preload("res://scripts/world/terrain.gd")
 const COLORS := [
@@ -11,12 +12,25 @@ const HAIR := [Color("#382d2a"), Color("#555043"), Color("#946b45"), Color("#e0c
 const PANTS := [Color("#2b414b"), Color("#5e676a"), Color("#665749"), Color("#a39b85")]
 const STANCE := 0.62
 const STRIDE := 1.16
-const SHOE_HEIGHT := 0.106
-const OUTFIT_CUTS := [Vector3(0.47, 0.53, 0.31), Vector3(0.415, 0.48, 0.265), Vector3(0.49, 0.60, 0.34)]
-const SHOES := [Color("#374549"), Color("#9c8066"), Color("#e8e1cb")]
+const CLOSE_ENTER := 29.0
+const CLOSE_EXIT := 34.0
+const HIP_REST := Vector3(0, 0.906, 0.006)
+const CHEST_REST := Vector3(0, 1.13, 0.0)
+const HEAD_REST := Vector3(0, 1.471, -0.013)
 
 
 class Walker:
+	var index: int
+	var look: int
+	var haircut: int
+	var prop := -1
+	var detailed := false
+	var available_lane: float
+	var at: Vector3
+	var heading: Vector3
+	var stride_phase: float
+	var gait: float
+	var eye_distance_sq: float
 	var path: Curve3D
 	var length: float
 	var along: float
@@ -42,12 +56,8 @@ class Walker:
 
 var explorer: CharacterBody3D
 var _people: Array[Walker] = []
-var _outfit: MultiMesh
-var _limb: MultiMesh
-var _hair: MultiMesh
-var _face_mesh: MultiMesh
-var _foot: MultiMesh
-var _hands: MultiMesh
+var _nearby: Array[Walker] = []
+var _batches := Cast.new()
 var _time := 0.0
 var _frame := 0
 
@@ -59,6 +69,7 @@ func setup(layout: Dictionary, player: CharacterBody3D) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 104551
 	for route: Dictionary in routes:
+		var first_cut := 0
 		for i in int(route.count):
 			var person := Walker.new()
 			person.path = route.curve
@@ -73,6 +84,7 @@ func setup(layout: Dictionary, player: CharacterBody3D) -> Dictionary:
 			person.width = rng.randf_range(0.83, 1.17)
 			var lane_width: float = route.get("lane", 0.49)
 			person.lane = rng.randf_range(-lane_width, lane_width) if not person.idle else 0.0
+			person.available_lane = lane_width
 			person.pause = rng.randf_range(0.0, 25.0)
 			person.scale = rng.randf_range(0.88, 1.11)
 			person.phase = rng.randf_range(0.0, TAU)
@@ -92,23 +104,19 @@ func setup(layout: Dictionary, player: CharacterBody3D) -> Dictionary:
 				person.top = [Color("#de9850"), Color("#a5ad6a"), Color("#cfa65b")][i % 3]
 				person.lower = Color("#40545b")
 				person.outfit = 0
+			elif not person.idle and not route.has("outfit"):
+				# Neighbours can arrive together on short walks. Rotate three
+				# garment cuts from an independently seeded starting look.
+				if i % 3 == 0:
+					first_cut = person.outfit
+				person.outfit = (first_cut + i % 3) % 3
+			person.index = _people.size()
+			person.look = 3 if person.workwear else person.outfit
+			person.haircut = 4 if person.workwear else person.hair_style
+			if person.idle:
+				person.prop = {2: 0, 4: 1, 5: 2}.get(person.activity, -1)
 			_people.append(person)
-	var head := SphereMesh.new()
-	head.radius = 0.5
-	head.height = 1.0
-	head.radial_segments = 10
-	head.rings = 5
-	var feet := SphereMesh.new()
-	feet.radius = 0.5
-	feet.height = 1.0
-	feet.radial_segments = 8
-	feet.rings = 4
-	_outfit = _make_batch(_coat_mesh(), _people.size() * 2, "CoatsAndBags", true)
-	_limb = _make_batch(_limb_mesh(), _people.size() * 9, "Limbs")
-	_face_mesh = _make_batch(head, _people.size() * 10, "HeadsAndHair")
-	_hair = _make_batch(_scalp_mesh(), _people.size(), "Hair")
-	_foot = _make_batch(feet, _people.size() * 2, "Shoes")
-	_hands = _make_batch(head.duplicate(), _people.size() * 3, "HandsAndAccessories")
+	_batches.setup(self, _people)
 	_draw_people(0.0)
 	return {"walkers": _people.size(), "routes": routes.size(), "outfits": COLORS.size()}
 
@@ -123,11 +131,9 @@ func _physics_process(delta: float) -> void:
 func _draw_people(step_time: float) -> void:
 	var eye := explorer.global_position
 	var radius := clampf(218.0 + (eye.y - 18.0) * 1.75, 218.0, 395.0)
-	var people_count := 0
-	var torsos := 0
-	var faces := 0
-	var hands := 0
 	var space := get_world_3d().direct_space_state
+	_batches.begin()
+	_nearby.clear()
 	for person in _people:
 		var clock := _time + person.pause
 		var cycle := fposmod(clock, 24.0)
@@ -138,7 +144,7 @@ func _draw_people(step_time: float) -> void:
 		var mirror := offset > person.length
 		var d := person.length * 2.0 - offset if mirror else offset
 		var p := person.path.sample_baked(d)
-		if Vector2(p.x, p.z).distance_squared_to(Vector2(eye.x, eye.z)) > radius * radius:
+		if Vector2(p.x - eye.x, p.z - eye.z).length_squared() > radius * radius:
 			continue
 		var before := person.path.sample_baked(maxf(d - 0.7, 0.0))
 		var tangent := person.path.sample_baked(minf(d + 0.7, person.length)) - before
@@ -149,115 +155,178 @@ func _draw_people(step_time: float) -> void:
 			p = shifted
 		if mirror:
 			along = -along
-		if not person.idle and step_time > 0.0:
-			p = _make_room(person, p, along.cross(Vector3.UP), eye, space, step_time)
-		var direction := atan2(-along.x, -along.z)
+		var dist_sq := p.distance_squared_to(eye)
 		var phase := person.phase + travel * person.speed * TAU / (STRIDE * person.scale)
 		var gait := 0.0 if person.idle else 1.0
 		if has_pause:
 			gait *= 1.0 - smoothstep(9.55, 10.0, cycle) * (1.0 - smoothstep(12.0, 12.55, cycle))
-		var bob := 0.005 * sin(_time * 2.0 + person.phase) + gait * 0.015 * sin(phase * 2.0)
-		var posture := bob - (0.445 if person.seated else 0.0)
-		var pose := Transform3D(Basis(Vector3.UP, direction).scaled_local(Vector3.ONE * person.scale), p)
-		var foot_support := Vector2.ZERO
-		if p.distance_squared_to(eye) < 625.0:
-			for i in 2:
-				var local_step := _footfall(fposmod(phase / TAU + 0.5 * i, 1.0)) * gait
-				var side := float(i * 2 - 1)
-				var foot := Vector3(side * (0.102 + 0.027 * (1.0 - gait)), 0,
-					local_step.x + side * 0.082 * (1.0 - gait) - (0.36 if person.seated else 0.0))
-				foot_support[i] = _support(space, pose, foot)
-			if not person.seated:
-				var floor_shift := minf(foot_support.x, foot_support.y)
-				pose.origin.y += floor_shift * person.scale
-				foot_support -= Vector2.ONE * floor_shift
-		var twist := sin(phase) * gait * 0.105
-		var torso_pose := pose * Transform3D(Basis(Vector3.UP, twist), Vector3.ZERO)
-		var cut: Vector3 = OUTFIT_CUTS[person.outfit]
-		cut.x *= person.width
-		_piece(_outfit, torsos, torso_pose, Vector3(0, 1.42 - cut.y * 0.5 + posture, 0), cut, person.top)
-		_outfit.set_instance_custom_data(torsos, Color(3.0 if person.workwear else float(person.outfit), person.bag, 0, 1))
-		torsos += 1
-		if person.bag > 0 and not person.workwear:
-			var bag_at := Vector3(0, 1.22 + posture, 0.185) if person.bag == 1 else Vector3(0.21, 0.94 + posture, 0.035)
-			var bag_size := Vector3(0.29, 0.36, 0.17) if person.bag == 1 else Vector3(0.19, 0.27, 0.22)
-			_piece(_outfit, torsos, torso_pose, bag_at, bag_size,
-				[Color("#524738"), Color("#3d6261"), Color("#a56d4a")][posmod(int(person.phase * 17.0), 3)])
-			_outfit.set_instance_custom_data(torsos, Color(4, 0, 0, 1))
-			torsos += 1
-		_piece(_hair, people_count, torso_pose, Vector3(0, 1.587 + posture, -0.012), Vector3.ONE, person.hair)
-		faces = _head(pose, person, posture, faces, p.distance_squared_to(eye) < 225.0)
-		var pelvis := people_count * 9
-		_join(_limb, pelvis, pose, Vector3(-0.105, 0.938 + posture, 0.0),
-			Vector3(0.105, 0.938 + posture, 0.0), 0.196, person.lower)
-		for i in range(2):
-			var sign_value := float(i * 2 - 1)
-			var X := sign_value * 0.102
-			var leg_phase := fposmod((phase + PI * i) / TAU, 1.0)
-			var step := _footfall(leg_phase) * gait
-			var rest := Vector3(sign_value * 0.027, 0, sign_value * 0.082) * (1.0 - gait)
-			var foot_at := Vector3(X, 0.107 + step.y, step.x) + rest
-			if person.seated:
-				foot_at.z -= 0.36
-			foot_at.y += foot_support[i]
-			var hip := Vector3(X + 0.021 * (1.0 - gait), 0.91 + posture, 0)
-			var knee := _knee(hip, foot_at)
-			if person.seated:
-				knee = Vector3(foot_at.x, 0.46 + bob, -0.46)
-			var arm_x := sign_value * person.width
-			var shoulder := Vector3(arm_x * 0.189, 1.36 + posture, -arm_x * 0.19 * twist)
-			var elbow := Vector3(arm_x * 0.224, 1.10 + posture, 0.025 - step.x * 0.38 + shoulder.z)
-			var hand := Vector3(arm_x * 0.215, 0.89 + posture, -step.x * 0.70 - 0.060 + shoulder.z)
-			if person.seated:
-				hand += Vector3(0, 0.10, -0.21)
-			if person.idle and i == 1:
-				var gesture := 0.5 + 0.5 * sin(person.phase + _time * (1.45 if person.activity == 2 else 1.05))
-				hand = _idle_hand(hand, person.activity, gesture)
-				elbow = _gesture_elbow(shoulder, hand)
-			if person.idle and person.activity == 4:
-				hand = Vector3(sign_value * 0.072, 1.53 + bob, -0.164)
-				elbow = _gesture_elbow(shoulder, hand)
-			var limb := pelvis + 1 + i * 4
-			_join(_limb, limb, pose, hip, knee, 0.144, person.lower)
-			_join(_limb, limb + 1, pose, knee, foot_at, 0.113, person.skin if person.outfit == 1 else person.lower)
-			_join(_limb, limb + 2, pose, shoulder, elbow, 0.103, person.top)
-			_join(_limb, limb + 3, pose, elbow, hand, 0.075, person.top if person.outfit == 2 else person.skin)
-			_piece(_hands, hands, pose, hand + (hand - elbow).normalized() * 0.039,
-				Vector3(0.074, 0.086, 0.063), person.skin)
-			hands += 1
-			if person.idle and i == 1 and person.activity == 2:
-				_piece(_hands, hands, pose, hand + Vector3(0.003, 0.026, -0.054),
-					Vector3(0.073, 0.13, 0.071), Color("#ddcdab"))
-				hands += 1
-			if person.idle and i == 1 and person.activity == 4:
-				_piece(_hands, hands, pose, Vector3(0, 1.568 + bob, -0.201),
-					Vector3(0.153, 0.075, 0.109), Color("#263b42"))
-				hands += 1
-			if person.idle and i == 1 and person.activity == 5:
-				_piece(_hands, hands, pose, hand + Vector3(0, 0.032, -0.047),
-					Vector3(0.069, 0.116, 0.029), Color("#263b42"))
-				hands += 1
-			_piece(_foot, people_count * 2 + i, pose, foot_at - Vector3(0, 0.054, 0.044),
-					Vector3(0.131, SHOE_HEIGHT, 0.248), SHOES[person.outfit])
-		people_count += 1
-	_outfit.visible_instance_count = torsos
-	_limb.visible_instance_count = people_count * 9
-	_face_mesh.visible_instance_count = faces
-	_hair.visible_instance_count = people_count
-	_foot.visible_instance_count = people_count * 2
-	_hands.visible_instance_count = hands
+		var limit := CLOSE_EXIT if person.detailed else CLOSE_ENTER
+		person.detailed = dist_sq < limit * limit and _nearby.size() < Cast.POSE_CAPACITY
+		if person.detailed:
+			person.at = p
+			person.heading = along
+			person.stride_phase = phase
+			person.gait = gait
+			person.eye_distance_sq = dist_sq
+			_nearby.append(person)
+		else:
+			person.detour = 0.0
+			_batches.draw(person, _transform(person, p, along), phase, gait, false, dist_sq < 65.0 * 65.0)
+	for person in _nearby:
+		var at := person.at
+		if not person.idle and (person.eye_distance_sq < 225.0 or person.detour != 0.0):
+			at = _make_room(person, at, person.heading.cross(Vector3.UP), eye, space, step_time)
+		var pose := _transform(person, at, person.heading)
+		_pose_walker(person, pose, person.stride_phase, person.gait, space, person.eye_distance_sq < 625.0)
+		_batches.draw(person, pose, person.stride_phase, person.gait, true, true)
+	_batches.finish()
+
+
+static func _transform(person: Walker, at: Vector3, heading: Vector3) -> Transform3D:
+	var yaw := Basis(Vector3.UP, atan2(-heading.x, -heading.z))
+	return Transform3D(yaw.scaled_local(Vector3(person.width, 1.0, 1.0) * person.scale), at)
+
+
+func near_count() -> int:
+	return _batches.near_count
+
+
+func _pose_walker(person: Walker, pose: Transform3D, phase: float, gait: float,
+		space: PhysicsDirectSpaceState3D, check_floor: bool) -> void:
+	var row := _batches.near_count
+	var ankle_positions := PackedVector3Array()
+	var shoe_pitch := Vector2.ZERO
+	var weight_shift := 0.017 * sin(phase + 0.16) * gait + 0.015 * sin(person.phase) * (1.0 - gait)
+	var hip_y := 0.906 - 0.014 * cos(phase * 2.0) * gait
+	var breathe := 0.004 * sin(person.phase + _time * 1.8)
+	for i in 2:
+		var side := float(i * 2 - 1)
+		var cycle := fposmod(phase / TAU + 0.5 * i, 1.0)
+		var step := _footfall(cycle) * gait
+		var rest := side * 0.067 * (1.0 - gait)
+		var at := Vector3(side * (0.092 + 0.023 * (1.0 - gait)), 0.105 + step.y, 0.018 + step.x + rest)
+		shoe_pitch[i] = _shoe_angle(cycle) * gait
+		var pitch := shoe_pitch[i]
+		var contact := 0.09 if pitch > 0.0 else -0.17
+		at.y += maxf(0.0, contact * sin(pitch) - 0.100 * (1.0 - cos(pitch)))
+		if person.seated:
+			at.z -= 0.365
+		if check_floor:
+			var sole := pose * Vector3(at.x, 0.0, at.z - 0.046 + pitch * 0.11)
+			var floor_hit := _support(space, sole)
+			if not floor_hit.is_empty():
+				at.y += clampf((floor_hit.position.y - sole.y) / person.scale, -0.33, 0.26)
+				_batches.shoe_contact(floor_hit.position, floor_hit.normal, pose.basis.z, person.scale, step.y)
+		ankle_positions.append(at)
+		# Keep the hip within reach of both planted soles, including the heel roll.
+		var horizontal := Vector2(weight_shift + side * 0.09 - at.x, 0.006 - at.z)
+		hip_y = minf(hip_y, at.y + sqrt(maxf(0.0, 0.803 * 0.803 - horizontal.length_squared())))
+	if person.seated:
+		hip_y = 0.478
+	var pelvis := Vector3(weight_shift, hip_y, 0.006)
+	var hip_rotation := Quaternion(Vector3.UP, -0.067 * sin(phase + 0.6) * gait)
+	hip_rotation *= Quaternion(Vector3.FORWARD, 0.035 * sin(phase) * gait + weight_shift * 0.40)
+	var chest := pelvis + hip_rotation * (CHEST_REST - HIP_REST) + Vector3.UP * breathe
+	var counter := 0.113 * sin(phase + 0.6) * gait
+	var chest_rotation := Quaternion(Vector3.UP, counter)
+	chest_rotation *= Quaternion(Vector3.RIGHT, -0.046 * gait - (0.070 if person.seated else 0.0))
+	chest_rotation *= Quaternion(Vector3.FORWARD, -weight_shift * 0.78)
+	var head := chest + chest_rotation * (HEAD_REST - CHEST_REST)
+	var glance := 0.14 * sin(_time * 0.71 + person.phase * 1.8)
+	var look := Quaternion(Vector3.UP, glance + counter * 0.32)
+	var nod := -0.014 * cos(phase * 2.0) * gait
+	if person.activity == 5:
+		nod -= 0.21
+	look *= Quaternion(Vector3.RIGHT, nod)
+	_batches.joint(row, 0, HIP_REST, pelvis, hip_rotation)
+	_batches.joint(row, 1, CHEST_REST, chest, chest_rotation)
+	_batches.joint(row, 2, HEAD_REST, head, look)
+	for i in 2:
+		var side := float(i * 2 - 1)
+		var hip_rest := Vector3(side * 0.09, 0.906, 0.006)
+		var knee_rest := Vector3(side * 0.095, 0.50, -0.022)
+		var ankle_rest := Vector3(side * 0.09, 0.105, 0.018)
+		var hip := pelvis + hip_rotation * (hip_rest - HIP_REST)
+		var ankle := ankle_positions[i]
+		var knee := _bend(hip, ankle, Vector3(side * 0.065, 0, -1), 0.407, 0.397)
+		var leg := 7 + i * 3
+		_bone_segment(row, leg, hip_rest, knee_rest, hip, knee)
+		_bone_segment(row, leg + 1, knee_rest, ankle_rest, knee, ankle)
+		_batches.joint(row, leg + 2, ankle_rest, ankle, Quaternion(Vector3.RIGHT, shoe_pitch[i]))
+		var shoulder_rest := Vector3(side * 0.193, 1.372, 0.001)
+		var elbow_rest := Vector3(side * 0.254, 1.123, 0.010)
+		var hand_rest := Vector3(side * 0.286, 0.880, -0.025)
+		var shoulder := chest + chest_rotation * (shoulder_rest - CHEST_REST)
+		var swing := cos(phase + PI * i + 0.25) * gait
+		var upper_angle := -0.072 - 0.43 * swing
+		var fore_angle := 0.21 - 0.39 * swing + 0.060 * gait
+		var elbow := shoulder + Basis(Vector3.RIGHT, upper_angle) * (elbow_rest - shoulder_rest)
+		var hand := elbow + Basis(Vector3.RIGHT, fore_angle) * (hand_rest - elbow_rest)
+		# Bring the relaxed arms closer to the body than the garment modelling pose.
+		elbow.x -= side * 0.018
+		hand.x -= side * (0.027 + 0.012 * maxf(0.0, -swing))
+		if person.seated:
+			hand += Vector3(-side * 0.025, 0.11, -0.19)
+		var gesture := 0.0
+		if person.idle and i == 1:
+			gesture = 0.5 + 0.5 * sin(person.phase + _time * (1.45 if person.activity == 2 else 1.05))
+			hand = _idle_hand(hand, person.activity, gesture)
+		if person.activity == 4:
+			hand = head + look * Vector3(side * 0.068, 0.052, -0.145)
+		if person.idle or person.seated:
+			var reach := hand - shoulder
+			hand = shoulder + reach.limit_length(0.498)
+			elbow = _bend(shoulder, hand, Vector3(side * 0.53, -0.85, 0.55), 0.256, 0.248)
+		var arm := 3 + i * 2
+		_bone_segment(row, arm, shoulder_rest, elbow_rest, shoulder, elbow)
+		_bone_segment(row, arm + 1, elbow_rest, hand_rest, elbow, hand)
+		if i == 1 and person.prop >= 0:
+			var held := hand + Vector3(-0.027, -0.033, -0.044)
+			var angle := Quaternion.IDENTITY
+			if person.prop == 0:
+				angle = Quaternion(Vector3.RIGHT, -0.48 * smoothstep(0.60, 0.99, gesture))
+			elif person.prop == 1:
+				held = head + look * Vector3(0, 0.069, -0.167)
+				angle = look
+			else:
+				angle = Quaternion(Vector3.RIGHT, -0.33)
+			_batches.joint(row, 13, Vector3.ZERO, held, angle)
+
+
+func _bone_segment(row: int, joint_id: int, a: Vector3, b: Vector3, start: Vector3, end: Vector3) -> void:
+	var turn := Quaternion((b - a).normalized(), (end - start).normalized())
+	_batches.joint(row, joint_id, a, start, turn)
+
+
+static func _bend(start: Vector3, end: Vector3, hint: Vector3, upper: float, lower: float) -> Vector3:
+	var vector := end - start
+	var length := maxf(vector.length(), 0.001)
+	var axis := vector / length
+	var projected := clampf((upper * upper - lower * lower + length * length) / (2.0 * length), 0.0, upper)
+	var offset := sqrt(maxf(0.0, upper * upper - projected * projected))
+	return start + axis * projected + (hint - axis * hint.dot(axis)).normalized() * offset
+
+
+static func _shoe_angle(cycle: float) -> float:
+	if cycle < STANCE:
+		var support := cycle / STANCE
+		return 0.25 * (1.0 - smoothstep(0.0, 0.23, support)) - 0.53 * smoothstep(0.67, 1.0, support)
+	var swing := (cycle - STANCE) / (1.0 - STANCE)
+	return lerpf(-0.53, 0.25, smoothstep(0.0, 0.88, swing))
 
 
 func _make_room(person: Walker, at: Vector3, right: Vector3, player: Vector3,
 		space: PhysicsDirectSpaceState3D, step_time: float) -> Vector3:
 	var relative := at - player
 	var gap := Vector2(relative.x, relative.z).length()
-	var target := 0.0
+	var target := _passing_offset(person, right)
 	if gap < 4.25 and absf(relative.y) < 0.92:
 		var lateral := relative.dot(right)
 		var preferred := signf(lateral) if absf(lateral) > 0.16 else 1.0
 		var remaining := maxf(0.0, 1.48 - absf(lateral))
-		target = preferred * remaining * (1.0 - smoothstep(1.40, 4.25, gap))
+		var player_space := preferred * remaining * (1.0 - smoothstep(1.40, 4.25, gap))
+		if absf(player_space) > absf(target):
+			target = player_space
 	var width := move_toward(person.detour, target, step_time * 4.15)
 	if absf(width) < 0.008:
 		person.detour = 0.0
@@ -276,15 +345,51 @@ func _make_room(person: Walker, at: Vector3, right: Vector3, player: Vector3,
 	return candidate
 
 
-func _support(space: PhysicsDirectSpaceState3D, pose: Transform3D, foot: Vector3) -> float:
-	var sole := pose * Vector3(foot.x, 0.0, foot.z - 0.044)
+func _passing_offset(person: Walker, right: Vector3) -> float:
+	# All walkers in a meeting use the same lateral axis. This also accommodates
+	# a faster walker overtaking as someone approaches in the opposite direction.
+	var axis := right
+	if axis.x < -0.001 or (absf(axis.x) <= 0.001 and axis.z < 0.0):
+		axis = -axis
+	var handedness := right.dot(axis)
+	var center := 0.0
+	var weight := 1.0
+	var left := 0.0
+	var right_span := 0.0
+	for neighbor in _nearby:
+		if neighbor == person:
+			continue
+		var delta := neighbor.at - person.at
+		if delta.length_squared() > 10.9 or absf(delta.y) > 0.56:
+			continue
+		var along := absf(delta.dot(person.heading))
+		if not neighbor.idle and neighbor.heading.dot(person.heading) > 0.5 and along > 1.18:
+			continue
+		var across := delta.dot(axis)
+		var clearance := 0.29 * (person.scale * person.width + neighbor.scale * neighbor.width) + 0.047
+		if absf(across) > clearance + 0.22:
+			continue
+		var approach := 1.0 - smoothstep(0.83, 3.25, along)
+		approach *= 1.0 - smoothstep(clearance * 0.76, clearance + 0.22, absf(across))
+		weight += approach
+		center += across * approach
+		var preferred := across + 0.38 * (neighbor.heading.cross(Vector3.UP).dot(axis) - handedness)
+		var span := approach * clearance * (2.0 if neighbor.idle else 1.0)
+		if preferred < -0.005 or (absf(preferred) <= 0.005 and neighbor.index < person.index):
+			left += span
+		else:
+			right_span += span
+	var limit := minf(0.88, person.available_lane * 1.74)
+	return clampf((center / weight + 0.5 * (left - right_span)) * handedness, -limit, limit)
+
+
+func _support(space: PhysicsDirectSpaceState3D, sole: Vector3) -> Dictionary:
 	var query := PhysicsRayQueryParameters3D.create(sole + Vector3.UP * 0.44, sole + Vector3.DOWN * 0.52)
 	query.exclude = [explorer.get_rid()]
 	var ground := space.intersect_ray(query)
 	if ground.is_empty() or ground.normal.y < 0.70:
-		return 0.0
-	var error := float(ground.position.y) - sole.y
-	return clampf(error / pose.basis.y.length(), -0.33, 0.26)
+		return {}
+	return ground
 
 
 static func _footfall(phase: float) -> Vector2:
@@ -293,14 +398,6 @@ static func _footfall(phase: float) -> Vector2:
 		return Vector2((phase / STANCE * 2.0 - 1.0) * reach, 0.0)
 	var swing := (phase - STANCE) / (1.0 - STANCE)
 	return Vector2(lerpf(reach, -reach, smoothstep(0.0, 1.0, swing)), 0.080 * sin(swing * PI))
-
-
-static func _knee(hip: Vector3, ankle: Vector3) -> Vector3:
-	var reach := ankle - hip
-	var along := reach.normalized()
-	var forward := Vector3(0, -along.z, along.y)
-	var bend := minf(0.152, sqrt(maxf(0.0, 0.413 * 0.413 - reach.length_squared() * 0.25)))
-	return (hip + ankle) * 0.5 + forward * bend
 
 
 static func _idle_hand(rest: Vector3, activity: int, gesture: float) -> Vector3:
@@ -314,152 +411,3 @@ static func _idle_hand(rest: Vector3, activity: int, gesture: float) -> Vector3:
 			return rest + Vector3(-0.035, 0.24 + gesture * 0.045, -0.16)
 		_:
 			return rest + Vector3(0.06 + gesture * 0.05, 0.21 + gesture * 0.11, -0.11 - gesture * 0.14)
-
-
-static func _gesture_elbow(shoulder: Vector3, wrist: Vector3) -> Vector3:
-	var along := wrist - shoulder
-	var down := Vector3(0.30, -0.88, 0.31)
-	var axis := along.normalized()
-	var bend := (down - axis * down.dot(axis)).normalized()
-	var radius := sqrt(maxf(0.0, 0.236 * 0.236 - along.length_squared() * 0.25))
-	return (shoulder + wrist) * 0.5 + bend * radius
-
-
-func _head(pose: Transform3D, person: Walker, bob: float, first: int, detailed: bool) -> int:
-	_piece(_face_mesh, first, pose, Vector3(0, 1.587 + bob, -0.012), Vector3(0.218, 0.267, 0.206), person.skin)
-	_piece(_face_mesh, first + 1, pose, Vector3(0, 1.443 + bob, 0.008), Vector3(0.125, 0.162, 0.133), person.skin)
-	var next := first + 2
-	if person.workwear:
-		_piece(_face_mesh, next, pose, Vector3(0, 1.706 + bob, 0), Vector3(0.254, 0.118, 0.268),
-			Color("#e3bb62"))
-		_piece(_face_mesh, next + 1, pose, Vector3(0, 1.67 + bob, -0.035), Vector3(0.267, 0.041, 0.30),
-			Color("#f2c878"))
-		next += 2
-	elif person.hair_style in [1, 3]:
-		var hair_size := Vector3(0.216, 0.20, 0.106) if person.hair_style == 1 else Vector3(0.11, 0.24, 0.13)
-		_piece(_face_mesh, next, pose, Vector3(0, 1.58 + bob, 0.089), hair_size, person.hair)
-		next += 1
-	if person.hair_style == 2 and not person.workwear:
-		_piece(_face_mesh, next, pose, Vector3(-0.038, 1.70 + bob, 0.046),
-			Vector3(0.21, 0.112, 0.209), person.hair.lightened(0.08))
-		next += 1
-	if detailed:
-		_piece(_face_mesh, next, pose, Vector3(0, 1.586 + bob, -0.114),
-			Vector3(0.054, 0.060, 0.057), person.skin)
-		next += 1
-		_piece(_face_mesh, next, pose, Vector3(0, 1.552 + bob, -0.105),
-			Vector3(0.063, 0.009, 0.012), person.skin.darkened(0.31))
-		next += 1
-		for x: float in [-0.047, 0.047]:
-			_piece(_face_mesh, next, pose, Vector3(signf(x) * 0.103, 1.59 + bob, 0.002),
-				Vector3(0.036, 0.055, 0.034), person.skin)
-			next += 1
-			_piece(_face_mesh, next, pose, Vector3(x, 1.618 + bob, -0.103),
-				Vector3(0.031, 0.017, 0.019), person.hair.darkened(0.38))
-			next += 1
-	return next
-
-
-func _make_batch(mesh: Mesh, capacity: int, title: String, patterned := false) -> MultiMesh:
-	var material := StandardMaterial3D.new()
-	material.vertex_color_use_as_albedo = true
-	material.vertex_color_is_srgb = true
-	material.roughness = 0.84
-	var batch := MultiMesh.new()
-	batch.mesh = mesh
-	batch.transform_format = MultiMesh.TRANSFORM_3D
-	batch.use_colors = true
-	batch.use_custom_data = patterned
-	batch.instance_count = capacity
-	batch.visible_instance_count = 0
-	batch.custom_aabb = AABB(Vector3(-2400, -4, -1820), Vector3(4850, 390, 3500))
-	var node := MultiMeshInstance3D.new()
-	node.name = title
-	node.multimesh = batch
-	if patterned:
-		var fabric := ShaderMaterial.new()
-		fabric.shader = preload("res://scripts/life/garment.gdshader")
-		node.material_override = fabric
-	else:
-		node.material_override = material
-	add_child(node)
-	return batch
-
-
-# Each segment tapers towards the wrist or ankle; the thicker proximal end
-# overlaps the preceding joint during a bend. Dimensions match _join().
-static func _limb_mesh() -> ArrayMesh:
-	var profile := [Vector2(-1.5, 0.09), Vector2(-1.34, 0.41), Vector2(-0.88, 0.53),
-		Vector2(-0.26, 0.51), Vector2(0.48, 0.43), Vector2(1.16, 0.34), Vector2(1.45, 0.27), Vector2(1.5, 0.08)]
-	var tool := SurfaceTool.new()
-	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for row in range(profile.size() - 1):
-		for facet in 12:
-			for uv: Vector2i in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1),
-					Vector2i(0, 1), Vector2i(1, 0), Vector2i(1, 1)]:
-				var slice: Vector2 = profile[row + uv.y]
-				var angle := TAU * (facet + uv.x) / 12.0
-				tool.set_normal(Vector3(cos(angle), 0.12 * slice.x, sin(angle)).normalized())
-				tool.add_vertex(Vector3(cos(angle) * slice.y, slice.x, sin(angle) * slice.y * 0.93))
-	return tool.commit()
-
-
-static func _scalp_mesh() -> ArrayMesh:
-	var tool := SurfaceTool.new()
-	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for row in 5:
-		for facet in 16:
-			for uv: Vector2i in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1),
-					Vector2i(0, 1), Vector2i(1, 0), Vector2i(1, 1)]:
-				var angle := TAU * (facet + uv.x) / 16.0
-				var front := -sin(angle)
-				var hairline := lerpf(1.98, 1.04, smoothstep(-0.80, 0.83, front))
-				hairline += 0.13 * cos(angle * 3.0 + 0.65)
-				var pitch := lerpf(hairline, 0.006, (row + uv.y) / 5.0)
-				var n := Vector3(cos(angle) * sin(pitch), cos(pitch), sin(angle) * sin(pitch))
-				tool.set_normal(n)
-				tool.add_vertex(n * Vector3(0.116, 0.148, 0.113) + Vector3(0, 0.005, 0.002))
-	return tool.commit()
-
-
-static func _coat_mesh() -> ArrayMesh:
-	var rings := [
-		Vector3(0.39, -0.5, 0.37), Vector3(0.435, -0.38, 0.44), Vector3(0.37, -0.12, 0.43),
-		Vector3(0.46, 0.20, 0.49), Vector3(0.47, 0.35, 0.41), Vector3(0.25, 0.47, 0.29), Vector3(0.18, 0.5, 0.235),
-	]
-	var coat := SurfaceTool.new()
-	coat.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for ring in range(1, rings.size()):
-		for facet in 10:
-			var angle := float(facet) * TAU / 10.0
-			var next := float(facet + 1) * TAU / 10.0
-			var low: Vector3 = rings[ring - 1]
-			var high: Vector3 = rings[ring]
-			var a := Vector3(low.x * cos(angle), low.y, low.z * sin(angle))
-			var b := Vector3(low.x * cos(next), low.y, low.z * sin(next))
-			var c := Vector3(high.x * cos(next), high.y, high.z * sin(next))
-			var d := Vector3(high.x * cos(angle), high.y, high.z * sin(angle))
-			for point in [a, b, d, d, b, c]:
-				coat.add_vertex(point)
-			if ring == 1:
-				for point in [Vector3(0, low.y, 0), b, a]:
-					coat.add_vertex(point)
-			elif ring == rings.size() - 1:
-				for point in [Vector3(0, high.y, 0), d, c]:
-					coat.add_vertex(point)
-	coat.generate_normals()
-	return coat.commit()
-
-
-static func _piece(batch: MultiMesh, index: int, pose: Transform3D, p: Vector3, size: Vector3, color: Color) -> void:
-	batch.set_instance_transform(index, pose * Transform3D(Basis.IDENTITY.scaled_local(size), p))
-	batch.set_instance_color(index, color)
-
-
-static func _join(batch: MultiMesh, index: int, pose: Transform3D, a: Vector3, b: Vector3,
-		diameter: float, color: Color) -> void:
-	var length := a.distance_to(b)
-	var rot := Quaternion(Vector3.UP, (b - a).normalized())
-	var basis := Basis(rot).scaled_local(Vector3(diameter, (length + diameter * 0.83) / 3.0, diameter))
-	batch.set_instance_transform(index, pose * Transform3D(basis, (a + b) * 0.5))
-	batch.set_instance_color(index, color)

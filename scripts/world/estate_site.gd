@@ -2,12 +2,12 @@ extends RefCounted
 
 const ORIGIN := Vector3(-1890.0, 100.0, 250.0)
 const GRADE := ORIGIN.y - 0.06
-const BED := ORIGIN.y - 6.5
+const BED := ORIGIN.y - 8.0
 const GATE := Vector2(ORIGIN.x, ORIGIN.z + 40.0)
 # The outer collar replaces whole 10 m terrain cells. The cut follows the
 # basement wall exactly, independently of the resolution of the hillside.
-const COLLAR := Rect2(-1910.0, 230.0, 40.0, 40.0)
-const PIT := Rect2(ORIGIN.x - 13.0, ORIGIN.z - 12.0, 26.0, 27.0)
+const COLLAR := Rect2(-1920.0, 230.0, 60.0, 40.0)
+const PIT := Rect2(ORIGIN.x - 28.0, ORIGIN.z - 12.0, 56.0, 27.0)
 const PAD := Rect2(-1940.0, 202.0, 100.0, 107.0)
 const BLEND := 22.0
 

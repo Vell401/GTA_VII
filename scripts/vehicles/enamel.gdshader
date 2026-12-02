@@ -1,24 +1,21 @@
 shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
 
+#include "res://scripts/vehicles/vehicle_color.gdshaderinc"
+
 // Both the cell streamer and moving traffic draw the same vehicle meshes.
-uniform vec4 parked_paint : source_color;
+uniform vec3 parked_paint;
 varying vec3 enamel;
 
 void vertex() {
-	enamel = parked_paint.rgb;
-	if (INSTANCE_CUSTOM.a > 0.60 && INSTANCE_CUSTOM.a < 0.80) {
-		enamel = INSTANCE_CUSTOM.rgb;
-#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
-		enamel = mix(enamel * 12.92, 1.055 * pow(enamel, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.00313), enamel));
-#endif
-	}
+	bool occupied = INSTANCE_CUSTOM.a > 0.60 && INSTANCE_CUSTOM.a < 0.80;
+	enamel = vehicle_paint_output(occupied ? INSTANCE_CUSTOM.rgb : parked_paint);
 }
 
 void fragment() {
-	ALBEDO = enamel * COLOR.rgb;
-	METALLIC = 0.38;
-	ROUGHNESS = 0.30;
-	CLEARCOAT = 0.84;
-	CLEARCOAT_ROUGHNESS = 0.20;
+	ALBEDO = enamel;
+	METALLIC = 0.55;
+	ROUGHNESS = 0.21;
+	CLEARCOAT = 0.94;
+	CLEARCOAT_ROUGHNESS = 0.13;
 }

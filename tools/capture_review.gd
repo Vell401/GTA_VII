@@ -1,6 +1,8 @@
 extends SceneTree
 
 const Terrain := preload("res://scripts/world/terrain.gd")
+const Buildings := preload("res://scripts/buildings/building_builder.gd")
+const Landmarks := preload("res://scripts/world/landmarks.gd")
 const DEFAULT_OUTPUT := "res://.godot/review"
 const SCENE := preload("res://scenes/luma_bay.tscn")
 const District := preload("res://scripts/districts/luxury_district.gd")
@@ -40,6 +42,7 @@ func _capture() -> void:
 	var views := [
 		["street-walk", _ground(112.7, -815.2, 1.95), _ground(129, -777, 4.3)],
 		["street-crossing", _ground(113.3, -750.2, 1.99), _ground(81.0, -764.9, 6.1)],
+		["aster-traffic", _ground(89.0, -737.5, 1.96), _ground(104.0, -852.0, 3.2)],
 		["aster-avenue", _ground(87, -845, 13.0), _ground(105, -731, 6.7)],
 		["aster-sunward", _ground(112.6, -727, 11.6), _ground(82, -864, 9.0)],
 		["paloma-fronts", _ground(74, -752.2, 2.0), _ground(43.1, -786, 5.2)],
@@ -53,8 +56,10 @@ func _capture() -> void:
 		["aster-garden", _ground(78, -743.9, 1.9), _ground(67.0, -721.0, 3.2)],
 		["market-walk", _ground(77, -994, 1.93), _ground(81, -1018, 2.6)],
 		["station-approach", _ground(-109, -985, 1.95), _ground(-99, -948, 5.2)],
+		["ocean-line-east", _ground(-140.5, -934.0, 1.65), Vector3(26.0, 16.9, -916.0)],
 		["market-to-pier", _ground(55, -1040.6, 2.12), _ground(22, -1045, 2.95)],
 		["pier-threshold", _ground(-51, -1046.0, 2.12), _ground(-60, -1075, 3.1)],
+		["pier-waterline", Vector3(-12, 4.1, -1411), Vector3(-60, 4.6, -1367)],
 		["tide-pools", _ground(-47, -1078, 2.15), _ground(-32, -1090, 1.35)],
 		["egret-bandstand", _ground(105.4, -1110.4, 1.84), _ground(125, -1118, 3.07)],
 		["paloma-reading-garden", _ground(-226.8, -1097.6, 1.83), _ground(-242, -1104, 3.01)],
@@ -94,6 +99,21 @@ func _capture() -> void:
 				quit(1)
 				return
 	for view: Array in views:
+		if not await _stage_secret_view(game,view[0]):
+			push_error("A hidden room could not be staged for "+str(view[0]))
+			quit(1)
+			return
+		if view[0] in ["garza-turntable","garza-bath-water"]:
+			var activity_point: Vector3 = game._estate.activities.RECORD_USE if view[0]=="garza-turntable" else game._estate.activities.FAUCET_USE
+			var use_at: Vector3 = game._estate.to_global(activity_point)
+			explorer.land_at(use_at, use_at+Vector3.FORWARD)
+			game._interact()
+			if not (game._estate.activities.record_on if view[0]=="garza-turntable" else game._estate.activities.tap_on):
+				push_error("The household activity did not start for " + str(view[0]))
+				quit(1)
+				return
+			for i in 90:
+				await physics_frame
 		if view[0] in ["garza-pool-open", "garza-archive"]:
 			if not await _open_passage(game, view[0] == "garza-pool-open"):
 				push_error("The passage did not open for " + str(view[0]))
@@ -111,6 +131,9 @@ func _capture() -> void:
 			quit(error)
 			return
 		print("ART_REVIEW_SHOT ", file)
+		if view[0]=="garza-turntable" or view[0]=="garza-bath-water":
+			var activity = game._estate.activities
+			activity.use(activity.RECORD_USE if view[0]=="garza-turntable" else activity.FAUCET_USE)
 	print("ART_REVIEW_COMPLETE ", views.size())
 	quit()
 
@@ -132,14 +155,66 @@ static func _estate_views(game: Node3D) -> Array:
 		["garza-estate", at + Vector3(-30.0, 20.5, 47.0), at + Vector3(1.0, 1.1, -3.2)],
 		["garza-mural", at + Vector3(3.2, 1.8, 11.6), at + Vector3(13.5, 2.0, 3.8)],
 		["garza-kitchen", at + Vector3(-5.4, 1.65, -17.5), at + Vector3(0.9, 1.4, -24.4)],
+		["garza-suite", at + Vector3(-21.9, 1.65, -18), at + Vector3(-18.9, 1.28, -25.6)],
+		["garza-piano", at + Vector3(12.64,1.65,-22.87), at + Vector3(12.65,1.06,-26.12)],
+		["garza-turntable", at + Vector3(21.34,1.65,-25.15), at + Vector3(21.10,1.01,-26.08)],
+		["garza-gallery", at + Vector3(7.43,1.65,-12.78), at + Vector3(9.49,1.80,-15.60)],
+		["garza-vault", at + Vector3(11.45,1.65,-18.48), at + Vector3(6.39,1.68,-20.3)],
+		["garza-bath", at + Vector3(-28.99,1.65,-19.67), at + Vector3(-34.8,1.28,-22.9)],
+		["garza-vanity", at + Vector3(-32.2,1.65,-22.7), at + Vector3(-32.67,1.40,-25.5)],
+		["garza-bath-water", at + Vector3(-33.25,1.65,-21.04), at + Vector3(-34.95,.77,-22.05)],
+		["garza-library", at + Vector3(16.15,1.65,-2.8), at + Vector3(25.0,1.12,-1.2)],
+		["garza-editing", at + Vector3(5.4,-3.15,7.0), at + Vector3(7.8,-3.38,13.50)],
 		["garza-garage", at + Vector3(-17.7, 1.65, 8.9), at + Vector3(-24.4, 1.07, -0.5)],
+		["garza-sundial", at + Vector3(-19.55,1.65,7.19), at + Vector3(-20.7,.73,3.98)],
 		["garza-launch", at + Vector3(-22.5, 1.65, -3.8), at + Vector3(-27.1, 1.16, 1.1)],
 		["garza-pool-open", at + Vector3(4.0, 2.1, 13.5), at + Vector3(-2.2, -2.8, -3.2)],
 		["garza-studio", estate.studio[0], estate.studio[1]],
 		["garza-optics", at + Vector3(4.8, -3.15, -6.8), at + Vector3(6.7, -2.90, -10.52)],
 		["garza-archive", estate.archive[0], estate.archive[1]],
+		["garza-armory", at+Vector3(-13.06,1.65,-28.38), at+Vector3(-14.55,1.42,-34.70)],
+		["garza-armory-seal", at+Vector3(-13.40,1.65,-33.43), at+Vector3(-13.83,1.82,-35.89)],
+		["garza-glasshouse", at+Vector3(20.1,-3.15,3.8), at+Vector3(19,-3.19,-6.7)],
+		["garza-glasshouse-leaf", at+Vector3(19.08,-3.15,2.90), at+Vector3(17.33,-3.51,2.06)],
+		["garza-heron", at+Vector3(19.15,-3.15,-5.43), at+Vector3(20.18,-3.05,-8.38)],
+		["garza-negative", at+Vector3(23.93,-3.15,10.40), at+Vector3(25.95,-2.81,10.72)],
+		["garza-bunker", at+Vector3(-22.15,-4.35,8.85), at+Vector3(-25.68,-4.70,12.95)],
+		["garza-bunker-chart", at+Vector3(-23.09,-4.35,6.42), at+Vector3(-23.51,-4.32,3.32)],
+		["garza-bunker-radio", at+Vector3(-23.64,-4.35,7.15), at+Vector3(-25.73,-4.32,7.08)],
 	])
 	return result
+
+
+func _stage_secret_view(game: Node3D, view: String) -> bool:
+	var estate: Node3D = game._estate
+	var mechanism := ""
+	if view.begins_with("garza-armory"):
+		mechanism = "armory"
+	elif view.begins_with("garza-glasshouse") or view in ["garza-heron","garza-negative"]:
+		mechanism = "glasshouse"
+	elif view.begins_with("garza-bunker"):
+		mechanism = "bunker"
+	if mechanism.is_empty():
+		return true
+	var doors: Node3D = estate.secrets
+	if not doors.is_open(mechanism):
+		var control: Vector3 = estate.to_global(doors.doors[mechanism].switches[0].at)
+		game._explorer.land_at(control,control+Vector3.FORWARD)
+		game._interact()
+		for i in 225:
+			await physics_frame
+			if is_equal_approx(doors.fraction(mechanism),1.0):
+				break
+	if not is_equal_approx(doors.fraction(mechanism),1.0):
+		return false
+	var action: String = {"garza-heron":"heron_clock","garza-negative":"moon_negative","garza-bunker-radio":"bunker_radio"}.get(view,"")
+	if not action.is_empty():
+		var control: Vector3 = estate.to_global(doors.actions[action].at)
+		game._explorer.land_at(control,control+Vector3.FORWARD)
+		game._interact()
+		for i in 86:
+			await physics_frame
+	return true
 
 
 func _open_passage(game: Node3D, pool: bool) -> bool:
@@ -161,7 +236,12 @@ static func _walk_views(game: Node3D) -> Array:
 	var gallery := _ground(-190, -582.0, 2.60)
 	var courtyard := _ground(-195, -839, 3.20)
 	var surf_stop := _ground(267.0, -1216.8, 2.34)
+	var pier := Vector3(-59, Landmarks.pier_height() + 2.28, -1129)
+	var rest := Vector3(-48.7, Landmarks.pier_height() + 1.18, -1323.48)
+	var exchange := _ground(-129.3, -945.7, 4.2)
 	var routes := [
+		["ocean-exchange", [Vector2(-156.5, -934), Vector2(-148.5, -934), Vector2(-140.5, -934)],
+			[exchange, exchange, exchange]],
 		["pacific", [Vector2(-164, -586.3), Vector2(-172, -586.3), Vector2(-180, -586.3)],
 			[gallery, gallery, gallery]],
 		["bay-laurel", [Vector2(-212.8, -808), Vector2(-212.8, -816), Vector2(-212.8, -824)],
@@ -172,7 +252,59 @@ static func _walk_views(game: Node3D) -> Array:
 			[surf_stop, surf_stop, surf_stop]],
 		["port", [Vector2(1590.6, -883.72), Vector2(1599, -883.72), Vector2(1607.5, -883.72)],
 			[Vector3(1618.4, 11.805, -882.7), Vector3(1628, 11.805, -882.8), Vector3(1636.3, 11.870, -882)]],
+		["pier", [Vector2(-61.8, -1074), Vector2(-61.8, -1082), Vector2(-61.8, -1090)],
+			[pier, pier, pier]],
+		["pier-rest", [Vector2(-56.8, -1306), Vector2(-56.8, -1314), Vector2(-56.8, -1322)],
+			[rest, rest, rest]],
 	]
+	var ordinary_lots := {}
+	for lot: Dictionary in game._layout.lots:
+		ordinary_lots[lot.id] = lot
+	for frontage: Array in [
+		["brine-tile-works", Vector2(-50.5, -935.6), _ground(-29.8, -946.2, 3.6), Vector2(8, 0), 0],
+		["pollen-house", Vector2(-66.5, -956.3), _ground(-84.3, -968.9, 2.6), Vector2(0, -8), 0],
+		["coral-boat-shed", Vector2(304.0, -935.5), _ground(282.0, -946.0, 2.6), Vector2(-8, 0), 1],
+	]:
+		var point: Vector2 = frontage[1]
+		var stride: Vector2 = frontage[3]
+		var start: Vector2 = point - stride * float(frontage[4])
+		routes.append([frontage[0], [start, start + stride, start + stride * 2],
+			[frontage[2], frontage[2], frontage[2]]])
+		var floor_y: float = game._surface_y(point, Terrain.surface_at(point.x, point.y) + 2.2)
+		if not is_finite(floor_y):
+			push_error("Missing walkway at " + str(frontage[0]))
+			return []
+		result.append([frontage[0], Vector3(point.x, floor_y + 1.65, point.y), frontage[2]])
+	for test: Array in [
+		["linden-paloma", "L_11_00_1_1"],
+		["juniper-sequoia", "L_03_04_0_1"],
+		["aster-sunset", "L_07_05_0_1"],
+	]:
+		if not ordinary_lots.has(test[1]):
+			push_error("Missing street review lot " + test[1])
+			return []
+		var lot: Dictionary = ordinary_lots[test[1]]
+		var basis := Basis(Vector3.UP, lot.rotation)
+		var facade: Vector3 = lot.position + basis * Vector3(0, 0, -lot.depth * Buildings.MIDRISE_FOOTPRINT.y * 0.5)
+		var direction := basis * Vector3.FORWARD
+		var tangent := basis.x
+		var points := []
+		for distance: float in [-13.6, -5.6, 2.4]:
+			var point := facade + direction * 7.45 + tangent * distance
+			points.append(Vector2(point.x, point.z))
+		var target := facade + tangent * 7.0 + Vector3.UP * 3.15
+		routes.append([test[0], points, [target, target, target]])
+		var outside := facade + direction * 3.35 - tangent * 2.15
+		var pavement: float = game._surface_y(Vector2(outside.x, outside.z), outside.y + 2.0)
+		if not is_finite(pavement):
+			push_error("Missing pavement at the display window of " + str(test[1]))
+			return []
+		outside.y = pavement + 1.65
+		var merchandise := facade - tangent * 5.85 - direction * 3.6 + Vector3.UP * 1.55
+		result.append(["window-" + str(test[0]), outside, merchandise])
+		var opposite := facade + direction * 20.7 - tangent * 11.6
+		result.append(["block-" + str(test[0]), _ground(opposite.x, opposite.z, 7.2),
+			facade + tangent * 2.8 + Vector3.UP * 7.65])
 	for route: Array in routes:
 		var points: Array = route[1]
 		for i in points.size():
@@ -182,7 +314,10 @@ static func _walk_views(game: Node3D) -> Array:
 				if not is_finite(spacing) or spacing < 6.0 or spacing > 10.0:
 					push_error("Unexpected sample spacing on " + str(route[0]))
 					return []
-			var floor_y: float = game._surface_y(at, Terrain.surface_at(at.x, at.y) + 4.5)
+			var start := Terrain.surface_at(at.x, at.y) + 4.5
+			if String(route[0]).begins_with("pier"):
+				start = maxf(start, Landmarks.pier_height() + 3.5)
+			var floor_y: float = game._surface_y(at, start)
 			if not is_finite(floor_y):
 				push_error("No walking floor at " + str(at))
 				return []

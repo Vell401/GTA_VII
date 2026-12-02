@@ -4,7 +4,7 @@ const Pieces := preload("res://scripts/world/landmarks.gd").Pieces
 
 
 static func awning(p: Pieces, at: Vector3, outward: Vector3, width: float,
-		reach: float, drop: float, palette: Array[Color], sections: int) -> void:
+		reach: float, drop: float, palette: Array[Color], sections: int, hem_drop := 0.24) -> void:
 	var cloth: SurfaceTool
 	if p.group.has_meta("public_cloth"):
 		cloth = p.group.get_meta("public_cloth")
@@ -27,7 +27,7 @@ static func awning(p: Pieces, at: Vector3, outward: Vector3, width: float,
 			quad(cloth, a, b, d, c, tint)
 		var edge := _canopy(at, outward, lateral, left, reach, drop, 1.0)
 		var end := edge + lateral * (right - left)
-		var hem := (edge + end) * 0.5 - Vector3.UP * 0.24
+		var hem := (edge + end) * 0.5 - Vector3.UP * hem_drop
 		triangle(cloth, edge, end, hem, tint.darkened(0.10))
 	for side: float in [-0.5, 0.5]:
 		var rail := at + lateral * width * side

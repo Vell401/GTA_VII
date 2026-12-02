@@ -23,7 +23,9 @@ void fragment() {
 	float row_seed = random_row(row);
 	deck.y += row_seed;
 	vec2 crease = min(fract(deck), 1.0 - fract(deck));
-	vec2 edge = 1.0 - smoothstep(vec2(0.001), vec2(0.032, 0.004) + fwidth(deck), crease);
+	vec2 coverage = fwidth(deck);
+	vec2 edge = 1.0 - smoothstep(vec2(0.001), vec2(0.032, 0.004) + coverage, crease);
+	edge *= 1.0 - smoothstep(vec2(0.14), vec2(0.62), coverage);
 	vec2 grain_uv = xy * vec2(1.90, 0.54) + vec2(row_seed * 0.4, 0.51);
 	float local_wood = texture(grain_map, grain_uv).r;
 	float knots = texture(grain_map, xy * vec2(8.7, 0.17) + vec2(0.7, row_seed)).r;
@@ -33,6 +35,6 @@ void fragment() {
 	ALBEDO = wood * (1.0 - 0.54 * max(edge.x, edge.y));
 	ROUGHNESS = 0.87;
 	NORMAL_MAP = texture(grain_normal, grain_uv).rgb;
-	NORMAL_MAP_DEPTH = 0.39;
+	NORMAL_MAP_DEPTH = 0.39 * (1.0 - smoothstep(0.065, 0.28, length(fwidth(grain_uv))));
 	SPECULAR = 0.18;
 }

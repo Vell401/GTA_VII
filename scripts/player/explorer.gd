@@ -4,6 +4,7 @@ signal map_toggled
 signal hud_toggled
 signal district_selected(index: int)
 signal interaction_requested
+signal lighting_toggled
 
 const Terrain := preload("res://scripts/world/terrain.gd")
 const Layout := preload("res://scripts/world/city_layout.gd")
@@ -95,6 +96,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if key == KEY_TAB:
 			hud_toggled.emit()
+			get_viewport().set_input_as_handled()
+			return
+		if key == KEY_L and not overview_open:
+			lighting_toggled.emit()
 			get_viewport().set_input_as_handled()
 			return
 		if key == KEY_ESCAPE:

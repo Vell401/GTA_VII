@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Terrain := preload("res://scripts/world/terrain.gd")
+const Layout := preload("res://scripts/world/city_layout.gd")
 const Surfaces := preload("res://scripts/world/surface_materials.gd")
 const Pieces := preload("res://scripts/world/landmarks.gd").Pieces
 const TERRACOTTA := Color("#a5563a")
@@ -9,6 +10,14 @@ const SLATE := Color("#58716d")
 const BRONZE := Color("#734534")
 const TIMBER := Color("#a66b3a")
 const INK := Color("#224849")
+
+
+static func place_lanterns(props: Array) -> void:
+	for z: float in [-846.0, -806.0, -725.0]:
+		props.append({"kind": "lantern", "position": _floor(Vector2(86.7, z), 0.18),
+			"rotation": -PI * 0.5})
+	for at: Vector2 in [Vector2(70.4, -729.4), Vector2(71.1, -803.0)]:
+		props.append({"kind": "lantern", "position": _floor(at, 0.16), "rotation": PI * 0.5, "scale": 0.77})
 
 
 static func build(parent: Node3D) -> Array:
@@ -42,6 +51,9 @@ static func build(parent: Node3D) -> Array:
 	for at: Vector2 in [Vector2(80.0, -735.0), Vector2(77.8, -721.4), Vector2(68.2, -706.7),
 			Vector2(80.2, -785.9), Vector2(73.8, -797.8), Vector2(60.8, -810.8)]:
 		_bed(garden, at, 1.8 if at.x > 76.0 else 2.3)
+	for at: Vector2 in Layout.ARC_COURT_BEDS:
+		_bed(garden, at, 2.68)
+		_bench(garden, at + Vector2(0, -3.49), 0.0)
 	garden.finish()
 	return [promenade, forecourt]
 

@@ -1,0 +1,292 @@
+[gd_scene load_steps=11 format=3]
+
+[ext_resource type="Script" path="res://tools/asset_browser.gd" id="1_browser"]
+
+[sub_resource type="StyleBoxFlat" id="Panel"]
+content_margin_left = 14.0
+content_margin_top = 14.0
+content_margin_right = 14.0
+content_margin_bottom = 14.0
+bg_color = Color(0.072, 0.102, 0.141, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.15, 0.206, 0.265, 1)
+corner_radius_top_left = 13
+corner_radius_top_right = 13
+corner_radius_bottom_left = 13
+corner_radius_bottom_right = 13
+
+[sub_resource type="StyleBoxFlat" id="Field"]
+content_margin_left = 11.0
+content_margin_top = 8.0
+content_margin_right = 11.0
+content_margin_bottom = 8.0
+bg_color = Color(0.108, 0.149, 0.196, 1)
+corner_radius_top_left = 7
+corner_radius_top_right = 7
+corner_radius_bottom_left = 7
+corner_radius_bottom_right = 7
+
+[sub_resource type="StyleBoxFlat" id="Hover"]
+content_margin_left = 11.0
+content_margin_top = 8.0
+content_margin_right = 11.0
+content_margin_bottom = 8.0
+bg_color = Color(0.15, 0.223, 0.266, 1)
+corner_radius_top_left = 7
+corner_radius_top_right = 7
+corner_radius_bottom_left = 7
+corner_radius_bottom_right = 7
+
+[sub_resource type="StyleBoxFlat" id="Selection"]
+content_margin_left = 8.0
+content_margin_top = 5.0
+content_margin_right = 7.0
+content_margin_bottom = 5.0
+bg_color = Color(0.145, 0.29, 0.3, 1)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_left = 6
+corner_radius_bottom_right = 6
+
+[sub_resource type="StyleBoxFlat" id="ListPanel"]
+content_margin_left = 8.0
+content_margin_top = 6.0
+content_margin_right = 8.0
+content_margin_bottom = 6.0
+bg_color = Color(0.057, 0.083, 0.116, 1)
+corner_radius_top_left = 7
+corner_radius_top_right = 7
+corner_radius_bottom_left = 7
+corner_radius_bottom_right = 7
+
+[sub_resource type="Theme" id="BrowserTheme"]
+default_font_size = 16
+Button/styles/hover = SubResource("Hover")
+Button/styles/normal = SubResource("Field")
+Button/styles/pressed = SubResource("Selection")
+ItemList/colors/font_color = Color(0.847, 0.89, 0.933, 1)
+ItemList/colors/font_selected_color = Color(0.903, 1, 0.965, 1)
+ItemList/constants/v_separation = 10
+ItemList/styles/panel = SubResource("ListPanel")
+ItemList/styles/selected = SubResource("Selection")
+ItemList/styles/selected_focus = SubResource("Selection")
+Label/colors/font_color = Color(0.888, 0.93, 0.963, 1)
+LineEdit/colors/font_color = Color(0.888, 0.93, 0.963, 1)
+LineEdit/colors/font_placeholder_color = Color(0.596, 0.667, 0.736, 1)
+LineEdit/styles/normal = SubResource("Field")
+OptionButton/styles/hover = SubResource("Hover")
+OptionButton/styles/normal = SubResource("Field")
+OptionButton/styles/pressed = SubResource("Selection")
+PanelContainer/styles/panel = SubResource("Panel")
+
+[sub_resource type="StandardMaterial3D" id="FloorMaterial"]
+albedo_color = Color(0.115, 0.157, 0.202, 1)
+roughness = 0.9
+
+[sub_resource type="PlaneMesh" id="FloorMesh"]
+resource_local_to_scene = true
+material = SubResource("FloorMaterial")
+size = Vector2(30, 30)
+
+[sub_resource type="StandardMaterial3D" id="GridMaterial"]
+shading_mode = 0
+vertex_color_is_srgb = true
+vertex_color_use_as_albedo = true
+
+[node name="AssetBrowser" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = SubResource("BrowserTheme")
+script = ExtResource("1_browser")
+
+[node name="Background" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.043, 0.064, 0.093, 1)
+
+[node name="Margin" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 22
+theme_override_constants/margin_top = 18
+theme_override_constants/margin_right = 22
+theme_override_constants/margin_bottom = 20
+
+[node name="Layout" type="VBoxContainer" parent="Margin"]
+layout_mode = 2
+theme_override_constants/separation = 13
+
+[node name="Header" type="HBoxContainer" parent="Margin/Layout"]
+layout_mode = 2
+
+[node name="Title" type="Label" parent="Margin/Layout/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 28
+text = "Каталог Luma Bay"
+
+[node name="ResultCount" type="Label" parent="Margin/Layout/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.537, 0.737, 0.718, 1)
+text = "0 из 0"
+
+[node name="Workspace" type="HSplitContainer" parent="Margin/Layout"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 13
+
+[node name="Catalog" type="PanelContainer" parent="Margin/Layout/Workspace"]
+custom_minimum_size = Vector2(330, 0)
+layout_mode = 2
+
+[node name="Filters" type="VBoxContainer" parent="Margin/Layout/Workspace/Catalog"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Search" type="LineEdit" parent="Margin/Layout/Workspace/Catalog/Filters"]
+unique_name_in_owner = true
+layout_mode = 2
+placeholder_text = "Поиск по названию или ID"
+clear_button_enabled = true
+
+[node name="Groups" type="OptionButton" parent="Margin/Layout/Workspace/Catalog/Filters"]
+unique_name_in_owner = true
+layout_mode = 2
+fit_to_longest_item = false
+
+[node name="AssetList" type="ItemList" parent="Margin/Layout/Workspace/Catalog/Filters"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="Inspector" type="PanelContainer" parent="Margin/Layout/Workspace"]
+custom_minimum_size = Vector2(440, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Layout" type="VBoxContainer" parent="Margin/Layout/Workspace/Inspector"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Asset" type="HBoxContainer" parent="Margin/Layout/Workspace/Inspector/Layout"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Identity" type="VBoxContainer" parent="Margin/Layout/Workspace/Inspector/Layout/Asset"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 3
+
+[node name="AssetTitle" type="Label" parent="Margin/Layout/Workspace/Inspector/Layout/Asset/Identity"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+text = "Каталог"
+text_overrun_behavior = 3
+
+[node name="AssetDetails" type="Label" parent="Margin/Layout/Workspace/Inspector/Layout/Asset/Identity"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.59, 0.678, 0.754, 1)
+theme_override_font_sizes/font_size = 14
+text_overrun_behavior = 3
+
+[node name="GridToggle" type="CheckButton" parent="Margin/Layout/Workspace/Inspector/Layout/Asset"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 4
+button_pressed = true
+text = "Сетка"
+
+[node name="Fit" type="Button" parent="Margin/Layout/Workspace/Inspector/Layout/Asset"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 4
+text = "В кадр"
+
+[node name="Preview" type="SubViewportContainer" parent="Margin/Layout/Workspace/Inspector/Layout"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+mouse_target = true
+stretch = true
+
+[node name="Viewport" type="SubViewport" parent="Margin/Layout/Workspace/Inspector/Layout/Preview"]
+own_world_3d = true
+size = Vector2i(700, 500)
+msaa_3d = 2
+render_target_update_mode = 2
+
+[node name="Stage" type="Node3D" parent="Margin/Layout/Workspace/Inspector/Layout/Preview/Viewport"]
+unique_name_in_owner = true
+
+[node name="Environment" type="WorldEnvironment" parent="Margin/Layout/Workspace/Inspector/Layout/Preview/Viewport/Stage"]
+unique_name_in_owner = true
+
+[node name="KeyLight" type="DirectionalLight3D" parent="Margin/Layout/Workspace/Inspector/Layout/Preview/Viewport/Stage"]
+rotation = Vector3(-0.88, -0.5, 0.0)
+light_color = Color(1.0, 0.91, 0.8, 1)
+light_energy = 1.18
+shadow_enabled = true
+directional_shadow_max_distance = 520.0
+
+[node name="FillLight" type="DirectionalLight3D" parent="Margin/Layout/Workspace/Inspector/Layout/Preview/Viewport/Stage"]
+rotation = Vector3(-0.36, 2.45, 0.0)
+light_color = Color(0.72, 0.84, 1.0, 1)
+light_energy = 0.48
+
+[node name="Floor" type="MeshInstance3D" parent="Margin/Layout/Workspace/Inspector/Layout/Preview/Viewport/Stage"]
+unique_name_in_owner = true
+cast_shadow = 0
+mesh = SubResource("FloorMesh")
+
+[node name="Grid" type="MeshInstance3D" parent="Margin/Layout/Workspace/Inspector/Layout/Preview/Viewport/Stage"]
+unique_name_in_owner = true
+cast_shadow = 0
+material_override = SubResource("GridMaterial")
+
+[node name="Camera" type="Camera3D" parent="Margin/Layout/Workspace/Inspector/Layout/Preview/Viewport/Stage"]
+unique_name_in_owner = true
+current = true
+fov = 43.0
+
+[node name="Info" type="HBoxContainer" parent="Margin/Layout/Workspace/Inspector/Layout"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="Controls" type="Label" parent="Margin/Layout/Workspace/Inspector/Layout/Info"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.59, 0.678, 0.754, 1)
+theme_override_font_sizes/font_size = 14
+text = "ЛКМ — вращение  ·  СКМ — сдвиг  ·  Колесо — масштаб"
+text_overrun_behavior = 3
+
+[node name="GridScale" type="Label" parent="Margin/Layout/Workspace/Inspector/Layout/Info"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.59, 0.678, 0.754, 1)
+theme_override_font_sizes/font_size = 14
+
+[node name="Dimensions" type="Label" parent="Margin/Layout/Workspace/Inspector/Layout/Info"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.646, 0.882, 0.803, 1)
+theme_override_font_sizes/font_size = 14

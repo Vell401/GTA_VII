@@ -5,6 +5,8 @@ const Pieces := preload("res://scripts/world/landmarks.gd").Pieces
 const Fabric := preload("res://scripts/districts/public_fabric.gd")
 const MarinaDetail := preload("res://scripts/districts/marina_detail.gd")
 const Groves := preload("res://scripts/districts/esplanade_groves.gd")
+const Arcades := preload("res://scripts/districts/ocean_arcades.gd")
+const Streamer := preload("res://scripts/world/city_streamer.gd")
 const Boardwalk := preload("res://shaders/public_boardwalk.gdshader")
 const Surfaces := preload("res://scripts/world/surface_materials.gd")
 
@@ -20,12 +22,18 @@ const SAND := Color("#edcd96")
 
 static func prepare(layout: Dictionary) -> void:
 	Groves.plant(layout)
+	Arcades.prepare(layout)
+	for at: Vector2 in [Vector2(-106.55, -989.1), Vector2(-114.92, -976.2), Vector2(-106.55, -953.4)]:
+		var heading := -PI * 0.5 if at.x < -110.0 else PI * 0.5
+		layout.props.append({"kind": "lantern", "position": Vector3(at.x, Terrain.surface_at(at.x, at.y) + 0.23, at.y),
+			"rotation": heading, "scale": 0.78})
 
 
-static func build(parent: Node3D, _layout: Dictionary) -> Dictionary:
+static func build(parent: Node3D, _layout: Dictionary, streamer: Streamer = null) -> Dictionary:
 	var root := Node3D.new()
 	root.name = "WaterfrontDistricts"
 	parent.add_child(root)
+	var arcades := Arcades.build(root, streamer)
 	var beach := Pieces.new(root, "SandpiperAndEgretBeach")
 	for point in [Vector2(-1580, -1088), Vector2(-1250, -1040), Vector2(-861, -1015)]:
 		_viewpoint(beach, point)
@@ -44,6 +52,7 @@ static func build(parent: Node3D, _layout: Dictionary) -> Dictionary:
 		_umbrella(beach, _ground(point), TEAL if x % 2 == 0 else CORAL)
 		_path(beach, point + Vector2(0, 15), point + Vector2(0, 3), 1.65, WOOD)
 	var leisure_routes := _egret_gardens(beach)
+	leisure_routes.append_array(arcades.routes)
 	leisure_routes.append_array(_esplanade_gardens(beach))
 	leisure_routes.append(_egret_boardwalk(beach))
 	leisure_routes.append_array(_egret_park(beach))
@@ -83,7 +92,7 @@ static func build(parent: Node3D, _layout: Dictionary) -> Dictionary:
 		for batch: Array in district.kit.values():
 			instance_count += batch.size()
 	return {"districts": 3, "courts": 2, "kiosks": 14, "guard_stations": 3, "moored_hulls": moored_hulls,
-			"boats": 14, "viewpoints": 6, "pieces": instance_count,
+			"boats": 14, "viewpoints": 6, "pieces": instance_count, "arcade_lights": arcades.lights,
 			"public_courts": 6, "shade_structures": 14, "leisure_routes": leisure_routes}
 
 
@@ -348,6 +357,67 @@ static func _quay(p: Pieces) -> void:
 			p.box(Vector3(1702 - 2.45 + n * 1.62, floor_y + 0.9, z), Vector3(0.12, 0.14, 1.14), INK)
 	_quay_walk(p, floor_y)
 	_service_yard(p, floor_y)
+	_pilot_berth(p, floor_y)
+	_channel_buoy(p, Vector2(1457, -1370), TEAL, false)
+	_channel_buoy(p, Vector2(1389, -1203), CORAL, true)
+
+
+static func _pilot_berth(p: Pieces, floor_y: float) -> void:
+	# The service pier branches from the seaward face of the cargo apron.
+	var root := Vector3(1516, floor_y, -896)
+	var landing := Vector3(1516, 4.1, -1016)
+	var slope_end := Vector3(1516, 4.1, -948)
+	var span := slope_end - root
+	p.box((root + slope_end) * 0.5 - Vector3.UP * 0.32,
+		Vector3(4.6, 0.64, span.length() + 0.12), WOOD, true, span)
+	p.box((slope_end + landing) * 0.5 - Vector3.UP * 0.32, Vector3(4.6, 0.64, 68), WOOD, true)
+	p.box(landing - Vector3.UP * 0.55, Vector3(35, 1.10, 9.5), STONE, true)
+	for side: float in [-2.16, 2.16]:
+		var rail := Vector3(side, 1.05, 0)
+		p.beam(root + rail, slope_end + rail, 0.14, STONE)
+		p.beam(slope_end + rail, landing + rail + Vector3.BACK * 4.7, 0.14, STONE)
+		for i in 20:
+			var z := -896.0 - i * 6.0
+			var y := lerpf(floor_y, 4.1, clampf((-896.0 - z) / 52.0, 0, 1))
+			p.box(Vector3(root.x + side, y + 0.53, z), Vector3(0.16, 1.06, 0.16), TEAL)
+	for z: float in [-908, -928, -947, -968, -992, -1016]:
+		var y := lerpf(floor_y, 4.1, clampf((-896.0 - z) / 52.0, 0, 1))
+		for x: float in [1514.3, 1517.7]:
+			var bed := minf(y - 1.0, Terrain.surface_at(x, z) - 0.5)
+			p.drum(Vector3(x, (bed + y) * 0.5, z), 0.88, y - bed, INK)
+	for x: float in [-15, -7, 7, 15]:
+		for z: float in [-3.6, 3.6]:
+			var bed := Terrain.surface_at(landing.x + x, landing.z + z) - 0.5
+			var height := maxf(1.0, landing.y - bed)
+			p.drum(landing + Vector3(x, -height * 0.5, z), 1.35, height, INK)
+		p.box(landing + Vector3(x, -1.6, -4.85), Vector3(1.05, 2.7, 0.75), INK)
+		p.drum(landing + Vector3(x, 0.36, -3.9), 0.85, 0.72, GOLD)
+	var hut := landing + Vector3(5, 0, 0)
+	p.box(hut + Vector3.UP * 1.8, Vector3(7.5, 3.6, 4.4), TEAL, true)
+	p.box(hut + Vector3(0, 2.15, -2.22), Vector3(5.9, 1.20, 0.12), GLASS)
+	p.box(hut + Vector3.UP * 3.74, Vector3(8.7, 0.32, 5.6), STONE)
+	var foot := landing + Vector3(-9, 0, 0)
+	var head := foot + Vector3(0, 11.8, 0)
+	var tip := foot + Vector3(-5.3, 9.1, -6.2)
+	p.drum(foot + Vector3.UP * 1.14, 2.8, 2.28, INK)
+	p.drum(foot + Vector3.UP * 6.6, 1.1, 10.4, GOLD)
+	p.beam(foot + Vector3.UP * 3.2, tip, 0.72, GOLD)
+	p.beam(head, tip, 0.19, INK)
+	p.beam(tip, tip - Vector3.UP * 3.7, 0.12, INK)
+	p.drum(tip - Vector3.UP * 3.84, 0.56, 0.50, GOLD)
+
+
+static func _channel_buoy(p: Pieces, point: Vector2, paint: Color, nun: bool) -> void:
+	var at := Vector3(point.x, Terrain.SEA_LEVEL, point.y)
+	p.drum(at + Vector3.UP * 0.24, 3.6, 1.05, INK)
+	p.drum(at + Vector3.UP * 1.08, 3.5, 0.82, paint)
+	p.drum(at + Vector3.UP * 1.76, 2.75, 0.62, paint, true)
+	for corner: Vector2 in [Vector2(-0.74, -0.5), Vector2(0.74, -0.5), Vector2(0, 0.75)]:
+		p.beam(at + Vector3(corner.x, 1.50, corner.y),
+			at + Vector3(corner.x * 0.50, 4.65, corner.y * 0.50), 0.22, paint)
+	p.drum(at + Vector3.UP * 4.81, 1.32, 0.36, INK)
+	p.drum(at + Vector3.UP * 5.46, 1.10, 1.00, paint, nun)
+	p.drum(at + Vector3.UP * 6.12, 0.38, 0.34, STONE)
 
 
 

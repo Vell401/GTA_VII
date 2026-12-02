@@ -7,12 +7,15 @@ const COLORS := {
 	"white": "f5ecd8", "red": "bb4238", "yellow": "f3b747", "green": "4bb36c",
 	"water": "66c7ca", "rose": "c57465", "glass": "8ac4c6", "soil": "66533f",
 	"dune_grass": "84904f", "dune_straw": "b3a36a", "dune_shade": "737b4d",
-	"galvanized": "7f8988", "lamp_lens": "e1dbbb", "banner_cloth": "4e8d85",
+	"galvanized": "7f8988", "lamp_lens": "e1dbbb", "lantern_lens": "f3b747", "banner_cloth": "4e8d85",
 }
 const VARIANTS := ["palm", "tree", "pine", "shrub", "agave", "dune_grass", "bicycle"]
 const CANOPY := ["palm", "tree", "pine"]
 const LEAF_SHADER := preload("res://shaders/coastal_foliage.gdshader")
 const BARK_SHADER := preload("res://shaders/coastal_bark.gdshader")
+const LAMP_SHADER := preload("res://shaders/street_lamp_lens.gdshader")
+const BOULEVARD_LENS := Vector3(0, 6.938, -2.0)
+const LANTERN_LENS := Vector3(0, 4.15, -0.62)
 const ATLAS := {
 	"palm_cards": preload("res://assets/landscape/date_frond.png"),
 	"oak_cards": preload("res://assets/landscape/live_oak_bough.png"),
@@ -47,7 +50,8 @@ static func build(parent: Node3D, placements: Array, streamer: Node3D = null) ->
 		var size := maxf(0.01, float(placement.get("scale", 1.0)))
 		var basis := Basis(Vector3.UP, float(placement.get("rotation", 0.0))).scaled(Vector3.ONE * size)
 		var transform := Transform3D(basis, at)
-		if streamer != null and kind not in CANOPY:
+		var distant := kind in CANOPY or kind == "pier_lantern"
+		if streamer != null and not distant:
 			var caption := Callable()
 			if not model.label.is_empty():
 				caption = _add_label.bind(transform, model.label, str(placement.get("text", "")))
@@ -55,12 +59,12 @@ static func build(parent: Node3D, placements: Array, streamer: Node3D = null) ->
 			streamer.register_instance(model_key, model.mesh, transform, 585.0, caption)
 			report.placed += 1
 			continue
-		var tile_size := 260.0 if kind in CANOPY else 184.0
+		var tile_size := 260.0 if distant else 184.0
 		var tile := Vector2i(floori(at.x / tile_size), floori(at.z / tile_size))
 		var batch_key := "%s_%d_%d" % [model_key, tile.x, tile.y]
 		if not batches.has(batch_key):
 			batches[batch_key] = {"mesh": model.mesh, "transforms": [],
-					"view_distance": 1820.0 if kind in CANOPY else 585.0}
+					"view_distance": 1820.0 if distant else 585.0}
 		batches[batch_key].transforms.append(transform)
 		if not model.label.is_empty():
 			_add_label(parent, transform, model.label, str(placement.get("text", "")))
@@ -82,6 +86,26 @@ static func build(parent: Node3D, placements: Array, streamer: Node3D = null) ->
 		parent.add_child(node)
 		report.batches += 1
 	return report
+
+
+static func street_lights(placements: Array) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for placement in placements:
+		if not placement is Dictionary or not placement.get("position") is Vector3:
+			continue
+		if placement.get("kind") not in ["boulevard_lamp", "lantern", "pier_lantern"]:
+			continue
+		var boulevard: bool = placement.kind == "boulevard_lamp"
+		var lens := BOULEVARD_LENS if boulevard else LANTERN_LENS
+		var rotation := Basis(Vector3.UP, float(placement.get("rotation", 0.0)))
+		var scale := maxf(0.01, float(placement.get("scale", 1.0)))
+		result.append({
+			"at": placement.position + rotation * (lens - Vector3.UP * 0.11) * scale,
+			"beam": rotation * Vector3(0.0, -1.0, -0.52 if boulevard else -0.35),
+			"scale": scale,
+			"boulevard": boulevard,
+		})
+	return result
 
 
 static func _add_label(parent: Node3D, transform: Transform3D, spec: Dictionary, custom: String) -> void:
@@ -109,7 +133,7 @@ func _model(kind: String, variant: int) -> Dictionary:
 			_dune_grass(variant)
 		"bicycle":
 			_bicycle(variant)
-		"lantern", "traffic_light":
+		"lantern", "pier_lantern", "traffic_light":
 			_light(kind == "traffic_light")
 		"boulevard_lamp":
 			_boulevard_lamp()
@@ -137,6 +161,14 @@ func _model(kind: String, variant: int) -> Dictionary:
 			surface.set_material(bark)
 			surface.commit(mesh)
 			continue
+		if color in ["lamp_lens", "lantern_lens"]:
+			var lens := ShaderMaterial.new()
+			lens.shader = LAMP_SHADER
+			lens.set_shader_parameter("lens_tint", Color(COLORS[color]))
+			lens.set_shader_parameter("day_emission", 0.20 if color == "lamp_lens" else 0.0)
+			surface.set_material(lens)
+			surface.commit(mesh)
+			continue
 		var material := StandardMaterial3D.new()
 		material.albedo_color = Color(COLORS[color.trim_suffix("_blade")])
 		material.roughness = 0.48 if color in ["water", "glass", "steel", "mint"] else 0.85
@@ -148,11 +180,6 @@ func _model(kind: String, variant: int) -> Dictionary:
 		if color == "galvanized":
 			material.metallic = 0.42
 			material.roughness = 0.57
-		if color == "lamp_lens":
-			material.roughness = 0.38
-			material.emission_enabled = true
-			material.emission = material.albedo_color
-			material.emission_energy_multiplier = 0.20
 		surface.set_material(material)
 		surface.commit(mesh)
 	return {"mesh": mesh, "label": label_spec}
@@ -498,7 +525,7 @@ func _light(traffic: bool) -> void:
 	else:
 		_pole(Vector3.UP * (height - 0.19), Vector3(0, height, -0.58), 0.065, 0.047, "steel")
 		_round(Vector3(0, height - 0.13, -0.62), 0.18, 0.34, 0.13, "steel")
-		_round(Vector3(0, height - 0.25, -0.62), 0.11, 0.26, 0.33, "yellow", 12)
+		_round(LANTERN_LENS, 0.11, 0.26, 0.33, "lantern_lens", 12)
 		_round(Vector3(0, height - 0.32, -0.62), 0.045, 0.29, 0.29, "edge", 12)
 
 
@@ -515,7 +542,7 @@ func _boulevard_lamp() -> void:
 		last = next
 		radius = taper
 	_ball(last + Vector3(0, 0.013, -0.29), Vector3(0.21, 0.13, 0.51), "steel")
-	_ball(last + Vector3(0, -0.082, -0.32), Vector3(0.16, 0.043, 0.38), "lamp_lens")
+	_ball(BOULEVARD_LENS, Vector3(0.16, 0.043, 0.38), "lamp_lens")
 	_box(Vector3(0, 1.19, 0.104), Vector3(0.092, 0.29, 0.023), "steel")
 	for y: float in [2.78, 4.24]:
 		_pole(Vector3(0.02, y, 0.092), Vector3(0.69, y, 0.092), 0.031, 0.022, "galvanized")

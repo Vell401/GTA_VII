@@ -1,0 +1,352 @@
+"""Wickline Step Van, a walk-in bread wagon carrying the Lark Bread livery."""
+
+from math import sin, pi
+
+from coachwork import ellipse, end_inset, end_surface, patch, side_surface, stripe
+from geometry import Profile, clamp, divisions, lerp, smooth
+
+
+ENTRY_FRONT, ENTRY_REAR = -1.50, -.53
+HEADER = -2.715
+GOLD, IVORY = "#d9ab66", "#fff1ce"
+BAKED, CRUST = "#cf9254", "#9d6035"
+
+SPEC = dict(
+    id="wickline", name="Wickline Step Van", category="utility",
+    length=6.47, width=2.19, height=2.84, radius=.395, tire=.231,
+    axles=(-2.065, 1.842), clearance=.245, arch_radius=.443,
+    paint="#f3deb4", accent="#653d2c", trim="#674c3d", rim=(8, .643, "steel"),
+    arch_material="accent", rim_color="#ad9672", seats=(-2.113,), doors=(), pillars=(),
+    windshield_end=HEADER, rear_glass_start=-1.588, side_glass_end=-1.760,
+    wipers=False, rearview_mirror=False, front_plate_y=.593, rear_plate_y=.568,
+    plate_text="LOAF37",
+    body=[
+        (-3.11, 1.014, 1.337, 1.389), (-2.94, 1.068, 1.360, 1.395),
+        (-2.58, 1.076, 1.372, 1.397), (-2.065, 1.090, 1.375, 1.398),
+        (-1.63, 1.075, 1.352, 1.383), (ENTRY_FRONT, 1.072, 1.343, 1.372),
+        (-1.454, .649, .717, .733), (-.576, .649, .717, .733),
+        (ENTRY_REAR, 1.076, 1.049, 1.083), (.35, 1.081, 1.055, 1.087),
+        (1.842, 1.091, 1.065, 1.092), (2.83, 1.074, 1.056, 1.087),
+        (3.08, 1.057, 1.045, 1.071),
+    ],
+    cabin=[
+        (-2.997, 1.366, 1.389, .962, .952), (-2.912, 1.371, 1.725, .977, .958),
+        (-2.803, 1.373, 2.145, .984, .965), (HEADER, 1.374, 2.409, .988, .969),
+        (-2.46, 1.375, 2.433, .989, .981), (-1.74, 1.366, 2.431, .987, .982),
+        (-1.588, 1.354, 2.407, .984, .974), (-1.552, 1.348, 1.372, .980, .973),
+    ],
+)
+
+# The wagon has a single folded roof over the cab and the cargo floor.
+# Half-width, crown height, and the drop to the rain gutter.
+CROWN = Profile([
+    (HEADER, .969, 2.409, .063), (-2.699, 1.002, 2.572, .089),
+    (-2.660, 1.048, 2.713, .104), (-2.57, 1.072, 2.806, .119),
+    (-2.39, 1.075, 2.839, .120), (2.65, 1.075, 2.839, .120),
+    (2.93, 1.069, 2.823, .116), (3.08, 1.042, 2.784, .109),
+])
+RIBS = (1.261, 1.380, 1.499, 1.618, 2.390, 2.505, 2.620)
+
+
+def _plan_z(g, z, x, y):
+    bow = g.cabin_top(HEADER, clamp(x / .969, -1, 1))[2] - HEADER
+    wrap = g.end_point(1, x, y)[2] - g.rear
+    return z + bow * (1 - smooth(HEADER, -2.46, z)) + wrap * smooth(2.77, g.rear, z)
+
+
+def _roof(g, z, u):
+    width, peak, drop = CROWN(z)
+    power = lerp(2.6, 8, smooth(HEADER, -2.46, z))
+    x, y = width * u, peak - drop * abs(u) ** power
+    return x, y, _plan_z(g, z, x, y)
+
+
+def _eave(z):
+    _, peak, drop = CROWN(z)
+    return peak - drop
+
+
+def _wall(g, side, z, y, gap=0):
+    shoulder = g.body(z)[1]
+    root = g.side_point(z, shoulder)[0]
+    width = CROWN(z)[0]
+    rise = clamp((y - shoulder) / (_eave(z) - shoulder))
+    x = lerp(root, width, smooth(0, .145, rise)) + .008 * sin(pi * rise)
+    if z >= ENTRY_REAR:
+        run = smooth(ENTRY_REAR + .03, ENTRY_REAR + .19, z) * (1 - smooth(2.79, 3.02, z))
+        distance = min(abs(y - rib) for rib in RIBS)
+        if distance < .038:
+            x += .017 * run * (1 - (distance / .038) ** 2) ** 2
+    return side * (x + gap), y, _plan_z(g, z, x, y)
+
+
+def _entry_x(g, z, y):
+    ends = []
+    for jamb in (ENTRY_FRONT, ENTRY_REAR):
+        shoulder = g.body(jamb)[1]
+        if y <= shoulder:
+            ends.append(g.side_point(jamb, y)[0])
+        elif jamb == ENTRY_FRONT:
+            t = clamp((y - shoulder) / (_eave(jamb) - shoulder))
+            ends.append(lerp(g.side_point(jamb, shoulder)[0], CROWN(jamb)[0], t))
+        else:
+            ends.append(_wall(g, 1, jamb, y)[0])
+    return lerp(*ends, (z - ENTRY_FRONT) / (ENTRY_REAR - ENTRY_FRONT))
+
+
+def _envelope(g):
+    us = (-1, -.964, -.916, -.84, -.70, -.46, 0, .46, .70, .84, .916, .964, 1)
+    last = None
+    for z in divisions(CROWN.z, .57):
+        row = [_roof(g, z, u) for u in us]
+        if last:
+            for a, b, c, d in zip(last, last[1:], row[1:], row):
+                g.quad("paint", a, b, c, d, (0, 1, 0))
+        last = row
+    for side in (-1, 1):
+        normal = (side, 0, 0)
+        last = None
+        cab_stations = [z for z in CROWN.z + g.cabin.z if HEADER <= z <= ENTRY_FRONT]
+        for z in divisions(cab_stations + [ENTRY_FRONT], .32):
+            low = (g.cabin_side(z, 1, side) if z <= g.tailglass else
+                   g.side_point(z, g.body(z)[1], side))
+            row = (low, _roof(g, z, side))
+            if last:
+                g.quad("paint", *last, row[1], row[0], normal)
+            last = row
+        # The left skirt is continuous. The curb side carries just the door header.
+        ys = ((g.sill, .40, .78, 1.05, 1.21, 1.35, 1.56, 2.05, 2.43, _eave(0))
+              if side < 0 else (2.43, 2.52, _eave(0)))
+        for a, b in zip(ys, ys[1:]):
+            def at(z, y):
+                return side * _entry_x(g, z, y), y, z
+            g.quad("paint", at(ENTRY_FRONT, a), at(ENTRY_REAR, a),
+                   at(ENTRY_REAR, b), at(ENTRY_FRONT, b), normal)
+
+        # These are the corrugated sheets themselves. Both ends of every bead
+        # flatten out where the folded skin is riveted to the corner posts.
+        levels = [1.171, 1.197, 1.74, 2.05, 2.29]
+        levels += [rib + offset for rib in RIBS for offset in (-.038, -.018, 0, .018, .038)]
+        last = None
+        for z in divisions([ENTRY_REAR, -.46, -.34, .64, 1.842, 2.67, 2.79, 2.90, 3.02, g.rear], .48):
+            ys = [g.body(z)[1], *sorted(levels), _eave(z)]
+            row = [_wall(g, side, z, y) for y in ys]
+            if last:
+                for a, b, c, d in zip(last, last[1:], row[1:], row):
+                    g.quad("paint", a, b, c, d, normal)
+            last = row
+        # Turn the side around the rear frame and close up to the rolled eave.
+        for a, b in zip(last, last[1:]):
+            mid_a, mid_b = g.end_point(1, 0, a[1]), g.end_point(1, 0, b[1])
+            g.quad("paint", mid_a, a, b, mid_b, (0, 0, 1))
+    for u, v in zip(us, us[1:]):
+        a, b = _roof(g, g.rear, u), _roof(g, g.rear, v)
+        g.quad("paint", g.end_point(1, a[0], _eave(g.rear)), a, b,
+               g.end_point(1, b[0], _eave(g.rear)), (0, 0, 1))
+
+
+def _steps(g):
+    a, b = ENTRY_FRONT, ENTRY_REAR
+    for z, facing in ((a, 1), (b, -1)):
+        ys = (g.sill, .51, .742, 1.055, 1.343, 1.76, 2.43)
+        for low, high in zip(ys, ys[1:]):
+            outside_low, outside_high = _entry_x(g, z, low), _entry_x(g, z, high)
+            g.quad("paint", (outside_low, low, z), (outside_high, high, z),
+                   (.60, high, z + facing * .042), (.60, low, z + facing * .042),
+                   (0, 0, facing))
+    g.quad("leather", (1.075, 2.43, a), (1.075, 2.43, b),
+           (.59, 2.43, b), (.59, 2.43, a), (0, -1, 0))
+    for x0, x1, y, bottom in ((.943, 1.092, .307, .245), (.744, .946, .517, .304),
+                              (.602, .747, .741, .515)):
+        center = (a + b) * .5
+        g.box("carbon", ((x0 + x1) / 2, y - .018, center),
+              (x1 - x0, .036, b - a - .078), .012)
+        g.box("metal", (x1 - .014, (y + bottom) / 2 - .012, center),
+              (.022, y - bottom - .018, b - a - .086))
+        for x in (x1 - .032, x1 - .072):
+            g.box("rubber", (x, y + .002, center), (.009, .004, b - a - .110))
+    center = (a + b) / 2
+    g.box("carbon", (-.153, .739, center), (1.522, .022, b - a - .057))
+    g.box("#886b4d", (-.968, 1.535, center), (.053, 1.60, b - a - .054))
+    for y in (1.16, 1.55):
+        g.box("metal", (-.715, y, center), (.496, .032, b - a - .100), .009)
+        g.box(CRUST, (-.474, y + .034, center), (.018, .045, b - a - .092))
+        for offset in (-.253, 0, .253):
+            g.ellipsoid(BAKED, (-.700, y + .096, center + offset), (.170, .077, .099), 10, 5)
+    z = a + .092
+    rail = [(.888, .730, a + .015), (.902, .775, z), (.902, 2.105, z), (.888, 2.153, a + .015)]
+    for p, q in zip(rail, rail[1:]):
+        g.beam(GOLD, p, q, .019)
+    # The folding entry leaves stow against the rear jamb.
+    for x0, x1, z0, z1 in ((.640, .813, b - .038, b - .116), (.813, 1.010, b - .116, b - .041)):
+        for y0, y1, mat in ((.749, 1.285, "accent"), (1.285, 1.321, "dark"),
+                            (1.321, 2.299, "glass"), (2.299, 2.388, "accent")):
+            g.quad(mat, (x0, y0, z0), (x1, y0, z1), (x1, y1, z1),
+                   (x0, y1, z0), (0, 0, -1))
+        g.beam("metal", (x0, .749, z0), (x0, 2.388, z0), .012)
+
+
+# Single-stroke capitals for the wagon's sign painter.
+GLYPHS = {
+    "L": [[(0, 1), (0, 0), (.69, 0)]],
+    "A": [[(0, 0), (.27, 1), (.48, 1), (.78, 0)], [(.14, .40), (.64, .40)]],
+    "R": [[(0, 0), (0, 1), (.45, 1), (.67, .84), (.67, .57), (.44, .44), (0, .44)],
+          [(.37, .44), (.76, 0)]],
+    "K": [[(0, 0), (0, 1)], [(.73, 1), (.06, .46), (.73, 0)]],
+    "B": [[(0, 0), (0, 1), (.43, 1), (.64, .86), (.64, .66), (.45, .52), (0, .52)],
+          [(.42, .52), (.70, .39), (.70, .16), (.47, 0), (0, 0)]],
+    "E": [[(.71, 1), (0, 1), (0, 0), (.71, 0)], [(0, .48), (.58, .48)]],
+    "D": [[(0, 0), (0, 1), (.38, 1), (.68, .80), (.68, .20), (.38, 0), (0, 0)]],
+}
+
+
+def _sign(g, side):
+    normal = (side, 0, 0)
+
+    def board(u, v, gap):
+        return _wall(g, side, 1.280 - side * u, 1.994 + v, gap)
+
+    half = [(0, .292), (1.245, .292), (1.298, .232), (1.380, .232),
+            (1.380, .167), (1.485, .167), (1.485, -.167), (1.380, -.167),
+            (1.380, -.232), (1.298, -.232), (1.245, -.292), (0, -.292)]
+    contour = half + [(-x, y) for x, y in reversed(half[1:-1])]
+    patch(g, "accent", contour, board, .004, normal, max_step=.36)
+    stripe(g, GOLD, [(x * .978, y * .903) for x, y in contour], .013, board,
+           .010, normal, closed=True, max_step=.30)
+    loaf = [(-1.278, -.042), (-1.268, .019), (-1.206, .089), (-1.103, .132),
+            (-.984, .145), (-.866, .126), (-.765, .077), (-.718, .021),
+            (-.707, -.042), (-.762, -.102), (-1.220, -.102)]
+    patch(g, GOLD, loaf, board, .013, normal)
+    for x in (-1.165, -1.024, -.888):
+        stripe(g, "accent", [(x - .041, .017), (x - .012, .057), (x + .038, .085)],
+               .019, board, .017, normal)
+    stripe(g, IVORY, [(-1.210, -.137), (-.776, -.137)], .018, board, .013, normal)
+    cursor, scale = -.585, .231
+    for letter in "LARK BREAD":
+        if letter == " ":
+            cursor += .075
+            continue
+        for stroke in GLYPHS[letter]:
+            path = [(cursor + x * scale, -.115 + y * scale) for x, y in stroke]
+            stripe(g, IVORY, path, .024, board, .014, normal)
+        cursor += .218
+
+
+def _nose(g):
+    grille = [(-.490, .143), (-.454, .209), (-.306, .242), (.306, .242),
+              (.454, .209), (.490, .143), (.459, -.134), (.394, -.205),
+              (.279, -.237), (-.279, -.237), (-.394, -.205), (-.459, -.134)]
+    end_inset(g, -1, 1, 0, .972, grille,
+              [(.998, 1, .023, "accent"), (.962, .937, .041, "chrome"),
+               (.913, .865, .019, "metal")], "dark")
+    front = end_surface(g, -1)
+    for i in range(-4, 5):
+        x = i * .087
+        height = .189 - .023 * abs(i / 4) ** 2
+        stripe(g, "metal", [(x * .91, .973 - height), (x, .978), (x * 1.04, .973 + height)],
+               .024 if i else .039, front, .030, (0, 0, -1))
+    for side in (-1, 1):
+        end_inset(g, -1, side, .773, 1.031, ellipse(.136, .139, 24),
+                  [(1, 1, .032, "paint"), (.914, .914, .054, "chrome"),
+                   (.816, .816, .052, "rubber"), (.746, .746, .048, "metal"),
+                   (.556, .556, .070, "lamp")], "lamp")
+        end_inset(g, -1, side, .773, .801, ellipse(.070, .045, 18),
+                  [(.996, .994, .017, "metal"), (.812, .781, .030, "chrome"),
+                   (.726, .673, .037, "amber")], "amber")
+        for dx in (-.042, -.016, .016, .042):
+            h = .052 if abs(dx) < .02 else .037
+            stripe(g, "#c8d0bb", [(.773 + dx, 1.031 - h), (.773 + dx, 1.031 + h)],
+                   .0055, end_surface(g, -1, side), .073, (0, 0, -1))
+    crest = [(-.235, .006), (-.208, .032), (-.085, .032), (0, .065), (.085, .032),
+             (.208, .032), (.235, .006), (.081, .004), (0, -.037), (-.081, .004)]
+    end_inset(g, -1, 1, 0, 1.278, crest,
+              [(.989, .969, .018, "metal"), (.852, .748, .022, "accent")], GOLD)
+    last = None
+    for x in (-.974, -.923, -.74, -.42, 0, .42, .74, .923, .974):
+        turn = .100 * smooth(.77, .98, abs(x))
+        row = [(x, y, front(x, y, d)[2] + turn)
+               for y, d in ((.350, .023), (.371, .085), (.408, .111), (.483, .105), (.512, .044))]
+        if last:
+            for j, mat in enumerate(("dark", "metal", "chrome", "metal")):
+                g.quad(mat, last[j], row[j], row[j + 1], last[j + 1], (0, 0, -1))
+        last = row
+
+
+def _windscreen(g):
+    def pane(z, u, gap):
+        x, y, zz = g.cabin_top(z, u)
+        return x, y, zz - gap
+
+    knots = divisions([g.cowl, -2.912, -2.803, HEADER], .050)
+    for a, b in zip(knots, knots[1:]):
+        for u, v, gap, mat in ((-.027, .027, .009, "rubber"), (-.014, .014, .013, "metal")):
+            g.quad(mat, pane(a, u, gap), pane(a, v, gap), pane(b, v, gap), pane(b, u, gap),
+                   (0, 0, -1))
+    for s in (-1, 1):
+        pivot = pane(-2.738, s * .69, .022)
+        hinge = pane(-2.854, s * .55, .032)
+        socket = pane(-2.887, s * .48, .035)
+        g.beam("metal", pivot, hinge, .009)
+        g.beam("dark", hinge, socket, .008)
+        g.beam("rubber", pane(-2.942, s * .28, .039), socket, .008)
+        g.beam("rubber", socket, pane(-2.831, s * .69, .039), .008)
+        for t in (0, .975):
+            a, b = g.cabin_side(-2.23, t, s, .004), g.cabin_side(-2.23, .50, s, .009)
+            g.beam("metal", a, b, .011)
+    for u in (-.82, -.17, 0, .17, .82):
+        x, y, z = _roof(g, -2.678, u)
+        g.ellipsoid("metal", (x, y, z - .007), (.060, .032, .022), 12, 5)
+        g.ellipsoid("amber", (x, y, z - .026), (.050, .022, .018), 12, 5)
+
+
+def _tail(g):
+    frame = [(-.821, .708), (-.813, 2.378), (-.766, 2.475), (-.701, 2.501),
+             (.701, 2.501), (.766, 2.475), (.813, 2.378), (.821, .708)]
+    rear = end_surface(g, 1)
+    patch(g, "dark", frame, rear, .009, (0, 0, 1), max_step=.29)
+    stripe(g, "metal", frame, .032, rear, .029, (0, 0, 1), closed=True)
+    # A single curved-slat shutter rolls into the space above the bread racks.
+    for i in range(10):
+        y = .748 + i * .165
+        last = None
+        for x in (-.773, -.59, -.30, 0, .30, .59, .773):
+            row = [rear(x, y + h, depth) for h, depth in
+                   ((0, .015), (.012, .027), (.076, .034), (.147, .029), (.159, .020))]
+            if last:
+                for j, mat in enumerate(("metal", "paint", "paint", "metal")):
+                    g.quad(mat, last[j], row[j], row[j + 1], last[j + 1], (0, 0, 1))
+            last = row
+    for s in (-1, 1):
+        for y, size, light in ((1.228, .081, "brake"), (1.025, .060, "amber"), (.856, .057, "reverse_lens")):
+            end_inset(g, 1, s, .921, y, ellipse(size, size, 18),
+                      [(1, 1, .019, "rubber"), (.88, .88, .031, "chrome"),
+                       (.74, .74, .047, light)], light)
+        p = rear(s * .575, .857, .055)
+        q = rear(s * .420, .857, .055)
+        g.beam("dark", rear(s * .575, .857, .027), p, .010)
+        g.beam("metal", p, q, .014)
+        g.beam("dark", q, rear(s * .420, .857, .027), .010)
+        g.box("dark", (s * .585, .330, 3.018), (.083, .115, .318), .012)
+    g.box("metal", (0, .373, 3.111), (1.718, .076, .275), .024)
+    for z in (3.115, 3.154, 3.193):
+        g.box("rubber", (0, .413, z), (1.62, .006, .012))
+
+
+def detail(g):
+    _envelope(g)
+    _steps(g)
+    _nose(g)
+    _windscreen(g)
+    _tail(g)
+    for side in (-1, 1):
+        normal = (side, 0, 0)
+        surface = side_surface(g, side)
+        for a, b in ((-2.945, ENTRY_FRONT), (ENTRY_REAR, 2.986)):
+            for y, width, gap, mat in ((.965, .089, .005, "accent"), (1.034, .015, .007, GOLD)):
+                stripe(g, mat, [(a, y), (b, y)], width, surface, gap, normal, max_step=.10)
+        if side < 0:
+            def bridge(z, y, gap):
+                return side * (_entry_x(g, z, y) + gap), y, z
+            for y, width, gap, mat in ((.965, .089, .005, "accent"), (1.034, .015, .007, GOLD)):
+                stripe(g, mat, [(ENTRY_FRONT, y), (ENTRY_REAR, y)], width, bridge, gap, normal)
+        _sign(g, side)

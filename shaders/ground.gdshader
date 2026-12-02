@@ -49,6 +49,11 @@ void fragment() {
 	// At grazing angles MSAA can extrapolate vertex color beyond its range.
 	vec3 tint = clamp(COLOR.rgb, vec3(0.0), vec3(1.0));
 	vec3 terrain_color = OUTPUT_IS_SRGB ? tint : pow(tint, vec3(2.2));
+	float dunes = smoothstep(185.0, 256.0, p.x) * (1.0 - smoothstep(700.0, 775.0, p.x));
+	dunes *= 1.0 - smoothstep(-1180.0, -1141.0, p.y);
+	float exposed_sand = dunes * smoothstep(0.145, 0.25, macro) * (1.0 - strand) * 0.64;
+	vec3 dune_sand = OUTPUT_IS_SRGB ? vec3(0.73, 0.62, 0.46) : vec3(0.50, 0.36, 0.20);
+	terrain_color = mix(terrain_color, dune_sand, exposed_sand);
 	if (OUTPUT_IS_SRGB) {
 		// Keep the diffuse highlights inside the Compatibility framebuffer's range.
 		terrain_color *= mix(1.0, 0.84, strand);

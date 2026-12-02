@@ -9,6 +9,9 @@ const NORTH_SOUTH_AVENUES := [-1100, -380, 100, 580, 1060, 1380]
 const EAST_WEST_AVENUES := [-920, -600, -120, 360, 820]
 const CIVIC_CORNERS := [Vector2(100, -760), Vector2(100, -600), Vector2(-60, -760)]
 const ASTER_MEDIANS := [Vector2(-888, -790), Vector2(-728, -632), Vector2(-566, -474)]
+const ARC_COURT_BEDS := [Vector2(49, -790.5), Vector2(49.5, -808.8), Vector2(73.5, -809.5)]
+const DUNE_SURF_APPROACH := [Vector2(252.0, -1190.4), Vector2(255.0, -1197.7),
+	Vector2(261.0, -1203.4), Vector2(263.7, -1208.2), Vector2(265.62, -1208.2)]
 const NORTH_SOUTH_NAMES := [
 	"Solano Drive", "Poppy Street", "Pelican Avenue", "Juniper Street", "Luma Boulevard",
 	"Bay Laurel Street", "Market Street", "Aster Avenue", "Coral Street", "Bixby Street",
@@ -741,6 +744,30 @@ static func _strand_grass(props: Array, roads: Array) -> void:
 			if kind == "shrub":
 				size *= 0.81
 			_prop(props, kind, at, angle, size, (i + patch) % 4)
+	_surf_approach_grasses(props, roads)
+
+
+static func _surf_approach_grasses(props: Array, roads: Array) -> void:
+	var beds := [Vector2(247.8, -1197.2), Vector2(249.7, -1202.0), Vector2(254.3, -1205.5),
+		Vector2(259.8, -1211.4), Vector2(258.7, -1193.3), Vector2(265.9, -1199.8)]
+	for i in beds.size():
+		var center: Vector2 = beds[i]
+		for j in 17:
+			var angle := j * 2.399963 + i * 0.77
+			var offset := Vector2.from_angle(angle) * Vector2(0.69, 0.52) * sqrt(j)
+			var at := center + offset
+			if _blocked(at, roads, 1.05) or Rect2(255.2, -1210.5, 3.0, 3.2).has_point(at):
+				continue
+			var beside_path := false
+			for k in range(1, DUNE_SURF_APPROACH.size()):
+				var near := Geometry2D.get_closest_point_to_segment(at, DUNE_SURF_APPROACH[k - 1], DUNE_SURF_APPROACH[k])
+				if at.distance_squared_to(near) < 8.7:
+					beside_path = true
+					break
+			if beside_path:
+				continue
+			var kind := "shrub" if j in [0, 3, 5] else "dune_grass"
+			_prop(props, kind, at, angle, 0.83 + (j % 4) * 0.14, (j + i) % 4)
 
 
 static func _aster_garden_plants(props: Array) -> void:
@@ -785,6 +812,15 @@ static func plant_aster_avenue(props: Array) -> void:
 			var at := center + Vector2(1.34 + j * 0.22, (j - 1) * 3.38)
 			_prop(props, "dune_grass", at, 0.62 * j, 1.05, i % 4)
 			props.back().position.y = Terrain.surface_at(at.x, at.y) + 0.02
+	for i in ARC_COURT_BEDS.size():
+		var center: Vector2 = ARC_COURT_BEDS[i]
+		var soil_y := Terrain.surface_at(center.x, center.y) + 0.56
+		_prop(props, "tree", center, i * 1.4, 1.02 + i * 0.13, (i + 1) % 4)
+		props.back().position.y = soil_y
+		for j in 9:
+			var at := center + Vector2.from_angle(j * TAU / 9.0) * (1.72 + 0.09 * sin(j * 7.3))
+			_prop(props, "shrub", at, j * 0.83, 0.64 + (j % 4) * 0.082, (i + j) % 4)
+			props.back().position.y = soil_y
 
 
 static func _landmark_props(props: Array) -> void:

@@ -1,8 +1,11 @@
 shader_type sky;
 
+#include "res://shaders/coastal_twilight.gdshaderinc"
+
 uniform sampler2D panorama : source_color, repeat_enable, filter_linear_mipmap;
 uniform float yaw = 0.21;
 uniform vec3 sun_vector;
+uniform float twilight = 0.0;
 
 void sky() {
 	vec2 at = vec2(SKY_COORDS.x + yaw, clamp(SKY_COORDS.y, 0.003, 0.997));
@@ -35,10 +38,8 @@ void sky() {
 		float disc = 1.0 - smoothstep(0.0047 - edge, 0.0047 + edge, radius);
 		sky_color += vec3(7.0, 5.2, 3.2) * visibility * disc;
 	}
-	// Compatibility writes sky colors into its sRGB framebuffer directly.
-#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
-	COLOR = 1.055 * pow(sky_color, vec3(1.0 / 2.4)) - 0.055;
-#else
-	COLOR = sky_color;
-#endif
+	if (twilight > 0.0) {
+		sky_color = mix(sky_color, twilight_sky(EYEDIR, sun, cloud, luma), twilight);
+	}
+	COLOR = coastal_output(sky_color);
 }

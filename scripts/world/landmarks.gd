@@ -2,12 +2,22 @@ extends RefCounted
 
 const Terrain := preload("res://scripts/world/terrain.gd")
 const Surfaces := preload("res://scripts/world/surface_materials.gd")
+const Buildings := preload("res://scripts/buildings/building_builder.gd")
 const Intersections := preload("res://scripts/roads/intersection_details.gd")
 const OYSTER := Color("#d6cfba")
 const TIMBER := Color("#a38967")
 const TEAL := Color("#25666a")
 const RED := Color("#bd5739")
 const DEEP_BLUE := Color("#30494f")
+const PIER_X := -60.0
+const PIER_START := -1053.0
+const PIER_END := -1433.0
+const PIER_FIRST_PILE_Z := -1419
+const PIER_PILE_SPACING := 14
+const PIER_PILE_OFFSET := 6.25
+const PIER_BAYS := [Vector2(1, -1129), Vector2(-1, -1225), Vector2(1, -1321), Vector2(-1, -1393)]
+const PIER_BAY_WIDTH := 10.8
+const PIER_BAY_DEPTH := 4.4
 
 
 class Pieces:
@@ -144,45 +154,68 @@ static func _plazas(parent: Node3D, plazas: Array) -> void:
 static func _foundations(parent: Node3D, lots: Array) -> void:
 	var pieces := Pieces.new(parent, "HillsideFoundations")
 	for lot: Dictionary in lots:
-		if lot.foundation < 0.70:
+		var ordinary := Buildings.is_ordinary_midrise(lot)
+		if lot.foundation < (0.22 if ordinary else 0.70):
 			continue
 		var p: Vector3 = lot.position
 		var depth := float(lot.foundation) + 0.34
 		var front := Basis(Vector3.UP, lot.rotation) * Vector3.FORWARD
+		var footprint := Buildings.MIDRISE_FOOTPRINT - Vector2.ONE * 0.001 if ordinary else Vector2.ONE * 0.98
+		var color := Color("#82786c") if ordinary else Color("#aaa392")
 		pieces.box(p - Vector3.UP * (depth * 0.5 - 0.015),
-				Vector3(lot.width * 0.98, depth, lot.depth * 0.98), Color("#aaa392"), true, front)
+				Vector3(lot.width * footprint.x, depth, lot.depth * footprint.y), color, true, front)
 	pieces.finish()
+
+
+static func pier_height() -> float:
+	return Terrain.height_at(PIER_X, PIER_START) + 0.22
+
+
+static func place_pier_lanterns(props: Array) -> void:
+	var top := pier_height()
+	for z in range(int(PIER_END) + 4, int(PIER_START) - 2, 24):
+		for side: float in [-1, 1]:
+			props.append({"kind": "pier_lantern", "position": Vector3(PIER_X + side * 7.7, top, z),
+				"rotation": side * PI * 0.5, "scale": 0.61})
+	for bay: Vector2 in PIER_BAYS:
+		var rail := PIER_X + bay.x * (7.7 + PIER_BAY_DEPTH)
+		props.append({"kind": "pier_lantern", "position": Vector3(rail, top, bay.y),
+			"rotation": bay.x * PI * 0.5, "scale": 0.56})
 
 
 static func _pier(parent: Node3D) -> void:
 	var pieces := Pieces.new(parent, "PalomaPier")
-	const X := -60.0
-	const START := -1053.0
-	const END := -1433.0
-	var top := Terrain.height_at(X, START) + 0.22
+	const X := PIER_X
+	const START := PIER_START
+	const END := PIER_END
+	var top := pier_height()
 	pieces.box(Vector3(X, top - 0.32, (START + END) * 0.5), Vector3(15.8, 0.64, START - END), TIMBER, true)
 	pieces.box(Vector3(X, top - 0.34, END - 14.0), Vector3(52, 0.70, 38), TIMBER, true)
 	var finish := Surfaces.timber(true)
 	var landing := END + 5.0
-	_pier_surface(pieces.group, Vector3(X, top + 0.007, (START + landing) * 0.5),
-			Vector2(15.8, START - landing), finish)
+	# Compatibility limits lights per mesh. Sections keep the closest fixtures
+	# affecting the boardwalk, with continuous world-space plank coordinates.
+	const DECK_SECTIONS := 16
+	var section_length := (START - landing) / DECK_SECTIONS
+	for i in DECK_SECTIONS:
+		var z := START - (i + 0.5) * section_length
+		_pier_surface(pieces.group, Vector3(X, top + 0.007, z), Vector2(15.8, section_length), finish)
 	_pier_surface(pieces.group, Vector3(X, top + 0.017, END - 14.0), Vector2(52.0, 38.0), finish)
-	for z in range(int(END) + 14, int(START) - 5, 14):
-		for dx in [-6.25, 6.25]:
+	for z in range(PIER_FIRST_PILE_Z, int(START) - 5, PIER_PILE_SPACING):
+		for dx in [-PIER_PILE_OFFSET, PIER_PILE_OFFSET]:
 			pieces.drum(Vector3(X + dx, (top - 14.0) * 0.5, z), 1.05, top + 14.0, DEEP_BLUE)
 		pieces.box(Vector3(X, top - 0.73, z), Vector3(18, 0.85, 1.0), DEEP_BLUE)
-	for side in [-1, 1]:
-		var rail_x: float = X + side * 7.7
-		var end_rail := END + 4.0
-		pieces.box(Vector3(rail_x, top + 1.03, (START + end_rail) * 0.5 - 1.0),
-				Vector3(0.19, 0.20, START - end_rail - 2.0), TEAL, true)
-		pieces.box(Vector3(rail_x, top + 0.54, (START + end_rail) * 0.5 - 1.0),
-				Vector3(0.12, 0.082, START - end_rail - 2.0), OYSTER)
-		for z in range(int(end_rail), int(START) - 2, 6):
-			pieces.box(Vector3(rail_x, top + 0.54, z), Vector3(0.21, 1.11, 0.21), OYSTER)
-			if z % 24 == 11:
-				pieces.drum(Vector3(rail_x, top + 1.67, z), 0.24, 1.12, TEAL)
-				pieces.drum(Vector3(rail_x, top + 2.29, z), 0.36, 0.32, Color("#ffecca"))
+	for side: float in [-1, 1]:
+		var rail_x := X + side * 7.7
+		var from := START - 2.0
+		for bay: Vector2 in PIER_BAYS:
+			if bay.x != side:
+				continue
+			var lip := PIER_BAY_WIDTH * 0.5
+			_pier_rail(pieces, Vector2(rail_x, from), Vector2(rail_x, bay.y + lip), top)
+			_pier_bay(pieces, bay.y, rail_x, side, top, finish)
+			from = bay.y - lip
+		_pier_rail(pieces, Vector2(rail_x, from), Vector2(rail_x, END + 4.0), top)
 		for z in [END + 3.0, END - 30.0]:
 			pieces.drum(Vector3(X + side * 21.0, (top - 16.0) * 0.5, z), 1.45, top + 16.0, DEEP_BLUE)
 	var shelter_z := END - 11.0
@@ -199,6 +232,55 @@ static func _pier(parent: Node3D) -> void:
 	pieces.sign("PALOMA PIER", Vector3(X, top + 3.8, START - 2.76), 45, 0.0, 0.025)
 	pieces.sign("PALOMA PIER", Vector3(X, top + 3.8, START - 3.24), 45, PI, 0.025)
 	pieces.finish()
+
+
+static func _pier_rail(pieces: Pieces, a: Vector2, b: Vector2, floor_y: float) -> void:
+	var center := (a + b) * 0.5
+	var direction := Vector3(b.x - a.x, 0, b.y - a.y)
+	var length := direction.length()
+	pieces.box(Vector3(center.x, floor_y + 1.03, center.y), Vector3(0.19, 0.20, length + 0.11), TEAL, true, direction)
+	pieces.box(Vector3(center.x, floor_y + 0.54, center.y), Vector3(0.092, 0.082, length + 0.074), OYSTER, false, direction)
+	var posts := ceili(length / 5.6)
+	for i in posts:
+		var at := a.lerp(b, (i + 0.5) / posts)
+		pieces.box(Vector3(at.x, floor_y + 0.54, at.y), Vector3(0.19, 1.10, 0.19), OYSTER)
+
+
+static func _pier_bay(pieces: Pieces, z: float, inner: float, side: float, top: float,
+		finish: ShaderMaterial) -> void:
+	var outer := inner + side * PIER_BAY_DEPTH
+	var center := (inner + outer) * 0.5
+	var lip := PIER_BAY_WIDTH * 0.5
+	var deck_size := Vector2(PIER_BAY_DEPTH - 0.20, PIER_BAY_WIDTH)
+	var deck_x := center + side * 0.10
+	pieces.box(Vector3(deck_x, top - 0.25, z), Vector3(deck_size.x, 0.50, deck_size.y), TIMBER, true)
+	_pier_surface(pieces.group, Vector3(deck_x, top + 0.007, z), deck_size, finish)
+	_pier_rail(pieces, Vector2(outer, z - lip), Vector2(outer, z + lip), top)
+	var pile_index := roundi((z - PIER_FIRST_PILE_Z) / PIER_PILE_SPACING)
+	var pile_z := PIER_FIRST_PILE_Z + pile_index * PIER_PILE_SPACING
+	var pile_x := PIER_X + side * PIER_PILE_OFFSET
+	var anchor := Vector3(pile_x + side * 0.38, top - 3.0, pile_z)
+	pieces.box(anchor, Vector3(0.47, 0.46, 0.82), DEEP_BLUE)
+	for edge: float in [-1, 1]:
+		var end := z + edge * lip
+		_pier_rail(pieces, Vector2(inner, end), Vector2(outer, end), top)
+		pieces.box(Vector3(outer, top + 0.535, end), Vector3(0.21, 1.12, 0.21), OYSTER)
+		var bracket := z + edge * 3.95
+		pieces.beam(anchor, Vector3(outer, top - 0.31, bracket), 0.36, DEEP_BLUE)
+		pieces.beam(Vector3(inner - side * 1.04, top - 0.40, bracket),
+			Vector3(outer, top - 0.40, bracket), 0.42, DEEP_BLUE)
+	var bench := Vector3(outer - side * 0.94, top, z + 2.90)
+	for end: float in [-0.87, 0.87]:
+		pieces.box(bench + Vector3(0, 0.19, end), Vector3(0.41, 0.38, 0.15), DEEP_BLUE)
+	for slat in 4:
+		pieces.box(bench + Vector3((slat - 1.5) * 0.115, 0.43, 0), Vector3(0.103, 0.095, 2.17), TIMBER)
+	var post := Vector3(outer - side * 0.81, top, z - 2.48)
+	pieces.drum(post + Vector3.UP * 0.54, 0.21, 1.08, DEEP_BLUE)
+	pieces.drum(post + Vector3.UP * 0.026, 0.36, 0.052, DEEP_BLUE)
+	pieces.box(post + Vector3(side * 0.12, 1.15, 0), Vector3(0.47, 0.24, 0.35), TEAL)
+	pieces.box(post + Vector3(side * 0.12, 1.29, 0), Vector3(0.49, 0.055, 0.36), OYSTER)
+	for lens: float in [-0.095, 0.095]:
+		pieces.box(post + Vector3(-side * 0.14, 1.17, lens), Vector3(0.09, 0.11, 0.13), DEEP_BLUE)
 
 
 static func _pier_surface(parent: Node3D, at: Vector3, size: Vector2, material: ShaderMaterial) -> void:

@@ -3,6 +3,7 @@ param(
     [switch] $Check,
     [switch] $Editor,
     [switch] $Compatibility,
+    [switch] $Evening,
     [switch] $Review,
     [switch] $EstateReview,
     [string] $GodotPath
@@ -49,10 +50,11 @@ if (-not $Editor) {
     $assetsDir = Join-Path $project 'assets'
     $needsImport = Get-ChildItem -LiteralPath $assetsDir -File -Recurse |
         Where-Object {
-            if ($_.Extension -notin '.jpg', '.png', '.hdr', '.ogg', '.wav', '.mp3') {
+            $source = $_
+            if ($source.Extension -notin '.jpg', '.png', '.hdr', '.ogg', '.wav', '.mp3', '.glb') {
                 return $false
             }
-            $importSettings = $_.FullName + '.import'
+            $importSettings = $source.FullName + '.import'
             if (-not (Test-Path -LiteralPath $importSettings -PathType Leaf)) {
                 return $true
             }
@@ -64,8 +66,19 @@ if (-not $Editor) {
             foreach ($output in $outputs) {
                 $cachedPath = Join-Path $project $output.Groups[1].Value
                 $cached = Get-Item -LiteralPath $cachedPath -ErrorAction SilentlyContinue
-                if (-not $cached -or $cached.LastWriteTimeUtc -lt $_.LastWriteTimeUtc) {
+                if (-not $cached) {
                     return $true
+                }
+                if ($cached.LastWriteTimeUtc -lt $source.LastWriteTimeUtc) {
+                    # Godot keeps the previous cache file when a generator rewrites identical bytes.
+                    $digestPath = $cached.FullName -replace '(-[0-9a-f]{32})\..+$', '$1.md5'
+                    if ($digestPath -eq $cached.FullName -or -not (Test-Path -LiteralPath $digestPath -PathType Leaf)) {
+                        return $true
+                    }
+                    $digest = [regex]::Match((Get-Content -LiteralPath $digestPath -Raw), 'source_md5="([0-9a-fA-F]{32})"')
+                    if (-not $digest.Success -or $digest.Groups[1].Value -ne (Get-FileHash -LiteralPath $source.FullName -Algorithm MD5).Hash) {
+                        return $true
+                    }
                 }
             }
             return $false
@@ -81,6 +94,7 @@ if (-not $Editor) {
 }
 
 $engineArgs = @('--path', $project, '--log-file', $logPath)
+$cityArgs = @()
 if ($Compatibility) {
     $engineArgs += @('--rendering-method', 'gl_compatibility')
 }
@@ -88,14 +102,27 @@ if ($Editor) {
     $engineArgs += '--editor'
 }
 if ($Check) {
-    $engineArgs += @('--headless', '--quit-after', '360', '--', '--verify-map')
+    $engineArgs += @('--headless', '--quit-after', '360')
+    $cityArgs += '--verify-map'
 }
 if ($Review -or $EstateReview) {
     $engineArgs += @('--script', 'res://tools/capture_review.gd', '--windowed', '--resolution', '1440x900',
-        '--quit-after', '4200')
+        '--quit-after', '6200')
+    $reviewDir = 'res://.godot/review'
     if ($EstateReview) {
-        $engineArgs += @('--', '--estate-only', '--review-dir=res://.godot/review-lomas')
+        $cityArgs += '--estate-only'
+        $reviewDir += '-lomas'
     }
+    if ($Evening) {
+        $reviewDir += '-evening'
+    }
+    $cityArgs += "--review-dir=$reviewDir"
+}
+if ($Evening) {
+    $cityArgs += '--evening'
+}
+if ($cityArgs.Count -gt 0) {
+    $engineArgs += @('--') + $cityArgs
 }
 & $GodotPath @engineArgs
 $code = $LASTEXITCODE

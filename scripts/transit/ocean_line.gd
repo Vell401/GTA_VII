@@ -3,6 +3,7 @@ extends Node3D
 const Terrain := preload("res://scripts/world/terrain.gd")
 const Layout := preload("res://scripts/world/city_layout.gd")
 const Landmarks := preload("res://scripts/world/landmarks.gd")
+const Viaduct := preload("res://scripts/transit/viaduct_frame.gd")
 
 const CENTER_Z := -920.0
 const START_X := -1075.0
@@ -11,10 +12,14 @@ const TRACK_TOP := 17.9
 const PLATFORM_Y := 18.84
 const TRACK_SPACING := 2.45
 const STOPS := [
-	{"x": -905.0, "name": "Сэндпайпер", "en": "SANDPIPER", "color": Color("#e8a65d")},
-	{"x": -82.0, "name": "Палома-Пирс", "en": "PALOMA PIER", "color": Color("#68b9a5")},
-	{"x": 622.0, "name": "Эгретс-Уок", "en": "EGRETS WALK", "color": Color("#6a9ec5")},
-	{"x": 1260.0, "name": "Бейсин-Гейт", "en": "BASIN GATE", "color": Color("#d99072")},
+	{"x": -905.0, "name": "Сэндпайпер", "en": "SANDPIPER", "color": Color("#e8a65d"),
+		"bents": [-29.5, 0.5, 23.0]},
+	{"x": -82.0, "name": "Палома-Пирс", "en": "PALOMA PIER", "color": Color("#68b9a5"),
+		"bents": [-23.0, 0.0, 31.7]},
+	{"x": 622.0, "name": "Эгретс-Уок", "en": "EGRETS WALK", "color": Color("#6a9ec5"),
+		"bents": [-22.0, 0.0, 22.0]},
+	{"x": 1260.0, "name": "Бейсин-Гейт", "en": "BASIN GATE", "color": Color("#d99072"),
+		"bents": [-22.0, 0.0, 22.0]},
 ]
 const CONCRETE := Color("#d7d2c4")
 const BEAM := Color("#a7aca6")
@@ -43,10 +48,13 @@ var _rider: CharacterBody3D
 var _ridden_train: Shuttle
 var _alight_requested := false
 var _supports := 0
+var _viaduct: Viaduct
+var _station_lights: Array[Dictionary] = []
 
 
 func _ready() -> void:
 	name = "OceanLine"
+	_viaduct = Viaduct.new()
 	_build_guideway()
 	for i in STOPS.size():
 		_build_station(i)
@@ -57,6 +65,10 @@ func _ready() -> void:
 func report() -> Dictionary:
 	return {"stations": STOPS.size(), "trains": _trains.size(), "supports": _supports,
 		"length_m": END_X - START_X}
+
+
+func station_lights() -> Array[Dictionary]:
+	return _station_lights
 
 
 static func stop_location(index: int) -> Vector2:
@@ -217,19 +229,29 @@ func _build_guideway() -> void:
 		pieces.box(Vector3(middle, TRACK_TOP - 0.51, z), Vector3(span, 1.02, 0.97), BEAM, true)
 		pieces.box(Vector3(middle, TRACK_TOP - 0.015, z), Vector3(span, 0.045, 0.80), Color("#697d7c"))
 		pieces.box(Vector3(middle, TRACK_TOP - 0.24, z + side * 0.49), Vector3(span, 0.17, 0.085), WHITE)
+	var positions := PackedFloat32Array([START_X])
 	for x_value in range(int(START_X) + 17, int(END_X), 42):
 		var x := float(x_value)
-		var can_place := Layout.GRID_X.all(func(street: int) -> bool: return absf(x - street) > 14.0)
-		if not can_place:
-			continue
-		var ground := Terrain.height_at(x, CENTER_Z) - 0.12
-		var height := TRACK_TOP - 1.40 - ground
-		pieces.drum(Vector3(x, ground + height * 0.5, CENTER_Z), 1.41, height, CONCRETE)
-		pieces.box(Vector3(x, ground + 0.38, CENTER_Z), Vector3(2.0, 0.82, 1.86), CONCRETE, true)
-		pieces.box(Vector3(x, TRACK_TOP - 1.19, CENTER_Z), Vector3(1.22, 0.54, 6.43), CONCRETE)
-		pieces.beam(Vector3(x, TRACK_TOP - 3.26, CENTER_Z), Vector3(x, TRACK_TOP - 1.3, CENTER_Z - 2.78), 0.53, CONCRETE)
-		pieces.beam(Vector3(x, TRACK_TOP - 3.26, CENTER_Z), Vector3(x, TRACK_TOP - 1.3, CENTER_Z + 2.78), 0.53, CONCRETE)
-		_supports += 1
+		for street: int in Layout.GRID_X:
+			if absf(x - street) < 15.0:
+				x = street + (15.0 if x >= street else -15.0)
+				break
+		positions.append(x)
+	positions.append(END_X)
+	# Culling the structural mesh by several spans avoids submitting the whole line from a sidewalk.
+	for first in range(0, positions.size() - 1, 6):
+		var frame := Viaduct.Frame.new()
+		for i in range(first, mini(first + 6, positions.size() - 1)):
+			var x := positions[i]
+			Viaduct.guide_span(frame, x, positions[i + 1], TRACK_TOP, CENTER_Z, TRACK_SPACING)
+			if i > 0:
+				var ground := Terrain.surface_at(x, CENTER_Z) - 0.12
+				var height := TRACK_TOP - 3.26 - ground
+				pieces.drum(Vector3(x, ground + height * 0.5, CENTER_Z), 1.43, height, CONCRETE)
+				pieces.box(Vector3(x, ground + 0.38, CENTER_Z), Vector3(2.0, 0.82, 1.86), CONCRETE, true)
+				Viaduct.guide_bent(frame, Vector3(x, TRACK_TOP, CENTER_Z), TRACK_SPACING, ground, i % 4 == 2)
+				_supports += 1
+		_viaduct.finish(frame, pieces.group, "GuideSpans%d" % first)
 	pieces.finish()
 
 
@@ -237,45 +259,54 @@ func _build_station(index: int) -> void:
 	var station: Dictionary = STOPS[index]
 	var x: float = station.x
 	var pieces := Landmarks.Pieces.new(self, "Station_" + station.en.to_pascal_case())
+	var frame := Viaduct.Frame.new()
+	var origin := Vector3(x, PLATFORM_Y, CENTER_Z)
 	for side: int in [-1, 1]:
 		var platform_z := CENTER_Z + side * 7.05
 		pieces.box(Vector3(x, PLATFORM_Y - 0.27, platform_z), Vector3(66.0, 0.54, 5.85), CONCRETE, true)
 		pieces.box(Vector3(x, PLATFORM_Y + 0.018, CENTER_Z + side * 4.26), Vector3(65.8, 0.026, 0.33), STRIPE)
+		Viaduct.platform(frame, pieces, origin, side, station.bents)
+		var out := Vector3.BACK * side
+		var edge := origin + out * 9.84
 		for span: Vector2 in [Vector2(-33.0, 4.35), Vector2(8.65, 33.0)]:
-			var middle := x + (span.x + span.y) * 0.5
-			var length := span.y - span.x
-			pieces.box(Vector3(middle, PLATFORM_Y + 0.56, CENTER_Z + side * 9.84), Vector3(length, 1.1, 0.20), INK, true)
-			pieces.box(Vector3(middle, PLATFORM_Y + 1.12, CENTER_Z + side * 9.84), Vector3(length, 0.12, 0.26), WHITE)
+			Viaduct.open_guard(frame, pieces, edge + Vector3.RIGHT * span.x, edge + Vector3.RIGHT * span.y, out)
+		for end: float in [-32.88, 32.88]:
+			var corner := edge + Vector3.RIGHT * end
+			Viaduct.open_guard(frame, pieces, corner, corner - out * 5.38, Vector3.RIGHT * signf(end))
 		for dx in [-26, -17, -8, 8, 17, 26]:
 			pieces.box(Vector3(x + dx, PLATFORM_Y + 1.57, CENTER_Z + side * 9.34),
 					Vector3(0.35, 3.14, 0.35), station.color)
 		if index == 1:
-			_paloma_canopy(pieces, x, platform_z, side)
+			_paloma_canopy(pieces, frame, x, platform_z, side)
 		else:
 			for tile in range(6):
 				var along := float(tile) - 2.5
 				var y := 3.12 + cos(along * 0.49) * 0.75
 				pieces.box(Vector3(x, PLATFORM_Y + y, platform_z + along * 1.12), Vector3(58.5, 0.21, 1.14),
 						WHITE if tile in [1, 2, 3, 4] else station.color)
-		for dx: float in [-23.0, 19.0]:
-			var ground := Terrain.height_at(x + dx, platform_z) - 0.16
-			pieces.box(Vector3(x + dx, (ground + PLATFORM_Y) * 0.5, platform_z),
-					Vector3(0.74, PLATFORM_Y - ground, 0.74), CONCRETE, true)
-			if index == 1:
-				pieces.box(Vector3(x + dx, ground + 1.72, platform_z), Vector3(0.88, 3.14, 0.88), Color("#b37e61"))
-				pieces.box(Vector3(x + dx, PLATFORM_Y - 0.79, platform_z), Vector3(1.05, 0.28, 1.08), TURQUOISE)
+			for dx: float in [-19.0, 0.0, 19.0]:
+				var lens := Vector3(x + dx, PLATFORM_Y + 3.42, platform_z + side * 0.52)
+				frame.steel.box(lens + Vector3.UP * 0.19, Vector3(0.13, 0.40, 0.13), Viaduct.WEB)
+				frame.steel.box(lens + Vector3.UP * 0.065, Vector3(2.14, 0.15, 0.34), Viaduct.FLANGE)
+				frame.lens(lens - Vector3.UP * 0.035, Vector3(1.94, 0.07, 0.26))
+				if dx != 0.0:
+					frame.light(lens - Vector3.UP * 0.13, Vector3(0, -1.0, -side * 0.22), 9.0)
 		for dx in [-22.0, -12.0, 14.0, 23.0]:
 			pieces.box(Vector3(x + dx, PLATFORM_Y + 0.43, CENTER_Z + side * 8.86),
 					Vector3(3.45, 0.45, 0.68), TURQUOISE)
 		var sign_z := CENTER_Z + side * 9.56
 		pieces.box(Vector3(x, PLATFORM_Y + 2.72, sign_z), Vector3(14.3, 1.04, 0.22), INK)
+		for hook: float in [-5.62, 5.62]:
+			frame.steel.box(Vector3(x + hook, PLATFORM_Y + 1.67, sign_z - side * 0.08), Vector3(0.13, 3.1, 0.17), Viaduct.WEB)
 		pieces.sign(station.en, Vector3(x, PLATFORM_Y + 2.73, sign_z + side * 0.117), 46,
 				0.0 if side > 0 else PI, 0.018)
-		_build_access(pieces, index, side)
+		_build_access(pieces, frame, index, side)
+	_viaduct.finish(frame, pieces.group, "PlatformStructure")
+	_station_lights.append_array(frame.lamps)
 	pieces.finish()
 
 
-func _paloma_canopy(pieces: Landmarks.Pieces, x: float, platform_z: float, side: int) -> void:
+func _paloma_canopy(pieces: Landmarks.Pieces, frame: Viaduct.Frame, x: float, platform_z: float, side: int) -> void:
 	var clay := Color("#a9563e")
 	var bronze := Color("#ad8d65")
 	var ivory := Color("#e6d4b8")
@@ -309,7 +340,10 @@ func _paloma_canopy(pieces: Landmarks.Pieces, x: float, platform_z: float, side:
 		for lamp: float in [-2.4, 2.4]:
 			var light_position := peak + Vector3(lamp, -0.47, 0)
 			pieces.beam(light_position + Vector3.UP * 0.10, light_position + Vector3.UP * 0.40, 0.07, bronze)
-			pieces.box(light_position, Vector3(1.22, 0.11, 0.15), Color("#ffe4a8"))
+			frame.steel.box(light_position, Vector3(1.34, 0.14, 0.22), Viaduct.FLANGE)
+			frame.lens(light_position - Vector3.UP * 0.08, Vector3(1.22, 0.08, 0.16))
+			if (bay == 1 and lamp == -2.4) or (bay == 5 and lamp == 2.4):
+				frame.light(light_position - Vector3.UP * 0.17, Vector3(0, -1.0, -side * 0.20), 9.0)
 	for endpoint: float in [-27.5, 27.5]:
 		var sill := Vector3(x + endpoint, PLATFORM_Y + 1.91, platform_z + side * 1.42)
 		_glazed_box(pieces.group, sill, Vector3(0.075, 1.74, 2.17), roof_glass)
@@ -327,27 +361,39 @@ func _paloma_canopy(pieces: Landmarks.Pieces, x: float, platform_z: float, side:
 		pieces.sign(legend, at - Vector3.BACK * side * 0.052, 34, facing + PI, 0.0075)
 
 
-func _build_access(pieces: Landmarks.Pieces, index: int, side: float) -> void:
+func _build_access(pieces: Landmarks.Pieces, frame: Viaduct.Frame, index: int, side: float) -> void:
 	var start := entrance(index, side) + Vector3(2.0, -0.06, 0.0)
 	var top := Vector3(STOPS[index].x + 6.5, PLATFORM_Y, start.z)
 	var delta := top - start
 	pieces.box((top + start) * 0.5 - Vector3.UP * 0.203, Vector3(3.6, 0.42, delta.length()), CONCRETE, true, delta)
-	for i in range(38):
-		var p := start.lerp(top, (i + 0.44) / 38.0)
-		pieces.box(p - Vector3.UP * 0.035, Vector3(delta.x / 37.9, 0.15, 3.64),
-				Color("#c5c6b8") if i % 4 != 0 else WHITE)
+	var count := ceili(delta.y / 0.172)
+	var tread := delta.x / count
+	var rise := delta.y / count
+	for i in count:
+		var p := start.lerp(top, (i + 0.5) / count)
+		pieces.box(p - Vector3.UP * 0.04, Vector3(tread + 0.005, rise + 0.08, 3.64), Color("#c5c6b8"))
+		if i == 0 or i == count - 1:
+			pieces.box(p + Vector3(-tread * 0.38, rise * 0.5, 0), Vector3(0.075, 0.025, 3.59), STRIPE)
+	Viaduct.stair(frame, start, top, side)
 	for dz: float in [-1.76, 1.76]:
 		var rail := Vector3(0, 1.0, dz)
-		pieces.beam(start + rail, top + rail, 0.13, INK)
+		pieces.box((start + top) * 0.5 + rail, Vector3(0.13, 0.13, delta.length()), INK, true, delta)
 		if index == 1:
 			pieces.beam(start + rail - Vector3.UP * 0.33, top + rail - Vector3.UP * 0.33,
 				0.070, Color("#ac8d65"))
 		for n in range(9):
 			var at := start.lerp(top, n / 8.0) + Vector3(0, 0.52, dz)
 			pieces.box(at, Vector3(0.12, 1.0, 0.12), TURQUOISE)
-	var mid_z := CENTER_Z + side * 13.3
-	pieces.box(Vector3(top.x, PLATFORM_Y - 0.20, mid_z), Vector3(4.0, 0.40, 8.35), CONCRETE, true)
-	var sign := start + Vector3(-3.8, 2.95, 0)
+	var out := Vector3.BACK * side
+	var outer := top + out * 1.82
+	var inner := Vector3(top.x, PLATFORM_Y, CENTER_Z) + out * 9.68
+	var turn := top - out * 1.79
+	pieces.box((inner + turn) * 0.5 - Vector3.UP * 0.20, Vector3(4.0, 0.40, turn.distance_to(inner)), CONCRETE, true)
+	pieces.box((turn + outer) * 0.5 + Vector3(1.0, -0.20, 0), Vector3(2.0, 0.40, outer.distance_to(turn)), CONCRETE, true)
+	Viaduct.open_guard(frame, pieces, inner + Vector3.RIGHT * 1.92, outer + Vector3.RIGHT * 1.92, Vector3.RIGHT)
+	Viaduct.open_guard(frame, pieces, outer, outer + Vector3.RIGHT * 1.92, out)
+	Viaduct.open_guard(frame, pieces, inner - Vector3.RIGHT * 1.92, top - out * 1.83 - Vector3.RIGHT * 1.92, Vector3.LEFT)
+	var sign := start + Vector3(-3.8, 2.95, side * 2.38)
 	pieces.box(sign, Vector3(6.2, 0.75, 0.20), TURQUOISE)
 	pieces.sign("LUMA MONO", sign + Vector3(0, 0, side * 0.112), 40, 0.0 if side > 0 else PI, 0.014)
 	for dx in [-2.7, 2.7]:

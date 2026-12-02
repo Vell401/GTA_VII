@@ -2,6 +2,7 @@ extends RefCounted
 
 const Layout := preload("res://scripts/world/city_layout.gd")
 const Terrain := preload("res://scripts/world/terrain.gd")
+const Landmarks := preload("res://scripts/world/landmarks.gd")
 const OceanLine := preload("res://scripts/transit/ocean_line.gd")
 const CORNER_STOPS := [
 	[Vector2(-271, -771), Vector2.UP, 0],
@@ -30,6 +31,13 @@ static func driving(roads: Array) -> Array[Dictionary]:
 		var parallel: float = block[2]
 		_add_driving(result, PackedVector3Array([Vector3(west, 0, -760), Vector3(east, 0, -760),
 			Vector3(east, 0, parallel), Vector3(west, 0, parallel)]), 9.2, 113.0)
+	var aster := PackedVector3Array([Vector3(100, 0, -920), Vector3(260, 0, -920),
+		Vector3(260, 0, -440), Vector3(100, 0, -440)])
+	_add_driving(result, aster, 10.1, 52.0)
+	result.back()["id"] = "aster_clockwise"
+	aster.reverse()
+	_add_driving(result, aster, 10.5, 60.0)
+	result.back()["id"] = "aster_counterclockwise"
 	var named := {}
 	for road: Dictionary in roads:
 		named[road.id] = road.points
@@ -111,11 +119,19 @@ static func walking(roads: Array, leisure_routes: Array) -> Array[Dictionary]:
 			if length >= 6.0:
 				result.append({"curve": curve, "length": length, "count": maxi(1, roundi(length / spacing))})
 	for side: int in [-1, 1]:
-		var x := -60.0 + side * 4.3
-		var level := Terrain.height_at(-60.0, -1053.0) + 0.22
+		var x := Landmarks.PIER_X + side * 4.3
+		var level := Landmarks.pier_height()
 		var pier := Curve3D.new()
-		pier.add_point(Vector3(x, level, -1060))
-		pier.add_point(Vector3(x, level, -1436))
+		pier.add_point(Vector3(x, level, Landmarks.PIER_START - 7.0))
+		for bay: Vector2 in Landmarks.PIER_BAYS:
+			if int(bay.x) != side:
+				continue
+			var lookout := Landmarks.PIER_X + side * 9.40
+			pier.add_point(Vector3(x, level, bay.y + 4.3))
+			pier.add_point(Vector3(lookout, level, bay.y + 2.4))
+			pier.add_point(Vector3(lookout, level, bay.y - 2.2))
+			pier.add_point(Vector3(x, level, bay.y - 4.3))
+		pier.add_point(Vector3(x, level, Landmarks.PIER_END - 3.0))
 		result.append({"curve": pier, "length": pier.get_baked_length(), "count": 14})
 	for index in OceanLine.STOPS.size():
 		for side: int in [-1, 1]:

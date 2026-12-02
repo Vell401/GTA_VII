@@ -14,6 +14,8 @@ const MAX_POSES := 40
 class Batch:
 	var mesh: Mesh
 	var distance: float
+	var begin_distance := 0.0
+	var common_bounds := AABB()
 	var house_facade := false
 	var poses: Array[Transform3D] = []
 	var captions: Array[Callable] = []
@@ -53,8 +55,11 @@ func register_house_facade(mesh: Mesh, pose: Transform3D) -> void:
 	batch.house_facade = true
 	_total_facades += 1
 
-func register_instance(key: String, mesh: Mesh, pose: Transform3D, distance: float, caption := Callable()) -> Batch:
-	var id := Vector2i(floori(pose.origin.x / CELL), floori(pose.origin.z / CELL))
+func register_instance(key: String, mesh: Mesh, pose: Transform3D, distance: float, caption := Callable(),
+		begin_distance := 0.0, common_bounds := AABB()) -> Batch:
+	# All parts of a range-switched vehicle must use the same cell and range origin.
+	var center := common_bounds.get_center() if common_bounds.has_volume() else pose.origin
+	var id := Vector2i(floori(center.x / CELL), floori(center.z / CELL))
 	if not _cells.has(id):
 		_cells[id] = Cell.new()
 	var cell := _cells[id]
@@ -63,9 +68,12 @@ func register_instance(key: String, mesh: Mesh, pose: Transform3D, distance: flo
 		batch = Batch.new()
 		batch.mesh = mesh
 		batch.distance = distance
+		batch.begin_distance = begin_distance
 		cell.batches.append(batch)
 		cell.open[key] = batch
 	batch.poses.append(pose)
+	if common_bounds.has_volume():
+		batch.common_bounds = batch.common_bounds.merge(common_bounds) if batch.common_bounds.has_volume() else common_bounds
 	if caption.is_valid():
 		batch.captions.append(caption)
 	_total_instances += 1
@@ -169,10 +177,13 @@ func _build_next() -> void:
 	many.instance_count = batch.poses.size()
 	for i in batch.poses.size():
 		many.set_instance_transform(i, batch.poses[i])
+	if batch.common_bounds.has_volume():
+		many.custom_aabb = batch.common_bounds
 	var display := MultiMeshInstance3D.new()
 	display.multimesh = many
+	display.visibility_range_begin = batch.begin_distance
 	display.visibility_range_end = batch.distance
-	display.visibility_range_end_margin = 24.0
+	display.visibility_range_end_margin = 0.0 if batch.common_bounds.has_volume() else 24.0
 	cell.root.add_child(display)
 	for caption: Callable in batch.captions:
 		caption.call(cell.root)

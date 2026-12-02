@@ -18,14 +18,12 @@ const OceanLine := preload("res://scripts/transit/ocean_line.gd")
 const Traffic := preload("res://scripts/life/traffic.gd")
 const Pedestrians := preload("res://scripts/life/pedestrians.gd")
 const BayLaunch := preload("res://scripts/life/bay_launch.gd")
-const Surfaces := preload("res://scripts/world/surface_materials.gd")
 const EstateSite := preload("res://scripts/world/estate_site.gd")
 const LomasBluff := preload("res://scripts/districts/lomas_bluff.gd")
 const LuxuryDistrict := preload("res://scripts/districts/luxury_district.gd")
 const HeroEstate := preload("res://scripts/estates/hero_estate.gd")
 const CityStreamer := preload("res://scripts/world/city_streamer.gd")
-const SKY_SHADER := preload("res://shaders/coastal_sky.gdshader")
-const SUN := Surfaces.SUN
+const CoastalLighting := preload("res://scripts/world/coastal_lighting.gd")
 
 var _layout: Dictionary
 var _stats: Dictionary
@@ -37,11 +35,12 @@ var _pedestrians: Node3D
 var _places: Array
 var _estate: Node3D
 var _streamer := CityStreamer.new()
+var _lighting := CoastalLighting.new()
 
 
 func _ready() -> void:
 	var started := Time.get_ticks_msec()
-	_atmosphere()
+	add_child(_lighting)
 	_layout = Layout.generate()
 	Outer.prepare(_layout)
 	LuxuryDistrict.prepare(_layout)
@@ -49,17 +48,21 @@ func _ready() -> void:
 	_stats["terrain"] = Terrain.build(self)
 	Waterfront.prepare(_layout)
 	Layout.plant_aster_avenue(_layout.props)
+	AsterGarden.place_lanterns(_layout.props)
+	Landmarks.place_pier_lanterns(_layout.props)
 	LomasBluff.plant_rim(_layout, Terrain.surface_at, Terrain.coast_distance, LuxuryDistrict._occupied)
 	_stats["roads"] = Roads.build(self, _layout.roads, Terrain.surface_at)
 	add_child(_streamer)
 	_stats["buildings"] = Buildings.build(self, _layout.lots, _streamer)
 	_stats["streetscape"] = Streetscape.build(self, _layout.props, _streamer)
 	Landmarks.build(self, _layout)
-	_stats["waterfront"] = Waterfront.build(self, _layout)
+	_stats["waterfront"] = Waterfront.build(self, _layout, _streamer)
 	Terrain.set_mooring_contacts(self, _stats.waterfront.moored_hulls)
 	_stats.waterfront.erase("moored_hulls")
 	_layout["leisure_routes"] = _stats.waterfront.leisure_routes + AsterGarden.build(self) + StrandDunes.build(self)
-	_stats["neighborhoods"] = Neighborhoods.build(self, _layout)
+	var fitted_lights: Array = _stats.buildings.fitted_lights
+	_stats.buildings.erase("fitted_lights")
+	_stats["neighborhoods"] = Neighborhoods.build(self, _layout, _streamer, fitted_lights)
 	_stats["outer"] = Outer.build(self, _layout)
 	_stats["lomas"] = LuxuryDistrict.build(self, _layout)
 	_layout.leisure_routes.append_array(_stats.lomas.leisure_routes)
@@ -90,6 +93,13 @@ func _ready() -> void:
 	_traffic = Traffic.new()
 	add_child(_traffic)
 	_stats["traffic"] = _traffic.setup(_layout, _explorer, _streamer)
+	var street_lights := Streetscape.street_lights(_layout.props)
+	street_lights.append_array(_transit.station_lights())
+	street_lights.append_array(_stats.waterfront.get("arcade_lights", []))
+	_stats.waterfront.erase("arcade_lights")
+	var shop_lights: Array[Dictionary] = _stats.neighborhoods.shop_lights
+	_stats.neighborhoods.erase("shop_lights")
+	_lighting.follow(_explorer.camera, street_lights, _traffic, shop_lights)
 	_streamer.follow(_explorer)
 	_pedestrians = Pedestrians.new()
 	add_child(_pedestrians)
@@ -105,6 +115,7 @@ func _ready() -> void:
 	_explorer.hud_toggled.connect(_hud.toggle_hud)
 	_explorer.district_selected.connect(_visit)
 	_explorer.interaction_requested.connect(_interact)
+	_explorer.lighting_toggled.connect(_lighting.toggle_evening)
 	_hud.overview_closed.connect(_hud.toggle_overview)
 	_hud.district_selected.connect(_visit)
 	_hud.station_selected.connect(_visit_station)
@@ -117,62 +128,6 @@ func _ready() -> void:
 	for arg in args:
 		if arg.begins_with("--capture-map="):
 			_capture.call_deferred(arg.trim_prefix("--capture-map="), args)
-
-
-func _atmosphere() -> void:
-	var forward_plus := RenderingServer.get_current_rendering_method() == "forward_plus"
-	get_viewport().use_taa = forward_plus
-	var sky_material := ShaderMaterial.new()
-	sky_material.shader = SKY_SHADER
-	sky_material.set_shader_parameter("panorama", Surfaces.SKY)
-	sky_material.set_shader_parameter("yaw", Surfaces.SKY_OFFSET)
-	sky_material.set_shader_parameter("sun_vector", SUN)
-	var sky := Sky.new()
-	sky.sky_material = sky_material
-	sky.radiance_size = Sky.RADIANCE_SIZE_256
-	var settings := Environment.new()
-	settings.background_mode = Environment.BG_SKY
-	settings.sky = sky
-	settings.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	settings.ambient_light_color = Color("#c1cee4")
-	settings.ambient_light_sky_contribution = 0.29
-	settings.ambient_light_energy = 0.47 if forward_plus else 0.43
-	settings.tonemap_mode = Environment.TONE_MAPPER_ACES
-	settings.tonemap_exposure = 0.86
-	settings.adjustment_enabled = true
-	settings.adjustment_contrast = 1.035
-	settings.adjustment_saturation = 1.045
-	settings.fog_enabled = true
-	settings.fog_light_color = Color("#b0c9df")
-	settings.fog_light_energy = 0.79
-	settings.fog_density = 0.00019
-	settings.fog_sun_scatter = 0.12
-	settings.fog_sky_affect = 0.025
-	settings.ssao_enabled = forward_plus
-	settings.ssao_radius = 1.45
-	settings.ssao_intensity = 1.52
-	settings.ssil_enabled = forward_plus
-	settings.ssil_radius = 4.4
-	settings.ssil_intensity = 0.35
-	var atmosphere := WorldEnvironment.new()
-	atmosphere.name = "CoastalAtmosphere"
-	atmosphere.environment = settings
-	add_child(atmosphere)
-	var sun := DirectionalLight3D.new()
-	sun.name = "AfternoonSun"
-	sun.light_color = Color("#ffdfb8")
-	sun.light_energy = 1.83 if forward_plus else 1.10
-	sun.light_angular_distance = 0.54
-	sun.light_specular = 0.46 if forward_plus else 0.35
-	sun.directional_shadow_max_distance = 680.0
-	sun.directional_shadow_split_1 = 0.045
-	sun.directional_shadow_split_2 = 0.16
-	sun.directional_shadow_split_3 = 0.42
-	sun.directional_shadow_blend_splits = true
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.shadow_enabled = true
-	add_child(sun)
-	sun.look_at_from_position(SUN * 120.0, Vector3.ZERO)
 
 
 func _visit(index: int) -> void:
@@ -289,9 +244,14 @@ func _verify() -> void:
 			var lane := _surface_y(Vector2(x, z), lane_ground + 0.28) - lane_ground
 			if not is_finite(lane) or lane < 0.12 or lane > 0.23:
 				errors.append("Obstructed Aster travel lane at x=%s, z=%s." % [x, z])
-	var pier := _surface_y(Vector2(-60, -1370), 40.0)
+	var pier := _surface_y(Vector2(Landmarks.PIER_X, -1370), 40.0)
 	if not is_finite(pier) or pier <= Terrain.SEA_LEVEL:
 		errors.append("Pier deck has no collision over the water.")
+	var pier_deck := Landmarks.pier_height()
+	for bay: Vector2 in Landmarks.PIER_BAYS:
+		var floor := _surface_y(Vector2(Landmarks.PIER_X + bay.x * 10.1, bay.y), pier_deck + 0.6)
+		if not is_finite(floor) or absf(floor - pier_deck) > 0.03:
+			errors.append("Paloma Pier overlook at z=%s does not meet the boardwalk." % bay.y)
 	var quay := _surface_y(Vector2(1649, -969), 24.0)
 	if not is_finite(quay) or quay <= Terrain.SEA_LEVEL:
 		errors.append("The cargo quay is below the waterline.")
@@ -310,8 +270,10 @@ func _verify() -> void:
 	var wheel_floor := _surface_y(PalomaWheel.VISITOR_POINT, PalomaWheel.deck_height() + 2.0)
 	if not is_finite(wheel_floor) or absf(wheel_floor - PalomaWheel.deck_height()) > 0.12:
 		errors.append("The Paloma Wheel deck has no collision over the water.")
-	if _stats.transit.trains != 2 or _stats.traffic.models != 7:
-		errors.append("Transit or street traffic catalog failed to build.")
+	if _stats.transit.trains != 2:
+		errors.append("Expected two monorail trains, found %d." % _stats.transit.trains)
+	if _stats.traffic.models < 40:
+		errors.append("Expected at least 40 street vehicle models, loaded %d." % _stats.traffic.models)
 	if _stats.pedestrians.walkers == 0 or _stats.traffic.active_cars == 0:
 		errors.append("There are no moving pedestrians or road vehicles.")
 	var world_area := (Terrain.EAST - Terrain.WEST) * (Terrain.SOUTH - Terrain.NORTH) / 1e6
@@ -323,11 +285,16 @@ func _verify() -> void:
 	var lower_room := _surface_y(studio, EstateSite.ORIGIN.y - 3.8)
 	if not is_finite(lower_room) or absf(lower_room - (EstateSite.ORIGIN.y - 4.8)) > 0.1:
 		errors.append("The hillside intersects the studio floor beneath the pool.")
+	for local_floor: Vector3 in [Vector3(20.18,-4.8,5.75),Vector3(-22.8,-6.0,8.95),Vector3(-13.05,0,-33.5)]:
+		var floor_at := EstateSite.ORIGIN+local_floor
+		var actual := _surface_y(Vector2(floor_at.x,floor_at.z),floor_at.y+.9)
+		if not is_finite(actual) or absf(actual-floor_at.y)>.13:
+			errors.append("Unexpected walking floor in estate room at "+str(local_floor))
 	var gate_height := _surface_y(EstateSite.GATE, EstateSite.GRADE + 1.4)
 	if not is_finite(gate_height) or absf(gate_height - EstateSite.GRADE) > 0.45:
 		errors.append("The home marker has no foot-level arrival at the gate.")
 	var home: Dictionary = _estate.report()
-	if _stats.lomas.penthouses == 0 or _stats.lomas.villas == 0 or home.rooms.size() < 7 or _stats.traffic.get("garage_car", "") == "":
+	if _stats.lomas.penthouses == 0 or _stats.lomas.villas == 0 or home.rooms.size() < 11 or _stats.traffic.get("garage_car", "") == "":
 		errors.append("The Lomas residences or the player's garage did not finish loading.")
 	print("MAP_CHECK ", JSON.stringify({
 		"area_km2": world_area, "land_km2": _stats.terrain.land_km2,
@@ -336,6 +303,7 @@ func _verify() -> void:
 		"bayline_clearance_m": snappedf(upper - lower, 0.01),
 		"vista_clearance_m": snappedf(vista_upper - vista_lower, 0.01),
 		"monorail_stations": _stats.transit.stations, "landmark_markers": _places.size(),
+		"pier_lookouts": Landmarks.PIER_BAYS.size(),
 		"car_models": _stats.traffic.models, "lomas_villas": _stats.lomas.villas,
 		"lomas_penthouses": _stats.lomas.penthouses, "hero_estate": home.name, "estate_rooms": home.rooms.size(),
 		"garage_car": _stats.traffic.get("garage_car", ""), "studio_floor_y": snappedf(lower_room, 0.01),

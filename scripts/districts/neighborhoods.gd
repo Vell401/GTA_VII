@@ -1,11 +1,15 @@
 extends RefCounted
 
 const BuildingBuilder := preload("res://scripts/buildings/building_builder.gd")
+const Retail := preload("res://scripts/buildings/retail_interior.gd")
+const ShopfrontLighting := preload("res://scripts/world/shopfront_lighting.gd")
 const Terrain := preload("res://scripts/world/terrain.gd")
 const Layout := preload("res://scripts/world/city_layout.gd")
 const Pieces := preload("res://scripts/world/landmarks.gd").Pieces
 const Fabric := preload("res://scripts/districts/public_fabric.gd")
+const Furniture := preload("res://scripts/districts/shopfront_furniture.gd")
 const Surfaces := preload("res://scripts/world/surface_materials.gd")
+const Streamer := preload("res://scripts/world/city_streamer.gd")
 const Walks := preload("res://scripts/life/street_routes.gd")
 
 const STONE := Color("#beb29d")
@@ -20,6 +24,9 @@ const RED := Color("#a64d46")
 const GLASS := Color("#537987")
 const GREEN := Color("#718c59")
 const GRAVEL := Color("#9e9885")
+const SHOP_APRON_WIDTH := 0.92
+const SHOP_APRON_TUCK := 0.23
+const SHOPS := Retail.NAMES
 const COURTS := [
 	[Vector2(38, -677), "PALOMA MARKET", 0],
 	[Vector2(145, -680), "ASTER FOOD COURT", 0],
@@ -39,27 +46,20 @@ const COURTS := [
 
 class Ground:
 	var sectors: Dictionary = {}
-	var heights: Dictionary = {}
+	var furniture := Furniture.new()
 	var approaches := 0
 	var storefronts := 0
+	var shop_lights: Array[Dictionary] = []
 
 	func altitude(point: Vector2) -> float:
-		var origin := (point / Terrain.CELL).floor() * Terrain.CELL
-		var ix := (point.x - origin.x) / Terrain.CELL
-		var iz := (point.y - origin.y) / Terrain.CELL
-		var a := _sample(origin + Vector2(Terrain.CELL, 0))
-		var b := _sample(origin + Vector2(0, Terrain.CELL))
-		if ix + iz <= 1.0:
-			return _sample(origin) * (1.0 - ix - iz) + a * ix + b * iz
-		return _sample(origin + Vector2.ONE * Terrain.CELL) * (ix + iz - 1.0) + a * (1.0 - iz) + b * (1.0 - ix)
+		return Terrain.surface_at(point.x, point.y)
 
-	func _sample(point: Vector2) -> float:
-		if not heights.has(point):
-			heights[point] = Terrain.height_at(point.x, point.y)
-		return heights[point]
-
-	func patch(center: Vector2, dimensions: Vector2, tint: Color, lift := 0.13) -> void:
-		var key := Vector2i((center / 320.0).floor())
+	func patch(center: Vector2, dimensions: Vector2, tint: Color, lift := 0.13, east_rise := 0.0,
+			shop_approach := false) -> void:
+		# Compatibility selects lights per object. A shop must share its paving
+		# with the fixtures over that threshold, even on a long commercial street.
+		var span := 36.0 if shop_approach else 320.0
+		var key := Vector3i(floori(center.x / span), floori(center.y / span), int(shop_approach))
 		if not sectors.has(key):
 			var buffer := SurfaceTool.new()
 			buffer.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -68,6 +68,7 @@ class Ground:
 		var resolution := Vector2i((dimensions / 3.0).ceil())
 		var step := dimensions / Vector2(resolution)
 		var corner := center - dimensions * 0.5
+		var slope := east_rise / dimensions.x
 		for z in resolution.y:
 			for x in resolution.x:
 				var a := corner + Vector2(x, z) * step
@@ -77,7 +78,8 @@ class Ground:
 				for point: Vector2 in [a, b, c, b, d, c]:
 					surface.set_normal(Vector3.UP)
 					surface.set_color(tint)
-					surface.add_vertex(Vector3(point.x, altitude(point) + lift, point.y))
+					var height := altitude(point) + lift + (point.x - corner.x) * slope
+					surface.add_vertex(Vector3(point.x, height, point.y))
 
 	func finish(parent: Node3D) -> void:
 		var material := Surfaces.public_paving(0.60)
@@ -89,17 +91,23 @@ class Ground:
 			parent.add_child(node)
 
 
-static func build(parent: Node3D, layout: Dictionary) -> Dictionary:
+static func build(parent: Node3D, layout: Dictionary, streamer: Streamer = null,
+		fitted_lights: Array = []) -> Dictionary:
 	var root := Node3D.new()
 	root.name = "Neighborhoods"
 	parent.add_child(root)
 	var ground := Ground.new()
 	var pieces: Dictionary = {}
 	var blocks: Dictionary[Vector2i, bool] = {}
+	var shop_rows: Dictionary = {}
 	var drives := 0
 	var gardens := 0
 	var destinations := PackedStringArray()
 	var occupied: Array[Rect2] = []
+	for fixture: Dictionary in fitted_lights:
+		var at: Vector3 = fixture.mount
+		var kit := _kit(pieces, root, Vector2(at.x, at.z))
+		ShopfrontLighting.under_canopy(ground.shop_lights, kit, fixture)
 	for lot: Dictionary in layout.lots:
 		var id: String = lot.id
 		if not id.begins_with("L_"):
@@ -107,10 +115,14 @@ static func build(parent: Node3D, layout: Dictionary) -> Dictionary:
 		var indices := id.split("_")
 		var column := int(indices[1])
 		var row := int(indices[2])
+		var edge := int(indices[3])
+		var slot := int(indices[4])
 		var key := Vector2i(column, row)
 		blocks[key] = true
-		if _frontage(ground, pieces, root, lot, column, row, int(indices[3]), int(indices[4])):
+		if _frontage(ground, pieces, root, lot, column, row, edge, slot):
 			drives += 1
+			if edge < 2 and BuildingBuilder.is_ordinary_midrise(lot):
+				shop_rows.get_or_add(Vector3i(column, row, edge), {})[slot] = lot
 	for place: Array in COURTS:
 		if _destination(ground, pieces, root, layout, place, occupied):
 			destinations.append(place[1])
@@ -121,12 +133,19 @@ static func build(parent: Node3D, layout: Dictionary) -> Dictionary:
 		if _yard(ground, pieces, root, layout, center, occupied):
 			gardens += 1
 	_corner_activity(ground, pieces, root)
+	for block: Vector3i in shop_rows:
+		var lots: Dictionary = shop_rows[block]
+		for slot: int in lots:
+			if lots.has(slot - 1):
+				_shop_garden(ground, pieces, root, layout, occupied, lots[slot - 1], lots[slot], block)
 	ground.finish(root)
+	ground.furniture.finish(root, streamer)
 	for kit: Pieces in pieces.values():
 		Fabric.finish(kit)
 		kit.finish()
 	return {"frontages": drives, "shared_yards": gardens, "neighborhood_destinations": destinations.size(),
-		"sidewalk_connections": ground.approaches, "storefronts": ground.storefronts, "destination_names": destinations}
+		"sidewalk_connections": ground.approaches, "storefronts": ground.storefronts, "destination_names": destinations,
+		"shop_lights": ground.shop_lights}
 
 
 static func _kit(pieces: Dictionary, root: Node3D, point: Vector2) -> Pieces:
@@ -226,19 +245,24 @@ static func _frontage(ground: Ground, pieces: Dictionary, root: Node3D, lot: Dic
 	var sidewalk := (15.2 if horizontal else 13.8) if avenue else (8.05 if horizontal else 7.65)
 	if horizontal and street == -920.0:
 		return false
-	var wall := center + front * (float(lot.depth) * 0.5)
+	var house: bool = lot.kind == "house"
+	var custom_frontage := not house and not BuildingBuilder.is_ordinary_midrise(lot)
+	var face_depth := float(lot.depth) * (0.5 if house or custom_frontage else BuildingBuilder.MIDRISE_FOOTPRINT.y * 0.5)
+	var wall := center + front * face_depth
 	var reach := absf((wall.y if horizontal else wall.x) - street) - sidewalk + 0.12
 	if reach < 1.0 or reach > 13.0:
 		return false
-	var house: bool = lot.kind == "house"
-	var custom_frontage: bool = lot.id in ["L_07_00_1_0", "L_07_01_0_0"]
-	if not house and BuildingBuilder.street_family_for(lot.id, lot.position) >= 0:
-		custom_frontage = true
 	var variant := (column * 13 + row * 7 + slot * 3 + edge) % 6
-	var width := 3.15 if house else minf(float(lot.width) * 0.65, 16.0)
-	var walkway := wall + front * reach * 0.5
-	ground.patch(walkway, Vector2(width, reach) if horizontal else Vector2(reach, width),
-		STONE if house else BRICK)
+	var width := float(lot.width) * SHOP_APRON_WIDTH
+	if house:
+		width = 3.15
+	elif custom_frontage:
+		width = minf(float(lot.width) * 0.65, 16.0)
+	var extension := 0.0 if house or custom_frontage else SHOP_APRON_TUCK
+	var walkway := wall + front * (reach - extension) * 0.5
+	var walk_length := reach + extension
+	ground.patch(walkway, Vector2(width, walk_length) if horizontal else Vector2(walk_length, width),
+		STONE if house or not custom_frontage else BRICK, 0.13, 0.0, not house)
 	if house and variant % 2 == 0:
 		var driveway := walkway + cross * 5.0
 		ground.patch(driveway, Vector2(3.35, reach) if horizontal else Vector2(reach, 3.35), GRAVEL)
@@ -251,9 +275,10 @@ static func _frontage(ground: Ground, pieces: Dictionary, root: Node3D, lot: Dic
 		for side in [-1.0, 1.0]:
 			var p: Vector2 = wall + front * (reach - 0.95) + cross * (4.1 * side)
 			_fence(ground, kit, p - cross * 2.2, p + cross * 2.2, IVORY)
-	elif not house and not custom_frontage and (avenue or row < 2):
+	elif not house and not custom_frontage:
 		var kit := _kit(pieces, root, wall)
-		_storefront(ground, kit, lot, wall, front, reach, column * 17 + row * 11 + slot * 5 + edge)
+		_storefront(ground, kit, lot, wall, front, reach, Retail.frontage_style(column, row, edge, slot),
+			false, not avenue and row >= 2)
 		ground.storefronts += 1
 	elif not house and variant % 2 == 0:
 		var kit := _kit(pieces, root, wall)
@@ -264,96 +289,171 @@ static func _frontage(ground: Ground, pieces: Dictionary, root: Node3D, lot: Dic
 		var north_south: float = Layout.GRID_X[column + (1 if slot == 2 else 0)]
 		var corner_front := Vector2.LEFT if slot == 0 else Vector2.RIGHT
 		if int(north_south) in Layout.NORTH_SOUTH_AVENUES:
-			var corner_wall := center + corner_front * float(lot.width) * 0.5
+			var corner_wall := center + corner_front * float(lot.width) * BuildingBuilder.MIDRISE_FOOTPRINT.x * 0.5
 			var corner_reach := absf(corner_wall.x - north_south) - 13.8 + 0.12
 			if corner_reach >= 4.0 and corner_reach <= 34.0:
 				var kit := _kit(pieces, root, corner_wall)
 				_storefront(ground, kit, lot, corner_wall, corner_front, corner_reach,
-					column * 7 + row * 13 + edge * 5 + slot, true)
+					Retail.frontage_style(column, row, edge, slot), true)
 				ground.storefronts += 1
 	return true
 
 
 static func _storefront(ground: Ground, kit: Pieces, lot: Dictionary,
-		wall: Vector2, front: Vector2, reach: float, style: int, corner := false) -> void:
+		wall: Vector2, front: Vector2, reach: float, style: int, corner := false, compact := false) -> void:
 	var direction := Vector3(front.x, 0, front.y)
 	var cross := front.orthogonal()
 	var side := Vector3(cross.x, 0, cross.y)
 	var position: Vector3 = lot.position
 	var anchor := Vector3(wall.x, position.y, wall.y)
 	var span := float(lot.depth) if corner else float(lot.width)
-	var depth := float(lot.width) if corner else float(lot.depth)
 	var width := minf(21.3, span * 0.83)
 	var patio := wall + front * reach * 0.5
 	var horizontal := absf(front.y) > 0.5
 	var tint: Color = [TEAL, RED, BLUE, STEEL, OCHRE][style % 5]
-	var names := ["ASTER COFFEE", "PALM BOOKS", "BAY CERAMICS", "LUMA FLORAL",
-		"POPPY BAKERY", "THE DAILY PRESS", "HARBOR NOODLES", "WAVE RECORDS", "CEDAR MARKET"]
+	var shop := style % SHOPS.size()
 	ground.patch(patio, Vector2(width, reach) if horizontal else Vector2(reach, width),
-		[STONE, BRICK, IVORY][style % 3], 0.153)
+		[STONE, BRICK, IVORY][style % 3], 0.153, 0.0, true)
 
-	# Commercial volumes preserve these setbacks on the front and sides.
-	var setback := depth * (0.025 if corner else 0.035)
-	var facade := anchor - direction * (setback - 0.068)
 	var face_width := width * 0.87
-	var glazing := Color("#315360")
-	var mullion := Color("#24363b")
-	kit.box(facade + Vector3.UP * 1.47, Vector3(face_width, 2.92, 0.16), mullion, false, direction)
-	for pane in range(-2, 3):
-		var shift := face_width * pane / 5.0
-		var display := facade + side * shift + direction * 0.10
-		kit.box(display + Vector3.UP * 1.55, Vector3(face_width / 5.0 - 0.19, 2.29, 0.08),
-			glazing.lightened(absf(pane) * 0.065), false, direction)
-		if pane != 0:
-			kit.box(display + direction * 0.06 + Vector3.UP * 0.74, Vector3(face_width / 5.0 - 0.24, 0.26, 0.04),
-				tint.lightened(0.35), false, direction)
-	kit.box(facade + direction * 0.32 + Vector3.UP * 3.03, Vector3(face_width, 0.76, 0.33), tint, false, direction)
-	var sign := facade + direction * 0.50 + Vector3.UP * 3.03
+	if compact:
+		# The central door occupies the next bay to the right when the bay count is even.
+		var masonry := float(lot.width) * BuildingBuilder.MIDRISE_FOOTPRINT.x - 0.46
+		var bays := clampi(roundi(masonry / 4.75), 1, 12)
+		if bays % 2 == 0:
+			anchor -= side * (0.5 * masonry / bays)
+		face_width = minf(8.7, width * 0.51)
+	var board_width := minf(face_width * 0.77, 12.6)
+	kit.box(anchor + direction * 0.087 + Vector3.UP * 3.65, Vector3(board_width + 0.14, 0.59, 0.16), STEEL, false, direction)
+	kit.box(anchor + direction * 0.17 + Vector3.UP * 3.65, Vector3(board_width, 0.46, 0.036), tint, false, direction)
+	var sign := anchor + direction * 0.196 + Vector3.UP * 3.65
 	var rotation := atan2(front.x, front.y)
-	kit.sign(names[style % names.size()], sign, 62, rotation, 0.013)
+	_shop_sign(kit, SHOPS[shop], sign, 48, rotation, 0.0092 if compact else 0.0105)
 
 	var shade_reach := minf(reach - 0.55, 3.5)
-	var shade_width := width * 0.96
+	var shade_width := width * 0.92
 	var palette: Array[Color] = [tint, IVORY, tint]
 	if style % 3 == 0:
 		palette = [tint, tint.lightened(0.08)]
-	for bay: int in [-1, 0, 1]:
-		var canopy := facade + Vector3.UP * 2.63 + side * (bay * shade_width / 3.0)
-		Fabric.awning(kit, canopy, direction, shade_width / 3.0 - 0.19,
-			shade_reach * 0.82, 0.42, palette, 8)
-	# Framed entrance, brass kick plate, displays and a sign with a street-facing edge.
-	kit.box(facade + direction * 0.19 + Vector3.UP * 1.17,
-		Vector3(1.56, 2.30, 0.12), STEEL, false, direction)
-	kit.box(facade + direction * 0.27 + Vector3.UP * 1.38,
-		Vector3(1.38, 1.66, 0.06), GLASS.darkened(0.16), false, direction)
-	kit.box(facade + direction * 0.32 + Vector3.UP * 0.22,
-		Vector3(1.36, 0.30, 0.04), OCHRE, false, direction)
-	for pane: int in [-2, -1, 1, 2]:
-		var display := facade + side * (face_width * pane / 5.0) + direction * 0.16
-		kit.box(display + Vector3.UP * 2.43,
-			Vector3(face_width / 5.0 - 0.17, 0.09, 0.07), IVORY, false, direction)
-		for item in [-1, 0, 1]:
-			kit.box(display + side * item * face_width / 21.0 + Vector3.UP * 0.91,
-				Vector3(0.22, 0.32 + 0.14 * absf(item), 0.06), palette[absi(item) % palette.size()],
-				false, direction)
-	var blade := facade + side * (face_width * 0.44) + Vector3.UP * 3.76 + direction * 0.55
+	if compact:
+		Fabric.awning(kit, anchor + Vector3.UP * 3.24, direction, face_width, minf(1.72, shade_reach),
+			0.33, [tint, tint, IVORY], 9, 0.10)
+	elif style % 3 != 1:
+		for bay: int in [-1, 1]:
+			var canopy := anchor + Vector3.UP * 3.17 + side * (bay * shade_width * 0.26)
+			Fabric.awning(kit, canopy, direction, shade_width * 0.45,
+				shade_reach * 0.68, 0.28, palette, 9, 0.063)
+	else:
+		kit.box(anchor + direction * 0.52 + Vector3.UP * 3.16, Vector3(shade_width, 0.16, 1.04), STEEL, false, direction)
+		kit.box(anchor + direction * 1.05 + Vector3.UP * 3.16, Vector3(shade_width, 0.16, 0.08), tint, false, direction)
+	var blade := anchor + side * (face_width * 0.44) + Vector3.UP * 3.76 + direction * 0.55
 	kit.beam(blade, blade - direction * 0.65, 0.07, STEEL)
 	kit.box(blade - Vector3.UP * 0.25, Vector3(1.18, 0.51, 0.10), tint, false, side)
-	kit.sign(names[style % names.size()].get_slice(" ", 0),
+	_shop_sign(kit, SHOPS[shop].get_slice(" ", 0),
 		blade - Vector3.UP * 0.25 + side * 0.06, 36, atan2(side.x, side.z), 0.006)
 
-	# Keep the middle of the entry and the public sidewalk clear.
-	for sign_side: float in [-1.0, 1.0]:
-		var edge := wall + cross * width * 0.40 * sign_side + front * minf(reach * 0.5, 2.8)
-		var base := _base(ground, edge, 0.13)
-		if style % 3 == 0:
-			kit.box(base + Vector3.UP * 0.32, Vector3(3.2, 0.63, 0.95), WOOD, false, direction)
-			for stem: float in [-0.96, 0.0, 0.96]:
-				kit.drum(base + side * stem + Vector3.UP * 0.79, 0.91, 0.55, GREEN, true)
-		else:
-			kit.drum(base + Vector3.UP * 0.73, 1.08, 0.09, WOOD)
-			kit.drum(base + Vector3.UP * 0.35, 0.17, 0.74, STEEL)
-			_seat(ground, kit, edge - cross * 1.5 * sign_side, not horizontal)
+	ShopfrontLighting.record(ground.shop_lights, kit, Vector3(wall.x, position.y, wall.y), anchor, direction, width, reach, shop)
+	if reach < 3.6:
+		return
+	var display: Furniture.Item = Furniture.DISPLAY[shop]
+	var rack := wall - cross * width * 0.34 + front * minf(reach * 0.27, 1.67)
+	ground.furniture.place(kit, display, rack, rotation - 0.09)
+	var other := wall + cross * width * 0.34 + front * minf(reach * 0.51, 3.35)
+	match shop:
+		0, 4, 6:
+			var shade := reach >= 5.7 and not corner
+			ground.furniture.place(kit, Furniture.Item.PARASOL if shade else Furniture.Item.TABLE,
+				other, rotation + 0.19)
+		_:
+			_planter_seat(ground, kit, other, front, 2.68, style)
+	if corner:
+		return
+	var board := Furniture.Item.CAFE_BOARD
+	if shop == 8:
+		board = Furniture.Item.MARKET_BOARD
+	elif shop in [1, 5, 7]:
+		board = Furniture.Item.BOOK_BOARD
+	elif shop in [2, 3]:
+		return
+	var easel := wall - cross * (width * 0.34 + 1.82) + front * minf(reach - 1.86, 3.32)
+	ground.furniture.place(kit, board, easel, rotation + 0.67)
+
+
+static func _shop_sign(kit: Pieces, word: String, at: Vector3, points: int, rotation: float, pixel: float) -> void:
+	kit.sign(word, at, points, rotation, pixel)
+	var label: Label3D = kit.group.get_child(-1)
+	label.visibility_range_end = 145.0
+	label.visibility_range_end_margin = 12.0
+
+
+static func _planter_seat(ground: Ground, kit: Pieces, at: Vector2, front: Vector2, width: float, style: int) -> void:
+	var along := front.orthogonal()
+	var outward := Vector3(front.x, 0, front.y)
+	var side := Vector3(along.x, 0, along.y)
+	var base := _base(ground, at, 0.15)
+	var cladding := [STONE, BRICK, Color("#9b9d8a")][style % 3] as Color
+	kit.box(base + Vector3.UP * 0.21, Vector3(width, 0.49, 1.02), cladding, true, outward)
+	kit.box(base + Vector3.UP * 0.458, Vector3(width - 0.14, 0.045, 0.84), Color("#5e5141"), false, outward)
+	for offset: float in [-0.52, 0.52]:
+		kit.box(base + side * (width * offset * 0.95) + Vector3.UP * 0.485,
+			Vector3(0.12, 0.073, 1.04), cladding, false, outward)
+	for offset: float in [-0.48, 0.48]:
+		kit.box(base + outward * offset + Vector3.UP * 0.485,
+			Vector3(width, 0.073, 0.10), cladding, false, outward)
+	for slat in 3:
+		kit.box(base + outward * (0.56 + slat * 0.118) + Vector3.UP * 0.43,
+			Vector3(width * 0.78, 0.076, 0.105), WOOD, false, outward)
+	for direction: int in [-1, 1]:
+		kit.box(base + side * width * direction * 0.29 + outward * 0.66 + Vector3.UP * 0.26,
+			Vector3(0.09, 0.38, 0.33), STEEL, false, outward)
+		ground.furniture.plant("agave" if direction < 0 else "shrub", at + along * width * direction * 0.24,
+			0.62, 0.62 if direction < 0 else 0.77, style % 4, float(style))
+
+
+static func _shop_garden(ground: Ground, pieces: Dictionary, root: Node3D, layout: Dictionary,
+		occupied: Array[Rect2], left: Dictionary, right: Dictionary, block: Vector3i) -> void:
+	var start := float(left.position.x) + float(left.width) * BuildingBuilder.MIDRISE_FOOTPRINT.x * 0.5
+	var end := float(right.position.x) - float(right.width) * BuildingBuilder.MIDRISE_FOOTPRINT.x * 0.5
+	var gap := end - start
+	if gap < 8.20:
+		return
+	var front := Vector2.UP if block.z == 0 else Vector2.DOWN
+	var street: float = Layout.GRID_Z[block.y + block.z]
+	var curb := 15.2 if int(street) in Layout.EAST_WEST_AVENUES else 8.05
+	var mouth := Vector2((start + end) * 0.5, street - front.y * (curb - 0.12))
+	var width := minf(gap - 0.28, 12.4)
+	var deep := 12.85
+	var inner := mouth - front * 8.69
+	var reserved_size := Vector2(minf(width - 4.6, 6.6), 4.6)
+	var reserved := Rect2(inner - reserved_size * 0.5, reserved_size)
+	if _overlaps(reserved, occupied) or not _clear(layout, reserved):
+		return
+	var style := block.x * 7 + block.y * 11 + block.z + int(right.id.get_slice("_", 4))
+	var hand := 1.0 if style % 2 == 0 else -1.0
+	var bed := inner + Vector2.RIGHT * (width * 0.245 * hand)
+	var kit := _kit(pieces, root, inner)
+	ground.patch(mouth - front * deep * 0.5, Vector2(width, deep), STONE if style % 3 else GRAVEL, 0.15)
+	# Join the two real apron ends up to their respective facades. The garden narrows behind them.
+	for side: int in [1, -1]:
+		var lot := left if side > 0 else right
+		var apron_edge := float(lot.position.x) + side * float(lot.width) * SHOP_APRON_WIDTH * 0.5
+		var garden_edge := mouth.x - side * width * 0.5
+		var join_width := (garden_edge - apron_edge) * side
+		var back := float(lot.position.z) + front.y * (float(lot.depth) * BuildingBuilder.MIDRISE_FOOTPRINT.y * 0.5 - SHOP_APRON_TUCK)
+		var join_center := Vector2((apron_edge + garden_edge) * 0.5, (mouth.y + back) * 0.5)
+		if join_width > 0.01:
+			ground.patch(join_center, Vector2(join_width, absf(back - mouth.y)), STONE,
+				0.13 if side > 0 else 0.15, 0.02 * side)
+	_planter_seat(ground, kit, bed, Vector2.LEFT * hand, 3.75, style)
+	var tree := inner - front * 0.94 - Vector2.RIGHT * (width * 0.22 * hand)
+	var base := _base(ground, tree, 0.15)
+	kit.box(base + Vector3.UP * 0.08, Vector3(2.40, 0.28, 2.40), STONE, true)
+	kit.box(base + Vector3.UP * 0.226, Vector3(2.13, 0.029, 2.13), Color("#5e5141"))
+	ground.furniture.plant("tree", tree, 0.39, 0.73 + 0.06 * (style % 3), 1 if style % 3 else 0, style * 0.73)
+	for offset: Vector2 in [Vector2(-0.67, -0.63), Vector2(0.63, 0.57)]:
+		ground.furniture.plant("shrub", tree + offset, 0.39, 0.46, style % 4, style * 0.51)
+	occupied.append(Rect2(mouth - Vector2(width * 0.5, deep if front.y > 0 else 0.0), Vector2(width, deep)))
+
 
 static func _fence(ground: Ground, kit: Pieces, a: Vector2, b: Vector2, tint: Color) -> void:
 	for lift in [0.39, 0.72]:

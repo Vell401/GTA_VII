@@ -1,0 +1,204 @@
+extends Node3D
+
+const Surfaces := preload("res://scripts/world/surface_materials.gd")
+const ShopfrontLighting := preload("res://scripts/world/shopfront_lighting.gd")
+const MAX_LAMPS := 14
+const SHADOW_LAMPS := 4
+const MAX_HEADLIGHTS := 6
+const LAMP_DISTANCE := 195.0
+const HEADLIGHT_DISTANCE := 78.0
+const UPDATE_INTERVAL := 0.12
+
+var evening := false
+var _environment := Environment.new()
+var _sun := DirectionalLight3D.new()
+var _camera: Camera3D
+var _traffic: Node3D
+var _emitters: Array[Dictionary] = []
+var _lamps: Array[SpotLight3D] = []
+var _headlights: Array[SpotLight3D] = []
+var _shops := ShopfrontLighting.new()
+var _headlight_cars: Array = []
+var _forward_plus := false
+var _until_update := 0.0
+
+
+func _ready() -> void:
+	name = "CoastalLighting"
+	_shops.name = "Shopfronts"
+	add_child(_shops)
+	_forward_plus = RenderingServer.get_current_rendering_method() == "forward_plus"
+	get_viewport().use_taa = _forward_plus
+
+	var sky_material := ShaderMaterial.new()
+	sky_material.shader = preload("res://shaders/coastal_sky.gdshader")
+	sky_material.set_shader_parameter("panorama", Surfaces.SKY)
+	sky_material.set_shader_parameter("yaw", Surfaces.SKY_OFFSET)
+	sky_material.set_shader_parameter("sun_vector", Surfaces.SUN)
+	var sky := Sky.new()
+	sky.sky_material = sky_material
+	sky.radiance_size = Sky.RADIANCE_SIZE_256
+	_environment.background_mode = Environment.BG_SKY
+	_environment.sky = sky
+	_environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	_environment.tonemap_mode = Environment.TONE_MAPPER_ACES
+	_environment.adjustment_enabled = true
+	_environment.fog_enabled = true
+	_environment.ssao_enabled = _forward_plus
+	_environment.ssao_radius = 1.45
+	_environment.ssao_intensity = 1.52
+	_environment.ssil_enabled = _forward_plus
+	_environment.ssil_radius = 4.4
+	_environment.ssil_intensity = 0.35
+	_environment.glow_intensity = 0.28
+	_environment.glow_hdr_threshold = 1.05
+	var atmosphere := WorldEnvironment.new()
+	atmosphere.name = "CoastalAtmosphere"
+	atmosphere.environment = _environment
+	add_child(atmosphere)
+
+	_sun.name = "AfternoonSun"
+	_sun.light_angular_distance = 0.54
+	_sun.directional_shadow_max_distance = 680.0
+	_sun.directional_shadow_split_1 = 0.045
+	_sun.directional_shadow_split_2 = 0.16
+	_sun.directional_shadow_split_3 = 0.42
+	_sun.directional_shadow_blend_splits = true
+	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	add_child(_sun)
+	_sun.look_at_from_position(Surfaces.SUN * 120.0, Vector3.ZERO)
+	set_evening("--evening" in OS.get_cmdline_user_args())
+
+
+func follow(camera: Camera3D, emitters: Array[Dictionary], traffic: Node3D,
+		shop_lights: Array[Dictionary] = []) -> void:
+	_camera = camera
+	_emitters = emitters
+	_traffic = traffic
+	_shops.configure(shop_lights)
+	if evening:
+		_refresh_lamps()
+
+
+func toggle_evening() -> void:
+	set_evening(not evening)
+
+
+func set_evening(active: bool) -> void:
+	evening = active
+	RenderingServer.global_shader_parameter_set("city_twilight", 1.0 if evening else 0.0)
+	_environment.sky.sky_material.set_shader_parameter("twilight", 1.0 if evening else 0.0)
+	_environment.ambient_light_color = Color("#99afd8") if evening else Color("#c1cee4")
+	_environment.ambient_light_sky_contribution = 0.16 if evening else 0.29
+	_environment.ambient_light_energy = 0.24 if evening else (0.47 if _forward_plus else 0.43)
+	_environment.tonemap_exposure = 0.90 if evening else 0.86
+	_environment.adjustment_contrast = 1.035
+	_environment.adjustment_saturation = 1.045
+	_environment.fog_light_color = Color("#5b6981") if evening else Color("#b0c9df")
+	_environment.fog_light_energy = 1.0 if evening else 0.79
+	_environment.fog_density = 0.00024 if evening else 0.00019
+	_environment.fog_sun_scatter = 0.0 if evening else 0.12
+	_environment.fog_sky_affect = 0.025
+	_environment.glow_enabled = evening and _forward_plus
+	_sun.light_color = Color("#849cdf") if evening else Color("#ffdfb8")
+	_sun.light_energy = (0.13 if _forward_plus else 0.105) if evening else (1.83 if _forward_plus else 1.10)
+	_sun.light_specular = 0.10 if evening else (0.46 if _forward_plus else 0.35)
+	_sun.shadow_enabled = not evening
+	set_process(evening and DisplayServer.get_name() != "headless")
+	if evening and is_instance_valid(_camera) and is_processing():
+		_refresh_lamps()
+	elif not evening:
+		_shops.reset_lights()
+		for lamp in _lamps:
+			lamp.hide()
+		for light in _headlights:
+			light.hide()
+		_headlight_cars.clear()
+
+
+func _process(delta: float) -> void:
+	if not is_instance_valid(_camera):
+		return
+	_until_update -= delta
+	if _until_update <= 0.0 or _shops.outside_last_search(_camera.global_position):
+		_refresh_lamps()
+	_shops.advance(delta)
+	_update_headlights()
+
+
+func _refresh_lamps() -> void:
+	if not is_processing():
+		return
+	_until_update = UPDATE_INTERVAL
+	var eye := _camera.global_position
+	_shops.select_near(eye, -_camera.global_basis.z)
+	var focus := eye - _camera.global_basis.z * 26.0
+	var visible_emitters: Array[Vector2] = []
+	for index in _emitters.size():
+		var at: Vector3 = _emitters[index].at
+		if eye.distance_squared_to(at) < LAMP_DISTANCE * LAMP_DISTANCE:
+			visible_emitters.append(Vector2(focus.distance_squared_to(at), index))
+	visible_emitters.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
+	var count := mini(visible_emitters.size(), MAX_LAMPS)
+	for slot in count:
+		var source := _emitters[int(visible_emitters[slot].y)]
+		var lamp := _lamp_at(slot)
+		var offset: Vector3 = source.beam
+		var at: Vector3 = source.at
+		var scale: float = source.scale
+		var boulevard: bool = source.boulevard
+		var light_range := (29.0 if boulevard else 20.0) * scale
+		var intensity := float(source.get("energy", 5.4 if boulevard else 3.8))
+		lamp.look_at_from_position(at, at + offset)
+		lamp.spot_range = light_range
+		lamp.spot_angle = 66.0 if boulevard else 61.0
+		lamp.light_color = Color("#ffd299") if boulevard else Color("#ffbc80")
+		lamp.light_energy = intensity * (1.0 - smoothstep(116.0, LAMP_DISTANCE, eye.distance_to(at)))
+		lamp.show()
+	for slot in range(count, _lamps.size()):
+		_lamps[slot].hide()
+	if is_instance_valid(_traffic):
+		_headlight_cars = _traffic.headlight_candidates(eye, focus, HEADLIGHT_DISTANCE, MAX_HEADLIGHTS)
+
+
+func _lamp_at(index: int) -> SpotLight3D:
+	if index < _lamps.size():
+		return _lamps[index]
+	var lamp := SpotLight3D.new()
+	lamp.name = "StreetLight%d" % index
+	lamp.spot_attenuation = 0.88
+	lamp.spot_angle_attenuation = 0.62
+	lamp.light_specular = 0.34
+	lamp.shadow_enabled = index < SHADOW_LAMPS
+	lamp.shadow_bias = 0.07
+	lamp.distance_fade_enabled = true
+	lamp.distance_fade_begin = 148.0
+	lamp.distance_fade_shadow = 62.0
+	lamp.distance_fade_length = 49.0
+	add_child(lamp)
+	_lamps.append(lamp)
+	return lamp
+
+
+func _update_headlights() -> void:
+	var eye := _camera.global_position
+	for index in _headlight_cars.size():
+		if index == _headlights.size():
+			var source := SpotLight3D.new()
+			source.name = "Headlight%d" % index
+			source.light_color = Color("#e3efff")
+			source.light_specular = 0.30
+			source.spot_range = 34.0
+			source.spot_angle = 20.0
+			source.spot_attenuation = 0.92
+			source.spot_angle_attenuation = 0.85
+			source.shadow_enabled = index < 2
+			source.shadow_bias = 0.04
+			add_child(source)
+			_headlights.append(source)
+		var light := _headlights[index]
+		light.global_transform = _headlight_cars[index].headlight_pose()
+		light.light_energy = 2.45 * (1.0 - smoothstep(45.0, HEADLIGHT_DISTANCE, eye.distance_to(light.global_position)))
+		light.show()
+	for index in range(_headlight_cars.size(), _headlights.size()):
+		_headlights[index].hide()

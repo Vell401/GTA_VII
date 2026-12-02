@@ -86,19 +86,32 @@ func piece(kind: String, p: Vector3, size: Vector3, material: String, rot := Vec
 	var pose := furniture_frame * Transform3D(Basis.from_euler(rot).scaled_local(size),p)
 	var distance_group := ""
 	if interior_detail:
-		var at := pose.origin
-		if at.y < -0.5:
-			distance_group = "/room_studio"
-		elif at.z < -15.62:
-			distance_group = "/room_" + ("bath" if at.x < -28.42 else ("suite" if at.x < -9.5 else ("kitchen" if at.x<9.5 else "sala")))
-		else:
-			distance_group = "/room_" + ("garage" if at.x<0 else ("archive" if at.z>8.05 else "library"))
+		distance_group = "/room_" + _furnished_room(pose.origin)
 	elif is_small:
 		distance_group = "/detail"
 	var key := kind + "/" + material + distance_group
 	if not batches.has(key):
 		batches[key] = []
 	batches[key].append(pose)
+
+func _furnished_room(at: Vector3) -> String:
+	if at.y < -0.5:
+		if at.x < -12.56:
+			return "bunker"
+		if at.x > 12.64:
+			return "glasshouse"
+		return "studio"
+	if at.z < -27.13 and at.x > -18.4 and at.x < -9.3:
+		return "armory"
+	if at.z >= -15.62:
+		if at.x < 0:
+			return "garage"
+		return "archive" if at.z>8.05 else "library"
+	if at.x < -28.42:
+		return "bath"
+	if at.x < -9.5:
+		return "suite"
+	return "kitchen" if at.x<9.5 else "sala"
 
 func box(x: float, y: float, z: float, w: float, h: float, d: float, mat: String, solid := false, rot := Vector3.ZERO) -> void:
 	var p := Vector3(x,y,z)

@@ -2,11 +2,15 @@ extends RefCounted
 
 const Terrain := preload("res://scripts/world/terrain.gd")
 const Surfaces := preload("res://scripts/world/surface_materials.gd")
+const Retail := preload("res://scripts/buildings/retail_interior.gd")
+const StreetReflections := preload("res://scripts/buildings/street_reflections.gd")
 
 const TOWER_VARIANTS := 12
 const HOUSE_VARIANTS := 30
 const MIDRISE_VARIANTS := 6
 const WAREHOUSE_VARIANTS := 4
+const MIDRISE_FOOTPRINT := Vector2(0.95, 0.93)
+const PALOMA_CORNERS := ["L_07_00_1_0", "L_07_01_0_0"]
 const DISTRICT_TILE := 420.0
 const HOUSE_SHELL_TILE := 1800.0
 
@@ -66,6 +70,11 @@ const SHOP_FEATURES := [
 class Geometry:
 	var surface := SurfaceTool.new()
 	var solids: Array = []
+	var under_canopy: Array[Dictionary] = []
+	var cabinet_strip := Vector3.ZERO
+	var cabinet_axis := Vector3.RIGHT
+	var cabinet_half_length := 0.0
+	var cabinet_lens := false
 	var glazing: SurfaceTool
 	var shop_type := SHOP_PRINT
 
@@ -76,6 +85,13 @@ class Geometry:
 	func face(a: Vector3, b: Vector3, c: Vector3, color: Color) -> void:
 		var normal := (c - a).cross(b - a).normalized()
 		for point in [a, b, c]:
+			if cabinet_half_length > 0.0:
+				var along := clampf((point - cabinet_strip).dot(cabinet_axis), -cabinet_half_length, cabinet_half_length)
+				var light_ray: Vector3 = cabinet_strip + along * cabinet_axis - point
+				var distance_squared := maxf(light_ray.length_squared(), 0.001)
+				var incidence := maxf(normal.dot(light_ray / sqrt(distance_squared)), 0.0)
+				var illumination := (incidence + 0.18) / (0.66 + distance_squared * 0.68)
+				surface.set_uv(Vector2(illumination, -2.0 if cabinet_lens else -1.0))
 			surface.set_normal(normal)
 			surface.set_color(color)
 			surface.add_vertex(point)
@@ -150,7 +166,16 @@ class Geometry:
 		return mesh
 
 
-static func build(parent: Node3D, lots: Array, streamer: Node3D = null) -> Dictionary:
+static func supplemental_lots(lots: Array) -> Dictionary:
+	var infill := _infill_lots(lots, PALOMA_INFILL)
+	return {
+		"infill": infill,
+		"row_connectors": _infill_lots(lots + infill, PALOMA_ROW_CONNECTORS, true),
+	}
+
+
+static func build(parent: Node3D, lots: Array, streamer: Node3D = null,
+		include_infill := true) -> Dictionary:
 	var material := ShaderMaterial.new()
 	material.shader = ARCHITECTURE
 	material.set_shader_parameter("plaster_map", Surfaces.PLASTER)
@@ -166,6 +191,10 @@ static func build(parent: Node3D, lots: Array, streamer: Node3D = null) -> Dicti
 	window_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var counts := {"tower": 0, "house": 0, "midrise": 0, "warehouse": 0}
 	var catalog := {}
+	var retail_models := {}
+	var fitted_lights: Array[Dictionary] = []
+	var retail_finish := Retail.material()
+	var shop_rooms := 0
 	var groups := {}
 	var house_facades := {}
 	var facade_faces := {}
@@ -174,12 +203,19 @@ static func build(parent: Node3D, lots: Array, streamer: Node3D = null) -> Dicti
 	var collider_count := 0
 	var street_counts := [0, 0, 0]
 	var campus_count := 0
+	var ordinary_midrise_count := 0
 	var root := Node3D.new()
 	root.name = "Buildings"
 	parent.add_child(root)
 	var shape_cache := {}
-	var infill := _infill_lots(lots, PALOMA_INFILL)
-	var row_connectors := _infill_lots(lots + infill, PALOMA_ROW_CONNECTORS, true)
+	var extra := supplemental_lots(lots) if include_infill else {"infill": [], "row_connectors": []}
+	var infill: Array = extra.infill
+	var row_connectors: Array = extra.row_connectors
+	var display_glass := ShaderMaterial.new()
+	display_glass.shader = preload("res://scripts/buildings/display_glass.gdshader")
+	var reflections := StreetReflections.new(lots + infill + row_connectors)
+	reflections.bind(display_glass)
+	reflections.bind(material)
 	for lot: Dictionary in lots + infill + row_connectors:
 		var kind: String = lot.get("kind", "house")
 		if not counts.has(kind):
@@ -194,7 +230,7 @@ static func build(parent: Node3D, lots: Array, streamer: Node3D = null) -> Dicti
 			maxf(2.0, float(lot.get("height", 6.0))),
 			maxf(1.0, float(lot.get("depth", 10.0))))
 		var lot_id: String = lot.get("id", "")
-		var paloma_front := ["L_07_00_1_0", "L_07_01_0_0"].find(lot_id)
+		var paloma_front := PALOMA_CORNERS.find(lot_id)
 		var infill_design: int = lot.get("infill", -1)
 		var position: Vector3 = lot.get("position", Vector3.ZERO)
 		var street_family := -1
@@ -213,6 +249,8 @@ static func build(parent: Node3D, lots: Array, streamer: Node3D = null) -> Dicti
 				if campus and size.y >= 28.0:
 					skyline_height = size.y
 					size.y *= 0.79
+			else:
+				ordinary_midrise_count += 1
 		var shop_type: int = SHOP_TYPES[variant % SHOP_TYPES.size()]
 		if paloma_front >= 0:
 			shop_type = SHOP_CAFE if paloma_front == 0 else SHOP_PRINT
@@ -220,7 +258,10 @@ static func build(parent: Node3D, lots: Array, streamer: Node3D = null) -> Dicti
 			shop_type = _named_shop_type(lot_id, shop_type)
 		elif lot_id == "Arc Maritime":
 			shop_type = SHOP_REPAIR
-		var geometry_key := [kind, variant, size, paloma_front, infill_design, street_family, skyline_height, laurel_corner, shop_type, atelier]
+		var grid_id := lot_id.split("_") if lot_id.begins_with("L_") else PackedStringArray()
+		var open_shop := kind == "midrise" and paloma_front < 0 and street_family < 0 and infill_design < 0 \
+			and grid_id.size() == 5 and size.x >= 15.0 and size.z >= 11.0 and size.y >= 8.0
+		var geometry_key := [kind, variant, size, paloma_front, infill_design, street_family, skyline_height, laurel_corner, shop_type, atelier, open_shop]
 		if not catalog.has(geometry_key):
 			var geo := Geometry.new()
 			geo.shop_type = shop_type
@@ -243,10 +284,20 @@ static func build(parent: Node3D, lots: Array, streamer: Node3D = null) -> Dicti
 					elif street_family >= 0:
 						_street_building(geo, size, street_family, variant, skyline_height, laurel_corner, atelier)
 					else:
-						_commercial(geo, variant, size, false)
+						_commercial(geo, variant, size, false, open_shop)
 				"warehouse": _commercial(geo, variant, size, true)
-			catalog[geometry_key] = [geo.finish(material, window_material), geo.solids]
+			catalog[geometry_key] = [geo.finish(material, display_glass if open_shop else window_material),
+				geo.solids, geo.under_canopy]
 		var pose := Transform3D(Basis(Vector3.UP, float(lot.get("rotation", 0.0))), position)
+		for fitting: Dictionary in catalog[geometry_key][2]:
+			fitted_lights.append({"mount": pose * fitting.mount, "target": pose * fitting.target,
+				"outward": pose.basis * fitting.outward, "stock": fitting.stock})
+		if open_shop:
+			var tenant := Retail.frontage_style(int(grid_id[1]), int(grid_id[2]), int(grid_id[3]), int(grid_id[4])) % Retail.NAMES.size()
+			var front := pose.translated_local(Vector3.FORWARD * size.z * MIDRISE_FOOTPRINT.y * 0.5)
+			Retail.stations(root, streamer, retail_models, Geometry, retail_finish, front,
+				size.x * MIDRISE_FOOTPRINT.x - 0.46, tenant)
+			shop_rooms += 1
 		if house_facades.has(geometry_key):
 			var facade: Mesh = house_facades[geometry_key]
 			streamer.register_house_facade(facade, pose)
@@ -271,13 +322,13 @@ static func build(parent: Node3D, lots: Array, streamer: Node3D = null) -> Dicti
 				_street_front_walk(root, pose, size, street_family)
 			if laurel_corner:
 				_bay_laurel_side_court(root, material, pose)
-				_street_walk_display(root, material, Vector2(-208.3, -848.6), PI * 0.5, false)
+				_street_walk_display(root, material, Vector2(-208.3, -848.6), PI * 0.5, false, fitted_lights)
 			if street_family != STREET_RESIDENTIAL and (campus or (variant + int(roundf(position.x))) % 3 != 1):
 				_street_shop_sign(root, pose, size, variant, lot_id if lot.has("street_family") else "")
 			if campus:
 				_campus_entry_terrace(root, material, pose, size, street_family, lot.get("campus_apron", 4.0))
 			if lot_id == "Pacific Gallery":
-				_street_walk_display(root, material, Vector2(-194.8, -583.7), 0.0, true)
+				_street_walk_display(root, material, Vector2(-194.8, -583.7), 0.0, true, fitted_lights)
 				_gallery_blade_sign(root, material, pose, size)
 		if lot_id in SHOP_FEATURES:
 			_shop_threshold_display(root, material, pose, size, shop_type)
@@ -335,6 +386,10 @@ static func build(parent: Node3D, lots: Array, streamer: Node3D = null) -> Dicti
 	counts["paloma_infill"] = infill.size()
 	counts["row_connectors"] = row_connectors.size()
 	counts["campus_fronts"] = campus_count
+	counts["recessed_midrise_fronts"] = ordinary_midrise_count
+	counts["furnished_shop_rooms"] = shop_rooms
+	counts["shop_fitout_models"] = retail_models.size()
+	counts["fitted_lights"] = fitted_lights
 	counts["historic_fronts"] = street_counts[STREET_STONE]
 	counts["ceramic_fronts"] = street_counts[STREET_TILE]
 	counts["residential_fronts"] = street_counts[STREET_RESIDENTIAL]
@@ -1166,11 +1221,20 @@ static func _campus_entry_terrace(parent: Node3D, material: Material, pose: Tran
 	_add_site_mesh(parent, plaza, material)
 
 
-static func _street_walk_display(parent: Node3D, material: Material, at: Vector2, angle: float, gallery: bool) -> void:
+static func _street_walk_display(parent: Node3D, material: Material, at: Vector2, angle: float, gallery: bool,
+		fixtures: Array[Dictionary]) -> void:
 	var geo := Geometry.new()
 	var facing := Basis(Vector3.UP, angle)
 	var base := Vector3(at.x, Terrain.surface_at(at.x, at.y) + 0.16, at.y)
 	var pose := Transform3D(facing, base)
+	# A work light on the back of the display reaches the prints or the repair bench.
+	var bracket := pose * Vector3(0, 1.89, 0.23)
+	var arm := bracket - facing.z * 0.53
+	for hand: float in [-0.37, 0.37]:
+		var bar := facing.x * hand
+		geo.rod(base + bar + facing.z * 0.19 + Vector3.UP * 0.70, bracket + bar, 0.027, METAL, 6)
+		geo.rod(bracket + bar, arm + bar, 0.028, METAL, 6)
+	fixtures.append({"mount": arm, "target": base + Vector3.UP * 0.83, "outward": -facing.z, "stock": true})
 	var oak := Color("#916e48")
 	var ivory := Color("#c2b095")
 	var accent := Color("#326d64") if gallery else Color("#a7543e")
@@ -1331,6 +1395,8 @@ static func _street_shopfront(geo: Geometry, base: Vector3, family: int, variati
 	geo.box(Vector3(0, 0.06, -base.z * 0.5 + 1.14), Vector3(base.x, 0.12, 2.43), Color("#aaa08b"))
 	var count := clampi(roundi(base.x / 5.4), 3, 7)
 	var bay := base.x / count
+	var door_bay := posmod(-variation, 3)
+	var stock_bay := (door_bay + 1) % count
 	for j in count:
 		var u := (float(j) + 0.5 - count * 0.5) * bay
 		var width := bay * 0.86
@@ -1348,6 +1414,12 @@ static func _street_shopfront(geo: Geometry, base: Vector3, family: int, variati
 				Vector3(width, 0.13, 0.83), frame)
 			_edge_box(geo, Vector3.ZERO, base, 0, u, 3.38, 0.57,
 				Vector3(width, 0.10, 0.12), bronze)
+		if j == door_bay or j == stock_bay:
+			var front := -base.z * 0.5
+			var shaded := (j + variation) % 2 == 0
+			var mount := Vector3(u, 3.373 if shaded else base.y - 0.335, front + (-0.17 if shaded else 0.65))
+			var target := Vector3(u, 0.96 if j == stock_bay else 0.10, front + (0.90 if j == stock_bay else -1.65))
+			geo.under_canopy.append({"mount": mount, "target": target, "outward": Vector3.FORWARD, "stock": j == stock_bay})
 	for side in [1, 2, 3]:
 		var span := core.x if side % 2 == 0 else core.z
 		var units := clampi(roundi(span / 4.6), 2, 7)
@@ -1358,6 +1430,9 @@ static func _street_shopfront(geo: Geometry, base: Vector3, family: int, variati
 				_podium_doors(geo, core, side, u, width * 0.85, glass, wood, frame, core_origin)
 				_edge_box(geo, core_origin, core, side, u, 3.29, 0.46, Vector3(width, 0.18, 1.42), tile)
 				_edge_box(geo, core_origin, core, side, u, 0.075, 0.48, Vector3(width * 0.75, 0.15, 1.35), wall, true)
+				var front := _shop_space(core_origin, core, side)
+				geo.under_canopy.append({"mount": front * Vector3(u, 3.20, -0.56),
+					"target": front * Vector3(u, 0.11, -2.35), "outward": -front.basis.z, "stock": false})
 				continue
 			if laurel_corner and side == 1 and i == units / 2 - 1:
 				_shop_interior(geo, core, side, u, width * 0.88, 0, wood, frame, core_origin)
@@ -1796,7 +1871,14 @@ static func _shop_interior(geo: Geometry, core: Vector3, side: int, u: float, wi
 	for j in [-1, 1]:
 		_edge_box(geo, origin, core, side, u + j * width * 0.43, 2.02, COUNTER, Vector3(0.11, 2.23, 0.12), frame)
 	_edge_box(geo, origin, core, side, u, 3.15, COUNTER, Vector3(width * 0.86, 0.12, 0.14), frame)
-	_edge_box(geo, origin, core, side, u, 2.81, 0.75, Vector3(width * 0.76, 0.085, 0.16), lamp)
+	# Illuminate the contents from their own fitted strip, including in the GL light budget.
+	# Opaque cabinet vertices use the otherwise empty UV channel for the diffuse falloff.
+	geo.cabinet_strip = pose * Vector3(u, 2.81, -1.33)
+	geo.cabinet_axis = pose.basis.x
+	geo.cabinet_half_length = width * 0.38
+	geo.cabinet_lens = true
+	_edge_box(geo, origin, core, side, u, 2.81, 1.33, Vector3(width * 0.76, 0.085, 0.16), lamp)
+	geo.cabinet_lens = false
 	_panel(geo, origin, core, side, u, 1.00, width * 0.76, 1.66, pale, 0.040)
 	match geo.shop_type:
 		SHOP_PRINT:
@@ -1805,6 +1887,8 @@ static func _shop_interior(geo: Geometry, core: Vector3, side: int, u: float, wi
 			_repair_display(geo, origin, core, side, u, width, wood, pose)
 		SHOP_CAFE:
 			_cafe_display(geo, origin, core, side, u, width, design, wood, pose)
+	geo.cabinet_half_length = 0.0
+	geo.surface.set_uv(Vector2.ZERO)
 	if width > 1.4:
 		_shop_glass(geo, origin, core, side, u, 0.94, width * 0.83, 2.12,
 			COUNTER - 0.05, Color(0.32, 0.43, 0.43))
@@ -1908,10 +1992,16 @@ static func _cafe_display(geo: Geometry, origin: Vector3, core: Vector3, side: i
 			_court_shrub(geo, tip - Vector3.UP * 0.049, Vector3(0.079, 0.13, 0.077), color)
 
 
-static func _commercial(geo: Geometry, variant: int, size: Vector3, warehouse: bool) -> void:
+static func is_ordinary_midrise(lot: Dictionary) -> bool:
+	return lot.kind == "midrise" and lot.id not in PALOMA_CORNERS and int(lot.get("infill", -1)) < 0 \
+		and int(lot.get("street_family", street_family_for(lot.id, lot.position))) < 0
+
+
+static func _commercial(geo: Geometry, variant: int, size: Vector3, warehouse: bool, open_shop := false) -> void:
 	var color := Color(["#aa9b85","#a4ada5","#c1a380","#aaa0a0","#b1a491","#8d9ba4"][variant])
 	var accent := Color(["#6d483e","#395751","#695044","#56616e","#875d45","#3d505b"][variant])
-	var main := Vector3(size.x * 0.95, size.y * (0.76 if warehouse else 0.90), size.z * 0.93)
+	var main := Vector3(size.x * MIDRISE_FOOTPRINT.x, size.y * (0.76 if warehouse else 0.90),
+		size.z * MIDRISE_FOOTPRINT.y)
 	if warehouse:
 		geo.box(Vector3.UP * main.y * 0.5, main, color, true)
 		if variant in [1,3]:
@@ -1952,12 +2042,11 @@ static func _commercial(geo: Geometry, variant: int, size: Vector3, warehouse: b
 			second.y = maxf(0.35, second.y)
 			_tower_block(geo, upper, second, variant, color.lightened(0.15), glazing)
 			geo.box(upper + Vector3.UP * second.y, Vector3(second.x * 1.05, 0.30, second.z * 1.05), accent)
-		_tower_block(geo, Vector3.ZERO, main, variant + 12, color, glazing, 0.0, true)
+		_mixed_use_block(geo, main, variant, color, accent, glazing, open_shop)
 		geo.box(Vector3.UP * main.y, Vector3(main.x * 1.02, 0.23, main.z * 1.02), color.darkened(0.15))
 		for side in 4:
 			var span := main.x if side % 2 == 0 else main.z
 			_edge_box(geo, Vector3.ZERO, main, side, 0, main.y + 0.13, 0.04, Vector3(span, 0.34, 0.18), accent)
-		_midrise_trim(geo, main, variant, accent, color)
 		_crown(geo, Vector3.UP * main.y, main, accent, variant, 0.38)
 	var units := 2 if variant % 2 == 0 else 3
 	for i in units:
@@ -1965,28 +2054,248 @@ static func _commercial(geo: Geometry, variant: int, size: Vector3, warehouse: b
 			Vector3(1.25, 0.80, 1.0), METAL)
 
 
-static func _midrise_trim(geo: Geometry, size: Vector3, style: int, accent: Color, stone: Color) -> void:
+static func _mixed_use_block(geo: Geometry, size: Vector3, style: int, wall: Color, accent: Color,
+		glass: Color, open_shop: bool) -> void:
+	var cut := minf(0.23, minf(size.x, size.z) * 0.065)
+	var outline := _footprint(size, cut)
+	geo.solids.append([Vector3.UP * size.y * 0.5, size, cut])
+	var roof := Vector3.UP * size.y
+	if style == 2:
+		wall = Color("#a88671")
+		wall.a = 0.80
+	for i in outline.size():
+		var a := outline[i]
+		var b := outline[(i + 1) % outline.size()]
+		geo.face(a + roof, b + roof, roof, wall.darkened(0.12))
+		geo.face(b, a, Vector3.ZERO, wall.darkened(0.12))
+		if i % 2 == 1:
+			geo.quad(a, b, b + roof, a + roof, wall.lightened(0.12))
+	var lobby := minf(size.y * 0.58, 4.09)
+	var floors := clampi(roundi((size.y - lobby) / (3.45 if style in [0, 2, 4] else 3.80)), 1, 16)
+	var step := (size.y - lobby) / floors
+	var ledge := wall.lightened(0.24)
+	ledge.a = 1.0
+	var frame := Color(accent.darkened(0.41), 0.22)
 	for side in 4:
-		var span := size.x if side % 2 == 0 else size.z
-		var bays := clampi(roundi(span / 5.4), 1, 8)
-		var bay := span / bays
-		if style in [0, 4]:
-			var y := size.y - minf(size.y * 0.15, 2.0)
-			for i in bays:
-				var u := (float(i) + 0.5 - bays * 0.5) * bay
-				if (i + side) % 2 == 0:
-					_balcony(geo, Vector3.ZERO, size, side, u, y, bay * 0.75, stone.lightened(0.15), accent)
-		elif style in [1, 2]:
-			for i in bays + 1:
-				var u := clampf((i - bays * 0.5) * bay, -span * 0.5 + 0.32, span * 0.5 - 0.32)
-				_edge_box(geo, Vector3.ZERO, size, side, u, size.y * 0.66, 0.14,
-					Vector3(0.30, size.y * 0.66, 0.47), accent)
-		else:
-			var level := size.y * 0.64
-			_edge_box(geo, Vector3.ZERO, size, side, 0, level, 0.07,
-				Vector3(span * 0.97, 0.25, 0.49), accent)
-			for i in bays:
-				var u := (float(i) + 0.5 - bays * 0.5) * bay
-				if i % 2 == 0:
-					_edge_box(geo, Vector3.ZERO, size, side, u, size.y + 0.29, -0.22,
-						Vector3(bay * 0.76, 0.60, 0.18), stone.darkened(0.18))
+		var depth := size.z if side % 2 == 0 else size.x
+		var width := (size.x if side % 2 == 0 else size.z) - cut * 2.0
+		var turn := Basis(Vector3.UP, side * PI * 0.5)
+		var facade := Transform3D(turn, turn * Vector3(0, 0, -depth * 0.5))
+		_mixed_use_lobby(geo, facade, width, depth, lobby, side, style, wall, frame, glass, open_shop and side == 0)
+		var pitch: float = [3.28, 4.05, 2.78, 4.65, 3.15, 4.35][style]
+		var openings := clampi(roundi(width / pitch), 1, 14)
+		var bay := width / openings
+		var opening_width := bay * float([0.66, 0.76, 0.58, 0.73, 0.63, 0.79][style])
+		var sill := step * float([0.21, 0.16, 0.24, 0.12, 0.22, 0.16][style])
+		var opening_height := step * float([0.60, 0.66, 0.58, 0.68, 0.62, 0.65][style])
+		var recess := minf(depth * 0.29, float([0.33, 0.29, 0.48, 0.33, 0.48, 0.27][style]))
+		for i in floors:
+			var y := lobby + step * i
+			for column in openings:
+				var left := column * bay - width * 0.5
+				var center := left + bay * 0.5
+				var cell := Rect2(left, y, bay, step)
+				var opening := Rect2(center - opening_width * 0.5, y + sill, opening_width, opening_height)
+				var gallery := style == 1 and side in [0, 3] and openings >= 5 \
+					and (column < 2 or column >= openings - 2)
+				if gallery and column in [1, openings - 2]:
+					opening.size.y = opening.end.y - y - 0.13
+					opening.position.y = y + 0.13
+				var tint := glass.lightened(float((i * 13 + column * 7 + side * 3 + style) % 12) * 0.018)
+				if style == 4 and side in [0, 1] and column % 3 == 1:
+					# Stacked, three-sided reading bays distinguish the older street frontage.
+					_facade_quad(geo, facade, cell, 0.0, wall)
+					var oriel := facade.translated_local(Vector3(center, y + 0.035, -0.035))
+					_oriel(geo, oriel, bay * 0.96, step - 0.05, accent, ledge, tint)
+					continue
+				_open_masonry(geo, facade, cell, opening, recess, wall, ledge)
+				var mullions := 2 if style in [1, 3, 5] else 1
+				_recessed_window(geo, facade, opening, recess, frame, tint, mullions)
+				if style != 5 and not gallery:
+					_edge_box(geo, Vector3.ZERO, size, side, center, opening.position.y + 0.012, 0.041,
+						Vector3(opening_width * 1.10, 0.085, 0.19), ledge)
+				if style == 3 and side in [0, 1] and (i + column) % 3 == 1 and bay > 2.6:
+					_balcony(geo, Vector3.ZERO, size, side, center, y + sill - 0.15,
+						opening_width * 1.17, ledge.darkened(0.10), accent)
+				if gallery and column in [1, openings - 1]:
+					_apartment_gallery(geo, facade, size, side, center - bay * 0.5, y + 0.075,
+						bay * 1.91, ledge, accent, i)
+				if style == 5 and side in [0, 3]:
+					_sunshade(geo, facade, center, opening.end.y + 0.08, bay * 0.94, ledge, accent)
+			if style in [0, 4, 5]:
+				_edge_box(geo, Vector3.ZERO, size, side, 0.0, y + 0.035, 0.04,
+					Vector3(width, minf(0.12, step * 0.12), 0.15), ledge)
+		if style in [2, 4] and width > 8.0:
+			# Downspout and standoffs follow the outer pier between opening and corner.
+			var pipe := width * 0.5 - 0.22
+			geo.rod(facade * Vector3(pipe, size.y - 0.34, -0.115),
+				facade * Vector3(pipe, 0.30, -0.115), 0.058, METAL.darkened(0.18), 6)
+			for row in floors + 1:
+				var y := minf(lobby * 0.5 + row * step, size.y - 0.43)
+				_edge_box(geo, Vector3.ZERO, size, side, pipe, y, 0.083, Vector3(0.15, 0.07, 0.18), frame)
+
+
+static func _apartment_gallery(geo: Geometry, facade: Transform3D, size: Vector3, side: int,
+		x: float, y: float, width: float, slab: Color, accent: Color, floor_index: int) -> void:
+	_edge_box(geo, Vector3.ZERO, size, side, x, y, 0.67, Vector3(width, 0.20, 1.48), slab, true)
+	var guard := Color(accent.darkened(0.22), 0.27)
+	var outer := 1.32
+	var span := width - 0.19
+	_edge_box(geo, Vector3.ZERO, size, side, x, y + 0.57, outer,
+		Vector3(span, 0.88, 0.092), slab.darkened(0.09), true)
+	for z: float in [1.32, 0.12]:
+		_edge_box(geo, Vector3.ZERO, size, side, x, y + (1.13 if z > 1.0 else -0.03), z,
+			Vector3(span + 0.07, 0.066, 0.088), guard)
+	var panels := maxi(2, roundi(span / 1.66))
+	for i in panels + 1:
+		var post := x + span * (float(i) / panels - 0.5)
+		_edge_box(geo, Vector3.ZERO, size, side, post, y + 0.64, outer + 0.065,
+			Vector3(0.046, 0.98, 0.052), guard)
+	for end_sign: int in [-1, 1]:
+		var end := x + end_sign * span * 0.5
+		_edge_box(geo, Vector3.ZERO, size, side, end, y + 0.54, outer * 0.49,
+			Vector3(0.115, 0.84, outer), slab, true)
+		geo.rod(facade * Vector3(end, y + 1.13, -outer), facade * Vector3(end, y + 1.13, -0.08),
+			0.035, guard, 6)
+	if floor_index % 2 == 0:
+		var at := facade * Vector3(x + width * 0.32, y + 0.13, -0.73)
+		geo.rod(at, at + Vector3.UP * 0.38, 0.21, Color("#a66f4d"), 10)
+		_court_shrub(geo, at + Vector3.UP * 0.35, Vector3(0.38, 0.88, 0.35), Color("#5b754f"))
+
+
+static func _sunshade(geo: Geometry, facade: Transform3D, center: float, y: float, width: float,
+		trim: Color, accent: Color) -> void:
+	# Tilted ceramic blades on real steel brackets cast separate shadows over the glass.
+	var ceramic := trim.lerp(Color("#93afa4"), 0.45)
+	ceramic.a = 0.89
+	var bracket := Color(accent, 0.22)
+	for hand: float in [-0.39, 0.39]:
+		var x := center + width * hand
+		geo.rod(facade * Vector3(x,y+0.14,0.01), facade * Vector3(x,y-0.18,-0.83), 0.034, bracket, 6)
+	for i in 3:
+		var z := -0.19 - i * 0.25
+		var x := center - width * 0.5
+		var a := facade * Vector3(x,y,z)
+		var b := facade * Vector3(x+width,y,z)
+		var lip := facade.basis * Vector3(0,-0.11,-0.16)
+		var edge := facade.basis * Vector3(0,-0.041,0)
+		geo.quad(a,a+lip,b+lip,b,ceramic)
+		geo.quad(a+lip,a+lip+edge,b+lip+edge,b+lip,ceramic.darkened(0.09))
+		geo.quad(a+edge,b+edge,b+lip+edge,a+lip+edge,ceramic.darkened(0.17))
+
+
+static func _mixed_use_lobby(geo: Geometry, facade: Transform3D, width: float, depth: float, height: float,
+		side: int, style: int, wall: Color, frame: Color, glass: Color, open_shop: bool) -> void:
+	var bays := clampi(roundi(width / (4.75 if side == 0 else 5.55)), 1, 12)
+	var bay := width / bays
+	var entrance := floori(bays * 0.5)
+	var finish := wall.darkened(0.08)
+	var reveal := wall.lightened(0.17)
+	reveal.a = 1.0
+	for column in bays:
+		var left := column * bay - width * 0.5
+		var street_entry := side == 0 and column == entrance
+		var cell := Rect2(left, 0, bay, height)
+		var display := side != 2
+		var sill := 0.035 if street_entry else height * (0.13 if display else 0.33)
+		var head := height * (0.78 if display else 0.63)
+		var opening_width := minf(bay * (0.85 if display else 0.60), 5.15)
+		var opening := Rect2(left + (bay - opening_width) * 0.5, sill, opening_width, head - sill)
+		var recess := minf(depth * 0.29, 0.78 if street_entry else 0.47)
+		_open_masonry(geo, facade, cell, opening, recess, finish, reveal)
+		var tint := glass.lerp(Color("#b39a79"), 0.18 + ((column + side + style) % 3) * 0.11)
+		tint.a = 0.625 if street_entry else (0.60 if display else 0.50)
+		_recessed_window(geo, facade, opening, recess, frame, tint, 3 if display else 2, open_shop)
+		if street_entry:
+			var door_width := opening_width * 0.43
+			var door_height := minf(2.62, opening.size.y * 0.86)
+			var center := opening.get_center().x
+			var rail := minf(0.092, door_width * 0.15)
+			var z := recess * 0.79
+			var start := center - door_width * 0.5
+			var door_frame := frame.darkened(0.28)
+			for edge: float in [start, start + door_width - rail]:
+				_facade_quad(geo, facade, Rect2(edge, sill, rail, door_height), z, door_frame)
+			_facade_quad(geo, facade, Rect2(start + rail, sill, door_width - 2.0 * rail, 0.15), z, door_frame)
+			_facade_quad(geo, facade, Rect2(start + rail, sill + door_height - rail, door_width - 2.0 * rail, rail), z, door_frame)
+			var handle_x := start + door_width - rail * 1.65
+			var handle_y := sill + minf(0.83, door_height * 0.44)
+			var handle_top := handle_y + minf(0.41, door_height * 0.15)
+			var metal := Color(0.73, 0.62, 0.43, 0.20)
+			var grip := z - 0.085
+			geo.rod(facade * Vector3(handle_x, handle_y, grip), facade * Vector3(handle_x, handle_top, grip),
+				minf(0.026, rail * 0.43), metal, 8)
+			for y: float in [handle_y, handle_top]:
+				geo.rod(facade * Vector3(handle_x, y, grip), facade * Vector3(handle_x, y, z), 0.017, metal, 6)
+	var plinth := height * 0.085
+	var threshold := (entrance + 0.5) * bay - width * 0.5
+	if open_shop:
+		Retail.shell(geo, facade, width, height, threshold, style)
+	if side == 0:
+		# Leave the center of the entrance open down to its threshold.
+		var door := minf(bay * 0.85, 5.15)
+		var gap_a := threshold - door * 0.5
+		var gap_b := threshold + door * 0.5
+		_facade_quad(geo, facade, Rect2(-width * 0.5, 0, gap_a + width * 0.5, plinth), -0.033, finish.darkened(0.34))
+		_facade_quad(geo, facade, Rect2(gap_b, 0, width * 0.5 - gap_b, plinth), -0.033, finish.darkened(0.34))
+	else:
+		_facade_quad(geo, facade, Rect2(-width * 0.5, 0, width, plinth), -0.033, finish.darkened(0.34))
+
+
+static func _open_masonry(geo: Geometry, facade: Transform3D, cell: Rect2, opening: Rect2, depth: float,
+		wall: Color, reveal: Color) -> void:
+	var lo := cell.position
+	var hi := cell.end
+	var a := opening.position
+	var b := opening.end
+	_facade_quad(geo, facade, Rect2(lo.x, lo.y, cell.size.x, a.y - lo.y), 0.0, wall)
+	_facade_quad(geo, facade, Rect2(lo.x, b.y, cell.size.x, hi.y - b.y), 0.0, wall)
+	_facade_quad(geo, facade, Rect2(lo.x, a.y, a.x - lo.x, opening.size.y), 0.0, wall)
+	_facade_quad(geo, facade, Rect2(b.x, a.y, hi.x - b.x, opening.size.y), 0.0, wall)
+	var low_left := facade * Vector3(a.x, a.y, 0)
+	var low_right := facade * Vector3(b.x, a.y, 0)
+	var top_left := facade * Vector3(a.x, b.y, 0)
+	var top_right := facade * Vector3(b.x, b.y, 0)
+	var inside := facade.basis.z * depth
+	geo.quad(low_left, low_left + inside, top_left + inside, top_left, reveal)
+	geo.quad(low_right + inside, low_right, top_right, top_right + inside, reveal)
+	geo.quad(low_left, low_right, low_right + inside, low_left + inside, reveal.lightened(0.07))
+	geo.quad(top_left + inside, top_right + inside, top_right, top_left, reveal.darkened(0.17))
+
+
+static func _recessed_window(geo: Geometry, facade: Transform3D, opening: Rect2, depth: float,
+		frame: Color, glass: Color, panes: int, clear := false) -> void:
+	var lo := opening.position
+	var hi := opening.end
+	var trim := minf(0.071, minf(opening.size.x, opening.size.y) * 0.095)
+	var z := depth - trim * 0.47
+	# Continuous glazing closes the opening behind the frame at grazing angles.
+	var glazing := opening.grow(trim * 0.15)
+	if clear:
+		var a := glazing.position
+		var b := glazing.end
+		geo.pane(facade * Vector3(a.x, a.y, depth), facade * Vector3(b.x, a.y, depth),
+			facade * Vector3(b.x, b.y, depth), facade * Vector3(a.x, b.y, depth), Color(0.52,0.64,0.64,0.088))
+	else:
+		_facade_quad(geo, facade, glazing, depth, glass, true)
+	_facade_quad(geo, facade, Rect2(lo.x, lo.y, opening.size.x, trim), z, frame)
+	_facade_quad(geo, facade, Rect2(lo.x, hi.y - trim, opening.size.x, trim), z, frame)
+	_facade_quad(geo, facade, Rect2(lo.x, lo.y + trim, trim, opening.size.y - trim * 2.0), z, frame)
+	_facade_quad(geo, facade, Rect2(hi.x - trim, lo.y + trim, trim, opening.size.y - trim * 2.0), z, frame)
+	for i in range(1, panes):
+		var left := lo.x + opening.size.x * i / panes - trim * 0.5
+		_facade_quad(geo, facade, Rect2(left, lo.y + trim, trim, opening.size.y - trim * 2.0), z, frame)
+
+
+static func _facade_quad(geo: Geometry, facade: Transform3D, rect: Rect2, depth: float,
+		color: Color, window := false) -> void:
+	var minp := rect.position
+	var maxp := rect.end
+	var a := facade * Vector3(minp.x, minp.y, depth)
+	var b := facade * Vector3(maxp.x, minp.y, depth)
+	var c := facade * Vector3(maxp.x, maxp.y, depth)
+	var d := facade * Vector3(minp.x, maxp.y, depth)
+	if window:
+		geo.window_quad(a, b, c, d, color)
+	else:
+		geo.quad(a, b, c, d, color)

@@ -6,6 +6,7 @@ const ARCHIVE_OUT := Vector3(25.3,0,6.1)
 const ARCHIVE_IN := Vector3(25.3,0,10.0)
 const POOL_TRAVEL := 10.1
 const SHELF_TRAVEL := 3.9
+const ESTATE_LAYER := 1 << 10
 var pool := AnimatableBody3D.new()
 var shelf := AnimatableBody3D.new()
 var pool_amount := 0.0
@@ -16,33 +17,81 @@ var visitor: Node3D
 var colliders_ready := false
 var joinery := preload("res://scripts/estates/house_joinery.gd").new(self)
 var activities := preload("res://scripts/estates/house_activities.gd").new()
+var secrets := preload("res://scripts/estates/secret_passages.gd").new()
+var armory := preload("res://scripts/estates/wardrobe_room.gd").new()
+var glasshouse := preload("res://scripts/estates/hidden_glasshouse.gd").new()
+var bunker := preload("res://scripts/estates/tidal_bunker.gd").new()
+var enclosed_camera: Camera3D
+var outside_mask := 0
 
 func _ready() -> void:
 	begin()
+	secrets.name = "SecretPassages"
+	add_child(secrets)
 	_ground()
 	_residence()
 	joinery.floors()
 	joinery.carriage_roof()
 	_gallery_and_gate()
+	preload("res://scripts/estates/gallery.gd").build(self)
 	_court_frontages()
 	_curios()
 	_garden()
 	interior_detail = true
 	preload("res://scripts/estates/bath_suite.gd").build(self,joinery)
 	_furnish()
+	add_child(armory)
+	armory.build(self,secrets)
 	_workshop()
 	_optics_bench()
 	_pigment_station()
 	_garage_equipment()
 	preload("res://scripts/estates/workrooms.gd").build(self)
+	glasshouse.build(self,secrets)
+	add_child(bunker)
+	bunker.build(self,secrets)
 	joinery.contact()
 	interior_detail = false
 	_machinery()
+	secrets.register_sound("pool","pool",Vector3(1,-.28,7.6),pool_amount)
+	secrets.register_sound("archive","archive",Vector3(21.3,1.1,8.05),shelf_amount)
 	finish()
 	joinery.lighting()
 	activities.name = "VidaDeLaCasa"
 	add_child(activities)
+	preload("res://scripts/estates/estate_room_visibility.gd").install(self)
+	for visual: VisualInstance3D in find_children("*","VisualInstance3D",true,false):
+		# The vanity glass has a dedicated reflection exclusion layer of its own.
+		if visual.layers & 1:
+			visual.layers |= ESTATE_LAYER
 	colliders_ready = true
+
+
+func _process(_delta: float) -> void:
+	var camera := get_viewport().get_camera_3d()
+	if is_instance_valid(enclosed_camera) and enclosed_camera != camera:
+		_restore_city_view()
+	if camera == null:
+		return
+	var eye := to_local(camera.global_position)
+	var sealed := not pool_open and is_zero_approx(pool_amount) and eye.y < -.65 and eye.y > -6.15
+	sealed = sealed and absf(eye.x) < 27.75 and eye.z > -11.48 and eye.z < 14.49
+	if sealed and not is_instance_valid(enclosed_camera):
+		enclosed_camera = camera
+		outside_mask = camera.cull_mask
+		camera.cull_mask = ESTATE_LAYER
+	elif not sealed and is_instance_valid(enclosed_camera):
+		_restore_city_view()
+
+
+func _restore_city_view() -> void:
+	if is_instance_valid(enclosed_camera):
+		enclosed_camera.cull_mask = outside_mask
+	enclosed_camera = null
+
+
+func _exit_tree() -> void:
+	_restore_city_view()
 
 func _ground() -> void:
 	# Four slabs meet at the edges of the sliding pool. Their upper faces are y=0.
@@ -186,8 +235,14 @@ func _gallery_and_gate() -> void:
 	for side: int in [-1,1]:
 		box(side*40,1.08,-1.7,0.6,2.16,62,"lime",true)
 		box(side*40,2.20,-1.7,0.85,0.14,62,"tile")
-	box(0,1.13,-32.6,80.5,2.26,0.6,"lime",true)
-	box(0,2.29,-32.6,80.6,0.15,0.88,"tile")
+	for wall: Vector3 in [Vector3(-40.25,-18.34,-32.60),Vector3(-9.26,40.25,-32.60),Vector3(-18.34,-9.26,-37.25)]:
+		var span := Vector2(wall.x,wall.y)
+		var z := wall.z
+		box((span.x+span.y)*.5,1.13,z,span.y-span.x,2.26,.60,"lime",true)
+		box((span.x+span.y)*.5,2.29,z,span.y-span.x+.09,.15,.88,"tile")
+	for x: float in [-18.34,-9.26]:
+		box(x,1.13,-34.925,.58,2.26,4.65,"lime",true)
+		box(x,2.29,-34.925,.84,.15,4.65,"tile")
 
 func _sconce(p: Vector3) -> void:
 	box(p.x,p.y,p.z,0.36,0.60,0.30,"iron")
@@ -234,15 +289,12 @@ func _garden() -> void:
 			piece("sphere",Vector3(-13.35,3.68,11.63+j*0.5),Vector3(0.7,0.58,0.86),"bloom")
 
 func _tree(x:float,z:float,y:float,s:float) -> void:
-	var base := Vector3(x,y,z)
-	rod(base,base+Vector3(0.21,2.65,0)*s,0.37*s,"wood")
-	for i in 6:
-		var a := i*TAU/6.0
-		var b := base+Vector3(cos(a)*1.35,3.5+sin(i*4.1)*0.42,sin(a)*1.2)*s
-		rod(base+Vector3.UP*1.6*s,b,0.15*s,"wood")
-		piece("sphere",b,Vector3(2.6,2.04,2.25)*s,"olive" if i%2 else "leaf")
-		for j in 3:
-			piece("sphere",b+Vector3(cos(a+j)*0.87,-0.46,sin(a+j)*0.84)*s,Vector3.ONE*0.20*s,"ochre")
+	var saved := furniture_frame
+	var tree_scale := Vector3(1.48,1.34,1.46)*s
+	var bearing := Basis(Vector3.UP,x*.265+z*.051).scaled_local(tree_scale)
+	furniture_frame = Transform3D(bearing,Vector3(x,y,z))
+	_patio_citrus(Vector3.ZERO,abs(roundi(x*73+z*109))+319)
+	furniture_frame = saved
 
 func _plant(x:float,y:float,z:float,s:float,flowers:bool) -> void:
 	if not meshes.has("agave_blade"):
@@ -309,14 +361,6 @@ func _books(x:float,y:float,z:float,w:float) -> void:
 			box(xx,y+row*0.60+0.18+h/2,z,0.18,h,0.36,palette[(row*3+j)%6])
 			box(xx,y+row*0.60+0.22,z+0.184,0.14,0.038,0.014,"gold")
 
-func _painting(x:float,z:float,w:float,h:float,palette:String) -> void:
-	box(x,2.47,z,w, h,0.14,"gold")
-	box(x,2.47,z+0.082,w-0.16,h-0.15,0.05,palette)
-	var sun := Vector3(x+w*0.21,2.47+h*0.19,z+0.117)
-	piece("cyl",sun,Vector3(h*0.34,0.028,h*0.34),"paper",Vector3(PI/2,0,0))
-	for i in 5:
-		box(x,2.47-h*0.33+i*0.085,z+0.12,w*0.84-i*0.17,0.046,0.025,"ochre")
-
 func _furnish() -> void:
 	preload("res://scripts/estates/domestic_rooms.gd").build(self)
 	# Library and materials archive.
@@ -355,10 +399,18 @@ func _workshop() -> void:
 	var floor_y := -4.8
 	box(0,-5.04,1.5,25.9,0.48,26.9,"slate",true)
 	for sx:int in [-1,1]:
-		box(sx*12.7,-2.36,1.5,0.5,4.76,26.9,"slate",true)
-		box(sx*12.37,-3.67,1.5,0.16,0.18,26.45,"gold")
+		var center := 5.75 if sx>0 else 8.95
+		var width := 2.50 if sx>0 else 2.46
+		var head := floor_y+(2.69 if sx>0 else 2.64)
+		for span: Vector2 in [Vector2(-11.95,center-width/2),Vector2(center+width/2,14.95)]:
+			var z := (span.x+span.y)*.5
+			box(sx*12.7,-2.42,z,.5,4.88,span.y-span.x,"slate",true)
+			box(sx*12.43,-4.73,z,.067,.18,span.y-span.x,"iron")
+			box(sx*12.37,-3.67,z,.16,.18,span.y-span.x,"gold")
+		box(sx*12.7,(head+.02)*.5,center,.5,.02-head,width,"slate",true)
 	for z:float in [-11.74,14.74]:
-		box(0,-2.36,z,25.5,4.76,0.44,"slate",true)
+		box(0,-2.42,z,25.5,4.88,0.44,"slate",true)
+		box(0,-4.73,z+(.22 if z<0 else -.22),24.94,.18,.069,"iron")
 		box(0,-3.56,z+(0.24 if z<0 else -0.24),25.1,0.22,0.10,"teal")
 	# Walking surface is one inclined slab. Painted nosings mark the descent without vertical risers.
 	var slope := -atan2(4.80,12.0)
@@ -483,6 +535,10 @@ func _physics_process(dt:float) -> void:
 		pool_amount = move_toward(pool_amount,float(pool_open),dt*0.32)
 	if moving_shelf and not _blocked(p,false):
 		shelf_amount = move_toward(shelf_amount,float(archive_open),dt*0.66)
+	if moving_pool:
+		secrets.track_sound("pool",pool_amount)
+	if moving_shelf:
+		secrets.track_sound("archive",shelf_amount)
 	_pose()
 
 func _control(p:Vector3) -> int:
@@ -499,10 +555,12 @@ func _control(p:Vector3) -> int:
 
 func interaction_hint(player:Node3D) -> String:
 	visitor = player
+	secrets.visitor = player
 	var p := to_local(player.global_position)
 	var control := _control(p)
 	if control<0:
-		return activities.hint(p)
+		var hint := secrets.hint(p)
+		return activities.hint(p) if hint.is_empty() else hint
 	if _blocked(p,control==0):
 		return "Отойдите от направляющей"
 	if control==0:
@@ -511,22 +569,25 @@ func interaction_hint(player:Node3D) -> String:
 
 func interact(player:Node3D) -> bool:
 	visitor = player
+	secrets.visitor = player
 	var p := to_local(player.global_position)
 	var control := _control(p)
 	if control<0:
-		return activities.use(p)
+		return secrets.use(p) or activities.use(p)
 	if _blocked(p,control==0):
 		return true
 	if control==0:
 		pool_open = not pool_open
+		secrets.click("pool",pool_open)
 	else:
 		archive_open = not archive_open
+		secrets.click("archive",archive_open)
 	get_tree().set_meta("casa_garza_mechanisms",{"pool":pool_open,"archive":archive_open})
 	return true
 
 func report() -> Dictionary:
 	return {
-		"name":"Casa de la Garza", "rooms": ["guest_suite","bath_suite","kitchen","sala","library","archive","carriage_house","restoration_studio"],
+		"name":"Casa de la Garza", "rooms": ["guest_suite","bath_suite","kitchen","sala","library","archive","carriage_house","restoration_studio","private_armory","glasshouse","tidal_bunker"],
 		"pool_open":pool_open,"archive_open":archive_open,"pool_fraction":pool_amount,"archive_fraction":shelf_amount,
 		"pool_controls":[to_global(POOL_OUT),to_global(POOL_IN)], "archive_controls":[to_global(ARCHIVE_OUT),to_global(ARCHIVE_IN)],
 		"ramp_top":to_global(Vector3(0,0,9)),"ramp_bottom":to_global(Vector3(0,-4.8,-3)),
@@ -843,7 +904,7 @@ func _optical_case(p:Vector3,yaw:float,lenses:bool) -> void:
 			rod(Vector3(x,0.50,0),Vector3(x+0.065,0.50,0),0.43,"gold")
 	furniture_frame=Transform3D.IDENTITY
 
-func _patio_citrus(base:Vector3) -> void:
+func _citrus_mesh() -> void:
 	# Leaf pairs share one bent, atlas-mapped sprig mesh; there is no opaque canopy shell.
 	var leaf_mat := StandardMaterial3D.new()
 	leaf_mat.albedo_texture=preload("res://assets/landscape/broadleaf_canopy.png")
@@ -869,9 +930,13 @@ func _patio_citrus(base:Vector3) -> void:
 				st.set_uv(uv[idx])
 				st.add_vertex(pts[idx])
 	meshes["citrus_sprig"]=st.commit()
+
+func _patio_citrus(base:Vector3, variation := 34191) -> void:
+	if not meshes.has("citrus_sprig"):
+		_citrus_mesh()
 	rod(base,base+Vector3(0.12,1.63,0.09),0.23,"wood")
 	var rng := RandomNumberGenerator.new()
-	rng.seed=34191
+	rng.seed=variation
 	for branch in 10:
 		var a := branch*2.400
 		var forward := Vector3(cos(a),0,sin(a))

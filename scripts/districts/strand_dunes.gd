@@ -2,6 +2,7 @@ extends RefCounted
 
 const Pieces := preload("res://scripts/world/landmarks.gd").Pieces
 const Terrain := preload("res://scripts/world/terrain.gd")
+const Layout := preload("res://scripts/world/city_layout.gd")
 const Surfaces := preload("res://scripts/world/surface_materials.gd")
 const Fabric := preload("res://scripts/districts/public_fabric.gd")
 
@@ -18,8 +19,7 @@ static func build(parent: Node3D) -> Array:
 	var strand := Pieces.new(parent, "EgretDunes")
 	var west := PackedVector2Array([Vector2(268.0, -1200.0), Vector2(267.0, -1207.0), Vector2(267.0, -1214.0)])
 	var east := PackedVector2Array([Vector2(680.4, -1178.4), Vector2(680.4, -1188.0), Vector2(683.0, -1196.0)])
-	var surf_approach := PackedVector2Array([Vector2(252.0, -1190.4), Vector2(255.0, -1197.7),
-			Vector2(261.0, -1203.4), Vector2(263.7, -1208.2), Vector2(265.62, -1208.2)])
+	var surf_approach := PackedVector2Array(Layout.DUNE_SURF_APPROACH)
 	_surf_station(strand, west[2])
 	_lookout(strand, east[2])
 	_rock_beds(strand)

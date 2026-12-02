@@ -1,58 +1,146 @@
 shader_type spatial;
-render_mode diffuse_burley;
+render_mode diffuse_burley, specular_schlick_ggx;
 
-// Pattern coordinates follow the cut of each garment, including scaled bodies.
-varying vec3 cloth;
-varying vec3 dye;
-varying vec3 garment;
+#include "res://scripts/life/walker_rig.gdshaderinc"
+global uniform float city_twilight;
+uniform sampler2D club_prints : source_color, filter_linear_mipmap, repeat_disable;
 
 void vertex() {
-	cloth = VERTEX;
-	garment = INSTANCE_CUSTOM.rgb;
-	dye = COLOR.rgb;
-#if CURRENT_RENDERER != RENDERER_COMPATIBILITY
-	dye = mix(dye / 12.92, pow((dye + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), dye));
-#endif
+	rest_point = VERTEX;
+	surface = int(floor(UV.x*32.0));
+	identity = INSTANCE_CUSTOM.x;
+	pigment = texelFetch(wardrobe,ivec2(surface,int(identity+.5)),0).rgb * UV.y;
+	pose_walker(VERTEX,NORMAL,UV2,INSTANCE_CUSTOM);
 }
 
-float band(float distance_to_line, float width, float feather) {
-	return 1.0 - smoothstep(width, width + feather, abs(distance_to_line));
+float seam(float x, float half_width, float aa) {
+	return 1.0 - smoothstep(half_width,half_width+aa,abs(x));
+}
+
+float line_segment(vec2 p, vec2 a, vec2 b, float radius, float aa) {
+	vec2 ab = b-a;
+	vec2 d = p-a-ab*clamp(dot(p-a,ab)/dot(ab,ab),0.0,1.0);
+	return 1.0-smoothstep(radius,radius+aa,length(d));
+}
+
+float sail_badge(vec2 p, float aa) {
+	// Mainsail, triangular jib and the two painted chines of the bay club mark.
+	vec2 sail = p - vec2(-.045,.0);
+	float left = smoothstep(-aa,aa,sail.x);
+	float right = 1.0-smoothstep(-aa,aa,sail.x*.68+sail.y-.57);
+	float bottom = smoothstep(-aa,aa,sail.y-.02);
+	float mast = line_segment(p,vec2(-.10,-.04),vec2(-.10,.65),.027,aa);
+	float jib = smoothstep(-aa,aa,-p.x-.16)*smoothstep(-aa,aa,p.y+.13)*
+		smoothstep(-aa,aa,p.x*.95-p.y+.43);
+	float hull = line_segment(p,vec2(-.52,-.18),vec2(.55,-.11),.049,aa);
+	float wave = seam(p.y+.35-.035*cos(7.5*p.x),.021,aa)*(1.0-smoothstep(.43,.58,abs(p.x)));
+	return clamp(left*right*bottom+jib+mast+hull+wave,0.0,1.0);
 }
 
 void fragment() {
-	vec3 base = dye;
-	float edge = max(fwidth(cloth.x), fwidth(cloth.y)) + 0.002;
-	float x = cloth.x;
-	float y = cloth.y;
-	float front = 1.0 - smoothstep(-0.15, 0.0, cloth.z);
-	float fold = 0.045 * sin(23.0*x + 1.5*sin(6.0*y)) * (1.0-smoothstep(-0.32, 0.1, y));
-	if (garment.r < 0.75) {
-		// Ribbed neckline and stitched chest pocket on a cotton shirt.
-		float collar = band(y - 0.44 + 0.09 * front * (1.0 - smoothstep(0.0, 0.19, abs(x))), 0.02, edge);
-		float pocket = max(band(abs(x - 0.20) - 0.085, 0.008, edge) * step(abs(y - 0.055), 0.073),
-			band(abs(y - 0.055) - 0.073, 0.008, edge) * step(abs(x - 0.20), 0.085));
-		base *= 1.0 - 0.34*collar - 0.21*pocket*front;
-	} else if (garment.r < 1.5) {
-		float stripes = band(fract((y + 0.15) * 7.0) - 0.5, 0.12, edge*7.0);
-		stripes *= (1.0 - smoothstep(0.22, 0.26, y)) * smoothstep(-0.37, -0.32, y);
-		base = mix(base, vec3(0.72, 0.69, 0.61), stripes*0.52);
-	} else if (garment.r < 2.5) {
-		// Open jacket above the zip exposes an undershirt.
-		float opening = max(0.009, (y + 0.12)*0.36);
-		float tee = 1.0 - smoothstep(opening-edge, opening+edge, abs(x));
-		base = mix(base, vec3(0.62, 0.64, 0.60), tee*front);
-		base *= 1.0 - band(abs(x) - opening - 0.014, 0.011, edge)*front*0.42;
-	} else if (garment.r < 3.5) {
-		float tape = max(band(y + 0.14, 0.034, edge), band(abs(x)-0.25, 0.030, edge) * step(-0.14, y));
-		base = mix(base, vec3(0.69, 0.71, 0.63), tape*0.89);
-	} else {
-		// Separate bag instances carry a pocket flap.
-		base *= 1.0 - 0.28 * band(y - 0.03, 0.027, edge);
+	vec3 base = pigment;
+	vec3 p = rest_point;
+	float aa = max(.0004,max(fwidth(p.x),fwidth(p.y)));
+	float front = 1.0-smoothstep(-.075,-.022,p.z);
+	float back = smoothstep(.045,.085,p.z);
+	float side = abs(p.x);
+	float height = 0.0;
+	float gloss = .77;
+	float skin = surface == 0 ? 1.0 : 0.0;
+	if (surface == 8) {
+		vec3 trim = texelFetch(wardrobe,ivec2(10,int(identity+.5)),0).rgb;
+		vec3 under = texelFetch(wardrobe,ivec2(9,int(identity+.5)),0).rgb;
+		vec3 ink = texelFetch(wardrobe,ivec2(15,int(identity+.5)),0).rgb;
+		float y = p.y;
+		float seed = fract(identity*.61803);
+		// Individually dyed fronts and sleeves share the seam geometry of each cut.
+		if (design == 1) {
+			float stripe_hem = smoothstep(1.032,1.048,y);
+			float banded = stripe_hem*(1.0-smoothstep(1.304,1.317,y));
+			float repeat_y = (y-1.026)*22.5;
+			float doublet = seam(fract(repeat_y)-.42,.090,aa*22.5) +
+				.55*seam(fract(repeat_y)-.73,.038,aa*22.5);
+			base = mix(base, under, clamp(doublet*banded*.88,0.0,1.0));
+			float yoke = smoothstep(1.322,1.332,y+.30*side*side);
+			base = mix(base,base*.69+trim*.16,yoke);
+			float badge = sail_badge(vec2((p.x-.079)/.057,(y-1.292)/.061),aa/.061);
+			base = mix(base, ink, badge*front);
+			float team = sail_badge(vec2(p.x/.145,(y-1.25)/.122),aa/.122);
+			base = mix(base,trim,team*back*.86);
+		} else if (design == 0) {
+			float front_panel = 1.0-smoothstep(.055,.078,side);
+			float yarn = seam(fract((p.x+seed*.35)*48.0)-.5,.04,aa*48.0);
+			base *= 1.0 - .082*yarn - .06*front_panel*front;
+			float badge = sail_badge(vec2((p.x+.110)/.042,(y-1.210)/.045),aa/.045);
+			base = mix(base,trim,badge*front*.86);
+			float yoke = seam(y-(1.331+.28*p.x*p.x),.0025,aa);
+			float pleat = seam(abs(p.x)-(.014+.07*max(0.0,1.31-y)),.0016,aa);
+			base *= 1.0-back*(.24*yoke+.17*pleat*smoothstep(.94,1.04,y));
+		} else if (design == 2) {
+			vec2 crest = (p.xy-vec2(.083,1.269))/.058;
+			float letter = max(line_segment(crest,vec2(-.32,.46),vec2(-.36,-.45),.10,aa/.058),
+				line_segment(crest,vec2(-.38,-.46),vec2(.28,-.38),.10,aa/.058));
+			base = mix(base,trim,letter*front);
+			float yoke = seam(y-(1.331+.28*p.x*p.x),.003,aa);
+			base *= 1.0-.17*yoke;
+		} else if (design == 3) {
+			float tape = max(seam(y-1.089,.018,aa),seam(side-.115,.012,aa)*smoothstep(1.07,1.11,y));
+			base = mix(base,trim,tape*.93);
+		}
+		if (!distant && (design == 0 || design == 2) && back > .05) {
+			// Viewed from behind +X lies to the wearer's right. Project the ink
+			// into rest space so it stays sewn to the panel as the chest turns.
+			vec2 patch = vec2(p.x/.210+.5,(1.338-y)/.217);
+			vec2 atlas = vec2((clamp(patch.x,0.0,1.0)+float(design==2))*.5,clamp(patch.y,0.0,1.0));
+			vec4 mark = texture(club_prints,atlas);
+			float border = step(0.0,min(patch.x,patch.y))*step(max(patch.x,patch.y),1.0);
+			base = mix(base,mark.rgb,mark.a*border*back*.86);
+			height += .0008*mark.a*border;
+		}
+		float lower = 1.0-smoothstep(1.02,1.255,y);
+		float flank = smoothstep(.085,.18,side);
+		float bias = sin(53.0*p.x+1.6*sin(17.0*y+seed*3.0));
+		float pinch = sin(89.0*y+23.0*side+2.6*sin(17.0*p.x));
+		height += .0019*lower*bias + .0013*flank*pinch;
+		base *= 1.0+.042*lower*bias+.039*flank*pinch;
+	} else if (surface == 11 || surface == 12) {
+		float seam_outer = seam(p.z-.023,.0019,aa)*smoothstep(.126,.157,side);
+		float rest_y = design == 1 ? .635 : .129;
+		float edge = seam(p.y-rest_y,.0016,aa);
+		float gathers = exp(-12.0*abs(p.y-.47))+exp(-21.0*abs(p.y-.145));
+		float ripple = sin(67.0*p.y+46.0*side+4.0*sin(18.0*p.z));
+		height = .0027*ripple*gathers+.0009*seam_outer;
+		base *= 1.0-.27*seam_outer-.15*edge+.059*ripple*gathers;
+	} else if (surface == 0) {
+		float jaw = smoothstep(1.486,1.553,p.y)*(1.0-smoothstep(1.57,1.605,p.y));
+		float cheek = exp(-pow((side-.058)/.025,2.0)-pow((p.y-1.579)/.022,2.0));
+		float eyes = exp(-pow((side-.037)/.026,2.0)-pow((p.y-1.616)/.014,2.0));
+		base *= mix(vec3(1.0),vec3(1.08,.90,.86),.48*cheek*front+.10*jaw*front);
+		base *= 1.0-.18*eyes*front;
+		gloss = .64;
+	} else if (surface < 7 || surface == 16 || surface == 20) {
+		gloss = surface == 16 ? .31 : .51;
+	} else if (surface == 13 || surface == 14 || surface == 17) {
+		gloss = surface == 14 ? .86 : .60;
 	}
-	if (garment.g > 0.5 && garment.r < 3.5) {
-		float strap_x = garment.g > 1.5 ? x - (0.32 - (y+0.45)*0.62) : abs(x) - 0.30;
-		base = mix(base, vec3(0.077, 0.073, 0.062), band(strap_x, 0.040, edge)*front);
+	float cloth = float(surface >= 8 && surface <= 12);
+	if (!distant && cloth > .5) {
+		vec2 weave=vec2(p.x+.61*p.z,p.y)*vec2(318.0,274.0);
+		float frequency=max(fwidth(weave.x),fwidth(weave.y));
+		float visibility=1.0-smoothstep(.12,.48,frequency);
+		base*=1.0+.036*visibility*cos(TAU*weave.x)*cos(TAU*weave.y);
+		vec3 dx = dFdx(VERTEX), dy = dFdy(VERTEX);
+		vec3 n = normalize(NORMAL);
+		vec3 axis_x = cross(dy,n), axis_y = cross(n,dx);
+		float determinant = dot(dx,axis_x);
+		NORMAL=normalize(max(abs(determinant),1e-8)*n -
+			sign(determinant)*(dFdx(height)*axis_x+dFdy(height)*axis_y));
 	}
-	ALBEDO = base * (1.0 + fold);
-	ROUGHNESS = 0.87;
+	ALBEDO=base;
+	ROUGHNESS=gloss;
+	SPECULAR=.36;
+	METALLIC=surface == 16 ? .58 : 0.0;
+	BACKLIGHT=base*skin*vec3(.21,.115,.084);
+	float sky_facing = smoothstep(-.45,.82,(INV_VIEW_MATRIX*vec4(NORMAL,0.0)).y);
+	EMISSION=base*city_twilight*(.011+skin*(.035+.067*sky_facing))*vec3(.87,.98,1.10);
 }
