@@ -23,6 +23,7 @@ const ATLAS := {
 	"pine_cards": preload("res://assets/landscape/shore_pine_spray.png"),
 }
 const Surfaces := preload("res://scripts/world/surface_materials.gd")
+const Furniture := preload("res://scripts/streetscape/street_furniture.gd")
 
 var surfaces: Dictionary = {}
 var label_spec: Dictionary = {}
@@ -41,8 +42,11 @@ static func build(parent: Node3D, placements: Array, streamer: Node3D = null) ->
 		var variant: int = posmod(int(placement.get("variant", 0)), 4) if kind in VARIANTS else 0
 		var model_key := "%s_%d" % [kind, variant]
 		if not templates.has(model_key):
-			var builder = new()
-			templates[model_key] = builder._model(kind, variant)
+			if Furniture.Library.MODELS.has(kind):
+				templates[model_key] = Furniture.template(kind)
+			else:
+				var builder = new()
+				templates[model_key] = builder._model(kind, variant)
 		var model: Dictionary = templates[model_key]
 		if model.is_empty():
 			report.skipped += 1
@@ -50,13 +54,16 @@ static func build(parent: Node3D, placements: Array, streamer: Node3D = null) ->
 		var size := maxf(0.01, float(placement.get("scale", 1.0)))
 		var basis := Basis(Vector3.UP, float(placement.get("rotation", 0.0))).scaled(Vector3.ONE * size)
 		var transform := Transform3D(basis, at)
+		if model.has("colliders"):
+			Furniture.add_collision(parent, model, transform, kind)
 		var distant := kind in CANOPY or kind == "pier_lantern"
+		var view_distance := float(model.get("view_distance", 1820.0 if distant else 585.0))
 		if streamer != null and not distant:
 			var caption := Callable()
 			if not model.label.is_empty():
 				caption = _add_label.bind(transform, model.label, str(placement.get("text", "")))
 				report.labels += 1
-			streamer.register_instance(model_key, model.mesh, transform, 585.0, caption)
+			streamer.register_instance(model_key, model.mesh, transform, view_distance, caption)
 			report.placed += 1
 			continue
 		var tile_size := 260.0 if distant else 184.0
@@ -64,7 +71,7 @@ static func build(parent: Node3D, placements: Array, streamer: Node3D = null) ->
 		var batch_key := "%s_%d_%d" % [model_key, tile.x, tile.y]
 		if not batches.has(batch_key):
 			batches[batch_key] = {"mesh": model.mesh, "transforms": [],
-					"view_distance": 1820.0 if distant else 585.0}
+					"view_distance": view_distance}
 		batches[batch_key].transforms.append(transform)
 		if not model.label.is_empty():
 			_add_label(parent, transform, model.label, str(placement.get("text", "")))
@@ -93,12 +100,19 @@ static func street_lights(placements: Array) -> Array[Dictionary]:
 	for placement in placements:
 		if not placement is Dictionary or not placement.get("position") is Vector3:
 			continue
-		if placement.get("kind") not in ["boulevard_lamp", "lantern", "pier_lantern"]:
+		var kind: String = placement.get("kind", "")
+		if kind not in ["boulevard_lamp", "lantern", "pier_lantern"] and not Furniture.LOCAL_LIGHTS.has(kind):
 			continue
-		var boulevard: bool = placement.kind == "boulevard_lamp"
+		var boulevard := kind == "boulevard_lamp"
 		var lens := BOULEVARD_LENS if boulevard else LANTERN_LENS
 		var rotation := Basis(Vector3.UP, float(placement.get("rotation", 0.0)))
 		var scale := maxf(0.01, float(placement.get("scale", 1.0)))
+		if Furniture.LOCAL_LIGHTS.has(kind):
+			var source: Dictionary = Furniture.LOCAL_LIGHTS[kind]
+			result.append({"at": placement.position + rotation * source.lens * scale,
+					"beam": rotation * source.beam, "range": source.range * scale, "color": source.color,
+					"energy": source.energy, "boulevard": false, "scale": scale})
+			continue
 		result.append({
 			"at": placement.position + rotation * (lens - Vector3.UP * 0.11) * scale,
 			"beam": rotation * Vector3(0.0, -1.0, -0.52 if boulevard else -0.35),

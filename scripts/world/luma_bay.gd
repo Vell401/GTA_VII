@@ -54,7 +54,8 @@ func _ready() -> void:
 	_stats["roads"] = Roads.build(self, _layout.roads, Terrain.surface_at)
 	add_child(_streamer)
 	_stats["buildings"] = Buildings.build(self, _layout.lots, _streamer)
-	_stats["streetscape"] = Streetscape.build(self, _layout.props, _streamer)
+	var curb_parking := Traffic.Paths.parking(_layout.roads)
+	Streetscape.Furniture.place(self, _layout, Waterfront.quay_floor(), curb_parking)
 	Landmarks.build(self, _layout)
 	_stats["waterfront"] = Waterfront.build(self, _layout, _streamer)
 	Terrain.set_mooring_contacts(self, _stats.waterfront.moored_hulls)
@@ -63,6 +64,7 @@ func _ready() -> void:
 	var fitted_lights: Array = _stats.buildings.fitted_lights
 	_stats.buildings.erase("fitted_lights")
 	_stats["neighborhoods"] = Neighborhoods.build(self, _layout, _streamer, fitted_lights)
+	_stats["streetscape"] = Streetscape.build(self, _layout.props, _streamer)
 	_stats["outer"] = Outer.build(self, _layout)
 	_stats["lomas"] = LuxuryDistrict.build(self, _layout)
 	_layout.leisure_routes.append_array(_stats.lomas.leisure_routes)
@@ -76,7 +78,12 @@ func _ready() -> void:
 		{"name": "Рынок Палома", "at": Vector2(53, -1007), "color": Color("#ffc18a")},
 		{"name": "Площадь Тайд-Корт", "at": Vector2(820, -1008), "color": Color("#ffdba8")},
 		{"name": "Марина Джунипер", "at": Vector2(1190, -989), "color": Color("#9adecf")},
+		{"name": "Восточный причал · пешеходная дорожка", "at": Vector2(1527, -881.3),
+			"height": Waterfront.quay_floor() + .045, "walk_up": true,
+			"look_at": Vector3(1544, Waterfront.quay_floor() + 1.15, -879.75), "color": Color("#9adecf")},
 		{"name": "Сад Астер", "at": Vector2(76.8, -744.2), "color": Color("#bfdfa0")},
+		{"name": "Остановка на Астер-авеню", "at": Vector2(111.75, -568), "walk_up": true,
+			"look_at": Vector3(115.65, Terrain.surface_at(115.65, -560) + 1.65, -560), "color": Color("#9adecf")},
 		{"name": "Смотровая у дюн", "at": Vector2(683.0, -1193.0), "color": Color("#ffdba8")},
 	])
 	_places.append_array(_stats.lomas.pois)
@@ -92,7 +99,7 @@ func _ready() -> void:
 	_explorer.reveal(Vector3(554, 103, -1514), Vector3(-88, 42, -1015))
 	_traffic = Traffic.new()
 	add_child(_traffic)
-	_stats["traffic"] = _traffic.setup(_layout, _explorer, _streamer)
+	_stats["traffic"] = _traffic.setup(_layout, _explorer, _streamer, curb_parking)
 	var street_lights := Streetscape.street_lights(_layout.props)
 	street_lights.append_array(_transit.station_lights())
 	street_lights.append_array(_stats.waterfront.get("arcade_lights", []))
@@ -157,7 +164,7 @@ func _visit_place(index: int) -> void:
 	var height: float = place.get("height", Terrain.height_at(point.x, point.y))
 	var center := Vector3(point.x, height, point.y)
 	var focus: Vector3 = place.get("look_at", center + Vector3(0, 1.7, -9))
-	if place.get("home", false):
+	if place.get("home", false) or place.get("walk_up", false):
 		var floor_y := _surface_y(point, height + 1.5)
 		if is_finite(floor_y):
 			center.y = floor_y

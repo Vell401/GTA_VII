@@ -1,20 +1,19 @@
 """Bake original vehicle designs to portable glTF 2.0. Usage: python tools/vehicles/bake.py [id ...]"""
 import argparse
-from array import array
-from contextlib import contextmanager
 from itertools import chain
 import json
 import math
-import os
 from pathlib import Path
 import re
 import runpy
 import struct
 import sys
-import tempfile
 import zlib
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from gltf_binary import (BinaryGltf, embedded_textures, library_lock, linear_color,
+                         pack_values, read_gltf, replace_if_changed, rgb_bytes)
 from fittings import build_fittings, build_wheel
 from geometry import Geometry, add, build_body, dot, mul, unit
 
@@ -51,15 +50,6 @@ FINISHES = {
 KEYS = ("id", "name", "category", "length", "width", "height", "radius", "tire", "axles", "paint")
 
 
-def rgb_bytes(s):
-    return bytes.fromhex(s.removeprefix("#"))
-
-
-def linear_color(s):
-    values = (v / 255 for v in rgb_bytes(s))
-    return tuple(v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in values)
-
-
 def finish(name, spec, distant):
     if name.startswith("#"):
         slot, _, metal, rough, _ = FINISHES["colour"]
@@ -74,13 +64,6 @@ def finish(name, spec, distant):
     return slot, linear_color(hex_color), metal, rough
 
 
-def pack_values(fmt, values):
-    result = array(fmt, values)
-    if sys.byteorder != "little":
-        result.byteswap()
-    return result.tobytes()
-
-
 def png_line(rgb):
     def chunk(tag, data):
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
@@ -89,7 +72,7 @@ def png_line(rgb):
             chunk(b"IDAT", zlib.compress(b"\x00" + b"".join(rgb), 9)) + chunk(b"IEND", b""))
 
 
-class GLB:
+class GLB(BinaryGltf):
     def __init__(self, spec):
         self.spec = spec
         self.binary = bytearray()
@@ -101,16 +84,6 @@ class GLB:
             "extensionsUsed": ["KHR_materials_clearcoat"],
         }
         self.materials()
-
-    def view(self, data, target=None):
-        self.binary.extend(b"\x00" * (-len(self.binary) % 4))
-        value = {"buffer": 0, "byteOffset": len(self.binary), "byteLength": len(data)}
-        if target is not None:
-            value["target"] = target
-        self.binary.extend(data)
-        views = self.doc["bufferViews"]
-        views.append(value)
-        return len(views) - 1
 
     def texture(self, name, pixels):
         images = self.doc["images"]
@@ -138,15 +111,6 @@ class GLB:
                 "baseColorFactor": [*linear_color("#799aa8"), .28], "metallicFactor": .08, "roughnessFactor": .115},
                 "extensions": {"KHR_materials_clearcoat": {"clearcoatFactor": .90, "clearcoatRoughnessFactor": .11}}},
         ]
-
-    def accessor(self, data, component, shape, count, target, limits=None, normalized=False):
-        acc = {"bufferView": self.view(data, target), "componentType": component, "count": count, "type": shape}
-        if limits:
-            acc["min"], acc["max"] = limits
-        if normalized:
-            acc["normalized"] = True
-        self.doc["accessors"].append(acc)
-        return len(self.doc["accessors"]) - 1
 
     def mesh(self, name, geometries, compact=False):
         groups = [[], [], []]
@@ -187,10 +151,6 @@ class GLB:
         self.doc["meshes"].append({"name": name, "primitives": primitives})
         return len(self.doc["meshes"]) - 1
 
-    def node(self, name, **kwargs):
-        self.doc["nodes"].append(dict(name=name, **kwargs))
-        return len(self.doc["nodes"]) - 1
-
     def assemble(self, body, detail, wheel, distant):
         b = self.mesh("Body", [body, detail])
         w = self.mesh("Wheel", [wheel], compact=True)
@@ -217,16 +177,6 @@ class GLB:
                                   translation=[0, spec["radius"], spec["axles"][0]]))
         root = self.node(spec["name"], children=children, extras=metrics)
         self.doc["scenes"] = [{"name": spec["name"], "nodes": [root], "extras": metrics}]
-
-    def bytes(self):
-        self.doc["buffers"] = [{"byteLength": len(self.binary)}]
-        payload = json.dumps(self.doc, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
-        payload += b" " * (-len(payload) % 4)
-        binary = bytes(self.binary) + b"\x00" * (-len(self.binary) % 4)
-        return (struct.pack("<4sII", b"glTF", 2, 28 + len(payload) + len(binary)) +
-                struct.pack("<I4s", len(payload), b"JSON") + payload +
-                struct.pack("<I4s", len(binary), b"BIN\x00") + binary)
-
 
 def distant_detail(target, source):
     """Cluster only the artist's additional surfaces, preserving large cargo bodies and light graphics."""
@@ -284,36 +234,6 @@ def distant_wheels(g):
                           v(j + 1, rim * .80, .003), (side, 0, 0))
 
 
-def replace_if_changed(path, data):
-    if path.exists() and path.read_bytes() == data:
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.stem + ".", suffix=".tmp", delete=False) as out:
-        temp = Path(out.name)
-        out.write(data)
-    try:
-        os.replace(temp, path)
-    finally:
-        temp.unlink(missing_ok=True)
-
-
-def embedded_textures(asset_path):
-    # Godot otherwise extracts both embedded 32-pixel lookup strips beside
-    # *every* imported GLB. Keep artist files portable and the source tree clean.
-    path = asset_path.with_suffix(".glb.import")
-    key = "gltf/embedded_image_handling"
-    if path.exists():
-        settings = path.read_text(encoding="utf-8")
-        option = re.compile(r"(?m)^gltf/embedded_image_handling=\d+$")
-        if option.search(settings):
-            settings = option.sub(key + "=3", settings)
-        else:
-            settings = settings.rstrip() + "\n" + key + "=3\n"
-    else:
-        settings = '[remap]\n\nimporter="scene"\n\n[params]\n\n' + key + '=3\n'
-    replace_if_changed(path, settings.encode("utf-8"))
-
-
 def bake(model):
     if not re.fullmatch(r"[a-z0-9_]+", model):
         raise ValueError(f"Invalid design id {model!r}")
@@ -340,31 +260,12 @@ def bake(model):
     print(f"{model}: body {counts[0]:,}, wheel {counts[1]:,}, distant {counts[2]:,} triangles; {len(data):,} bytes")
 
 
-@contextmanager
-def library_lock():
-    lock = ROOT / ".godot" / "vehicle-bake.lock"
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    with lock.open("a+b") as handle:
-        if os.name == "nt":
-            import msvcrt
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(handle, fcntl.LOCK_EX)
-        yield
-
-
 def write_library():
-    with library_lock():
+    with library_lock(ROOT / ".godot" / "vehicle-bake.lock"):
         lines = ["extends RefCounted", "", "## Baked by tools/vehicles/bake.py from the completed vehicle assets.",
                  "const MODELS := ["]
         for path in sorted(DEST.glob("*.glb")):
-            with path.open("rb") as file:
-                header = file.read(20)
-                if len(header) != 20 or header[:4] != b"glTF" or header[16:] != b"JSON":
-                    raise ValueError(f"Invalid GLB: {path}")
-                block = json.loads(file.read(struct.unpack_from("<I", header, 12)[0]))
+            block = read_gltf(path)
             spec = block["scenes"][block["scene"]]["extras"]
             lines.append("\t{")
             lines.append(f'\t\t"scene": preload("res://assets/vehicles/{path.name}"),')

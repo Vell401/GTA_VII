@@ -6,13 +6,19 @@ param(
     [switch] $Evening,
     [switch] $Review,
     [switch] $EstateReview,
+    [switch] $Architecture,
+    [switch] $ArchitectureTour,
+    [switch] $Streetscape,
+    [switch] $RoadKit,
+    [ValidatePattern('^[1-9][0-9]*x[1-9][0-9]*$')]
+    [string] $Resolution,
     [string] $GodotPath
 )
 
 $ErrorActionPreference = 'Stop'
 $project = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
-if (@($Check, $Editor, $Review, $EstateReview).Where({ $_ }).Count -gt 1) {
-    throw 'Choose one of -Check, -Editor, -Review or -EstateReview.'
+if (@($Check, $Editor, $Review, $EstateReview, $Architecture, $ArchitectureTour, $Streetscape, $RoadKit).Where({ $_ }).Count -gt 1) {
+    throw 'Choose one of -Check, -Editor, -Review, -EstateReview, -Architecture, -ArchitectureTour, -Streetscape or -RoadKit.'
 }
 
 if (-not $GodotPath) {
@@ -95,6 +101,22 @@ if (-not $Editor) {
 
 $engineArgs = @('--path', $project, '--log-file', $logPath)
 $cityArgs = @()
+if ($Architecture) {
+    $engineArgs += 'res://scenes/asset_browser.tscn'
+    $cityArgs += '--architecture'
+}
+if ($ArchitectureTour) {
+    $engineArgs += 'res://scenes/architecture_district.tscn'
+    if ($Resolution) { $cityArgs += "--tour-resolution=$Resolution" }
+}
+if ($Streetscape) {
+    $engineArgs += 'res://scenes/asset_browser.tscn'
+    $cityArgs += '--streetscape'
+}
+if ($RoadKit) {
+    $engineArgs += 'res://scenes/road_workshop.tscn'
+    if ($Resolution) { $cityArgs += "--workshop-resolution=$Resolution" }
+}
 if ($Compatibility) {
     $engineArgs += @('--rendering-method', 'gl_compatibility')
 }
@@ -106,8 +128,8 @@ if ($Check) {
     $cityArgs += '--verify-map'
 }
 if ($Review -or $EstateReview) {
-    $engineArgs += @('--script', 'res://tools/capture_review.gd', '--windowed', '--resolution', '1440x900',
-        '--quit-after', '6200')
+    if (-not $Resolution) { $Resolution = '1440x900' }
+    $engineArgs += @('--script', 'res://tools/capture_review.gd', '--quit-after', '6200')
     $reviewDir = 'res://.godot/review'
     if ($EstateReview) {
         $cityArgs += '--estate-only'
@@ -117,6 +139,9 @@ if ($Review -or $EstateReview) {
         $reviewDir += '-evening'
     }
     $cityArgs += "--review-dir=$reviewDir"
+}
+if ($Resolution) {
+    $engineArgs += @('--windowed', '--resolution', $Resolution)
 }
 if ($Evening) {
     $cityArgs += '--evening'

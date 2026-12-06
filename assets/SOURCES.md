@@ -21,6 +21,18 @@
 
 Плакаты девяти магазинов, книжные обложки и конверты пластинок нарисованы для Luma Bay. Атлас `surfaces/shop_prints.png` воспроизводит `scripts/buildings/shop_prints.py`.
 
+Архитектурные модели из `assets/architecture/` созданы для Luma Bay. Исходная геометрия описана в `tools/architecture/designs/`. Команда `python tools/architecture/bake.py` собирает переносимые GLB с материалами и вывесками. Для отделки использованы перечисленные выше CC0-карты штукатурки, бетона, дерева и кирпича. Надписи на вывесках растеризуются шрифтом Aileron из поставки Pillow.
+
+В стёклах моделей 3D-каталога отражается Астер-авеню. Панораму `sky/aster_avenue_reflections.jpg` снимает в игровой сцене скрипт `tools/architecture/capture_reflection.gd`.
+
+Уличные предметы из `assets/streetscape/` смоделированы для Luma Bay. Исходники находятся в `tools/streetscape/designs/`. Команда `python tools/streetscape/bake.py` собирает отдельный GLB для каждого предмета. Материалы используют собственные цвета и перечисленные выше CC0-карты отделки. Файлы содержат геометрию в метрах, надписи и описания упрощённых коллизий. Импортёр Godot собирает из них физические формы, а у модульных секций сохраняет метаданные `snap_x`.
+
+Бесшовная мелкая хвоя для изгороди Cypress собирается из собственной карты ветвей `landscape/shore_pine_spray.png`. Диффузную карту и карту нормалей встраивает в GLB `tools/streetscape/foliage.py`.
+
+При импорте GLB в этот проект Godot создаёт статические коллизии стен, перекрытий и настилов. Скрипт `tools/architecture/import_building.gd` сохраняет проёмы мостов и галерей и исключает плоскости надписей.
+
+Дорожные секции в `assets/roads/` смоделированы для Luma Bay по профилю оригинального моста Northspan. Городские модули используют его палитру и ту же CC0-фактуру бетона. Мастерская ссылается на исходную модель моста. Плановые иконки генерируются из геометрии секций. [Исходники и сборка](../tools/roads/) · [Геометрия Northspan](../tools/architecture/designs/northspan_crossing.py)
+
 ## Усадьба Каса-де-ла-Гарса
 
 Пять наборов фотоматериалов Poly Haven использованы в разрешении 1K. Для каждого сохранены диффузный цвет, нормали OpenGL и шероховатость. [Терракота](https://polyhaven.com/a/terracotta_floor_tiles) · [Паркет](https://polyhaven.com/a/herringbone_parquet) · [Мрамор](https://polyhaven.com/a/marble_01) · [Дубовый шпон](https://polyhaven.com/a/oak_veneer_01) · [Коричневая кожа](https://polyhaven.com/a/brown_leather) · [CC0](https://polyhaven.com/license)

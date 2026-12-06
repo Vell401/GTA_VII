@@ -143,7 +143,8 @@ func headlight_candidates(eye: Vector3, focus: Vector3, radius: float, limit: in
 	return chosen
 
 
-func setup(layout: Dictionary, player: CharacterBody3D, streamer: Node3D = null) -> Dictionary:
+func setup(layout: Dictionary, player: CharacterBody3D, streamer: Node3D = null,
+		curb_spaces: Array[Transform3D] = []) -> Dictionary:
 	name = "StreetTraffic"
 	explorer = player
 	_models = catalog()
@@ -151,7 +152,7 @@ func setup(layout: Dictionary, player: CharacterBody3D, streamer: Node3D = null)
 		push_error("Street traffic needs an imported vehicle library.")
 		return {"models": 0, "active_cars": 0, "parked_cars": 0, "routes": 0, "garage_car": ""}
 	_routes = Paths.driving(layout.roads)
-	_parked = Paths.parking(layout.roads)
+	_parked = Paths.parking(layout.roads) if curb_spaces.is_empty() else curb_spaces.duplicate()
 	var counts := PackedInt32Array()
 	counts.resize(_models.size())
 	var main := ModelDeck.new(_models, 52987)

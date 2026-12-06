@@ -829,7 +829,7 @@ static func _landmark_props(props: Array) -> void:
 		["CEDAR POINT", Vector2(-1888, -1029), -0.6],
 		["MIRADOR TRAIL", Vector2(-1561, 567), 0.11],
 		["EAST BASIN", Vector2(1482, -749), PI],
-		["LUMA CENTER", Vector2(112, -620), 0.0],
+		["LUMA CENTER", Vector2(113.15, -629.8), 0.0],
 	]
 	for sign: Array in signs:
 		_prop(props, "wayfinding", sign[1], sign[2], 1.26, 0, sign[0])

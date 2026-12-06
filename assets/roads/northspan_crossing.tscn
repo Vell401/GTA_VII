@@ -1,0 +1,70 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="PackedScene" path="res://assets/architecture/northspan_crossing.glb" id="1_bridge"]
+
+[node name="Northspan" type="Node3D"]
+metadata/road_id = "northspan_crossing"
+
+[node name="Bridge" parent="." instance=ExtResource("1_bridge")]
+
+[node name="Ports" type="Node3D" parent="."]
+
+[node name="Port1" type="Marker3D" parent="Ports"]
+position = Vector3(-80, 9.65, 3.8)
+rotation = Vector3(0, -2.984562877618, 0)
+metadata/profile = "avenue"
+
+[node name="Port2" type="Marker3D" parent="Ports"]
+position = Vector3(80, 9.65, -8.2)
+rotation = Vector3(0, 0.284890900652, 0)
+metadata/profile = "avenue"
+
+[node name="Lanterns" type="Node3D" parent="."]
+
+[node name="Lamp1" type="Marker3D" parent="Lanterns" groups=["road_kit_lamp"]]
+position = Vector3(-72.740389, 16.309000, -2.972477)
+metadata/beam = Vector3(0.032253, -1, 0.240000)
+
+[node name="Lamp2" type="Marker3D" parent="Lanterns" groups=["road_kit_lamp"]]
+position = Vector3(-44.223866, 17.501625, -5.418071)
+metadata/beam = Vector3(0.009677, -1, 0.240000)
+
+[node name="Lamp3" type="Marker3D" parent="Lanterns" groups=["road_kit_lamp"]]
+position = Vector3(-17.000000, 18.106383, -5.660000)
+metadata/beam = Vector3(-0.000000, -1, 0.240000)
+
+[node name="Lamp4" type="Marker3D" parent="Lanterns" groups=["road_kit_lamp"]]
+position = Vector3(15.000000, 18.129883, -5.660000)
+metadata/beam = Vector3(-0.000000, -1, 0.240000)
+
+[node name="Lamp5" type="Marker3D" parent="Lanterns" groups=["road_kit_lamp"]]
+position = Vector3(43.411222, 17.501625, -6.675211)
+metadata/beam = Vector3(0.024363, -1, 0.240000)
+
+[node name="Lamp6" type="Marker3D" parent="Lanterns" groups=["road_kit_lamp"]]
+position = Vector3(70.621977, 16.309000, -11.514176)
+metadata/beam = Vector3(0.058515, -1, 0.240000)
+
+[node name="Lamp7" type="Marker3D" parent="Lanterns" groups=["road_kit_lamp"]]
+position = Vector3(-71.259611, 16.309000, 8.250255)
+metadata/beam = Vector3(-0.031081, -1, -0.240000)
+
+[node name="Lamp8" type="Marker3D" parent="Lanterns" groups=["road_kit_lamp"]]
+position = Vector3(-43.776134, 17.501625, 5.893071)
+metadata/beam = Vector3(-0.009323, -1, -0.240000)
+
+[node name="Lamp9" type="Marker3D" parent="Lanterns" groups=["road_kit_lamp"]]
+position = Vector3(-17.000000, 18.106383, 5.660000)
+metadata/beam = Vector3(0.000000, -1, -0.240000)
+
+[node name="Lamp10" type="Marker3D" parent="Lanterns" groups=["road_kit_lamp"]]
+position = Vector3(15.000000, 18.129883, 5.660000)
+metadata/beam = Vector3(0.000000, -1, -0.240000)
+
+[node name="Lamp11" type="Marker3D" parent="Lanterns" groups=["road_kit_lamp"]]
+position = Vector3(44.588778, 17.501625, 4.583375)
+metadata/beam = Vector3(-0.025841, -1, -0.240000)
+
+[node name="Lamp12" type="Marker3D" parent="Lanterns" groups=["road_kit_lamp"]]
+position = Vector3(73.378023, 16.309000, -0.534804)
+metadata/beam = Vector3(-0.061974, -1, -0.240000)

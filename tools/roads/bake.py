@@ -1,0 +1,129 @@
+"""Rebuild the Northspan road kit, its Godot catalogue and plan thumbnails."""
+from math import atan2, hypot, isfinite
+import json
+from io import BytesIO
+from pathlib import Path
+import sys
+
+from PIL import Image, ImageDraw
+
+sys.dont_write_bytecode = True
+TOOLS = Path(__file__).resolve().parents[1]
+ROOT = TOOLS.parent
+DEST = ROOT / "assets" / "roads"
+sys.path.insert(0, str(TOOLS))
+from architecture.bake import ArchitectureGltf
+from architecture.designs import northspan_crossing
+from architecture.geometry import Model
+from gltf_binary import embedded_textures, replace_if_changed
+from roads import junctions, sections
+
+ICON_WIDTH, ICON_HEIGHT, COLUMNS = 64, 42, 4
+
+
+def plan_icon(model):
+    tones = {"Broom finished pedestrian concrete": "#adb8ae", "Pale precast edge": "#d2cdbd",
+             "Fine charcoal road aggregate": "#637a7b", "White road paint": "#e9e9d9",
+             "Ochre centre line": "#ffc465"}
+    faces = []
+    for name, tint in tones.items():
+        surf = model.surfaces.get(name)
+        if not surf:
+            continue
+        for i in range(0, len(surf.indices), 3):
+            verts = [surf.vertices[n] for n in surf.indices[i:i + 3]]
+            if verts[0][1][1] > .55:
+                faces.append((tint, [(v[0][0], v[0][2]) for v in verts]))
+    points = [p for _, poly in faces for p in poly]
+    x0, z0 = map(min, zip(*points))
+    x1, z1 = map(max, zip(*points))
+    scale = min((ICON_WIDTH - 6) / (x1 - x0), (ICON_HEIGHT - 6) / (z1 - z0))
+    factor = 4
+    image = Image.new("RGBA", (ICON_WIDTH * factor, ICON_HEIGHT * factor))
+    draw = ImageDraw.Draw(image)
+    for tint, poly in faces:
+        draw.polygon([((ICON_WIDTH / 2 + (x - (x0 + x1) / 2) * scale) * factor,
+                       (ICON_HEIGHT / 2 + (z - (z0 + z1) / 2) * scale) * factor) for x, z in poly],
+                     fill=tint)
+    return image.resize((ICON_WIDTH, ICON_HEIGHT), Image.Resampling.LANCZOS)
+
+
+def bridge_scene(ports, model):
+    lines = ['[gd_scene load_steps=2 format=3]', '',
+             '[ext_resource type="PackedScene" path="res://assets/architecture/northspan_crossing.glb" id="1_bridge"]',
+             '', '[node name="Northspan" type="Node3D"]', 'metadata/road_id = "northspan_crossing"', '',
+             '[node name="Bridge" parent="." instance=ExtResource("1_bridge")]', '',
+             '[node name="Ports" type="Node3D" parent="."]']
+    for i, port in enumerate(ports):
+        x, y, z = port["at"]
+        dx, dz = port["out"]
+        lines += ['', f'[node name="Port{i + 1}" type="Marker3D" parent="Ports"]',
+                  f'position = Vector3({x}, {y}, {z})', f'rotation = Vector3(0, {atan2(-dz, dx):.12f}, 0)',
+                  'metadata/profile = "avenue"']
+    # Each lantern housing has one downward-facing quad. Use its actual underside.
+    lamps = model.surfaces["Opal road lantern"]
+    bottoms = {}
+    for i in range(0, len(lamps.indices), 3):
+        face = lamps.indices[i:i + 3]
+        if lamps.vertices[face[0]][1][1] < -.9:
+            bottoms.setdefault(face[0], set()).update(face)
+    lines += ['', '[node name="Lanterns" type="Node3D" parent="."]']
+    for i, corners in enumerate(bottoms.values()):
+        x, y, z = (sum(axis) / len(corners) for axis in zip(*(lamps.vertices[j][0] for j in corners)))
+        centre, slope = northspan_crossing.plan(x)
+        tilt = .24 if z < centre else -.24
+        lines += ['', f'[node name="Lamp{i + 1}" type="Marker3D" parent="Lanterns" groups=["road_kit_lamp"]]',
+                  f'position = Vector3({x:.6f}, {y - .045:.6f}, {z:.6f})',
+                  f'metadata/beam = Vector3({-tilt * slope:.6f}, -1, {tilt:.6f})']
+    return "\n".join(lines + ['']).encode()
+
+
+def main():
+    parts = sections.designs()
+    nodes = junctions.designs()
+    if parts.keys() & nodes.keys():
+        raise ValueError("Duplicate road ID")
+    parts.update(nodes)
+    parts["northspan_crossing"] = (northspan_crossing.TITLE, "Мосты и уклоны",
+                                   northspan_crossing.road_ports(), northspan_crossing.build)
+    icons = Image.new("RGBA", (ICON_WIDTH * COLUMNS, ICON_HEIGHT * ((len(parts) + COLUMNS - 1) // COLUMNS)))
+    catalogue = {}
+    for i, (part_id, (title, category, ports, make)) in enumerate(parts.items()):
+        model = Model()
+        make(model)
+        for port in ports:
+            if (len(port["at"]) != 3 or len(port["out"]) != 2 or not all(isfinite(x) for x in port["at"])
+                    or abs(hypot(*port["out"]) - 1) > 1e-5 or port["profile"] not in ("avenue", "street")):
+                raise ValueError(f"{part_id}: invalid port {port}")
+        if part_id == "northspan_crossing":
+            path = DEST / (part_id + ".tscn")
+            replace_if_changed(path, bridge_scene(ports, model))
+            embedded_textures(ROOT / "assets/architecture/northspan_crossing.glb", basis_universal=True,
+                              import_script="res://tools/architecture/import_building.gd", generate_lods=False)
+        else:
+            path = DEST / (part_id + ".glb")
+            gltf = ArchitectureGltf(part_id, title, category, model)
+            gltf.doc["asset"]["generator"] = "Luma Bay road kit"
+            gltf.doc["scenes"][0]["extras"]["ports"] = ports
+            # Automatic simplification folds the long fascia over the crowned road at survey distances.
+            embedded_textures(path, basis_universal=True, import_script="res://tools/roads/import_road.gd",
+                              generate_lods=False)
+            replace_if_changed(path, gltf.bytes())
+        coords = list(zip(*(v[0] for s in model.surfaces.values() for v in s.vertices)))
+        bounds = [[round(fn(axis), 5) for axis in coords] for fn in (min, max)]
+        catalogue[part_id] = {"title": title, "category": category, "ports": ports, "bounds": bounds,
+                              "path": "res://assets/roads/" + path.name, "icon": i}
+        icons.paste(plan_icon(model), ((i % COLUMNS) * ICON_WIDTH, (i // COLUMNS) * ICON_HEIGHT))
+        print(f"{part_id}: {sum(len(s.indices) // 3 for s in model.surfaces.values())} triangles, {len(ports)} ports")
+    buf = BytesIO()
+    icons.save(buf, format="PNG", optimize=True)
+    replace_if_changed(DEST / "plan_icons.png", buf.getvalue())
+    lines = ['extends RefCounted', '', '## Generated by tools/roads/bake.py from the road and bridge designs.',
+             'const PARTS := {']
+    for key, entry in catalogue.items():
+        lines.append('\t"' + key + '": ' + json.dumps(entry, ensure_ascii=False, allow_nan=False) + ',')
+    replace_if_changed(ROOT / "scripts/roads/road_parts.gd", "\n".join(lines + ['}', '']).encode("utf-8"))
+
+
+if __name__ == "__main__":
+    main()

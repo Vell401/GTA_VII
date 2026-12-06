@@ -1,0 +1,90 @@
+[gd_resource type="Theme" load_steps=8 format=3]
+
+[sub_resource type="StyleBoxFlat" id="Panel"]
+content_margin_left = 17.0
+content_margin_right = 17.0
+content_margin_top = 12.0
+content_margin_bottom = 12.0
+bg_color = Color(0.078, 0.13, 0.145, 1)
+
+[sub_resource type="StyleBoxFlat" id="Button"]
+content_margin_left = 13.0
+content_margin_right = 13.0
+content_margin_top = 8.0
+content_margin_bottom = 8.0
+bg_color = Color(0.135, 0.217, 0.232, 1)
+corner_radius_top_left = 5
+corner_radius_top_right = 5
+corner_radius_bottom_left = 5
+corner_radius_bottom_right = 5
+
+[sub_resource type="StyleBoxFlat" id="Hover"]
+content_margin_left = 13.0
+content_margin_right = 13.0
+content_margin_top = 8.0
+content_margin_bottom = 8.0
+bg_color = Color(0.19, 0.31, 0.32, 1)
+corner_radius_top_left = 5
+corner_radius_top_right = 5
+corner_radius_bottom_left = 5
+corner_radius_bottom_right = 5
+
+[sub_resource type="StyleBoxFlat" id="Selected"]
+content_margin_left = 10.0
+content_margin_right = 10.0
+bg_color = Color(0.19, 0.35, 0.35, 1)
+border_width_left = 3
+border_color = Color(0.94, 0.72, 0.35, 1)
+
+[sub_resource type="StyleBoxFlat" id="List"]
+content_margin_left = 4.0
+content_margin_top = 4.0
+content_margin_right = 4.0
+content_margin_bottom = 4.0
+bg_color = Color(0.064, 0.108, 0.124, 1)
+
+[sub_resource type="StyleBoxFlat" id="Accent"]
+content_margin_left = 13.0
+content_margin_right = 13.0
+content_margin_top = 9.0
+content_margin_bottom = 9.0
+bg_color = Color(0.935, 0.73, 0.40, 1)
+corner_radius_top_left = 5
+corner_radius_top_right = 5
+corner_radius_bottom_left = 5
+corner_radius_bottom_right = 5
+
+[sub_resource type="StyleBoxFlat" id="AccentHover"]
+content_margin_left = 13.0
+content_margin_right = 13.0
+content_margin_top = 9.0
+content_margin_bottom = 9.0
+bg_color = Color(1, 0.81, 0.48, 1)
+corner_radius_top_left = 5
+corner_radius_top_right = 5
+corner_radius_bottom_left = 5
+corner_radius_bottom_right = 5
+
+[resource]
+default_font_size = 16
+PanelContainer/styles/panel = SubResource("Panel")
+Button/styles/normal = SubResource("Button")
+Button/styles/hover = SubResource("Hover")
+Button/styles/pressed = SubResource("Hover")
+Button/styles/disabled = SubResource("List")
+OptionButton/styles/normal = SubResource("Button")
+OptionButton/styles/hover = SubResource("Hover")
+ItemList/colors/font_color = Color(0.84, 0.89, 0.88, 1)
+ItemList/colors/font_selected_color = Color(1, 0.96, 0.87, 1)
+ItemList/constants/v_separation = 4
+ItemList/constants/h_separation = 11
+ItemList/styles/panel = SubResource("List")
+ItemList/styles/selected = SubResource("Selected")
+ItemList/styles/selected_focus = SubResource("Selected")
+Primary/base_type = &"Button"
+Primary/colors/font_color = Color(0.09, 0.12, 0.12, 1)
+Primary/colors/font_hover_color = Color(0.09, 0.12, 0.12, 1)
+Primary/colors/font_pressed_color = Color(0.09, 0.12, 0.12, 1)
+Primary/styles/normal = SubResource("Accent")
+Primary/styles/hover = SubResource("AccentHover")
+Primary/styles/pressed = SubResource("AccentHover")

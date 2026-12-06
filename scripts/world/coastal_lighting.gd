@@ -133,32 +133,50 @@ func _refresh_lamps() -> void:
 	var eye := _camera.global_position
 	_shops.select_near(eye, -_camera.global_basis.z)
 	var focus := eye - _camera.global_basis.z * 26.0
+	var sources := _emitters
+	var deck_lamps := get_tree().get_nodes_in_group(&"road_kit_lamp")
+	var near_deck := false
+	if not deck_lamps.is_empty():
+		sources = _emitters.duplicate()
+		for marker: Node3D in deck_lamps:
+			if marker.get_world_3d() == _camera.get_world_3d() and marker.is_visible_in_tree() and eye.distance_squared_to(marker.global_position) < LAMP_DISTANCE * LAMP_DISTANCE:
+				near_deck = true
+				sources.append({"at": marker.global_position, "beam": marker.global_basis * Vector3(marker.get_meta("beam")),
+						"scale": 1.0, "boulevard": true, "deck": true, "range": 21.0, "energy": 5.2, "color": Color("#ffd6a2")})
 	var visible_emitters: Array[Vector2] = []
-	for index in _emitters.size():
-		var at: Vector3 = _emitters[index].at
+	for index in sources.size():
+		var at: Vector3 = sources[index].at
 		if eye.distance_squared_to(at) < LAMP_DISTANCE * LAMP_DISTANCE:
 			visible_emitters.append(Vector2(focus.distance_squared_to(at), index))
 	visible_emitters.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
-	var count := mini(visible_emitters.size(), MAX_LAMPS)
+	var lamp_limit := MAX_LAMPS
+	var headlight_limit := MAX_HEADLIGHTS
+	if near_deck and not _forward_plus:
+		# The whole deck is one mesh. Keep its lighting budget consistent with the shorter approach meshes.
+		var object_limit := int(ProjectSettings.get_setting("rendering/limits/opengl/max_lights_per_object", 8))
+		headlight_limit = mini(2, maxi(0, object_limit - 1))
+		lamp_limit = mini(6, maxi(1, object_limit - headlight_limit))
+	var count := mini(visible_emitters.size(), lamp_limit)
 	for slot in count:
-		var source := _emitters[int(visible_emitters[slot].y)]
+		var source := sources[int(visible_emitters[slot].y)]
 		var lamp := _lamp_at(slot)
+		lamp.shadow_enabled = slot < SHADOW_LAMPS and (_forward_plus or not source.get("deck", false))
 		var offset: Vector3 = source.beam
 		var at: Vector3 = source.at
 		var scale: float = source.scale
 		var boulevard: bool = source.boulevard
-		var light_range := (29.0 if boulevard else 20.0) * scale
+		var light_range := float(source.get("range", (29.0 if boulevard else 20.0) * scale))
 		var intensity := float(source.get("energy", 5.4 if boulevard else 3.8))
 		lamp.look_at_from_position(at, at + offset)
 		lamp.spot_range = light_range
 		lamp.spot_angle = 66.0 if boulevard else 61.0
-		lamp.light_color = Color("#ffd299") if boulevard else Color("#ffbc80")
+		lamp.light_color = source.get("color", Color("#ffd299") if boulevard else Color("#ffbc80"))
 		lamp.light_energy = intensity * (1.0 - smoothstep(116.0, LAMP_DISTANCE, eye.distance_to(at)))
 		lamp.show()
 	for slot in range(count, _lamps.size()):
 		_lamps[slot].hide()
 	if is_instance_valid(_traffic):
-		_headlight_cars = _traffic.headlight_candidates(eye, focus, HEADLIGHT_DISTANCE, MAX_HEADLIGHTS)
+		_headlight_cars = _traffic.headlight_candidates(eye, focus, HEADLIGHT_DISTANCE, headlight_limit)
 
 
 func _lamp_at(index: int) -> SpotLight3D:

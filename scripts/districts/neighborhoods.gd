@@ -8,6 +8,7 @@ const Layout := preload("res://scripts/world/city_layout.gd")
 const Pieces := preload("res://scripts/world/landmarks.gd").Pieces
 const Fabric := preload("res://scripts/districts/public_fabric.gd")
 const Furniture := preload("res://scripts/districts/shopfront_furniture.gd")
+const StreetFurniture := preload("res://scripts/streetscape/street_furniture.gd")
 const Surfaces := preload("res://scripts/world/surface_materials.gd")
 const Streamer := preload("res://scripts/world/city_streamer.gd")
 const Walks := preload("res://scripts/life/street_routes.gd")
@@ -46,6 +47,7 @@ const COURTS := [
 
 class Ground:
 	var sectors: Dictionary = {}
+	var paving_faces: Dictionary = {}
 	var furniture := Furniture.new()
 	var approaches := 0
 	var storefronts := 0
@@ -55,7 +57,7 @@ class Ground:
 		return Terrain.surface_at(point.x, point.y)
 
 	func patch(center: Vector2, dimensions: Vector2, tint: Color, lift := 0.13, east_rise := 0.0,
-			shop_approach := false) -> void:
+			shop_approach := false, toward_curb := Vector2.ZERO, solid := false) -> void:
 		# Compatibility selects lights per object. A shop must share its paving
 		# with the fixtures over that threshold, even on a long commercial street.
 		var span := 36.0 if shop_approach else 320.0
@@ -69,6 +71,12 @@ class Ground:
 		var step := dimensions / Vector2(resolution)
 		var corner := center - dimensions * 0.5
 		var slope := east_rise / dimensions.x
+		var gated := not toward_curb.is_zero_approx()
+		var collidable := solid or gated
+		var faces := PackedVector3Array()
+		var run := dimensions.x if absf(toward_curb.x) > .5 else dimensions.y
+		if collidable:
+			faces = paving_faces.get(key, PackedVector3Array())
 		for z in resolution.y:
 			for x in resolution.x:
 				var a := corner + Vector2(x, z) * step
@@ -79,10 +87,26 @@ class Ground:
 					surface.set_normal(Vector3.UP)
 					surface.set_color(tint)
 					var height := altitude(point) + lift + (point.x - corner.x) * slope
+					if gated:
+						var fraction := (point - center).dot(toward_curb) / run + .5
+						height += fraction * (StreetFurniture.WALK_LEVEL + .004 - lift)
+					if collidable:
+						faces.append(Vector3(point.x, height, point.y))
 					surface.add_vertex(Vector3(point.x, height, point.y))
+		if collidable:
+			paving_faces[key] = faces
 
 	func finish(parent: Node3D) -> void:
 		var material := Surfaces.public_paving(0.60)
+		for faces: PackedVector3Array in paving_faces.values():
+			var body := StaticBody3D.new()
+			body.name = "PedestrianPaving"
+			var pavement := ConcavePolygonShape3D.new()
+			pavement.set_faces(faces)
+			var collider := CollisionShape3D.new()
+			collider.shape = pavement
+			body.add_child(collider)
+			parent.add_child(body, true)
 		for surface: SurfaceTool in sectors.values():
 			var node := MeshInstance3D.new()
 			node.mesh = surface.commit()
@@ -119,7 +143,7 @@ static func build(parent: Node3D, layout: Dictionary, streamer: Streamer = null,
 		var slot := int(indices[4])
 		var key := Vector2i(column, row)
 		blocks[key] = true
-		if _frontage(ground, pieces, root, lot, column, row, edge, slot):
+		if _frontage(ground, pieces, root, lot, column, row, edge, slot, layout.props):
 			drives += 1
 			if edge < 2 and BuildingBuilder.is_ordinary_midrise(lot):
 				shop_rows.get_or_add(Vector3i(column, row, edge), {})[slot] = lot
@@ -234,7 +258,7 @@ static func _bicycle(kit: Pieces, at: Vector3, paint: Color) -> void:
 
 
 static func _frontage(ground: Ground, pieces: Dictionary, root: Node3D, lot: Dictionary,
-		column: int, row: int, edge: int, slot: int) -> bool:
+		column: int, row: int, edge: int, slot: int, street_props: Array) -> bool:
 	var position: Vector3 = lot.position
 	var center := Vector2(position.x, position.z)
 	var front: Vector2 = [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT][edge]
@@ -258,11 +282,17 @@ static func _frontage(ground: Ground, pieces: Dictionary, root: Node3D, lot: Dic
 		width = 3.15
 	elif custom_frontage:
 		width = minf(float(lot.width) * 0.65, 16.0)
+	var gate := wall + front * (reach - .95)
+	var garden_gate := house and variant % 2 == 1 and variant % 3 == 1
+	var detailed_gate := garden_gate and StreetFurniture.front_fence(street_props, lot, gate, cross)
 	var extension := 0.0 if house or custom_frontage else SHOP_APRON_TUCK
+	if detailed_gate:
+		# Join the recessed porch to the level of the adjoining sidewalk with one continuous surface.
+		extension = minf(4.8, float(lot.depth) * .23)
 	var walkway := wall + front * (reach - extension) * 0.5
 	var walk_length := reach + extension
 	ground.patch(walkway, Vector2(width, walk_length) if horizontal else Vector2(walk_length, width),
-		STONE if house or not custom_frontage else BRICK, 0.13, 0.0, not house)
+		STONE if house or not custom_frontage else BRICK, 0.13, 0.0, not house, front if detailed_gate else Vector2.ZERO)
 	if house and variant % 2 == 0:
 		var driveway := walkway + cross * 5.0
 		ground.patch(driveway, Vector2(3.35, reach) if horizontal else Vector2(reach, 3.35), GRAVEL)
@@ -270,10 +300,10 @@ static func _frontage(ground: Ground, pieces: Dictionary, root: Node3D, lot: Dic
 		var post := _base(ground, wall + front * (reach - 0.7) - cross * 2.4, 0.55)
 		kit.box(post, Vector3(0.10, 1.25, 0.10), WOOD)
 		kit.box(post + Vector3.UP * 0.57, Vector3(0.34, 0.26, 0.28), [STEEL, TEAL, RED][variant >> 1])
-	elif house and variant % 3 == 1:
+	elif garden_gate and not detailed_gate:
 		var kit := _kit(pieces, root, wall)
 		for side in [-1.0, 1.0]:
-			var p: Vector2 = wall + front * (reach - 0.95) + cross * (4.1 * side)
+			var p: Vector2 = gate + cross * (4.1 * side)
 			_fence(ground, kit, p - cross * 2.2, p + cross * 2.2, IVORY)
 	elif not house and not custom_frontage:
 		var kit := _kit(pieces, root, wall)
@@ -548,11 +578,15 @@ static func _destination(ground: Ground, pieces: Dictionary, root: Node3D, layou
 			continue
 		occupied.append(area)
 		var kit := _kit(pieces, root, at)
-		ground.patch(at, size, [BRICK, TEAL, GRAVEL, OCHRE][kind], 0.22)
+		var picnic := kind == 2 and StreetFurniture.Library.MODELS.has("linden_picnic_table")
+		ground.patch(at, size, [BRICK, TEAL, GRAVEL, OCHRE][kind], .22, 0, false, Vector2.ZERO, picnic)
 		match kind:
 			0: _market(ground, kit, at)
 			1: _court(ground, kit, at)
-			2: _garden(ground, kit, at)
+			2:
+				_garden(ground, kit, at)
+				if picnic:
+					layout.props.append({"kind": "linden_picnic_table", "position": _base(ground, at, .22)})
 			3: _playground(ground, kit, at)
 		var sign := at + Vector2(0, size.y * 0.5 - 1.2)
 		var base := _base(ground, sign, 0.2)
@@ -560,13 +594,13 @@ static func _destination(ground: Ground, pieces: Dictionary, root: Node3D, layou
 		for x in [-2.4, 2.4]:
 			kit.box(base + Vector3(x, 0.7, 0), Vector3(0.13, 1.5, 0.13), STEEL)
 		kit.sign(place[1], base + Vector3(0, 1.43, 0.09), 44, 0, 0.0105)
-		_approach(ground, layout, area, occupied)
+		_approach(ground, layout, area, occupied, picnic)
 		return true
 	return false
 
 
 static func _approach(ground: Ground, layout: Dictionary, area: Rect2,
-		occupied: Array[Rect2]) -> void:
+		occupied: Array[Rect2], picnic := false) -> void:
 	var center := area.get_center()
 	var choices: Array[Vector2] = []
 	for street in Layout.GRID_X:
@@ -600,7 +634,10 @@ static func _approach(ground: Ground, layout: Dictionary, area: Rect2,
 		var path_area := Rect2((start + end - width) * 0.5, width)
 		if _overlaps(path_area.grow(-1.0), occupied.slice(0, -1)):
 			continue
-		ground.patch(path_area.get_center(), width, STONE, 0.173)
+		if picnic:
+			ground.patch(path_area.get_center(), width, STONE, .22, 0, false, dir)
+		else:
+			ground.patch(path_area.get_center(), width, STONE, .173)
 		occupied.append(path_area)
 		ground.approaches += 1
 		return

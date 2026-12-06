@@ -4,6 +4,8 @@ const Traffic := preload("res://scripts/life/traffic.gd")
 const Terrain := preload("res://scripts/world/terrain.gd")
 const Layout := preload("res://scripts/world/city_layout.gd")
 const Buildings := preload("res://scripts/buildings/building_builder.gd")
+const Architecture := preload("res://scripts/buildings/architecture_library.gd")
+const StreetLibrary := preload("res://scripts/streetscape/street_library.gd")
 const Streetscape := preload("res://scripts/streetscape/streetscape_builder.gd")
 const Outer := preload("res://scripts/districts/outer_landmarks.gd")
 const Luxury := preload("res://scripts/districts/luxury_district.gd")
@@ -14,11 +16,12 @@ const Fleet := preload("res://scripts/life/bay_fleet.gd")
 const OceanLine := preload("res://scripts/transit/ocean_line.gd")
 const Pieces := preload("res://scripts/world/landmarks.gd").Pieces
 
-enum Group { ALL, VEHICLES, BUILDINGS, STREET, PLANTS, TRANSIT, PLACES }
+enum Group { ALL, VEHICLES, BUILDINGS, STREET, PLANTS, TRANSIT, PLACES, ARCHITECTURE, STREETSCAPE }
 
 const GROUPS := [
 	"Все объекты", "Автомобили", "Здания", "Уличные предметы",
-	"Растения", "Суда и монорельс", "Достопримечательности",
+	"Растения", "Суда и монорельс", "Достопримечательности", "Архитектура Luma Bay",
+	"Благоустройство Luma Bay",
 ]
 const BUILDING_NAMES := {
 	"tower": "Высотка", "house": "Дом", "midrise": "Городское здание", "warehouse": "Склад",
@@ -43,7 +46,20 @@ static func collect() -> Array[Dictionary]:
 		var scene := model.get("scene") as PackedScene
 		var source := scene.resource_path if scene else "res://scripts/life/traffic.gd"
 		entries.append(_entry(Group.VEHICLES, id, model.get("name", id.capitalize()), source,
-			_vehicle.bind(model), str(model.get("category", ""))))
+			build_vehicle.bind(model), str(model.get("category", ""))))
+
+	for model: Dictionary in Architecture.MODELS:
+		var source := "res://assets/architecture/%s.glb" % model.id
+		entries.append(_entry(Group.ARCHITECTURE, model.id, model.title, source,
+			_imported_scene.bind(source), model.category))
+
+	for id: String in StreetLibrary.MODELS:
+		var model: Dictionary = StreetLibrary.MODELS[id]
+		var source := "res://assets/streetscape/%s.glb" % id
+		var entry := _entry(Group.STREETSCAPE, id, model.title, source,
+				_imported_scene.bind(source), model.category)
+		entry["snap_x"] = model.get("snap_x", 0.0)
+		entries.append(entry)
 
 	var layout := Layout.generate()
 	Outer.prepare(layout)
@@ -64,6 +80,8 @@ static func collect() -> Array[Dictionary]:
 	var prop_samples := {}
 	for prop: Dictionary in layout.props:
 		var kind: String = prop.kind
+		if StreetLibrary.MODELS.has(kind):
+			continue
 		var variant := posmod(int(prop.get("variant", 0)), 4) if kind in Streetscape.VARIANTS else 0
 		var id := "%s/%d" % [kind, variant]
 		if not prop_samples.has(id):
@@ -99,7 +117,7 @@ static func _entry(group: int, id: String, title: String, source: String, assemb
 	}
 
 
-static func _vehicle(parent: Node3D, model: Dictionary) -> void:
+static func build_vehicle(parent: Node3D, model: Dictionary) -> void:
 	var body := MeshInstance3D.new()
 	body.name = "Body"
 	body.mesh = model.body
@@ -113,6 +131,12 @@ static func _vehicle(parent: Node3D, model: Dictionary) -> void:
 
 static func _building(parent: Node3D, lot: Dictionary) -> void:
 	Buildings.build(parent, [lot], null, false)
+
+
+static func _imported_scene(parent: Node3D, source: String) -> void:
+	var scene := load(source) as PackedScene
+	if scene:
+		parent.add_child(scene.instantiate())
 
 
 static func _street_prop(parent: Node3D, prop: Dictionary) -> void:

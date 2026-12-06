@@ -9,6 +9,9 @@ const Arcades := preload("res://scripts/districts/ocean_arcades.gd")
 const Streamer := preload("res://scripts/world/city_streamer.gd")
 const Boardwalk := preload("res://shaders/public_boardwalk.gdshader")
 const Surfaces := preload("res://scripts/world/surface_materials.gd")
+const StreetLibrary := preload("res://scripts/streetscape/street_library.gd")
+const TIDE_COURT := Vector2(821, -1018)
+const COURT_PALMS := [-12.0, 13.0]
 
 const STONE := Color("#d8c8a9")
 const WOOD := Color("#947454")
@@ -23,6 +26,16 @@ const SAND := Color("#edcd96")
 static func prepare(layout: Dictionary) -> void:
 	Groves.plant(layout)
 	Arcades.prepare(layout)
+	var court := Vector3(TIDE_COURT.x, _level(TIDE_COURT, 44.0, 19.0), TIDE_COURT.y)
+	if StreetLibrary.MODELS.has("tide_court_bench"):
+		for side: float in [-1, 1]:
+			layout.props.append({"kind": "tide_court_bench", "position": court + Vector3(side * 8.2, 0, 3.8),
+					"rotation": side * .26})
+	if StreetLibrary.MODELS.has("paloma_tree_grate"):
+		for x: float in COURT_PALMS:
+			var root := court + Vector3(x, 0, 6.7)
+			layout.props.append({"kind": "paloma_tree_grate", "position": root + Vector3.UP * .005})
+			layout.props.append({"kind": "palm", "position": root, "variant": 2, "scale": .85, "rotation": x * .26})
 	for at: Vector2 in [Vector2(-106.55, -989.1), Vector2(-114.92, -976.2), Vector2(-106.55, -953.4)]:
 		var heading := -PI * 0.5 if at.x < -110.0 else PI * 0.5
 		layout.props.append({"kind": "lantern", "position": Vector3(at.x, Terrain.surface_at(at.x, at.y) + 0.23, at.y),
@@ -68,8 +81,7 @@ static func build(parent: Node3D, _layout: Dictionary, streamer: Streamer = null
 		var base := _ground(Vector2(x, -1052))
 		civic.drum(base + Vector3.UP * 1.65, 0.19, 3.3, INK)
 		civic.drum(base + Vector3.UP * 3.44, 0.45, 0.28, GOLD)
-	var stage := Vector2(821, -1018)
-	_terrace(civic, stage)
+	_terrace(civic, TIDE_COURT)
 	_viewpoint(civic, Vector2(924, -1049))
 	_viewpoint(civic, Vector2(1078, -1025))
 	_viewpoint(civic, Vector2(1200, -986))
@@ -216,6 +228,9 @@ static func _terrace(p: Pieces, point: Vector2) -> void:
 	var y := _level(point, 44.0, 19.0)
 	var base := Vector3(point.x, y, point.y)
 	p.box(base - Vector3.UP * 0.72, Vector3(44, 1.44, 19), STONE, true)
+	if StreetLibrary.MODELS.has("paloma_tree_grate"):
+		for x: float in COURT_PALMS:
+			p.drum(base + Vector3(x, .006, 6.7), .38, .011, Color("#55493a"))
 	for i in 6:
 		p.box(base + Vector3(0, 0.13 * i - 0.15, -3.4 - i * 1.05),
 				Vector3(39, 0.31 + 0.26 * i, 1.08), STONE, true)
@@ -223,6 +238,8 @@ static func _terrace(p: Pieces, point: Vector2) -> void:
 	for x in [-15.0, 0.0, 15.0]:
 		for z in [-7.8, -1.0]:
 			p.box(base + Vector3(x, 2.1, z), Vector3(0.23, 4.2, 0.23), TEAL, true)
+	for z: float in [-7.8, -1.0]:
+		p.box(base + Vector3(0, 4.045, z), Vector3(33.05, .26, .23), TEAL)
 	for i in range(19):
 		p.box(base + Vector3(-16.2 + i * 1.8, 4.26, -4.4), Vector3(0.48, 0.31, 8.1), WOOD)
 	p.box(base + Vector3(-18, 1.32, 6.4), Vector3(4.2, 1.37, 0.21), TEAL, true)
@@ -332,10 +349,12 @@ static func _boat(p: Pieces, at: Vector3, index: int) -> void:
 		Fabric.mesh(p, sail)
 
 
+static func quay_floor() -> float:
+	return maxf(4.25, Terrain.height_at(1610.0, -843.0) + 0.85)
+
+
 static func _quay(p: Pieces) -> void:
-	const X := 1610.0
-	const Z := -861.0
-	var floor_y := maxf(4.25, Terrain.height_at(X, Z + 18) + 0.85)
+	var floor_y := quay_floor()
 	var walk := [Vector2(1384, -921), Vector2(1430, -899), Vector2(1480, -856),
 			Vector2(1510, -817), Vector2(1540, -804), Vector2(1570, -804)]
 	for i in range(1, walk.size()):

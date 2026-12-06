@@ -1,0 +1,230 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://tools/roads/workshop.gd" id="1_script"]
+[ext_resource type="Theme" path="res://tools/roads/workshop_theme.tres" id="2_theme"]
+[ext_resource type="Script" path="res://tools/roads/port_overlay.gd" id="3_ports"]
+[ext_resource type="Shader" path="res://shaders/road_workshop_grid.gdshader" id="4_grid"]
+
+[sub_resource type="ShaderMaterial" id="GroundMaterial"]
+shader = ExtResource("4_grid")
+
+[sub_resource type="PlaneMesh" id="GroundMesh"]
+material = SubResource("GroundMaterial")
+size = Vector2(22000, 22000)
+
+[node name="RoadWorkshop" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+theme = ExtResource("2_theme")
+script = ExtResource("1_script")
+
+[node name="Layout" type="VBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+theme_override_constants/separation = 1
+
+[node name="Header" type="PanelContainer" parent="Layout"]
+
+[node name="Row" type="HBoxContainer" parent="Layout/Header"]
+theme_override_constants/separation = 8
+
+[node name="Title" type="Label" parent="Layout/Header/Row"]
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 27
+text = "Дороги Luma Bay"
+
+[node name="New" type="Button" parent="Layout/Header/Row"]
+unique_name_in_owner = true
+text = "Новый план"
+
+[node name="Example" type="Button" parent="Layout/Header/Row"]
+unique_name_in_owner = true
+text = "Пример"
+
+[node name="Separator" type="VSeparator" parent="Layout/Header/Row"]
+
+[node name="Open" type="Button" parent="Layout/Header/Row"]
+unique_name_in_owner = true
+text = "Открыть…"
+
+[node name="Save" type="Button" parent="Layout/Header/Row"]
+unique_name_in_owner = true
+text = "Сохранить…"
+
+[node name="Export" type="Button" parent="Layout/Header/Row"]
+unique_name_in_owner = true
+text = "Экспорт .tscn…"
+
+[node name="Body" type="HBoxContainer" parent="Layout"]
+size_flags_vertical = 3
+theme_override_constants/separation = 1
+
+[node name="Sidebar" type="PanelContainer" parent="Layout/Body"]
+custom_minimum_size = Vector2(345, 0)
+
+[node name="Tools" type="VBoxContainer" parent="Layout/Body/Sidebar"]
+theme_override_constants/separation = 10
+
+[node name="LibraryTitle" type="Label" parent="Layout/Body/Sidebar/Tools"]
+theme_override_font_sizes/font_size = 22
+text = "Дорожные секции"
+
+[node name="Category" type="OptionButton" parent="Layout/Body/Sidebar/Tools"]
+unique_name_in_owner = true
+fit_to_longest_item = false
+
+[node name="Palette" type="ItemList" parent="Layout/Body/Sidebar/Tools"]
+unique_name_in_owner = true
+size_flags_vertical = 3
+fixed_icon_size = Vector2i(59, 39)
+
+[node name="Detail" type="Label" parent="Layout/Body/Sidebar/Tools"]
+unique_name_in_owner = true
+theme_override_colors/font_color = Color(0.75, 0.83, 0.80, 1)
+theme_override_font_sizes/font_size = 15
+autowrap_mode = 3
+
+[node name="Ports" type="HBoxContainer" parent="Layout/Body/Sidebar/Tools"]
+
+[node name="PortName" type="Label" parent="Layout/Body/Sidebar/Tools/Ports"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+
+[node name="PreviousPort" type="Button" parent="Layout/Body/Sidebar/Tools/Ports"]
+unique_name_in_owner = true
+text = "‹"
+tooltip_text = "Предыдущий свободный стык (Q)"
+
+[node name="NextPort" type="Button" parent="Layout/Body/Sidebar/Tools/Ports"]
+unique_name_in_owner = true
+text = "›"
+tooltip_text = "Следующий свободный стык (E)"
+
+[node name="Rotate" type="Button" parent="Layout/Body/Sidebar/Tools"]
+unique_name_in_owner = true
+tooltip_text = "Сменить конец выбранной детали (R)"
+
+[node name="OnGrid" type="CheckButton" parent="Layout/Body/Sidebar/Tools"]
+unique_name_in_owner = true
+text = "Поставить отдельно на сетку"
+tooltip_text = "Выбери начало новой дороги щелчком по сетке (шаг 4 м). Также работает Alt + ЛКМ."
+
+[node name="Place" type="Button" parent="Layout/Body/Sidebar/Tools"]
+unique_name_in_owner = true
+theme_type_variation = &"Primary"
+text = "Пристыковать"
+
+[node name="ViewArea" type="VBoxContainer" parent="Layout/Body"]
+size_flags_horizontal = 3
+theme_override_constants/separation = 0
+
+[node name="View" type="Control" parent="Layout/Body/ViewArea"]
+size_flags_vertical = 3
+
+[node name="Preview" type="TextureRect" parent="Layout/Body/ViewArea/View"]
+unique_name_in_owner = true
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+expand_mode = 1
+mouse_filter = 2
+
+[node name="Viewport" type="SubViewport" parent="Layout/Body/ViewArea/View/Preview"]
+unique_name_in_owner = true
+handle_input_locally = false
+own_world_3d = true
+msaa_3d = 1
+render_target_update_mode = 4
+
+[node name="Stage" type="Node3D" parent="Layout/Body/ViewArea/View/Preview/Viewport"]
+unique_name_in_owner = true
+
+[node name="Floor" type="MeshInstance3D" parent="Layout/Body/ViewArea/View/Preview/Viewport/Stage"]
+position = Vector3(0, -0.46, 0)
+cast_shadow = 0
+mesh = SubResource("GroundMesh")
+
+[node name="Camera" type="Camera3D" parent="Layout/Body/ViewArea/View/Preview/Viewport/Stage"]
+unique_name_in_owner = true
+projection = 1
+current = true
+near = 0.1
+far = 12000.0
+
+[node name="PortOverlay" type="Control" parent="Layout/Body/ViewArea/View"]
+unique_name_in_owner = true
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_default_cursor_shape = 2
+clip_contents = true
+script = ExtResource("3_ports")
+
+[node name="ViewBar" type="PanelContainer" parent="Layout/Body/ViewArea"]
+
+[node name="Row" type="HBoxContainer" parent="Layout/Body/ViewArea/ViewBar"]
+theme_override_constants/separation = 6
+
+[node name="Stats" type="Label" parent="Layout/Body/ViewArea/ViewBar/Row"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+
+[node name="FramePort" type="Button" parent="Layout/Body/ViewArea/ViewBar/Row"]
+unique_name_in_owner = true
+text = "К стыку"
+tooltip_text = "Показать выбранный стык вблизи (F)"
+
+[node name="Fit" type="Button" parent="Layout/Body/ViewArea/ViewBar/Row"]
+unique_name_in_owner = true
+text = "Весь план"
+
+[node name="Top" type="Button" parent="Layout/Body/ViewArea/ViewBar/Row"]
+unique_name_in_owner = true
+text = "Вид сверху"
+toggle_mode = true
+
+[node name="Evening" type="Button" parent="Layout/Body/ViewArea/ViewBar/Row"]
+unique_name_in_owner = true
+text = "Вечер"
+toggle_mode = true
+
+[node name="Fly" type="Button" parent="Layout/Body/ViewArea/ViewBar/Row"]
+unique_name_in_owner = true
+text = "Облёт"
+tooltip_text = "Осмотреть дорогу от выбранного стыка (V). Esc возвращает к сборке."
+toggle_mode = true
+
+[node name="Footer" type="PanelContainer" parent="Layout"]
+
+[node name="Row" type="HBoxContainer" parent="Layout/Footer"]
+
+[node name="Status" type="Label" parent="Layout/Footer/Row"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 15
+text_overrun_behavior = 3
+
+[node name="Undo" type="Button" parent="Layout/Footer/Row"]
+unique_name_in_owner = true
+text = "Отменить"
+tooltip_text = "Ctrl+Z"
+
+[node name="Delete" type="Button" parent="Layout/Footer/Row"]
+unique_name_in_owner = true
+text = "Убрать секцию"
+tooltip_text = "Щёлкни по готовой дороге и нажми Delete. Образовавшиеся концы доступны для стыковки."
+
+[node name="Redo" type="Button" parent="Layout/Footer/Row"]
+unique_name_in_owner = true
+text = "Повторить"
+tooltip_text = "Ctrl+Y"
+
+[node name="Files" type="FileDialog" parent="."]
+unique_name_in_owner = true
+access = 2
+size = Vector2i(800, 530)
+unresizable = false

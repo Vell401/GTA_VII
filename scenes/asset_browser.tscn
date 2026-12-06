@@ -171,6 +171,13 @@ unique_name_in_owner = true
 layout_mode = 2
 fit_to_longest_item = false
 
+[node name="ArchitectureTypes" type="OptionButton" parent="Margin/Layout/Workspace/Catalog/Filters"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+fit_to_longest_item = false
+tooltip_text = "Тип объекта в коллекции"
+
 [node name="AssetList" type="ItemList" parent="Margin/Layout/Workspace/Catalog/Filters"]
 unique_name_in_owner = true
 layout_mode = 2
@@ -210,6 +217,7 @@ text_overrun_behavior = 3
 
 [node name="GridToggle" type="CheckButton" parent="Margin/Layout/Workspace/Inspector/Layout/Asset"]
 unique_name_in_owner = true
+custom_minimum_size = Vector2(112, 0)
 layout_mode = 2
 size_flags_vertical = 4
 button_pressed = true
