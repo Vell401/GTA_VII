@@ -5,9 +5,16 @@ const Parts := preload("res://scripts/roads/road_parts.gd")
 const Lighting := preload("res://scripts/world/coastal_lighting.gd")
 const Overlay := preload("res://tools/roads/port_overlay.gd")
 const Overlap := preload("res://tools/roads/road_overlap.gd")
+const CurveTool := preload("res://tools/roads/curve_tool.gd")
+const RoadLights := preload("res://scripts/roads/kit_lighting.gd")
+const Ground := preload("res://scripts/roads/portal_ground.gd")
+const Foundations := preload("res://scripts/roads/kit_foundations.gd")
 const ICONS := preload("res://assets/roads/plan_icons.png")
 const HINT := "ЛКМ по кругу — выбрать стык   ·   ЛКМ с движением — обзор   ·   СКМ — сдвиг   ·   Колесо — масштаб"
 const HISTORY_LIMIT := 48
+const VIEWS := [["Монорельс", "avenue_monorail_straight_32"], ["Портал", "street_tunnel_portal"],
+		["В тоннеле", "street_tunnel_straight_32"], ["Пешеходный пассаж", "path_block_passage"],
+		["Парк", "park_fork"], ["Развязка", "stack_interchange"], ["Под эстакадой", "stack_interchange"]]
 enum FileAction { OPEN, SAVE, EXPORT }
 
 @onready var palette: ItemList = %Palette
@@ -16,6 +23,7 @@ enum FileAction { OPEN, SAVE, EXPORT }
 @onready var camera: Camera3D = %Camera
 @onready var stage: Node3D = %Stage
 @onready var files: FileDialog = %Files
+@onready var model_catalog: Window = %ModelCatalogWindow
 
 var layout := Layout.new()
 var part_id := "avenue_straight_32"
@@ -25,8 +33,12 @@ var _first_yaw := 0.0
 var _valid_slots: Array[int] = []
 var _placed := Node3D.new()
 var _overlap := Overlap.new()
+var drawing := CurveTool.new()
+var _floor_mesh: PlaneMesh
+var _cuts := []
 var _grid_mode := false
 var _grid_at := Vector3.ZERO
+var _grid_level_edited := false
 var _selected_piece := -1
 var _highlight := StandardMaterial3D.new()
 var _ghost: Node3D
@@ -45,6 +57,7 @@ var _orbit_perspective := false
 var _pressed_at := Vector2.ZERO
 var _dragging := false
 var _flying := false
+var _at_landmark := false
 var _fly_pitch := 0.0
 var _fly_yaw := 0.0
 
@@ -56,6 +69,7 @@ func _ready() -> void:
 	_lighting.follow(camera, [], null)
 	_placed.name = "Pieces"
 	stage.add_child(_placed)
+	_floor_mesh = stage.get_node("Floor").mesh
 	overlay.camera = camera
 	%Preview.texture = camera.get_viewport().get_texture()
 	_tint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -67,8 +81,12 @@ func _ready() -> void:
 	set_process(false)
 	%Evening.set_pressed_no_signal(_lighting.evening)
 	%Evening.toggled.connect(_lighting.set_evening)
+	model_catalog.force_native = DisplayServer.get_name() != "headless"
+	model_catalog.close_requested.connect(_close_catalog)
+	%ModelCatalog.pressed.connect(_open_catalog)
 	%New.pressed.connect(_new_plan)
 	%Example.pressed.connect(_restore_example)
+	%NetworkExample.pressed.connect(_network_example)
 	%Open.pressed.connect(_file_dialog.bind(FileAction.OPEN))
 	%Save.pressed.connect(_file_dialog.bind(FileAction.SAVE))
 	%Export.pressed.connect(_file_dialog.bind(FileAction.EXPORT))
@@ -77,6 +95,13 @@ func _ready() -> void:
 	%Redo.pressed.connect(_history.bind(true))
 	%Delete.pressed.connect(_remove_selected)
 	%OnGrid.toggled.connect(_set_grid)
+	%GridHeight.value_changed.connect(func(value: float) -> void:
+		_grid_at.y = value
+		_grid_level_edited = true
+		_update_preview())
+	%GridYaw.value_changed.connect(func(value: float) -> void:
+		_first_yaw = deg_to_rad(value)
+		_update_preview())
 	%Fly.toggled.connect(_set_flight)
 	%PreviousPort.pressed.connect(_cycle_target.bind(-1))
 	%NextPort.pressed.connect(_cycle_target.bind(1))
@@ -98,11 +123,35 @@ func _ready() -> void:
 	category.item_selected.connect(_filter)
 	palette.item_selected.connect(_select_row)
 	palette.item_activated.connect(func(_row: int) -> void: place())
-	_seed_example()
+	drawing.setup(self)
+	%Landmark.item_selected.connect(_landmark)
+	_seed_network()
 	_filter(0)
 	_refresh()
 	_status(HINT)
-	_example_view.call_deferred()
+	_network_view.call_deferred()
+
+
+func _open_catalog() -> void:
+	if model_catalog.visible:
+		model_catalog.grab_focus()
+		return
+	if not model_catalog.get_child_count():
+		var browser := load("res://scenes/asset_browser.tscn") as PackedScene
+		model_catalog.add_child(browser.instantiate())
+	if _flying:
+		_set_flight(false)
+	if model_catalog.force_native:
+		model_catalog.popup_centered_clamped(model_catalog.size, .92)
+	else:
+		model_catalog.show()
+
+
+func _close_catalog() -> void:
+	model_catalog.hide()
+	if model_catalog.force_native:
+		get_window().grab_focus()
+	%ModelCatalog.grab_focus()
 
 
 func _filter(group: int) -> void:
@@ -128,6 +177,8 @@ func _filter(group: int) -> void:
 
 func _select_row(row: int) -> void:
 	part_id = palette.get_item_metadata(row)
+	if (layout.pieces.is_empty() or _grid_mode) and not _grid_level_edited:
+		_grid_at.y = _default_level()
 	input_slot = 0
 	_status(HINT)
 	_update_preview()
@@ -135,7 +186,7 @@ func _select_row(row: int) -> void:
 
 func _snapshot() -> Dictionary:
 	return {"pieces": layout.pieces.duplicate(), "target": target, "yaw": _first_yaw, "path": _draft_path,
-			"grid": _grid_mode, "at": _grid_at}
+			"grid": _grid_mode, "at": _grid_at, "level_edited": _grid_level_edited}
 
 
 func _checkpoint() -> void:
@@ -150,6 +201,7 @@ func _history(forward: bool) -> void:
 	var other := _undo if forward else _redo
 	if source.is_empty():
 		return
+	drawing.reset()
 	other.append(_snapshot())
 	var saved: Dictionary = source.pop_back()
 	layout.pieces.assign(saved.pieces)
@@ -159,6 +211,7 @@ func _history(forward: bool) -> void:
 	_draft_path = saved.path
 	_grid_mode = saved.grid
 	_grid_at = saved.at
+	_grid_level_edited = saved.level_edited
 	_select_piece(-1)
 	_refresh()
 	_status("Действие повторено" if forward else "Действие отменено")
@@ -166,11 +219,13 @@ func _history(forward: bool) -> void:
 
 func _new_plan() -> void:
 	_checkpoint()
+	drawing.reset()
 	layout.pieces.clear()
 	layout.rebuild_ports()
 	_first_yaw = 0.0
 	_grid_mode = false
-	_grid_at = Vector3.ZERO
+	_grid_level_edited = false
+	_grid_at = Vector3(0, _default_level(), 0)
 	_select_piece(-1)
 	_draft_path = ""
 	target = -1
@@ -209,6 +264,7 @@ func _seed_example() -> void:
 
 func _restore_example() -> void:
 	_checkpoint()
+	drawing.set_active(false)
 	_draft_path = ""
 	_grid_mode = false
 	_select_piece(-1)
@@ -218,12 +274,130 @@ func _restore_example() -> void:
 	_status("Пример собран. Выбери свободный конец дороги, чтобы продолжить.")
 
 
+func _draw_example(parent: int, outlet: int, profile: String, a: Array, b: Array, end: Array) -> int:
+	var port := layout.port_at(parent, outlet)
+	return layout.add_piece("drawn", port.pose, {"profile": profile, "a": a, "b": b, "end": end})
+
+
+func _seed_network() -> void:
+	layout.pieces.clear()
+	layout.add_piece("avenue_street_t", Transform3D.IDENTITY)
+	var west := _outward_slot("avenue_street_t", -1, 0)
+	var entry := _example_link(0, west, "avenue_monorail_entry")
+	var rail := _example_link(entry, 1, "avenue_monorail_straight_32")
+	rail = _draw_example(rail, 1, "rail", [24, 0], [46, 18], [72, 0, 23])
+	_example_link(rail, 1, "avenue_monorail_exit")
+	var east := _outward_slot("avenue_street_t", 1, 0)
+	# Reverse the access section to put the pedestrian precinct opposite the interchange.
+	var access := _example_link(0, east, "avenue_path_access", 1)
+	var walk := _example_link(access, 2, "path_block_passage")
+	var threshold := _example_link(walk, 1, "path_to_park")
+	var trail := _draw_example(threshold, 1, "park", [8, 0], [17, -10], [30, 0, -13])
+	var fork := _example_link(trail, 1, "park_fork", 1)
+	_example_link(fork, 0, "park_curve_45")
+	_example_link(fork, 2, "park_straight_24")
+	var narrow := _example_link(access, 0, "avenue_to_street")
+	var portal := _example_link(narrow, 1, "street_tunnel_portal")
+	var bore := _example_link(portal, 1, "street_tunnel_straight_32")
+	var curve := _draw_example(bore, 1, "tunnel", [24, 0], [43, 14], [62, 0, 24])
+	_example_link(curve, 1, "street_tunnel_portal", 1)
+	var south := _outward_slot("avenue_street_t", 0, 1)
+	var block := _example_link(0, south, "street_straight_32")
+	var stack := _example_link(block, 1, "stack_interchange", _outward_slot("stack_interchange", -1, 0))
+	var top := _outward_slot("stack_interchange", 0, 1)
+	var span_ := _example_link(stack, top, "viaduct_span_32")
+	_example_link(span_, 1, "viaduct_rise_8", 1)
+	target = layout.find_open(4, 1)
+
+
+func _network_example() -> void:
+	_checkpoint()
+	drawing.set_active(false)
+	_select_piece(-1)
+	_grid_mode = false
+	_draft_path = ""
+	_seed_network()
+	_refresh()
+	_network_view()
+	_status("Транспортный узел собран. Меню «К объекту» открывает виды с дороги и из тоннеля.")
+
+
+func _network_view() -> void:
+	%Top.set_pressed_no_signal(false)
+	_orbit_perspective = true
+	_focus = Vector3(0, 1, 15)
+	var direction := Vector3(-61, 43, -78)
+	_yaw = atan2(direction.x, direction.z)
+	_pitch = asin(direction.normalized().y)
+	_span = 111
+	_camera_update()
+
+
+func _landmark(item: int) -> void:
+	if item < 1:
+		return
+	var piece: int = %Landmark.get_item_metadata(item)
+	var label: String = %Landmark.get_item_text(item)
+	if drawing.active:
+		drawing.set_active(false)
+	var record := layout.pieces[piece]
+	var id: String = record.id
+	var eye := Vector3(-14, 14, -24)
+	var aim := Vector3(15, 2, 1)
+	if id == "street_tunnel_straight_32":
+		eye = Vector3(2, 1.8, 1.75)
+		aim = Vector3(30, 1.65, 1.1)
+	elif id == "street_tunnel_portal":
+		eye = Vector3(66, -2.80, 1.77)
+		aim = eye + Vector3(.99634, -.08423, -.01449) * 55.0
+	elif id == "path_block_passage":
+		eye = Vector3(-4, 1.8, -.75)
+		aim = Vector3(20, 1.6, .2)
+	elif label == "Под эстакадой":
+		eye = Vector3(-24, 1.8, 1.8)
+		aim = Vector3(28, 1.7, 1.8)
+	elif id == "stack_interchange":
+		var bb := Layout.bounds_for(record)
+		aim = bb.get_center()
+		eye = aim + Vector3(-.72, .6, .94) * maxf(bb.size.x, bb.size.z) * .8
+	elif id == "park_fork":
+		eye = Vector3(-18, 8, 12)
+		aim = Vector3(0, .3, 0)
+	elif id == "avenue_monorail_straight_32":
+		eye = Vector3(-14, 8.0, -13)
+		aim = Vector3(28, 4.5, 6)
+	var offset: Vector3 = record.pose.basis * (eye - aim)
+	_focus = record.pose * aim
+	_yaw = atan2(offset.x, offset.z)
+	_pitch = asin(offset.normalized().y)
+	_orbit_perspective = true
+	%Top.set_pressed_no_signal(false)
+	_span = offset.length() * 2.0 * tan(deg_to_rad(31))
+	if _flying:
+		_set_flight(false)
+	_at_landmark = true
+	overlay.show_ports = false
+	if is_instance_valid(_ghost):
+		_ghost.hide()
+	_camera_update()
+	%Landmark.select(0)
+	_status("%s   ·   V — продолжить облёт отсюда   ·   Esc — вернуться к сборке" % label)
+
+
+func _leave_landmark() -> void:
+	if not _at_landmark:
+		return
+	_at_landmark = false
+	overlay.show_ports = true
+	overlay.queue_redraw()
+
+
 func _refresh() -> void:
 	var keep := 0
 	while keep < mini(layout.pieces.size(), _placed.get_child_count()):
 		var instance := _placed.get_child(keep) as Node3D
 		var record := layout.pieces[keep]
-		if instance.get_meta("road_id", "") != record.id or not instance.transform.is_equal_approx(record.pose):
+		if instance.get_meta("road_id", "") != record.id or not instance.transform.is_equal_approx(record.pose) or (record.id == "drawn" and instance.get("course") != record.curve):
 			break
 		keep += 1
 	while _placed.get_child_count() > keep:
@@ -232,10 +406,15 @@ func _refresh() -> void:
 		old.queue_free()
 	for i in range(keep, layout.pieces.size()):
 		var record := layout.pieces[i]
-		var instance := Layout.instantiate_piece(record.id)
+		var instance := Layout.instantiate_piece(record.id, record.get("curve", {}), record.pose.origin.y)
 		instance.set_meta("road_id", record.id)
 		instance.transform = record.pose
 		_placed.add_child(instance)
+	RoadLights.rebuild(stage, layout.pieces, Layout.routes_for)
+	var cuts := layout.ground_openings(stage.get_node("Floor").position.y)
+	if cuts != _cuts:
+		stage.get_node("Floor").mesh = Ground.build(cuts, _floor_mesh)
+		_cuts = cuts
 	target = clampi(target, 0, layout.open_ports.size() - 1) if not layout.open_ports.is_empty() else -1
 	overlay.ports = layout.open_ports
 	%Stats.text = "Секций  %d     ·     Стыков  %d" % [layout.pieces.size(), layout.open_ports.size()]
@@ -245,29 +424,47 @@ func _refresh() -> void:
 	%Fly.disabled = layout.pieces.is_empty()
 	%Delete.disabled = _selected_piece < 0
 	%OnGrid.set_pressed_no_signal(_grid_mode)
+	%Landmark.clear()
+	%Landmark.add_item("К объекту…")
+	for view: Array in VIEWS:
+		for i in layout.pieces.size():
+			if layout.pieces[i].id == view[1]:
+				%Landmark.add_item(view[0])
+				%Landmark.set_item_metadata(%Landmark.item_count - 1, i)
+				break
+	%Landmark.disabled = %Landmark.item_count == 1
 	_update_preview()
 
 
 func _update_preview() -> void:
+	_leave_landmark()
+	if drawing.active:
+		%GridLevels.hide()
+		drawing.refresh()
+		return
 	var part: Dictionary = Parts.PARTS[part_id]
 	_valid_slots.clear()
 	var empty := layout.pieces.is_empty()
 	var detached := empty or _grid_mode
+	%GridLevels.visible = detached
+	if detached:
+		%GridHeight.set_value_no_signal(_grid_at.y)
+		%GridYaw.set_value_no_signal(wrapf(rad_to_deg(_first_yaw), -180, 180))
 	var selected: Dictionary = layout.open_ports[target] if target >= 0 else {}
 	var widths: Array[String] = []
 	for i in part.ports.size():
 		var profile: String = part.ports[i].profile
-		var width := "4 полосы" if profile == "avenue" else "2 полосы"
+		var width: String = Layout.PROFILE_NAMES.get(profile, profile)
 		if not widths.has(width):
 			widths.append(width)
-		if detached or selected.get("profile") == profile:
+		if detached or (not selected.is_empty() and Layout.mates(selected, part.ports[i])):
 			_valid_slots.append(i)
 	if input_slot not in _valid_slots and not _valid_slots.is_empty():
 		input_slot = _valid_slots[0]
 	var size_m := Layout.point(part.bounds[1]) - Layout.point(part.bounds[0])
 	%Detail.text = "%s     ·     %.1f × %.1f м" % [" / ".join(widths), size_m.x, size_m.z]
 	%PortName.text = "Начало на сетке" if detached else ("Свободных стыков нет" if selected.is_empty() else
-			"Стык %d   ·   %s" % [target + 1, "4 полосы" if selected.profile == "avenue" else "2 полосы"])
+			"Стык %d   ·   %s" % [target + 1, Layout.PROFILE_NAMES.get(selected.profile, selected.profile)])
 	%PreviousPort.disabled = layout.open_ports.size() < 2
 	%NextPort.disabled = %PreviousPort.disabled
 	%FramePort.disabled = target < 0
@@ -298,6 +495,7 @@ func _update_preview() -> void:
 	_ghost.visible = not _flying and not _valid_slots.is_empty()
 	if _ghost.visible:
 		_ghost.transform = Transform3D(Basis(Vector3.UP, _first_yaw), _grid_at) if detached else Layout.snap(part_id, input_slot, selected)
+		Foundations.apply(_ghost, part_id, _ghost.position.y, _tint)
 		var blocked := _overlap.conflicts(part_id, _ghost.transform, layout.pieces)
 		_tint.albedo_color = Color(.96, .29, .20, .48) if blocked else Color(.43, .9, .74, .40)
 		if blocked:
@@ -341,18 +539,29 @@ func place() -> void:
 func _set_grid(active: bool) -> void:
 	_grid_mode = active
 	if active:
-		_grid_at = Vector3(snappedf(_focus.x, 4), 0, snappedf(_focus.z, 4))
-		_status("Щёлкни по сетке, чтобы выбрать начало дороги. Шаг 4 м.")
+		_grid_level_edited = false
+		_grid_at = Vector3(snappedf(_focus.x, 4), _default_level(), snappedf(_focus.z, 4))
+		_status("Выбери начало на сетке. Высоту и направление можно задать рядом с кнопкой установки.")
 	else:
 		_status(HINT)
 	_update_preview()
 
 
+func _default_level() -> float:
+	if part_id == "viaduct_span_32":
+		return 8.0
+	if part_id.begins_with("street_tunnel_") and part_id != "street_tunnel_portal":
+		return -8.0
+	return 0.0
+
+
 func _grid_pick(pos: Vector2) -> void:
+	if not _grid_mode and not _grid_level_edited:
+		_grid_at.y = _default_level()
 	var pixel := overlay.viewport_point(pos)
-	var hit: Variant = Plane(Vector3.UP, 0).intersects_ray(camera.project_ray_origin(pixel), camera.project_ray_normal(pixel))
+	var hit: Variant = Plane(Vector3.UP, _grid_at.y).intersects_ray(camera.project_ray_origin(pixel), camera.project_ray_normal(pixel))
 	if hit is Vector3:
-		_grid_at = Vector3(snappedf(hit.x, 4), 0, snappedf(hit.z, 4))
+		_grid_at = Vector3(snappedf(hit.x, 4), _grid_at.y, snappedf(hit.z, 4))
 		_grid_mode = true
 		%OnGrid.set_pressed_no_signal(true)
 		_update_preview()
@@ -371,7 +580,7 @@ func _select_piece(index: int) -> void:
 	_selected_piece = index
 	%Delete.disabled = index < 0
 	if index >= 0:
-		_status("%s   ·   Delete — убрать эту секцию" % Parts.PARTS[layout.pieces[index].id].title)
+		_status("%s   ·   Delete — убрать эту секцию" % Layout.title_for(layout.pieces[index]))
 
 
 func _pick_piece(pos: Vector2) -> void:
@@ -416,6 +625,7 @@ func _file_selected(path: String) -> void:
 			var previous := _snapshot()
 			error = layout.load_plan(path)
 			if error == OK:
+				drawing.reset()
 				_undo.append(previous)
 				if _undo.size() > HISTORY_LIMIT:
 					_undo.pop_front()
@@ -441,6 +651,8 @@ func _status(message: String) -> void:
 
 
 func frame_all() -> void:
+	if _at_landmark:
+		_update_preview()
 	_orbit_perspective = false
 	if layout.pieces.is_empty():
 		_focus = Vector3.ZERO
@@ -453,9 +665,7 @@ func frame_all() -> void:
 		var all := AABB()
 		for i in layout.pieces.size():
 			var piece := layout.pieces[i]
-			var ends: Array = Parts.PARTS[piece.id].bounds
-			var lo := Layout.point(ends[0])
-			var local := AABB(lo, Layout.point(ends[1]) - lo)
+			var local := Layout.bounds_for(piece)
 			var bounds: AABB = piece.pose * local
 			all = bounds if i == 0 else all.merge(bounds)
 			for j in 8:
@@ -482,6 +692,8 @@ func _example_view() -> void:
 
 func frame_port() -> void:
 	if target >= 0:
+		if _at_landmark:
+			_update_preview()
 		_focus = layout.open_ports[target].pose.origin
 		_span = 52.0
 		_camera_update()
@@ -512,6 +724,8 @@ func _camera_update() -> void:
 
 
 func _top_view(active: bool) -> void:
+	if _at_landmark:
+		_update_preview()
 	_orbit_perspective = not active
 	_pitch = deg_to_rad(89.9 if active else 37)
 	_yaw = 0.0 if active else deg_to_rad(-20)
@@ -521,12 +735,14 @@ func _top_view(active: bool) -> void:
 func _view_input(event: InputEvent) -> void:
 	if _flying:
 		return
+	if _at_landmark and event is InputEventMouseButton and event.pressed:
+		_update_preview()
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed:
 				_pressed_at = event.position
 				_dragging = false
-				if event.double_click and not _grid_mode:
+				if event.double_click and not _grid_mode and not drawing.active:
 					var hit := overlay.pick_port(event.position)
 					if hit >= 0:
 						target = hit
@@ -534,6 +750,9 @@ func _view_input(event: InputEvent) -> void:
 						place()
 						_dragging = true
 			elif not _dragging:
+				if drawing.active:
+					drawing.click(event.position)
+					return
 				if event.alt_pressed or _grid_mode or layout.pieces.is_empty():
 					_grid_pick(event.position)
 					return
@@ -544,9 +763,13 @@ func _view_input(event: InputEvent) -> void:
 					_update_preview()
 				else:
 					_pick_piece(event.position)
+		elif event.pressed and event.button_index == MOUSE_BUTTON_RIGHT and drawing.active:
+			drawing.back()
 		elif event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 			_span *= .83 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / .83
 			_camera_update()
+			if drawing.active:
+				drawing.motion(event.position)
 	elif event is InputEventMouseMotion:
 		if event.button_mask & MOUSE_BUTTON_MASK_LEFT:
 			_dragging = _dragging or event.position.distance_to(_pressed_at) > 4
@@ -561,6 +784,8 @@ func _view_input(event: InputEvent) -> void:
 			_focus -= camera.global_basis.x * event.relative.x * scale_per_pixel
 			_focus -= forward * event.relative.y * scale_per_pixel / maxf(.25, sin(_pitch))
 			_camera_update()
+		if drawing.active:
+			drawing.motion(event.position)
 
 
 func _input(event: InputEvent) -> void:
@@ -577,6 +802,8 @@ func _input(event: InputEvent) -> void:
 		return
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
+	if get_viewport().gui_get_focus_owner() is LineEdit:
+		return
 	if event.ctrl_pressed or event.meta_pressed:
 		match event.physical_keycode:
 			KEY_Z: _history(event.shift_pressed)
@@ -586,13 +813,23 @@ func _input(event: InputEvent) -> void:
 			_: return
 	else:
 		match event.physical_keycode:
+			KEY_B: drawing.set_active(not drawing.active)
+			KEY_ESCAPE:
+				if drawing.active: drawing.set_active(false)
+				elif _at_landmark:
+					_update_preview()
+					frame_all()
+					_status(HINT)
+				else: return
 			KEY_R: _rotate_input()
 			KEY_Q: _cycle_target(-1)
 			KEY_E: _cycle_target(1)
 			KEY_F: frame_port()
 			KEY_V: _set_flight(true)
 			KEY_DELETE: _remove_selected()
-			KEY_ENTER, KEY_KP_ENTER: place()
+			KEY_ENTER, KEY_KP_ENTER:
+				if drawing.active: drawing.commit()
+				else: place()
 			_: return
 	get_viewport().set_input_as_handled()
 
@@ -606,15 +843,20 @@ func _set_flight(active: bool) -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if active else Input.MOUSE_MODE_VISIBLE
 	overlay.visible = not active
 	if active:
-		var port: Dictionary = layout.open_ports[target] if target >= 0 else layout.port_at(0, 0)
-		var pose: Transform3D = port.pose
-		var eye := pose * Vector3(-2, 1.70, 1.77)
+		if drawing.active:
+			drawing.set_active(false)
 		camera.projection = Camera3D.PROJECTION_PERSPECTIVE
 		camera.fov = 69
-		camera.look_at_from_position(eye, eye - pose.basis.x * 32)
+		if not _at_landmark:
+			var port: Dictionary = layout.open_ports[target] if target >= 0 else layout.port_at(0, 0)
+			var pose: Transform3D = port.pose
+			var eye := pose * Vector3(-2, 1.70, 1.77)
+			camera.look_at_from_position(eye, eye - pose.basis.x * 32)
+		_leave_landmark()
 		_fly_yaw = camera.rotation.y
 		_fly_pitch = camera.rotation.x
-		_ghost.hide()
+		if is_instance_valid(_ghost):
+			_ghost.hide()
 		_status("Облёт   ·   WASD — движение   ·   E / Q — высота   ·   Shift — быстрее   ·   Esc — к сборке")
 	else:
 		_camera_update()

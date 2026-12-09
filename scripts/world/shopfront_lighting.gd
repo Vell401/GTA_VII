@@ -1,6 +1,6 @@
 extends Node3D
 
-const Pieces := preload("res://scripts/world/landmarks.gd").Pieces
+const Pieces := preload("res://scripts/world/model_pieces.gd")
 const LENS_SHADER := preload("res://shaders/shop_lens.gdshader")
 const STEEL := Color("#374d51")
 # Coffee, books, ceramics, flowers, bread, press, noodles, records, produce.

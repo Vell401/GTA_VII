@@ -1,18 +1,13 @@
 extends Node3D
 
 ## The Aster Link frontage from the architectural previews and its adjoining exhibition streets.
-const Terrain := preload("res://scripts/world/terrain.gd")
-const Roads := preload("res://scripts/roads/road_builder.gd")
-const Street := preload("res://scripts/streetscape/streetscape_builder.gd")
+const Roads := preload("res://scripts/roads/city_road_network.gd")
+const RoadKit := preload("res://scripts/roads/kit_layout.gd")
 const Lighting := preload("res://scripts/world/coastal_lighting.gd")
-const Walkers := preload("res://scripts/life/pedestrians.gd")
 const Vehicles := preload("res://scripts/vehicles/vehicle_catalog.gd")
-const BrowserCatalog := preload("res://tools/asset_browser_catalog.gd")
-const Layout := preload("res://scripts/world/city_layout.gd")
-const Buildings := preload("res://scripts/buildings/building_builder.gd")
-
 const Architecture := preload("res://scripts/buildings/architecture_library.gd")
-const Explorer := preload("res://scripts/player/explorer.gd")
+const Explorer := preload("res://scripts/player/visitor.gd")
+const GROUNDS := Rect2(-795, -345, 1325, 665)
 
 # Centre X, centre Z and yaw in degrees. Frontages on the south sidewalk face across the street.
 const FRONTAGES := {
@@ -40,14 +35,24 @@ const CARS := {
 
 # These two engineering works need their own sites outside the frontage rows.
 const ENGINEERING := {
-	"northspan_crossing": Vector3(-355, 149, 0),
-	"golden_stack": Vector3(-600, 116, 0),
+	"northspan_crossing": Vector3(-385, 232, 0),
+	"golden_stack": Vector3(-670, 124, 0),
+}
+const SKYLINE := {
+	"bellweather_tower": Vector3(366, -71, -18), "caldera_commons": Vector3(436, -120, 25),
+	"oceanic_labs": Vector3(397, 12, 9), "vermilion_tower": Vector3(476, 62, -23),
+	"pacific_plaza": Vector3(414, 135, 14), "paloma_pyramid": Vector3(354, 205, -8),
+	"suncrest_exchange": Vector3(231, 236, 35),
 }
 
 var photo_mode := false
 var collection := Node3D.new()
 var explorer := Explorer.new()
 var lighting := Lighting.new()
+var network := {}
+var emitters: Array[Dictionary] = []
+var parcels := Node3D.new()
+var parcel_finish: StandardMaterial3D
 
 
 func _ready() -> void:
@@ -55,66 +60,59 @@ func _ready() -> void:
 		get_window().content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
 		_fit_window()
 	add_child(lighting)
-	Terrain.build(self)
-	var layout := Layout.generate()
-	var skyline: Array = []
-	for lot: Dictionary in layout.lots:
-		var at: Vector3 = lot.position
-		if (at.x > 365 or at.z > 178) and at.x > -100 and at.x < 970 and at.z > -250 and at.z < 630:
-			skyline.append(lot)
-	Buildings.build(self, skyline, null, false)
+	_foundation()
+	parcels.name = "FrontagePaving"
+	add_child(parcels)
+	parcel_finish = Roads.Profile.material(Roads.Profile.SIDEWALK).duplicate()
+	parcel_finish.uv1_triplanar = true
+	parcel_finish.uv1_world_triplanar = true
+	parcel_finish.uv1_scale = Vector3.ONE * .35
 	var roads := [
-		{"id": "display_avenue", "kind": "street", "width": 15, "sidewalk": 4.9, "lanes": 2,
-			"points": PackedVector3Array([Vector3(-160, 0, 0), Vector3(290, 0, 0)])},
+		{"id": "display_avenue", "kind": "avenue", "width": 14.46, "sidewalk": 5.17, "lanes": 4,
+			"points": PackedVector3Array([Vector3(-490, 0, 0), Vector3(290, 0, 0)])},
 		{"id": "display_cross", "kind": "street", "width": 10, "sidewalk": 2.5,
 			"points": PackedVector3Array([Vector3(72, 0, -110), Vector3(72, 0, 130)])},
 	]
 	for side: int in [-1, 1]:
 		roads.append({"id": "link_walk_%d" % side, "kind": "promenade", "width": 19,
 				"points": PackedVector3Array([Vector3(154, 0, side * 11), Vector3(154, 0, side * 27)])})
-	if not photo_mode:
-		roads[0].points[0] = Vector3(-490, 0, 0)
-		roads.append(_street("tower_street", Vector2(-490, -96), Vector2(72, -96)))
-		roads.append(_street("harbor_street", Vector2(-503, 116), Vector2(72, 116)))
-		roads.append(_street("west_cross", Vector2(-244, -110), Vector2(-244, 139)))
-		roads.append(_bridge_approach("northspan_east", PackedVector2Array([
-				Vector2(-275.2, 140.86), Vector2(-256, 135.2), Vector2(-229, 128),
-				Vector2(-210, 122), Vector2(-195, 116)])))
-		roads.append(_bridge_approach("northspan_west", PackedVector2Array([
-				Vector2(-434.8, 152.77), Vector2(-458, 156.5), Vector2(-473, 157),
-				Vector2(-484, 152), Vector2(-489, 144), Vector2(-487, 134),
-				Vector2(-480, 125), Vector2(-467, 116)])))
-	Roads.build(self, roads, Terrain.surface_at)
+	roads.append(_street("tower_street", Vector2(-490, -96), Vector2(72, -96)))
+	roads.append(_street("harbor_street", Vector2(-466, 116), Vector2(72, 116)))
+	roads.append(_street("west_cross", Vector2(-244, -110), Vector2(-244, 139)))
+	roads.append_array(bridge_approaches())
+	network = Roads.build(self, roads, _grade)
 	collection.name = "Architecture"
 	add_child(collection)
 	for id: String in FRONTAGES:
 		_place_building(id, FRONTAGES[id])
-	if not photo_mode:
-		_add_west_district()
+	_add_west_district()
+	var skyline := Node3D.new()
+	skyline.name = "Skyline"
+	add_child(skyline)
+	for id: String in SKYLINE:
+		_place(skyline, _building(id), SKYLINE[id], 0)
 	for model: Dictionary in Vehicles.named(CARS.keys()):
 		var instance := Node3D.new()
-		BrowserCatalog.build_vehicle(instance, model)
-		_place(self, instance, CARS[model.id], .13)
+		Vehicles.instantiate_model(instance, model)
+		var site: Vector3 = CARS[model.id]
+		_place(self, instance, site, Roads.Profile.EDGE_LEVEL + Roads.Profile.CROWN * (1.0 - absf(site.y) / 7.23))
 
-	var props: Array[Dictionary] = []
 	for side: int in [-1, 1]:
-		var z := side * 8.15
-		for i in 16:
+		var z := side * 8.55
+		for i in 15:
 			var x := -57.0 + i * 19.0 + (7.0 if side < 0 else 0.0)
-			if absf(x - 72.0) < 9.0 or absf(x - 154.0) < 8.0:
+			if absf(x - 72.0) < 17.0 or absf(x - 154.0) < 10.0:
 				continue
-			props.append({"kind": "palm" if i % 3 != 1 else "tree", "position": _ground(x, z, .28),
-				"variant": i % 4, "rotation": i * 1.24, "scale": .90 + (i % 3) * .10})
+			if i % 3 != 1:
+				_furniture("cabrillo_planter", x, z, 0)
 			if i % 2 == 0:
-				props.append({"kind": "boulevard_lamp", "position": _ground(x + 4.5, z, .28),
-					"rotation": 0.0 if side > 0 else PI})
-	for detail: Array in [["bicycle", 7.1, 8.3], ["hydrant", -9.5, 8.0],
-			["bench", 47.6, 8.65], ["traffic_light", 66.0, 8.1], ["bin", 42.6, 8.15]]:
-		props.append({"kind": detail[0], "position": _ground(detail[1], detail[2], .28)})
-	if not photo_mode:
-		_add_street_furniture(props)
-	Street.build(self, props)
+				_furniture("marina_streetlamp", x + 4.5, z, 0 if side > 0 else PI)
+	for detail: Array in [["valencia_bike_rack", 7.1, 8.5], ["mirador_hydrant", -9.5, 8.0],
+			["palisade_bench", 47.6, 8.65], ["mission_recycling_bin", 42.6, 8.15]]:
+		_furniture(detail[0], detail[1], detail[2], 0)
+	_add_street_furniture()
 
+	explorer.bounds = GROUNDS
 	add_child(explorer)
 	if photo_mode:
 		explorer.set_physics_process(false)
@@ -126,21 +124,39 @@ func _ready() -> void:
 		explorer.district_selected.connect(_visit)
 		_show_controls()
 		_visit(0)
-	var people := Walkers.new()
-	add_child(people)
-	people.setup({"roads": roads, "leisure_routes": [
-		PackedVector2Array([Vector2(-45, 9.6), Vector2(63, 9.6)]),
-		PackedVector2Array([Vector2(-45, -10.0), Vector2(63, -10.0)]),
-		PackedVector2Array([Vector2(82, 9.8), Vector2(189, 9.8)]),
-		PackedVector2Array([Vector2(82, -10.0), Vector2(189, -10.0)]),
-	]}, explorer)
-	lighting.follow(explorer.camera, Street.street_lights(props), null)
+	lighting.follow(explorer.camera, emitters, null)
 	if not photo_mode:
 		print("ARCHITECTURE_DISTRICT models=%d window=%s" % [collection.get_child_count(), get_window().size])
 
 
-func _ground(x: float, z: float, lift: float) -> Vector3:
-	return Vector3(x, Terrain.surface_at(x, z) + lift, z)
+static func _grade(_x: float, _z: float) -> float:
+	return 0.0
+
+
+static func _ground(x: float, z: float, lift: float) -> Vector3:
+	return Vector3(x, lift, z)
+
+
+func _foundation() -> void:
+	var body := StaticBody3D.new()
+	body.name = "ExhibitionGround"
+	var center := GROUNDS.get_center()
+	body.position = Vector3(center.x, -.4, center.y)
+	add_child(body)
+	var box := BoxMesh.new()
+	box.size = Vector3(GROUNDS.size.x, .8, GROUNDS.size.y)
+	var sand := StandardMaterial3D.new()
+	sand.albedo_color = Color("#aba38e")
+	sand.roughness = .98
+	var model := MeshInstance3D.new()
+	model.mesh = box
+	model.material_override = sand
+	body.add_child(model)
+	var shape := BoxShape3D.new()
+	shape.size = box.size
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	body.add_child(collision)
 
 
 func _fit_window() -> void:
@@ -158,22 +174,38 @@ func _street(id: String, from: Vector2, to: Vector2) -> Dictionary:
 			"points": PackedVector3Array([Vector3(from.x, 0, from.y), Vector3(to.x, 0, to.y)])}
 
 
-func _bridge_approach(id: String, route: PackedVector2Array) -> Dictionary:
+func bridge_approaches() -> Array[Dictionary]:
+	return [
+		_bridge_approach("northspan_east", 1, PackedVector2Array([
+				Vector2(-260, 204), Vector2(-256, 190), Vector2(-258, 176), Vector2(-269, 164),
+				Vector2(-280, 150), Vector2(-283, 135), Vector2(-283, 116)])),
+		_bridge_approach("northspan_west", 0, PackedVector2Array([
+				Vector2(-514, 240), Vector2(-530, 231), Vector2(-539, 215), Vector2(-540, 195),
+				Vector2(-535, 173), Vector2(-523, 146), Vector2(-509, 128), Vector2(-493, 117),
+				Vector2(-482, 116), Vector2(-466, 116)])),
+	]
+
+
+func _bridge_approach(id: String, slot: int, link: PackedVector2Array) -> Dictionary:
+	var site: Vector3 = ENGINEERING.northspan_crossing
+	var bridge := Transform3D(Basis(Vector3.UP, deg_to_rad(site.z)), _ground(site.x, site.y, 0))
+	var port := bridge * RoadKit.local_port("northspan_crossing", slot)
+	var datum := Vector2(port.origin.x, port.origin.z)
+	var tangent := Vector2(port.basis.x.x, port.basis.x.z)
+	var route := PackedVector2Array([datum, datum + tangent * 32.0])
+	route.append_array(link)
 	var length := 0.0
 	for i in range(1, route.size()):
 		length += route[i].distance_to(route[i - 1])
-	# Both ends of the cambered Northspan deck meet their abutments 9.65 m above its datum.
-	var site: Vector3 = ENGINEERING.northspan_crossing
-	var top := Terrain.surface_at(site.x, site.y) + .28 + 9.70
 	var distance := 0.0
 	var points := PackedVector3Array()
 	for i in route.size():
 		if i > 0:
 			distance += route[i].distance_to(route[i - 1])
 		var point := route[i]
-		var rise := (top - Terrain.surface_at(point.x, point.y) - Roads.DECK - .018) * (1.0 - distance / length)
+		var rise := (port.origin.y - Roads.Profile.EDGE_LEVEL) * (1.0 - distance / length)
 		points.append(Vector3(point.x, maxf(0, rise), point.y))
-	return {"id": id, "kind": "ramp", "width": 14.4, "sidewalk": 3.2, "lanes": 4, "points": points}
+	return {"id": id, "kind": "ramp", "width": 14.46, "sidewalk": 3.54, "lanes": 4, "points": points, "start_port": port}
 
 
 func _building(id: String) -> Node3D:
@@ -185,7 +217,11 @@ func _building(id: String) -> Node3D:
 
 
 func _place_building(id: String, site: Vector3) -> void:
-	_place(collection, _building(id), site, .28)
+	var instance := _building(id)
+	var frontage := id != "aster_skywalk" and absf(site.y) < 33.0
+	_place(collection, instance, site, .28 if frontage else 0)
+	if frontage:
+		_pave_frontage(instance, 0.0, 1 if site.y > 0 else -1)
 
 
 func _add_west_district() -> void:
@@ -217,14 +253,62 @@ func _frontage_row(category: String, street_z: float, east_edge: float, side: in
 		var x := (south if faces_north else north) - bounds.end.x
 		var curb := street_z + (12.6 if faces_north else -12.6)
 		var z := curb - (bounds.position.z if faces_north else bounds.end.z)
-		instance.position = Vector3(x, Terrain.surface_at(x, curb) + .28, z)
+		instance.position = Vector3(x, Roads.Profile.WALK_LEVEL, z)
+		_pave_frontage(instance, street_z, 1 if faces_north else -1)
 		if faces_north:
 			south = x + bounds.position.x - gap
 		else:
 			north = x + bounds.position.x - gap
 
 
-func _add_street_furniture(props: Array[Dictionary]) -> void:
+func _pave_frontage(building: Node3D, street_z: float, side: int) -> void:
+	# The property and pavement share a datum from the kerb to the building's
+	# own doorstep. Leave the cross streets open through each exhibition row.
+	var visual := building as MeshInstance3D
+	if not visual:
+		visual = building.find_children("*", "MeshInstance3D", true, false).front() as MeshInstance3D
+	var box := visual.global_transform * visual.get_aabb()
+	var west := box.position.x
+	var east := box.end.x
+	for crossing: Vector2 in [Vector2(-244, 12.4), Vector2(72, 7.5)]:
+		if box.get_center().x <= crossing.x:
+			east = minf(east, crossing.x - crossing.y)
+		else:
+			west = maxf(west, crossing.x + crossing.y)
+	var front := street_z + side * 12.4
+	var back := box.end.z if side > 0 else box.position.z
+	if east <= west or (back - front) * side <= 0:
+		return
+	var top := Roads.Profile.WALK_LEVEL - .01
+	var slab := StaticBody3D.new()
+	slab.name = building.name
+	slab.position = Vector3((west + east) * .5, top * .5, (front + back) * .5)
+	parcels.add_child(slab, true)
+	var paving := BoxMesh.new()
+	paving.size = Vector3(east - west, top, absf(back - front))
+	var model := MeshInstance3D.new()
+	model.mesh = paving
+	model.material_override = parcel_finish
+	slab.add_child(model)
+	var shape := BoxShape3D.new()
+	shape.size = paving.size
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	slab.add_child(collision)
+
+
+func _furniture(id: String, x: float, z: float, yaw: float) -> void:
+	var scene := load("res://assets/streetscape/%s.glb" % id) as PackedScene
+	var item := scene.instantiate() as Node3D
+	item.position = _ground(x, z, Roads.Profile.WALK_LEVEL)
+	item.rotation.y = yaw
+	add_child(item, true)
+	if id == "marina_streetlamp":
+		emitters.append({"at": item.to_global(Vector3(0, 3.50, -.39)),
+			"beam": item.basis * Vector3(0, -1, -.28), "scale": 1.0, "boulevard": false})
+
+
+func _add_street_furniture() -> void:
 	for z: float in [0, -96, 116]:
 		for side: int in [-1, 1]:
 			for i in 12:
@@ -232,14 +316,13 @@ func _add_street_furniture(props: Array[Dictionary]) -> void:
 				if absf(x + 244.0) < 14 or (z == 0 and x > -75):
 					continue
 				var verge := z + side * 8.3
-				props.append({"kind": "palm" if i % 3 == 0 else "tree", "position": _ground(x, verge, .28),
-						"variant": i % 4, "scale": .85, "rotation": i * .65})
+				if i % 3 == 0:
+					_furniture("cabrillo_planter", x, verge, 0)
 				if i % 2 == 0:
-					props.append({"kind": "marina_streetlamp", "position": _ground(x - 5.5, verge, .28),
-							"rotation": 0.0 if side > 0 else PI})
+					_furniture("marina_streetlamp", x - 5.5, verge, 0 if side > 0 else PI)
 	for detail: Array in [["palisade_bench", -97.0, 8.7], ["mission_recycling_bin", -99.5, 8.6],
 			["ocean_bus_shelter", -169.0, 10.4], ["paseo_refill", -142.0, -10.0]]:
-		props.append({"kind": detail[0], "position": _ground(detail[1], detail[2], .28)})
+		_furniture(detail[0], detail[1], detail[2], 0)
 
 
 func photo_view(skyline: bool) -> void:
@@ -256,7 +339,7 @@ func _visit(index: int) -> void:
 		0: explorer.reveal(_ground(-44, -7, 9.5), _ground(27, 15.0, 5.3))
 		1: explorer.reveal(_ground(-94, -7, 7.5), _ground(-142, 18, 3.8))
 		2: explorer.reveal(_ground(-5, -290, 101), _ground(-130, -96, 66))
-		3: explorer.reveal(_ground(-233, 108, 25), _ground(-331, 145, 15))
+		3: explorer.reveal(_ground(-235, 181, 32), _ground(-355, 230, 15))
 
 
 func _show_controls() -> void:

@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://locations/casa_de_la_garza/scripts/hero_estate.gd" id="1"]
+
+[node name="CasaDeLaGarza" type="Node3D"]
+script = ExtResource("1")

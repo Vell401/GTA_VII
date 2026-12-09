@@ -1,6 +1,7 @@
 extends Control
 
 const Catalog := preload("res://tools/asset_browser_catalog.gd")
+const InfoPanel := preload("res://tools/asset_info_panel.gd")
 const DEFAULT_YAW := deg_to_rad(144.0)
 const DEFAULT_PITCH := deg_to_rad(23.0)
 const GRID_STEPS := [0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 25.0, 50.0]
@@ -28,6 +29,7 @@ const GRID_STEPS := [0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 25.0, 50.0]
 @onready var _grid: MeshInstance3D = %Grid
 @onready var _grid_scale: Label = %GridScale
 @onready var _world_environment: WorldEnvironment = %Environment
+@onready var _info: InfoPanel = %ModelInfo
 
 var _entries: Array[Dictionary]
 var _selected := -1
@@ -36,6 +38,7 @@ var _model: Node3D
 var _target := Vector3.ZERO
 var _pan := Vector3.ZERO
 var _radius := 1.0
+var _model_size := Vector3.ZERO
 var _yaw := DEFAULT_YAW
 var _pitch := DEFAULT_PITCH
 var _zoom := 1.0
@@ -51,6 +54,10 @@ func _ready() -> void:
 	var arguments := OS.get_cmdline_user_args()
 	if "--streetscape" in arguments:
 		_groups.select(Catalog.Group.STREETSCAPE)
+	elif "--vehicles" in arguments:
+		_groups.select(Catalog.Group.VEHICLES)
+	elif "--aircraft" in arguments:
+		_groups.select(Catalog.Group.AIRCRAFT)
 	elif "--architecture" in arguments:
 		_groups.select(Catalog.Group.ARCHITECTURE)
 	else:
@@ -61,10 +68,17 @@ func _ready() -> void:
 	_architecture_types.item_selected.connect(func(_index: int) -> void: _refresh_list())
 	_list.item_selected.connect(_select_row)
 	_fit.pressed.connect(_fit_view)
+	%InfoToggle.toggled.connect(_info.set_expanded)
 	_grid_toggle.toggled.connect(_set_grid_visible)
 	_preview.gui_input.connect(_preview_input)
 	_preview.resized.connect(_update_camera)
+	resized.connect(_size_sidebar)
+	_size_sidebar()
 	_refresh_list()
+
+
+func _size_sidebar() -> void:
+	$Margin/Layout/Workspace/Catalog.custom_minimum_size.x = clampf(size.x - 580.0, 210.0, 330.0)
 
 
 func _set_lighting() -> void:
@@ -90,8 +104,9 @@ func _set_lighting() -> void:
 func _architecture_lighting() -> Environment:
 	if not _architecture_environment:
 		var sky_material := PanoramaSkyMaterial.new()
-		sky_material.panorama = preload("res://assets/sky/aster_avenue_reflections.jpg")
-		sky_material.energy_multiplier = .23 if _evening else 1.0
+		sky_material.panorama = preload("res://assets/sky/coastal_sky.hdr")
+		var forward_plus := RenderingServer.get_current_rendering_method() == "forward_plus"
+		sky_material.energy_multiplier = .23 if _evening else (1.0 if forward_plus else .33)
 		var sky := Sky.new()
 		sky.sky_material = sky_material
 		sky.radiance_size = Sky.RADIANCE_SIZE_512
@@ -100,9 +115,8 @@ func _architecture_lighting() -> Environment:
 		_architecture_environment.background_color = Color("#293348") if _evening else Color("#4b5767")
 		_architecture_environment.tonemap_mode = Environment.TONE_MAPPER_ACES
 		_architecture_environment.tonemap_exposure = .9
-		var forward_plus := RenderingServer.get_current_rendering_method() == "forward_plus"
 		_architecture_environment.ssao_enabled = forward_plus
-		_architecture_environment.ambient_light_energy = .68 if forward_plus else .55
+		_architecture_environment.ambient_light_energy = .68 if forward_plus else .34
 		if _evening:
 			_architecture_environment.ambient_light_color = Color("#9badcd")
 			_architecture_environment.ambient_light_energy = .3
@@ -116,7 +130,7 @@ func _update_types(group: int) -> void:
 	if _type_group == group:
 		return
 	_type_group = group
-	_architecture_types.visible = group in [Catalog.Group.ARCHITECTURE, Catalog.Group.STREETSCAPE]
+	_architecture_types.visible = group in [Catalog.Group.ARCHITECTURE, Catalog.Group.STREETSCAPE, Catalog.Group.AIRCRAFT]
 	if not _architecture_types.visible:
 		return
 	_architecture_types.clear()
@@ -134,8 +148,13 @@ func _update_types(group: int) -> void:
 
 
 func _refresh_list() -> void:
-	var words := _search.text.to_lower().split(" ", false)
+	var words := _search.text.to_lower().replace("ё", "е").split(" ", false)
 	var group := _groups.get_selected_id()
+	match group:
+		Catalog.Group.BUILDINGS:
+			group = Catalog.Group.ARCHITECTURE
+		Catalog.Group.STREET:
+			group = Catalog.Group.STREETSCAPE
 	_update_types(group)
 	var kind := str(_architecture_types.get_selected_metadata()) if _architecture_types.visible else ""
 	var matching_row := -1
@@ -143,9 +162,7 @@ func _refresh_list() -> void:
 	_list.clear()
 	for index in _entries.size():
 		var entry := _entries[index]
-		var included_building: bool = group == Catalog.Group.BUILDINGS and entry.group == Catalog.Group.ARCHITECTURE
-		var included_street: bool = group == Catalog.Group.STREET and entry.group == Catalog.Group.STREETSCAPE
-		if group != Catalog.Group.ALL and group != entry.group and not included_building and not included_street:
+		if group != Catalog.Group.ALL and group != entry.group:
 			continue
 		total += 1
 		if not kind.is_empty() and kind != entry.details:
@@ -168,6 +185,7 @@ func _refresh_list() -> void:
 
 
 func _matches(text: String, words: PackedStringArray) -> bool:
+	text = text.replace("ё", "е")
 	for word in words:
 		if not text.contains(word):
 			return false
@@ -182,6 +200,7 @@ func _show_asset(index: int) -> void:
 	if index == _selected and index >= 0:
 		return
 	_selected = index
+	_info.set_model(null, "")
 	if is_instance_valid(_model):
 		_stage.remove_child(_model)
 		_model.queue_free()
@@ -196,16 +215,18 @@ func _show_asset(index: int) -> void:
 		return
 
 	var entry := _entries[index]
-	var architecture: bool = entry.group in [Catalog.Group.ARCHITECTURE, Catalog.Group.STREETSCAPE]
-	_key_light.rotation.y = deg_to_rad(-149.0) if architecture else _studio_light_angle
+	var coastal_light: bool = entry.group in [Catalog.Group.ARCHITECTURE, Catalog.Group.STREETSCAPE, Catalog.Group.AIRCRAFT]
+	_key_light.rotation.y = deg_to_rad(-149.0) if coastal_light else _studio_light_angle
 	var use_compatibility: bool = RenderingServer.get_current_rendering_method() == "gl_compatibility"
-	_key_light.light_energy = .77 if architecture and use_compatibility else _studio_light_energy
-	var dusk := architecture and _evening
+	_key_light.light_energy = .43 if coastal_light and use_compatibility else _studio_light_energy
+	var dusk := coastal_light and _evening
 	_key_light.light_color = Color("#a8b8da") if dusk else _studio_light_color
 	if dusk:
 		_key_light.light_energy *= .26
 	_fill_light.light_energy = .12 if dusk else _studio_fill_energy
-	_world_environment.environment = _architecture_lighting() if architecture else _studio_environment
+	if coastal_light and use_compatibility and not dusk:
+		_fill_light.light_energy = .16
+	_world_environment.environment = _architecture_lighting() if coastal_light else _studio_environment
 	_title.text = entry.title
 	var info := PackedStringArray([Catalog.GROUPS[entry.group], entry.id])
 	if not String(entry.details).is_empty():
@@ -226,9 +247,11 @@ func _show_asset(index: int) -> void:
 		_dimensions.text = "Геометрия недоступна"
 		return
 	var center := bounds.get_center()
-	_model.position = -Vector3(center.x, bounds.position.y, center.z)
-	_target = Vector3(0, bounds.size.y * 0.5, 0)
+	var ground_y: float = entry.get("ground_y", bounds.position.y)
+	_model.position = -Vector3(center.x, ground_y, center.z)
+	_target = Vector3(0, (bounds.end.y - ground_y) * .5, 0)
 	_radius = maxf(0.05, bounds.size.length() * 0.5)
+	_model_size = bounds.size
 	_dimensions.text = "%.2f × %.2f × %.2f м" % [bounds.size.x, bounds.size.y, bounds.size.z]
 	_dimensions.tooltip_text = "Ширина × высота × глубина"
 	_update_floor(bounds.size)
@@ -236,6 +259,7 @@ func _show_asset(index: int) -> void:
 	_fit.disabled = false
 	_set_grid_visible(_grid_toggle.button_pressed)
 	_fit_view()
+	_info.set_model(_model, entry.source)
 
 
 func _visual_bounds(asset: Node3D) -> AABB:
@@ -305,6 +329,17 @@ func _update_camera() -> void:
 	var half_angle := atan(tan(vertical) * clampf(aspect, 0.15, 1.0))
 	var distance := _radius * _zoom * 1.09 / sin(half_angle)
 	var orbit := Vector3(sin(_yaw) * cos(_pitch), sin(_pitch), cos(_yaw) * cos(_pitch))
+	if _entries[_selected].group == Catalog.Group.AIRCRAFT:
+		# A bounding sphere leaves wide, low aircraft tiny in the catalogue.
+		# Fit the parked envelope in both dimensions, including the rotor tips.
+		var axes := Basis.looking_at(-orbit)
+		var bounds := AABB(-_model_size * .5, _model_size)
+		var fit := 0.0
+		for i in 8:
+			var corner := bounds.get_endpoint(i) * axes
+			var span := maxf(absf(corner.y), absf(corner.x) / maxf(.15, aspect))
+			fit = maxf(fit, corner.z + span / tan(vertical))
+		distance = maxf(.1, fit * _zoom * 1.08)
 	_camera.near = maxf(0.01, _radius * 0.001)
 	_camera.far = maxf(120.0, distance + 120.0 * _radius)
 	var aim := _target + _pan
@@ -317,7 +352,8 @@ func _preview_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			var near_zoom := minf(.22, 1.8 / _radius) if _entries[_selected].group == Catalog.Group.ARCHITECTURE else .22
+			var close_view: bool = _entries[_selected].group in [Catalog.Group.ARCHITECTURE, Catalog.Group.AIRCRAFT]
+			var near_zoom := minf(.22, 1.8 / _radius) if close_view else .22
 			_zoom = clampf(_zoom * 0.87, near_zoom, 5.0)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			_zoom = minf(_zoom / 0.87, 5.0)

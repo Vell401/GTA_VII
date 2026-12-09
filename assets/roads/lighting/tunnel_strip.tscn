@@ -1,0 +1,60 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="Metal"]
+albedo_color = Color(0.27, 0.35, 0.36, 1)
+metallic = 0.69
+roughness = 0.47
+
+[sub_resource type="StandardMaterial3D" id="Seal"]
+albedo_color = Color(0.084, 0.113, 0.122, 1)
+roughness = 0.84
+
+[sub_resource type="StandardMaterial3D" id="Glass"]
+albedo_color = Color(0.94, 0.91, 0.80, 1)
+roughness = 0.33
+emission_enabled = true
+emission = Color(1, 0.87, 0.67, 1)
+emission_energy_multiplier = 1.65
+
+[sub_resource type="BoxMesh" id="Mount"]
+material = SubResource("Metal")
+size = Vector3(0.13, 0.095, 0.22)
+
+[sub_resource type="BoxMesh" id="Case"]
+material = SubResource("Metal")
+size = Vector3(1.34, 0.094, 0.32)
+
+[sub_resource type="BoxMesh" id="Gasket"]
+material = SubResource("Seal")
+size = Vector3(1.24, 0.021, 0.275)
+
+[sub_resource type="BoxMesh" id="Diffuser"]
+material = SubResource("Glass")
+size = Vector3(1.17, 0.024, 0.22)
+
+[node name="TunnelStrip" type="Node3D"]
+
+[node name="MountLeft" type="MeshInstance3D" parent="."]
+position = Vector3(-0.49, -0.035, 0)
+mesh = SubResource("Mount")
+
+[node name="MountRight" type="MeshInstance3D" parent="."]
+position = Vector3(0.49, -0.035, 0)
+mesh = SubResource("Mount")
+
+[node name="Case" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.12, 0)
+mesh = SubResource("Case")
+
+[node name="Gasket" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.174, 0)
+mesh = SubResource("Gasket")
+
+[node name="Diffuser" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.19, 0)
+mesh = SubResource("Diffuser")
+
+[node name="Lens" type="Marker3D" parent="." groups=["road_kit_day_lamp", "road_kit_lamp"]]
+position = Vector3(0, -0.209, 0)
+metadata/fixture = "tunnel"
+metadata/beam = Vector3(0, -1, -0.28)

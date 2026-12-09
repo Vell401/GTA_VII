@@ -27,6 +27,17 @@ def bake(model_id):
     design["build"](model)
     asset = ArchitectureGltf(model_id, design["TITLE"], design["CATEGORY"], model)
     asset.doc["asset"]["generator"] = "Luma Bay streetscape"
+    if design.get("LIGHTS"):
+        extension = "KHR_lights_punctual"
+        lights = []
+        asset.doc.setdefault("extensionsUsed", []).append(extension)
+        asset.doc.setdefault("extensions", {})[extension] = {"lights": lights}
+        root = asset.doc["nodes"][asset.doc["scenes"][0]["nodes"][0]]
+        for node, light in design["LIGHTS"]:
+            index = len(lights)
+            lights.append(light)
+            child = asset.node(**node, extensions={extension: {"light": index}})
+            root.setdefault("children", []).append(child)
     extras = asset.doc["scenes"][0]["extras"]
     for center, size, yaw in design["COLLIDERS"]:
         if (len(center) != 3 or len(size) != 3 or min(size) <= 0

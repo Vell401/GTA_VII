@@ -1,0 +1,30 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://locations/casa_de_la_garza/visit.gd" id="1"]
+[ext_resource type="PackedScene" path="res://locations/casa_de_la_garza/villa.tscn" id="2"]
+[ext_resource type="Script" path="res://scripts/player/visitor.gd" id="3"]
+[ext_resource type="Script" path="res://scripts/world/coastal_lighting.gd" id="4"]
+
+[node name="VillaVisit" type="Node3D"]
+script = ExtResource("1")
+
+[node name="Villa" parent="." instance=ExtResource("2")]
+
+[node name="Visitor" type="CharacterBody3D" parent="."]
+script = ExtResource("3")
+
+[node name="CoastalLighting" type="Node3D" parent="."]
+script = ExtResource("4")
+
+[node name="HUD" type="CanvasLayer" parent="."]
+
+[node name="Hint" type="Label" parent="HUD"]
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 24.0
+offset_top = -76.0
+offset_right = 1000.0
+offset_bottom = -18.0
+theme_override_constants/outline_size = 5
+theme_override_font_sizes/font_size = 17
+vertical_alignment = 1

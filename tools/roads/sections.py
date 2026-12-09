@@ -221,8 +221,11 @@ def approach_structure(m, road, p, end, piers):
     # including the city-facing end of the steel bridge approach.
     girder = [(-4.75, -1.36), (4.75, -1.36), (7.85, -.90), (9.73, -.48),
               (9.73, -.40), (-9.73, -.40), (-9.73, -.48), (-7.85, -.90)]
-    lip = [(-10.56, -.50), (10.56, -.50), (10.77, -.37), (10.77, BASE + .02),
-           (-10.77, BASE + .02), (-10.77, -.37)]
+    # Seat the fascia inside the slab. The exposed faces meet at BASE; the
+    # small return above it is behind the footway's outer face on both sides.
+    edge = AVENUE.half_walk
+    lip = [(-10.56, -.50), (10.56, -.50), (edge, -.37), (edge, BASE),
+           (edge - .03, BASE + .02), (-edge + .03, BASE + .02), (-edge, BASE), (-edge, -.37)]
     sweep(m, road, concrete, lambda s: girder, end=end)
     sweep(m, road, p["curb"], lambda s: lip, end=end)
 
@@ -243,38 +246,26 @@ def approach_structure(m, road, p, end, piers):
             m.prism(concrete, shaft, -9.65, cap_y - .80)
 
 
-def pedestrian_rail(m, road, p, start, end, tapered_start):
+def pedestrian_rail(m, road, p):
     rail_u = road.start.half_walk - .46
-    runout = 8.0
-    def fraction(s):
-        return min(1.0, max(0.0, (s - start) / runout)) if tapered_start else 1.0
-
-    def plinth(s):
-        h = .15 + .37 * fraction(s)
-        return [(rail_u - .17, .14), (rail_u + .18, .14), (rail_u + .18, h), (rail_u - .17, h)]
+    plinth = [(rail_u - .17, .14), (rail_u + .18, .14),
+              (rail_u + .18, .52), (rail_u - .17, .52)]
 
     for side in (-1, 1):
-        sweep(m, road, p["curb"], plinth, side, start, end)
+        sweep(m, road, p["curb"], lambda s: plinth, side)
         for level, size in ((.67, .065), (.85, .065), (1.03, .065), (1.24, .12)):
-            # Each horizontal member enters the tapered concrete terminal at a
-            # different station. No rail ends are suspended above the footway.
-            inset = runout * (1.24 - level) / .72 if tapered_start else 0
-            def rail(s):
-                h = level - 1.09 * (1 - fraction(s))
-                lo, hi = rail_u - size / 2, rail_u + size / 2
-                return [(lo, h - size / 2), (hi, h - size / 2),
-                        (hi, h + size / 2), (lo, h + size / 2)]
+            lo, hi = rail_u - size / 2, rail_u + size / 2
+            bottom, top = level - size / 2, level + size / 2
+            rail = [(lo, bottom), (hi, bottom), (hi, top), (lo, top)]
             material = p["metal"] if level == 1.24 else p["steel"]
-            sweep(m, road, material, rail, side, start + inset, end)
-        for s in range(start + 2, end, 2):
-            t = fraction(s)
-            bottom, top = .15 + .37 * t, .15 + 1.09 * t
-            m.box(p["drain"], road.point(s, side * rail_u, (bottom + top) / 2),
-                  (.10, top - bottom, .13))
-        if not tapered_start:
-            # A half-post at each cut completes its neighbour when snapping two ramps.
-            for s in (start + .025, end - .025):
-                m.box(p["drain"], road.point(s, side * rail_u, .88), (.05, .72, .13))
+            sweep(m, road, material, lambda s: rail, side)
+        for s in range(2, road.length, 2):
+            m.box(p["drain"], road.point(s, side * rail_u, .88), (.10, .72, .13))
+        # Two half-posts make one at a ramp joint. The original Northspan
+        # deck already supplies the entire post at the bridge end of the approach.
+        ends = (.025,) if road.approach else (.025, road.length - .025)
+        for s in ends:
+            m.box(p["drain"], road.point(s, side * rail_u, .88), (.05, .72, .13))
 
 
 def bridge_approach(m, road, p):
@@ -293,7 +284,6 @@ def bridge_approach(m, road, p):
           faces=[dark, steel, steel, dark, steel, dark, steel, steel])
     sweep(m, road, p["curb"], lambda s: into_deck(s, fascia), start=4)
 
-    pedestrian_rail(m, road, p, 6, road.length, True)
     for side in (-1, 1):
         def barrier(s):
             f = ease((s - 5) / 13)
@@ -337,9 +327,10 @@ def build(road, m):
         utility_cover(m, road, p, 21, -1.85)
     if road.rise:
         approach_structure(m, road, p, road.length, (12, 36, 60))
-        pedestrian_rail(m, road, p, 0, road.length, False)
     if road.approach:
         bridge_approach(m, road, p)
+    if road.rise or road.approach:
+        pedestrian_rail(m, road, p)
 
 
 def designs():
@@ -355,6 +346,14 @@ def designs():
         ("avenue_ramp_4", "Авеню · подъём на 4 м", "Подъёмы и подходы", Road(AVENUE, 72, rise=4)),
         ("northspan_approach", "Подход к мосту Northspan", "Подъёмы и подходы", Road(AVENUE, 32, approach=True)),
     ]
-    return {key: (title, category, road.ports(), partial(build, road))
-            for key, title, category, road in rows}
+    result = {}
+    for key, title, category, road in rows:
+        stations = range(0, road.length + 1, 4)
+        route = {"kind": "viaduct" if road.rise or road.approach else "road",
+                 "points": [[round(v, 6) for v in road.point(s, 0, 0)] for s in stations],
+                 "half_width": road.start.half_walk}
+        if road.end:
+            route["widths"] = [round(road.profile_at(s).half_walk, 5) for s in stations]
+        result[key] = (title, category, road.ports(), partial(build, road), {"routes": [route]})
+    return result
 

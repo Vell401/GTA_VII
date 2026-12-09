@@ -1,8 +1,6 @@
 extends Node3D
 
 const Cast := preload("res://scripts/life/walker_batches.gd")
-const Paths := preload("res://scripts/life/street_routes.gd")
-const Terrain := preload("res://scripts/world/terrain.gd")
 const COLORS := [
 	Color("#b8664c"), Color("#e5be68"), Color("#518f89"), Color("#8391a9"), Color("#dfd9c7"),
 	Color("#756286"), Color("#24535c"), Color("#aea46f"), Color("#a35459"), Color("#7299a0"),
@@ -55,6 +53,7 @@ class Walker:
 
 
 var explorer: CharacterBody3D
+var _viewer: Node3D
 var _people: Array[Walker] = []
 var _nearby: Array[Walker] = []
 var _batches := Cast.new()
@@ -62,10 +61,15 @@ var _time := 0.0
 var _frame := 0
 
 
-func setup(layout: Dictionary, player: CharacterBody3D) -> Dictionary:
+var surface_height: Callable
+
+
+func setup(routes: Array[Dictionary], player: CharacterBody3D, ground_height := Callable(),
+		viewer: Node3D = null) -> Dictionary:
 	name = "PedestrianLife"
 	explorer = player
-	var routes := Paths.walking(layout.roads, layout.leisure_routes)
+	_viewer = viewer
+	surface_height = ground_height
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 104551
 	for route: Dictionary in routes:
@@ -129,7 +133,7 @@ func _physics_process(delta: float) -> void:
 
 
 func _draw_people(step_time: float) -> void:
-	var eye := explorer.global_position
+	var eye := _viewer.global_position if is_instance_valid(_viewer) else explorer.global_position
 	var radius := clampf(218.0 + (eye.y - 18.0) * 1.75, 218.0, 395.0)
 	var space := get_world_3d().direct_space_state
 	_batches.begin()
@@ -151,7 +155,8 @@ func _draw_people(step_time: float) -> void:
 		var along := Vector3(tangent.x, 0, tangent.z).normalized()
 		if person.lane != 0.0:
 			var shifted := p + along.cross(Vector3.UP) * person.lane
-			shifted.y += clampf(Terrain.surface_at(shifted.x, shifted.z) - Terrain.surface_at(p.x, p.z), -0.22, 0.22)
+			if surface_height.is_valid():
+				shifted.y += clampf(float(surface_height.call(shifted.x, shifted.z)) - float(surface_height.call(p.x, p.z)), -.22, .22)
 			p = shifted
 		if mirror:
 			along = -along

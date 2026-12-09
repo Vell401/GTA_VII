@@ -354,8 +354,12 @@ def designs():
                 Arm(-1, 0, main, along, length)]
         if four_way:
             arms.append(Arm(0, -1, branch, across, length))
+        routes = [{"kind": "road", "points": [a.at(a.tangent + 2.0, 0, 0), a.at(a.length, 0, 0)],
+                   "half_width": a.profile.half_walk} for a in arms]
         catalog[asset_id] = (title, "Перекрёстки", [a.port() for a in arms],
-                             partial(build_junction, arms=arms, radius=radius))
+                             partial(build_junction, arms=arms, radius=radius), {"routes": routes})
     catalog["street_turnaround"] = ("Разворотная площадка", "Развороты",
-                                     [TURN_ARM.port()], build_turnaround)
+                                     [TURN_ARM.port()], build_turnaround,
+                                     {"routes": [{"kind": "road", "half_width": STREET.half_walk,
+                                                  "points": [TURN_ARM.at(24, 0, 0), TURN_ARM.at(8, 0, 0)]}]})
     return catalog

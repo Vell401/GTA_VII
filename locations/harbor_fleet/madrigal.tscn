@@ -1,0 +1,7 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://locations/harbor_fleet/vessel.gd" id="1"]
+
+[node name="Madrigal" type="Node3D"]
+script = ExtResource("1")
+vessel = 2

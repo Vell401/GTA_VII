@@ -1,0 +1,60 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Texture2D" path="res://assets/surfaces/dock_wood_albedo.jpg" id="1_board"]
+[ext_resource type="Texture2D" path="res://assets/surfaces/dock_wood_normal.jpg" id="2_board_normal"]
+
+[sub_resource type="StandardMaterial3D" id="Deck_wood"]
+albedo_color = Color(0.78, 0.70, 0.58, 1)
+albedo_texture = ExtResource("1_board")
+roughness = 0.9
+normal_enabled = true
+normal_scale = 0.64
+normal_texture = ExtResource("2_board_normal")
+uv1_scale = Vector3(0.55, 0.55, 0.55)
+uv1_triplanar = true
+uv1_world_triplanar = true
+
+[sub_resource type="BoxMesh" id="Deck"]
+material = SubResource("Deck_wood")
+size = Vector3(7.98, 0.36, 15.96)
+
+[sub_resource type="StandardMaterial3D" id="Pile_concrete"]
+albedo_color = Color(0.45, 0.45, 0.41, 1)
+roughness = 0.89
+
+[sub_resource type="CylinderMesh" id="Pile"]
+material = SubResource("Pile_concrete")
+top_radius = 0.23
+bottom_radius = 0.26
+height = 4.1
+radial_segments = 10
+
+[sub_resource type="BoxShape3D" id="Deck_shape"]
+size = Vector3(8, 0.36, 16)
+
+[node name="JuniperBerth" type="StaticBody3D"]
+collision_mask = 0
+
+[node name="WalkableDeck" type="CollisionShape3D" parent="."]
+position = Vector3(0, -0.18, 0)
+shape = SubResource("Deck_shape")
+
+[node name="WoodDeck" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.18, 0)
+mesh = SubResource("Deck")
+
+[node name="Pile1" type="MeshInstance3D" parent="."]
+position = Vector3(-3.48, -2.13, -5.8)
+mesh = SubResource("Pile")
+
+[node name="Pile2" type="MeshInstance3D" parent="."]
+position = Vector3(3.48, -2.13, -5.8)
+mesh = SubResource("Pile")
+
+[node name="Pile3" type="MeshInstance3D" parent="."]
+position = Vector3(-3.48, -2.13, 5.8)
+mesh = SubResource("Pile")
+
+[node name="Pile4" type="MeshInstance3D" parent="."]
+position = Vector3(3.48, -2.13, 5.8)
+mesh = SubResource("Pile")

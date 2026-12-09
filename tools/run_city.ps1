@@ -2,14 +2,17 @@
 param(
     [switch] $Check,
     [switch] $Editor,
+    [switch] $DevTool,
     [switch] $Compatibility,
     [switch] $Evening,
-    [switch] $Review,
-    [switch] $EstateReview,
+    [switch] $Villa,
+    [switch] $Vehicles,
+    [switch] $Aircraft,
     [switch] $Architecture,
     [switch] $ArchitectureTour,
     [switch] $Streetscape,
     [switch] $RoadKit,
+    [string] $ValidatePlan,
     [ValidatePattern('^[1-9][0-9]*x[1-9][0-9]*$')]
     [string] $Resolution,
     [string] $GodotPath
@@ -17,8 +20,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $project = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
-if (@($Check, $Editor, $Review, $EstateReview, $Architecture, $ArchitectureTour, $Streetscape, $RoadKit).Where({ $_ }).Count -gt 1) {
-    throw 'Choose one of -Check, -Editor, -Review, -EstateReview, -Architecture, -ArchitectureTour, -Streetscape or -RoadKit.'
+if (@($Check, $Editor, $DevTool, $Villa, $Vehicles, $Aircraft, $Architecture, $ArchitectureTour, $Streetscape, $RoadKit, $ValidatePlan).Where({ $_ }).Count -gt 1) {
+    throw 'Choose one of -DevTool, -Check, -ValidatePlan, -Editor, -Villa, -Vehicles, -Aircraft, -Architecture, -ArchitectureTour, -Streetscape or -RoadKit.'
 }
 
 if (-not $GodotPath) {
@@ -50,11 +53,11 @@ if (-not $GodotPath) {
 
 $logDir = Join-Path $project '.godot'
 [void](New-Item -ItemType Directory -Force -Path $logDir)
-$logPath = Join-Path $logDir 'city-run.log'
+$logPath = Join-Path $logDir 'library-run.log'
 
 if (-not $Editor) {
-    $assetsDir = Join-Path $project 'assets'
-    $needsImport = Get-ChildItem -LiteralPath $assetsDir -File -Recurse |
+    $assetRoots = @((Join-Path $project 'assets'), (Join-Path $project 'locations/casa_de_la_garza/art'), (Join-Path $project 'locations/las_terrazas/art'))
+    $needsImport = Get-ChildItem -LiteralPath $assetRoots -File -Recurse |
         Where-Object {
             $source = $_
             if ($source.Extension -notin '.jpg', '.png', '.hdr', '.ogg', '.wav', '.mp3', '.glb') {
@@ -91,76 +94,86 @@ if (-not $Editor) {
         } |
         Select-Object -First 1
     if ($needsImport) {
-        $importLog = Join-Path $logDir 'city-import.log'
+        $importLog = Join-Path $logDir 'library-import.log'
         & $GodotPath --headless --path $project --log-file $importLog --editor --import
         if ($LASTEXITCODE -ne 0) {
-            throw "Godot could not import the city assets. See $importLog."
+            throw "Godot could not import the library assets. See $importLog."
         }
     }
 }
 
-$engineArgs = @('--path', $project, '--log-file', $logPath)
-$cityArgs = @()
-if ($Architecture) {
-    $engineArgs += 'res://scenes/asset_browser.tscn'
-    $cityArgs += '--architecture'
-}
-if ($ArchitectureTour) {
-    $engineArgs += 'res://scenes/architecture_district.tscn'
-    if ($Resolution) { $cityArgs += "--tour-resolution=$Resolution" }
-}
-if ($Streetscape) {
-    $engineArgs += 'res://scenes/asset_browser.tscn'
-    $cityArgs += '--streetscape'
-}
-if ($RoadKit) {
-    $engineArgs += 'res://scenes/road_workshop.tscn'
-    if ($Resolution) { $cityArgs += "--workshop-resolution=$Resolution" }
-}
-if ($Compatibility) {
-    $engineArgs += @('--rendering-method', 'gl_compatibility')
-}
-if ($Editor) {
-    $engineArgs += '--editor'
+$engineArgs = @('--path', $project)
+if ($Compatibility) { $engineArgs += @('--rendering-method', 'gl_compatibility') }
+if ($ValidatePlan) {
+    $planPath = (Resolve-Path -LiteralPath $ValidatePlan).Path
+    & $GodotPath @engineArgs --headless --log-file (Join-Path $logDir "validate-plan-$PID.log") --script res://tools/city_editor/validate_plan.gd -- $planPath
+    exit $LASTEXITCODE
 }
 if ($Check) {
-    $engineArgs += @('--headless', '--quit-after', '360')
-    $cityArgs += '--verify-map'
-}
-if ($Review -or $EstateReview) {
-    if (-not $Resolution) { $Resolution = '1440x900' }
-    $engineArgs += @('--script', 'res://tools/capture_review.gd', '--quit-after', '6200')
-    $reviewDir = 'res://.godot/review'
-    if ($EstateReview) {
-        $cityArgs += '--estate-only'
-        $reviewDir += '-lomas'
+    $checks = [ordered]@{
+        'tools/city_editor/check_document.gd' = 'CITY_EDITOR_DOCUMENT_CHECK'
+        'tools/city_editor/check_editor.gd' = 'CITY_EDITOR_UI_CHECK'
+        'tools/city_editor/check_navigation.gd' = 'CITY_EDITOR_NAVIGATION_CHECK'
+        'tools/city_editor/check_roads.gd' = 'CITY_EDITOR_ROAD_CHECK'
+        'tools/city_editor/check_ground.gd' = 'CITY_EDITOR_GROUND_CHECK'
+        'tools/city_editor/check_paving.gd' = 'CITY_EDITOR_PAVING_CHECK'
+        'tools/roads/check_workshop.gd' = 'ROAD_WORKSHOP_CHECK'
+        'tools/roads/check_curves.gd' = 'ROAD_CURVE_CHECK'
+        'tools/roads/check_interchange.gd' = 'ROAD_INTERCHANGE_CHECK'
+        'tools/roads/check_kit_lighting.gd' = 'ROAD_KIT_LIGHTS'
+        'tools/roads/check_terrain_portals.gd' = 'ROAD_CITY_PORTAL_CHECK'
+        'tools/roads/check_city_network.gd' = 'NORTHSPAN_CITY_CHECK'
+        'tools/check_asset_inspection.gd' = 'ASSET_INSPECTION_CHECK'
+        'tools/architecture/review.gd' = 'ARCHITECTURE_REVIEW'
+        'tools/architecture/check_district.gd' = 'ARCHITECTURE_DISTRICT_CHECK'
+        'tools/streetscape/review.gd' = 'STREETSCAPE_REVIEW'
+        'tools/streetscape/check_access.gd' = 'FIXTURE_ACCESS_CHECK'
+        'scripts/life/check_pedestrian_models.gd' = 'PEDESTRIAN_MODEL_CHECK'
+        'tools/check_vehicle_fleet.gd' = 'VEHICLE_FLEET_CHECK'
+        'tools/vessels/check_vessels.gd' = 'VESSEL_LIBRARY_CHECK'
+        'tools/aircraft/check_aircraft.gd' = 'AIRCRAFT_LIBRARY_CHECK'
+        'locations/las_terrazas/check_walk.gd' = 'PENTHOUSE_CHECK'
+        'locations/casa_de_la_garza/checks/check_house.gd' = 'ESTATE_CHECK'
+        'locations/casa_de_la_garza/checks/check_wardrobe.gd' = 'WARDROBE'
+        'locations/casa_de_la_garza/checks/check_basement.gd' = 'ESTATE_BASEMENT_CHECK'
     }
-    if ($Evening) {
-        $reviewDir += '-evening'
+    foreach ($entry in $checks.GetEnumerator()) {
+        $testLog = Join-Path $logDir ($entry.Value.ToLowerInvariant() + '.log')
+        & $GodotPath @engineArgs --headless --fixed-fps 60 --log-file $testLog --script ('res://' + $entry.Key)
+        $testResult = $LASTEXITCODE
+        $log = Get-Content -LiteralPath $testLog -Raw
+        if ($testResult -ne 0 -or $log -notmatch ('(?m)^' + $entry.Value) -or $log -match '(?m)^(SCRIPT ERROR|SHADER ERROR|ERROR):') {
+            throw "Check failed for $($entry.Key). See $testLog."
+        }
     }
-    $cityArgs += "--review-dir=$reviewDir"
+    Write-Output "LIBRARY_CHECK $($checks.Count) passed"
+    exit 0
 }
-if ($Resolution) {
-    $engineArgs += @('--windowed', '--resolution', $Resolution)
+
+$engineArgs += @('--log-file', $logPath)
+$viewArgs = @()
+if ($Editor) {
+    $engineArgs += '--editor'
+} elseif ($Architecture -or $Vehicles -or $Aircraft -or $Streetscape) {
+    $engineArgs += 'res://scenes/asset_browser.tscn'
+    if ($Vehicles) { $viewArgs += '--vehicles' }
+    if ($Aircraft) { $viewArgs += '--aircraft' }
+    if ($Architecture) { $viewArgs += '--architecture' }
+    if ($Streetscape) { $viewArgs += '--streetscape' }
+} elseif ($ArchitectureTour) {
+    $engineArgs += 'res://scenes/architecture_district.tscn'
+    if ($Resolution) { $viewArgs += "--tour-resolution=$Resolution" }
+} elseif ($Villa) {
+    $engineArgs += 'res://locations/casa_de_la_garza/visit.tscn'
+} elseif ($RoadKit) {
+    $engineArgs += 'res://scenes/road_workshop.tscn'
+    if ($Resolution) { $viewArgs += "--workshop-resolution=$Resolution" }
+} else {
+    $engineArgs += 'res://scenes/city_editor.tscn'
+    if ($Resolution) { $viewArgs += "--devtool-resolution=$Resolution" }
 }
-if ($Evening) {
-    $cityArgs += '--evening'
-}
-if ($cityArgs.Count -gt 0) {
-    $engineArgs += @('--') + $cityArgs
-}
+if ($Resolution) { $engineArgs += @('--windowed', '--resolution', $Resolution) }
+if ($Evening) { $viewArgs += '--evening' }
+if ($viewArgs.Count -gt 0) { $engineArgs += @('--') + $viewArgs }
 & $GodotPath @engineArgs
-$code = $LASTEXITCODE
-if ($Check -and $code -eq 0) {
-    $log = Get-Content -LiteralPath $logPath -Raw
-    if ($log -notmatch '(?m)^MAP_CHECK ' -or $log -match '(?m)^(SCRIPT ERROR|ERROR):') {
-        throw "The map check did not complete cleanly. See $logPath."
-    }
-}
-if (($Review -or $EstateReview) -and $code -eq 0) {
-    $log = Get-Content -LiteralPath $logPath -Raw
-    if ($log -notmatch '(?m)^ART_REVIEW_COMPLETE ' -or $log -match '(?m)^(SCRIPT ERROR|SHADER ERROR|ERROR):') {
-        throw "The visual review could not render cleanly. See $logPath."
-    }
-}
-exit $code
+exit $LASTEXITCODE

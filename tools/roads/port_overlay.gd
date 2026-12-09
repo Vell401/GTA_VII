@@ -3,6 +3,11 @@ extends Control
 var camera: Camera3D
 var ports: Array[Dictionary] = []
 var selected := -1
+var show_ports := true
+var ribbon := PackedVector3Array()
+var centre := PackedVector3Array()
+var guides := PackedVector3Array()
+var curve_valid := true
 
 
 func screen_point(world: Vector3) -> Vector2:
@@ -15,6 +20,34 @@ func viewport_point(local: Vector2) -> Vector2:
 
 func _draw() -> void:
 	if not is_instance_valid(camera):
+		return
+	var color := Color("#9ae4cc") if curve_valid else Color("#ff906e")
+	if ribbon.size() >= 4:
+		var left := PackedVector2Array()
+		var right := PackedVector2Array()
+		for i in range(0, ribbon.size(), 2):
+			left.append(screen_point(ribbon[i]))
+			right.append(screen_point(ribbon[i + 1]))
+		for i in range(1, left.size()):
+			# The inner edge can fold while the cursor is still inside a tight bend.
+			# Individual triangles also work when a segment is seen exactly edge-on.
+			for tri: PackedVector2Array in [PackedVector2Array([left[i - 1], left[i], right[i]]),
+					PackedVector2Array([left[i - 1], right[i], right[i - 1]])]:
+				if absf((tri[1] - tri[0]).cross(tri[2] - tri[0])) > .02:
+					draw_primitive(tri, PackedColorArray([Color(color, .32)]), PackedVector2Array())
+		draw_polyline(left, color, 1.8, true)
+		draw_polyline(right, color, 1.8, true)
+	if centre.size() >= 2:
+		var line := PackedVector2Array()
+		for p in centre:
+			line.append(screen_point(p))
+		draw_polyline(line, color, 1.2, true)
+	for i in guides.size():
+		var here := screen_point(guides[i])
+		if i > 0:
+			draw_dashed_line(screen_point(guides[i - 1]), here, Color("#f3cf96"), 1.4, 6, true)
+		draw_circle(here, 4.0, Color("#ffcc7c"), true, -1, true)
+	if not show_ports:
 		return
 	for i in ports.size():
 		var pose: Transform3D = ports[i].pose

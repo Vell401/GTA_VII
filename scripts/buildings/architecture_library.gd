@@ -5,6 +5,7 @@ const MODELS := [
 	{"id": "aliso_court", "title": "Каса Patio Aliso", "category": "Жильё"},
 	{"id": "arbol_school", "title": "Школа Árbol", "category": "Общественное здание"},
 	{"id": "aster_skywalk", "title": "Пешеходный переход Aster Link", "category": "Инфраструктура"},
+	{"id": "balsa_freight_shed", "title": "Грузовой склад Balsa", "category": "Инфраструктура"},
 	{"id": "bayglass_florist", "title": "Цветочная лавка Bayglass", "category": "Магазин"},
 	{"id": "bayside_clinic", "title": "Клиника Bayside", "category": "Общественное здание"},
 	{"id": "bellweather_tower", "title": "Башня Bellweather", "category": "Высотка"},

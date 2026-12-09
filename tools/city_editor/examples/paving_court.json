@@ -1,0 +1,36 @@
+{
+  "format": "luma-bay-city",
+  "version": 2,
+  "name": "Двор у торговой улицы",
+  "presentation": {
+    "coastal_ground": true,
+    "camera": {"eye": [22, 23, -18], "focus": [-2, 0.6, 15]}
+  },
+  "roads": {"version": 2, "pieces": [
+    {"id": "street_straight_32", "at": [-32, 0, 0], "yaw": 0},
+    {"id": "street_straight_32", "at": [0, 0, 0], "yaw": 0}
+  ]},
+  "objects": [
+    {"id": "redwood_corner", "at": [-9.5, 0.14, 27.5], "yaw": 0},
+    {"id": "side_b_records", "at": [4.1, 0.14, 28.6], "yaw": 0},
+    {"id": "bayglass_florist", "at": [-22, 0.14, 28.1], "yaw": 0},
+    {"id": "palisade_bench", "at": [-12, 0.15, 15.4], "yaw": 0},
+    {"id": "valencia_bike_rack", "at": [11, 0.15, 17.4], "yaw": 0},
+    {"id": "cedar_litter_basket", "at": [-9.7, 0.15, 15.4], "yaw": 0},
+    {"id": "cabrillo_planter", "at": [1.4, 0.15, 20.1], "yaw": 0},
+    {"id": "cabrillo_planter", "at": [-6, 0.15, 20.1], "yaw": 0},
+    {"id": "jacaranda", "at": [-23.8, 0.15, 12.5], "yaw": 0.4},
+    {"id": "coastal_shrub", "at": [-30.3, 0.15, 19.8], "yaw": 1.1},
+    {"id": "palm", "at": [-21.5, 0.15, 20.6], "yaw": 0.7},
+    {"id": "harbor_van", "at": [24, 0.12, 14.5], "yaw": 0.2}
+  ],
+  "surfaces": [
+    {"style": "concrete", "rect": [-32, 6.4, 32, 9]},
+    {"style": "brick", "points": [[-19,9], [7,9], [7,14], [1,14], [1,23], [-0.62,23], [-0.62,34], [-3.45,34], [-3.45,23], [-19,23]]},
+    {"style": "stone", "points": [[1,14], [7,14], [7,9], [19,9], [19,19], [15,23], [1,23]]},
+    {"style": "gravel", "strip": [[-28,9], [-28,17], [-19,17]], "width": 2},
+    {"style": "lawn", "points": [[-32,9], [-29,9], [-29,18], [-19,18], [-19,23], [-32,23]]},
+    {"style": "lawn", "rect": [-27,9,-19,16]},
+    {"style": "asphalt", "points": [[19,9], [32,9], [32,0.02,27], [15,0.02,27], [15,23], [19,19]]}
+  ]
+}

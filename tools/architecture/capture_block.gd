@@ -14,8 +14,9 @@ func _capture() -> void:
 	stage.photo_mode = true
 	root.add_child(stage)
 	var renderer := RenderingServer.get_current_rendering_method()
-	var destination := "res://previews/luma-architecture-" if renderer == "forward_plus" else (
-			"res://.godot/architecture-preview/" + renderer + "/")
+	var evening := "--evening" in OS.get_cmdline_user_args()
+	var destination := "res://.godot/architecture-preview/" + renderer + ("-evening/" if evening else "/")
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(destination))
 	for frame: String in ["street", "skyline"]:
 		stage.photo_view(frame == "skyline")
 		for _warmup in 40:

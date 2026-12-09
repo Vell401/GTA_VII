@@ -81,13 +81,24 @@ class Model:
         self.materials = {}
         self.surfaces = {}
         self.lettering = {}
+        self.cutouts = {}
+        self.two_sided = set()
 
-    def mat(self, name, hex_color, roughness=.65, metal=0.0, emission=0.0, alpha=1.0, finish=None):
+    def cutout(self, name, image, tint="#ffffff", roughness=.8):
+        """A double-sided PNG mask. Supply explicit UVs on its faces."""
+        mat = self.mat(name, tint, roughness)
+        self.cutouts[mat] = image
+        return mat
+
+    def mat(self, name, hex_color, roughness=.65, metal=0.0, emission=0.0, alpha=1.0, finish=None,
+            double_sided=False):
         if finish is not None and finish not in TILE_METRES:
             raise ValueError(f"Unknown finish {finish!r}")
         values = (hex_color, roughness, metal, emission, alpha, finish)
         if self.materials.setdefault(name, values) != values:
             raise ValueError(f"Different materials share the name {name!r}")
+        if double_sided:
+            self.two_sided.add(name)
         return name
 
     def _face(self, mat, points, uvs=None, normals=None):

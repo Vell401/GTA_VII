@@ -1,0 +1,7 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://locations/juniper_quay/infill_props.gd" id="1_layout"]
+
+[node name="JuniperCourtyardCanopy" type="Node3D"]
+script = ExtResource("1_layout")
+layout = 1

@@ -2,7 +2,8 @@
 extends EditorScenePostImport
 
 const SOLID_MATERIALS := ["Fine charcoal road aggregate", "Broom finished pedestrian concrete",
-		"Pale precast edge", "Salt washed pier concrete", "Sea green box girder steel", "Galvanized rail caps"]
+		"Pale precast edge", "Salt washed pier concrete", "Sea green box girder steel", "Galvanized rail caps",
+		"Harbor clay pavers", "Compacted park gravel"]
 
 
 func _post_import(scene: Node) -> Object:
@@ -23,6 +24,8 @@ func _post_import(scene: Node) -> Object:
 		marker.position = Vector3(port.at[0], port.at[1], port.at[2])
 		marker.rotation.y = atan2(-float(port.out[1]), float(port.out[0]))
 		marker.set_meta("profile", port.profile)
+		if port.has("mate"):
+			marker.set_meta("mate", port.mate)
 		ports.add_child(marker)
 		marker.owner = scene
 

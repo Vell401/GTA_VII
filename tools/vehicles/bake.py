@@ -268,7 +268,7 @@ def write_library():
             block = read_gltf(path)
             spec = block["scenes"][block["scene"]]["extras"]
             lines.append("\t{")
-            lines.append(f'\t\t"scene": preload("res://assets/vehicles/{path.name}"),')
+            lines.append(f'\t\t"source": "res://assets/vehicles/{path.name}",')
             for k in (*KEYS[:-2], "track"):
                 lines.append(f'\t\t"{k}": {json.dumps(spec[k], ensure_ascii=False)},')
             if spec.get("exposed_windscreen", False):

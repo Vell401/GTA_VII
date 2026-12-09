@@ -111,6 +111,7 @@ func _review() -> void:
 		_require(list.item_count == 1, "Buildings filter did not include the collection")
 		search.clear()
 		search.text_changed.emit("")
+		_require(list.item_count == Library.MODELS.size(), "Buildings list contains per-lot duplicates")
 	groups.select(Catalog.Group.VEHICLES)
 	groups.item_selected.emit(Catalog.Group.VEHICLES)
 	_require(list.item_count > 0 and not fit.disabled, "Vehicle preview could not be restored")

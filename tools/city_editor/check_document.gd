@@ -1,0 +1,271 @@
+extends SceneTree
+
+const Document := preload("res://tools/city_editor/document.gd")
+const Lighting := preload("res://scripts/world/coastal_lighting.gd")
+const Catalog := preload("res://tools/city_editor/catalog.gd")
+const STUDIO := "res://.godot/city-editor-document/"
+
+var doc := Document.new()
+var stage := Node3D.new()
+var failures: Array[String] = []
+var checks := 0
+var output := ""
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _check(condition: bool, message: String) -> void:
+	checks += 1
+	if not condition:
+		failures.append(message)
+		push_error(message)
+
+
+func _run() -> void:
+	output = STUDIO + RenderingServer.get_current_rendering_method()
+	DirAccess.make_dir_recursive_absolute(output)
+	root.add_child(stage)
+	_check(doc.bind_stage(stage) == OK and doc.new_starter() == OK, "Instantiate the editable district")
+	var summary := {"catalog": doc.catalog.entries().size(), "starter_roads": doc.layout.pieces.size(), "starter_objects": doc.objects.size()}
+	var bounds := doc.bounds_for("road", 0)
+	for placed in doc.entries():
+		bounds = bounds.merge(doc.bounds_for(placed.kind, placed.index))
+	summary["extent_m"] = [snappedf(bounds.size.x, .1), snappedf(bounds.size.y, .1), snappedf(bounds.size.z, .1)]
+	summary["limits_xz"] = [snappedf(bounds.position.x, .1), snappedf(bounds.end.x, .1), snappedf(bounds.position.z, .1), snappedf(bounds.end.z, .1)]
+	_check(doc.layout.pieces.size() >= 12 and doc.objects.size() >= 35, "Road modules, shopfronts and props")
+	_check(doc.layout.open_ports.size() == 6, "Closed residential loop and both garden branches")
+	_check(doc.catalog.entry("northspan_crossing").kind == "road" and
+			doc.catalog.entry("architecture/northspan_crossing").kind == "object", "Both Northspan sources identifiable")
+	await physics_frame
+	await physics_frame
+	_check(_ray(Vector3(0, 3, 0), Vector3(0, -2, 0)).get("selection", {}).get("kind") == "road", "Intersection collision is pickable")
+	_check(_ray(Vector3(20.8, 24, 16.3), Vector3(20.8, -1, 16.3)).get("selection", {}) == {"kind": "object", "index": 0},
+			"Clicking the original bakehouse roof selects its document row")
+	_walkway()
+	summary["grounded_wheels"] = _wheels()
+	if "--capture" in OS.get_cmdline_user_args():
+		await _capture()
+	_history()
+	await _files()
+	doc.bind_stage(null)
+	stage.free()
+	summary.merge({"checks": checks, "errors": failures})
+	print("CITY_EDITOR_DOCUMENT_CHECK ", JSON.stringify(summary))
+	quit(0 if failures.is_empty() else 1)
+
+
+func _ray(a: Vector3, b: Vector3, mask := 1, omit: Array[RID] = []) -> Dictionary:
+	var query := PhysicsRayQueryParameters3D.create(a, b, mask, omit)
+	var hit := stage.get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.has("collider"):
+		hit["selection"] = doc.identify_node(hit.collider)
+	return hit
+
+
+func _wheels() -> int:
+	var grounded := 0
+	for index in doc.objects.size():
+		var row := doc.entry("object", index)
+		if row.group != "vehicle":
+			continue
+		var car := doc.node_for("object", index)
+		var body := car.get_node("ParkedBody") as StaticBody3D
+		var omit: Array[RID] = [body.get_rid()]
+		var count := 0
+		for mesh: MeshInstance3D in car.find_children("*", "MeshInstance3D", true, false):
+			if not String(mesh.name).ends_with("Wheel"):
+				continue
+			count += 1
+			var box := mesh.global_transform * mesh.get_aabb()
+			var foot := Vector3(box.get_center().x, box.position.y, box.get_center().z)
+			var hit := _ray(foot + Vector3.UP * .25, foot - Vector3.UP * .25, 1, omit)
+			var touches: bool = hit.get("selection", {}).get("kind") == "road" and absf(foot.y - hit.position.y) < .035
+			_check(touches, "%s / %s tread on the physical road" % [row.id, mesh.name])
+			if touches:
+				grounded += 1
+		_check(count == 4, "Four independent wheel mounts on %s" % row.id)
+	return grounded
+
+
+func _walkway() -> void:
+	var capsule := CapsuleShape3D.new()
+	capsule.height = 1.68
+	capsule.radius = .30
+	var sweep := PhysicsShapeQueryParameters3D.new()
+	sweep.shape = capsule
+	sweep.collision_mask = 1
+	sweep.margin = .005
+	for x in range(14, 33):
+		var at := Vector3(x, 1.04, 10.37)
+		sweep.transform = Transform3D(Basis.IDENTITY, at)
+		var floor_hit := _ray(at, at + Vector3.DOWN * 1.35)
+		_check(not floor_hit.is_empty() and absf(float(floor_hit.position.y) - .15) < .035, "Continuous shopfront sidewalk at X %d" % x)
+		_check(stage.get_world_3d().direct_space_state.intersect_shape(sweep, 1).is_empty(), "Pedestrian clearance at X %d" % x)
+	var approach := _ray(Vector3(36, 1, 11.2), Vector3(36, -.1, 11.2))
+	_check(not approach.is_empty() and absf(approach.position.y - .115) < .01, "Paving joins the tailor to the curved passage mouth")
+
+
+func _history() -> void:
+	var same_road := doc.node_for("road", 0)
+	var revision := doc.road_revision
+	var index := doc.add_object("palisade_bench", Vector3(110, .15, 11), 24)
+	_check(index >= 0 and doc.dirty and doc.selection.index == index, "Add an independent prop")
+	var bench := doc.node_for("object", index)
+	_check(doc.set_transform("object", index, Vector3(101, .8, 12), 72), "Transform through the document")
+	_check(doc.set_object_scale(index, 1.75) and bench.scale.is_equal_approx(Vector3.ONE * 1.75), "Uniform prop scale applies to its instance")
+	_check(doc.node_for("road", 0) == same_road and doc.road_revision == revision and doc.node_for("object", index) == bench,
+			"Prop edits preserve existing nodes and road buffers")
+	_check(doc.duplicate_selection(Vector3(5, 0, 0)) and is_equal_approx(doc.entry("object", index + 1).scale_num, 1.75),
+			"Duplicate carries the scale and yaw in one undo action")
+	var copied := doc.node_for("object", index + 1)
+	var collider: Node = copied.find_children("*", "StaticBody3D", true, false).front()
+	_check(doc.remove("object", 0) and doc.selection.index == index and doc.identify_node(collider) == doc.selection,
+			"Removing an earlier row keeps the same selected instance")
+	_check(doc.undo() and doc.selection.index == index + 1 and doc.identify_node(collider) == doc.selection,
+			"Undo preserves the identity of shifted rows")
+	_check(doc.undo() and doc.selection.index == index and doc.redo() and doc.selection.index == index + 1,
+			"Duplicate can be undone and redone")
+
+
+func _files() -> void:
+	doc.new_empty()
+	_check(doc.entries().is_empty() and doc.file_path.is_empty() and not doc.dirty and not doc.can_undo(),
+			"New plan starts empty and has its own history")
+	var portal := doc.add_road("street_tunnel_portal", Vector3(2, 0, -1), 35)
+	var course := {"profile": "street", "a": [8, 0], "b": [16, -2], "end": [24, 0, -4], "reverse": true}
+	var drawn := doc.add_road_pose("drawn", Transform3D(Basis.IDENTITY, Vector3(95, 0, 0)), course)
+	_check(portal == 0 and drawn == 1, "Fixed portal and free cubic share one road layout")
+	var cut_at := Vector3(96, -2, 5)
+	_check(doc.set_transform("road", drawn, cut_at, 27) and
+			is_equal_approx(doc.layout.pieces[drawn].curve.ground, 2), "Lowering a street two metres cuts the construction plane")
+	var pier := doc.add_road("viaduct_span_32", Vector3(-350, 8, 290))
+	_check(not doc.node_for("road", pier).has_node("PierFoundations"), "Standard viaduct feet reach the construction plane")
+	doc.set_transform("road", pier, Vector3(-350, 14, 290), 0)
+	_check(doc.node_for("road", pier).has_node("PierFoundations") and is_equal_approx(doc.local_bounds("road", pier).position.y, -14.45),
+			"Raising a fixed bridge extends its feet to the construction plane")
+	doc.remove("road", pier)
+	var prop := doc.add_object("redwood_corner", Vector3(114, .2, 19), 10)
+	var car := doc.add_object("caprietta", Vector3(122, .06, -10), 90)
+	doc.set_object_scale(car, 1.5)
+	var palm := doc.add_object("palm", Vector3(138, 0, -10))
+	_check(doc.add_road_pose("drawn", Transform3D.IDENTITY, {}) < 0 and doc.layout.pieces.size() == 2,
+			"Invalid cubic placement is atomic")
+	var json := output + "/district.json"
+	_check(doc.save_json(json) == OK and not doc.dirty, "Save mixed map to JSON")
+	doc.set_transform("object", prop, Vector3(112, .3, 20), 12)
+	var saved_bytes := FileAccess.get_file_as_bytes(json)
+	_check(doc.save_json(output + "/missing-parent/sub/district.json") != OK and doc.dirty and
+			doc.file_path == json and saved_bytes == FileAccess.get_file_as_bytes(json), "A failed save preserves the previous file and dirty revision")
+	_check(doc.undo() and not doc.dirty and doc.redo() and doc.dirty, "Dirty state follows the saved revision")
+	_check(doc.save_json(json) == OK, "Replace the existing JSON file")
+	doc.undo()
+	doc.set_transform("object", prop, Vector3(110, .3, 20), 0)
+	_check(doc.dirty and not doc.can_redo(), "Branching before the saved revision invalidates redo")
+	_check(doc.load_json(json) == OK and not doc.dirty and not doc.can_undo(), "Open the saved plan with a clean history")
+	_check(doc.objects.size() == 3 and doc.layout.pieces[drawn].curve.reverse and
+			doc.entry("object", prop).position.is_equal_approx(Vector3(112, .3, 20)) and
+			is_equal_approx(doc.entry("object", car).scale_num, 1.5), "Object pose, scale and cubic parameters survive round trip")
+	await physics_frame
+	await physics_frame
+	var car_hit := _ray(Vector3(122, 8, -10), Vector3(122, -1, -10))
+	_check(car_hit.get("selection", {}) == {"kind": "object", "index": car} and car_hit.position.y > 1.8, "Scaled parked car has a real body collision")
+	var crown := _ray(Vector3(139.25, 16, -10), Vector3(139.25, 0, -10), Catalog.PICK_LAYER)
+	_check(crown.get("selection", {}) == {"kind": "object", "index": palm} and _ray(Vector3(139.25, 16, -10), Vector3(139.25, 0, -10)).is_empty(),
+			"Canopy picking leaves pedestrian clearance underneath")
+	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(json))
+	doc.select("object", 1)
+	var previous_node := doc.node_for("object", 1)
+	var bad := output + "/invalid.json"
+	var broken := data.duplicate(true)
+	broken.objects[1].scale = -3
+	_write(bad, broken)
+	_check(doc.load_json(bad) != OK and doc.node_for("object", 1) == previous_node and doc.selection.index == 1 and
+			doc.file_path == json, "Malformed object leaves document, file, selection and live instances intact")
+	broken = data.duplicate(true)
+	broken.roads.pieces[drawn].curve.end = []
+	_write(bad, broken)
+	_check(doc.load_json(bad) != OK and doc.node_for("object", 1) == previous_node, "Malformed road leaves active map intact")
+	var path := output + "/district.tscn"
+	_check(doc.export_scene(path) == OK, "Export objects and road network")
+	var packed := ResourceLoader.load(path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+	_check(packed != null, "Reopen exported scene")
+	if packed:
+		var scene := packed.instantiate() as Node3D
+		root.add_child(scene)
+		var exported := scene.get_node("Objects")
+		_check(scene.has_node("RoadLighting/Fixtures") and scene.is_in_group(&"road_terrain_network") and
+				not scene.get_meta(&"terrain_cutouts_xz", []).is_empty() and not scene.get_meta(&"subsurface_routes", []).is_empty(),
+				"Road lights and terrain-excavation metadata survive export")
+		var cut_found := false
+		for route: Dictionary in scene.get_meta(&"subsurface_routes", []):
+			if not route.enclosed and route.points[0].is_equal_approx(cut_at):
+				cut_found = true
+		_check(cut_found, "Export keeps the open trench at its authored elevation")
+		var vehicle := exported.get_child(car) as Node3D
+		_check(exported.get_child(prop).scene_file_path.ends_with("/redwood_corner.glb") and
+				vehicle.scene_file_path.ends_with("/caprietta.glb") and
+				vehicle.has_node("ParkedBody/Shape") and vehicle.scale.is_equal_approx(Vector3.ONE * 1.5),
+				"Source GLBs, supplemented collision and uniform scale survive export")
+		var wheel := vehicle.find_child("Wheel", true, false) as MeshInstance3D
+		_check(vehicle.get_script() == Catalog.ParkedVehicle and vehicle.get("model_id") == "caprietta" and
+				wheel.mesh.surface_get_material(0) is ShaderMaterial, "Export restores the original four-wheel coachwork materials")
+		_check(exported.get_child(palm).has_node("Trunk/Shape") and not exported.get_child(palm).has_node("EditorPick"),
+				"Export contains physical tree trunk and excludes selection volume")
+		_check(scene.get_child(drawn).has_node("RoadCollision"), "Drawn road rebuilds its physical surface on reopening")
+		scene.free()
+	for version: int in [1, 2]:
+		var legacy: Dictionary = data.roads.duplicate(true)
+		legacy.version = version
+		if version == 1:
+			legacy.pieces.resize(1)
+		var old := output + "/roads-v%d.json" % version
+		_write(old, legacy)
+		_check(doc.load_json(old) == OK and doc.layout.pieces.size() == version and doc.objects.is_empty() and
+				doc.file_path.is_empty() and doc.dirty, "Import road plan v%d as a fresh document" % version)
+
+
+static func _write(path: String, data: Dictionary) -> void:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(JSON.stringify(data))
+	file.close()
+
+
+func _capture() -> void:
+	var light := Lighting.new()
+	stage.add_child(light)
+	var ground := MeshInstance3D.new()
+	var floor_mesh := PlaneMesh.new()
+	floor_mesh.size = Vector2(700, 700)
+	var surface := StandardMaterial3D.new()
+	surface.albedo_color = Color("#898d82")
+	surface.roughness = .95
+	floor_mesh.material = surface
+	ground.mesh = floor_mesh
+	ground.position.y = -.12
+	stage.add_child(ground)
+	var camera := Camera3D.new()
+	camera.fov = 52
+	stage.add_child(camera)
+	camera.make_current()
+	light.follow(camera, [], null)
+	var suffix := "-evening" if light.evening else "-day"
+	var views := [
+		["district", Vector3(54, 52, 68), Vector3(-5, 4, -8)],
+		["district-high", Vector3(40, 90, 58), Vector3(-4, 2, -6)],
+		["bakehouse", Vector3(16, 1.81, -9.4), Vector3(25, 2.4, 16)],
+		["frontage-08m", Vector3(24, 1.81, -9.4), Vector3(33, 2.4, 16)],
+		["frontage-16m", Vector3(32, 1.81, -9.4), Vector3(41, 2.4, 16)],
+	]
+	for view: Array in views:
+		camera.look_at_from_position(view[1], view[2], Vector3.UP)
+		for i in 12:
+			await process_frame
+		await RenderingServer.frame_post_draw
+		var image := root.get_texture().get_image()
+		_check(image != null and image.save_jpg("%s/%s%s.jpg" % [output, view[0], suffix], .92) == OK,
+				"Capture %s" % view[0])
+	camera.free()
+	ground.free()
+	light.free()

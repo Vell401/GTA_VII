@@ -8,26 +8,42 @@ const MAX_HEADLIGHTS := 6
 const LAMP_DISTANCE := 195.0
 const HEADLIGHT_DISTANCE := 78.0
 const UPDATE_INTERVAL := 0.12
+const KIT_FIXTURES := {
+	"northspan": {"boulevard": true, "range": 21.0, "energy": 5.2, "angle": 66.0, "color": Color("#ffd6a2"), "height": 6.28, "footprint": 14.5},
+	"boulevard": {"boulevard": true, "range": 29.0, "energy": 5.4, "angle": 66.0, "color": Color("#ffd299"), "height": 6.98, "footprint": 15.0},
+	"marina": {"boulevard": false, "range": 14.0, "energy": 3.3, "angle": 61.0, "color": Color("#ffcd96"), "height": 3.64, "footprint": 10.6},
+	"tunnel": {"boulevard": false, "range": 15.0, "energy": 4.0, "angle": 62.0, "color": Color("#ffead0"), "height": 4.0, "footprint": 10.8},
+}
 
 var evening := false
-var _environment := Environment.new()
-var _sun := DirectionalLight3D.new()
+var road_lamps_only := false
+var _environment: Environment
+var _sun: DirectionalLight3D
 var _camera: Camera3D
 var _traffic: Node3D
 var _emitters: Array[Dictionary] = []
 var _lamps: Array[SpotLight3D] = []
 var _headlights: Array[SpotLight3D] = []
-var _shops := ShopfrontLighting.new()
+var _shops: ShopfrontLighting
 var _headlight_cars: Array = []
 var _forward_plus := false
 var _until_update := 0.0
 
 
 func _ready() -> void:
+	_forward_plus = RenderingServer.get_current_rendering_method() == "forward_plus"
+	if road_lamps_only:
+		name = "RoadLampPool"
+		set_process(DisplayServer.get_name() != "headless")
+		return
 	name = "CoastalLighting"
+	add_to_group(&"coastal_light_host")
+	_notify_road_networks()
+	_environment = Environment.new()
+	_sun = DirectionalLight3D.new()
+	_shops = ShopfrontLighting.new()
 	_shops.name = "Shopfronts"
 	add_child(_shops)
-	_forward_plus = RenderingServer.get_current_rendering_method() == "forward_plus"
 	get_viewport().use_taa = _forward_plus
 
 	var sky_material := ShaderMaterial.new()
@@ -70,13 +86,23 @@ func _ready() -> void:
 	set_evening("--evening" in OS.get_cmdline_user_args())
 
 
+func _exit_tree() -> void:
+	if not road_lamps_only:
+		_notify_road_networks()
+
+
+func _notify_road_networks() -> void:
+	get_tree().call_group_flags(SceneTree.GROUP_CALL_DEFERRED | SceneTree.GROUP_CALL_UNIQUE,
+			&"road_kit_network", &"_sync_standalone")
+
+
 func follow(camera: Camera3D, emitters: Array[Dictionary], traffic: Node3D,
 		shop_lights: Array[Dictionary] = []) -> void:
 	_camera = camera
 	_emitters = emitters
 	_traffic = traffic
 	_shops.configure(shop_lights)
-	if evening:
+	if evening or get_tree().has_group(&"road_kit_day_lamp"):
 		_refresh_lamps()
 
 
@@ -86,6 +112,11 @@ func toggle_evening() -> void:
 
 func set_evening(active: bool) -> void:
 	evening = active
+	_until_update = 0.0
+	if road_lamps_only:
+		_refresh_lamps()
+		return
+	_notify_road_networks()
 	RenderingServer.global_shader_parameter_set("city_twilight", 1.0 if evening else 0.0)
 	_environment.sky.sky_material.set_shader_parameter("twilight", 1.0 if evening else 0.0)
 	_environment.ambient_light_color = Color("#99afd8") if evening else Color("#c1cee4")
@@ -104,45 +135,75 @@ func set_evening(active: bool) -> void:
 	_sun.light_energy = (0.13 if _forward_plus else 0.105) if evening else (1.83 if _forward_plus else 1.10)
 	_sun.light_specular = 0.10 if evening else (0.46 if _forward_plus else 0.35)
 	_sun.shadow_enabled = not evening
-	set_process(evening and DisplayServer.get_name() != "headless")
-	if evening and is_instance_valid(_camera) and is_processing():
-		_refresh_lamps()
-	elif not evening:
+	set_process(DisplayServer.get_name() != "headless")
+	if not evening:
 		_shops.reset_lights()
 		for lamp in _lamps:
 			lamp.hide()
 		for light in _headlights:
 			light.hide()
 		_headlight_cars.clear()
+	if is_processing():
+		_refresh_lamps()
 
 
 func _process(delta: float) -> void:
+	if road_lamps_only:
+		_camera = get_viewport().get_camera_3d()
 	if not is_instance_valid(_camera):
 		return
+	if not evening and not get_tree().has_group(&"road_kit_day_lamp"):
+		if not _lamps.is_empty() and _lamps[0].visible:
+			for lamp in _lamps:
+				lamp.hide()
+		return
 	_until_update -= delta
-	if _until_update <= 0.0 or _shops.outside_last_search(_camera.global_position):
+	if _until_update <= 0.0 or (evening and _shops and _shops.outside_last_search(_camera.global_position)):
 		_refresh_lamps()
-	_shops.advance(delta)
-	_update_headlights()
+	if evening and not road_lamps_only:
+		_shops.advance(delta)
+		_update_headlights()
 
 
 func _refresh_lamps() -> void:
-	if not is_processing():
+	if not is_instance_valid(_camera) or not _camera.is_inside_tree() or _camera.get_world_3d() != get_world_3d():
 		return
 	_until_update = UPDATE_INTERVAL
 	var eye := _camera.global_position
-	_shops.select_near(eye, -_camera.global_basis.z)
+	if evening and _shops:
+		_shops.select_near(eye, -_camera.global_basis.z)
 	var focus := eye - _camera.global_basis.z * 26.0
-	var sources := _emitters
-	var deck_lamps := get_tree().get_nodes_in_group(&"road_kit_lamp")
-	var near_deck := false
-	if not deck_lamps.is_empty():
-		sources = _emitters.duplicate()
-		for marker: Node3D in deck_lamps:
-			if marker.get_world_3d() == _camera.get_world_3d() and marker.is_visible_in_tree() and eye.distance_squared_to(marker.global_position) < LAMP_DISTANCE * LAMP_DISTANCE:
-				near_deck = true
-				sources.append({"at": marker.global_position, "beam": marker.global_basis * Vector3(marker.get_meta("beam")),
-						"scale": 1.0, "boulevard": true, "deck": true, "range": 21.0, "energy": 5.2, "color": Color("#ffd6a2")})
+	var sources: Array[Dictionary] = []
+	if evening:
+		sources = _emitters
+	var kit_group := &"road_kit_lamp" if evening else &"road_kit_day_lamp"
+	var near_kit := false
+	for marker: Node3D in get_tree().get_nodes_in_group(kit_group):
+		if marker.get_world_3d() != get_world_3d() or not marker.is_visible_in_tree():
+			continue
+		if eye.distance_squared_to(marker.global_position) >= LAMP_DISTANCE * LAMP_DISTANCE:
+			continue
+		var has_lightmap := marker.has_meta(&"road_lightmap")
+		if evening and has_lightmap and eye.distance_squared_to(marker.global_position) >= 72.0 * 72.0:
+			continue
+		if not near_kit:
+			near_kit = true
+			sources = sources.duplicate()
+		var fixture: String = marker.get_meta(&"fixture", "northspan")
+		var spec: Dictionary = KIT_FIXTURES.get(fixture, KIT_FIXTURES.northspan)
+		var raised: bool = marker.get_meta(&"raised_deck", fixture == "northspan")
+		# From below the deck its upper carriageway is occluded. Selecting the
+		# lamps on it would light through concrete and displace the lower street.
+		if raised and marker.global_position.y - float(spec.height) > eye.y + 1.0:
+			continue
+		var source := spec.duplicate()
+		source.at = marker.global_position
+		source.beam = marker.global_basis * Vector3(marker.get_meta(&"beam"))
+		source.scale = 1.0
+		source.road_kit = true
+		source.raised = raised
+		source.lightmap = has_lightmap
+		sources.append(source)
 	var visible_emitters: Array[Vector2] = []
 	for index in sources.size():
 		var at: Vector3 = sources[index].at
@@ -151,16 +212,16 @@ func _refresh_lamps() -> void:
 	visible_emitters.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
 	var lamp_limit := MAX_LAMPS
 	var headlight_limit := MAX_HEADLIGHTS
-	if near_deck and not _forward_plus:
-		# The whole deck is one mesh. Keep its lighting budget consistent with the shorter approach meshes.
+	if near_kit and not _forward_plus:
+		# Long road decks and tunnels often share one mesh in the compatibility renderer.
 		var object_limit := int(ProjectSettings.get_setting("rendering/limits/opengl/max_lights_per_object", 8))
-		headlight_limit = mini(2, maxi(0, object_limit - 1))
+		headlight_limit = mini(2, maxi(0, object_limit - 1)) if evening and is_instance_valid(_traffic) else 0
 		lamp_limit = mini(6, maxi(1, object_limit - headlight_limit))
 	var count := mini(visible_emitters.size(), lamp_limit)
 	for slot in count:
 		var source := sources[int(visible_emitters[slot].y)]
 		var lamp := _lamp_at(slot)
-		lamp.shadow_enabled = slot < SHADOW_LAMPS and (_forward_plus or not source.get("deck", false))
+		lamp.shadow_enabled = source.get("raised", false) or (slot < SHADOW_LAMPS and (_forward_plus or not source.get("road_kit", false)))
 		var offset: Vector3 = source.beam
 		var at: Vector3 = source.at
 		var scale: float = source.scale
@@ -169,13 +230,17 @@ func _refresh_lamps() -> void:
 		var intensity := float(source.get("energy", 5.4 if boulevard else 3.8))
 		lamp.look_at_from_position(at, at + offset)
 		lamp.spot_range = light_range
-		lamp.spot_angle = 66.0 if boulevard else 61.0
+		lamp.spot_angle = float(source.get("angle", 66.0 if boulevard else 61.0))
 		lamp.light_color = source.get("color", Color("#ffd299") if boulevard else Color("#ffbc80"))
-		lamp.light_energy = intensity * (1.0 - smoothstep(116.0, LAMP_DISTANCE, eye.distance_to(at)))
+		var distance := eye.distance_to(at)
+		var fade := 1.0 - smoothstep(116.0, LAMP_DISTANCE, distance)
+		if evening and source.get("lightmap", false):
+			fade = 1.0 - smoothstep(26.0, 72.0, distance)
+		lamp.light_energy = intensity * fade
 		lamp.show()
 	for slot in range(count, _lamps.size()):
 		_lamps[slot].hide()
-	if is_instance_valid(_traffic):
+	if evening and is_instance_valid(_traffic):
 		_headlight_cars = _traffic.headlight_candidates(eye, focus, HEADLIGHT_DISTANCE, headlight_limit)
 
 

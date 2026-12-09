@@ -3,7 +3,7 @@ extends RefCounted
 ## Baked by tools/vehicles/bake.py from the completed vehicle assets.
 const MODELS := [
 	{
-		"scene": preload("res://assets/vehicles/agave_lx.glb"),
+		"source": "res://assets/vehicles/agave_lx.glb",
 		"id": "agave_lx",
 		"name": "Agave LX",
 		"category": "suv",
@@ -17,7 +17,7 @@ const MODELS := [
 		"paint": Color("#603a56"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/alta_rally.glb"),
+		"source": "res://assets/vehicles/alta_rally.glb",
 		"id": "alta_rally",
 		"name": "Alta R4",
 		"category": "sport",
@@ -31,7 +31,7 @@ const MODELS := [
 		"paint": Color("#eeeade"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/arcflash.glb"),
+		"source": "res://assets/vehicles/arcflash.glb",
 		"id": "arcflash",
 		"name": "Arcflash E9",
 		"category": "supercar",
@@ -45,7 +45,7 @@ const MODELS := [
 		"paint": Color("#c4ec43"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/arroyo.glb"),
+		"source": "res://assets/vehicles/arroyo.glb",
 		"id": "arroyo",
 		"name": "Arroyo Executive",
 		"category": "sedan",
@@ -59,7 +59,7 @@ const MODELS := [
 		"paint": Color("#192e49"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/baylink_shuttle.glb"),
+		"source": "res://assets/vehicles/baylink_shuttle.glb",
 		"id": "baylink_shuttle",
 		"name": "Baylink Shuttle",
 		"category": "transit",
@@ -73,7 +73,7 @@ const MODELS := [
 		"paint": Color("#e7ece2"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/belltower.glb"),
+		"source": "res://assets/vehicles/belltower.glb",
 		"id": "belltower",
 		"name": "Belltower Landau",
 		"category": "classic",
@@ -87,7 +87,7 @@ const MODELS := [
 		"paint": Color("#512733"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/breakwater_pickup.glb"),
+		"source": "res://assets/vehicles/breakwater_pickup.glb",
 		"id": "breakwater_pickup",
 		"name": "Breakwater Pickup",
 		"category": "pickup",
@@ -101,7 +101,7 @@ const MODELS := [
 		"paint": Color("#ad483e"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/cannery.glb"),
+		"source": "res://assets/vehicles/cannery.glb",
 		"id": "cannery",
 		"name": "Cannery Refrigerated",
 		"category": "utility",
@@ -115,7 +115,7 @@ const MODELS := [
 		"paint": Color("#287674"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/caprietta.glb"),
+		"source": "res://assets/vehicles/caprietta.glb",
 		"id": "caprietta",
 		"name": "Caprietta Cabrio",
 		"category": "compact",
@@ -130,7 +130,7 @@ const MODELS := [
 		"paint": Color("#058edb"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/clifftop_4x4.glb"),
+		"source": "res://assets/vehicles/clifftop_4x4.glb",
 		"id": "clifftop_4x4",
 		"name": "Clifftop 4×4",
 		"category": "suv",
@@ -144,7 +144,7 @@ const MODELS := [
 		"paint": Color("#71764b"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/corona.glb"),
+		"source": "res://assets/vehicles/corona.glb",
 		"id": "corona",
 		"name": "Corona V12",
 		"category": "supercar",
@@ -158,7 +158,7 @@ const MODELS := [
 		"paint": Color("#207bd1"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/dunlin.glb"),
+		"source": "res://assets/vehicles/dunlin.glb",
 		"id": "dunlin",
 		"name": "Dunlin Shooting Brake",
 		"category": "wagon",
@@ -172,7 +172,7 @@ const MODELS := [
 		"paint": Color("#92334e"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/fulmar.glb"),
+		"source": "res://assets/vehicles/fulmar.glb",
 		"id": "fulmar",
 		"name": "Fulmar LM",
 		"category": "supercar",
@@ -186,7 +186,7 @@ const MODELS := [
 		"paint": Color("#f1e7cc"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/glider.glb"),
+		"source": "res://assets/vehicles/glider.glb",
 		"id": "glider",
 		"name": "Glider Streamline",
 		"category": "classic",
@@ -200,7 +200,7 @@ const MODELS := [
 		"paint": Color("#385a70"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/harbor_van.glb"),
+		"source": "res://assets/vehicles/harbor_van.glb",
 		"id": "harbor_van",
 		"name": "Harbor Parcel Van",
 		"category": "van",
@@ -214,7 +214,7 @@ const MODELS := [
 		"paint": Color("#e0e7e0"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/headland_crossover.glb"),
+		"source": "res://assets/vehicles/headland_crossover.glb",
 		"id": "headland_crossover",
 		"name": "Headland Crossover",
 		"category": "suv",
@@ -228,7 +228,7 @@ const MODELS := [
 		"paint": Color("#477e59"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/juniper.glb"),
+		"source": "res://assets/vehicles/juniper.glb",
 		"id": "juniper",
 		"name": "Juniper LX",
 		"category": "sedan",
@@ -242,7 +242,7 @@ const MODELS := [
 		"paint": Color("#596976"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/kelp.glb"),
+		"source": "res://assets/vehicles/kelp.glb",
 		"id": "kelp",
 		"name": "Kelp E2",
 		"category": "compact",
@@ -256,7 +256,7 @@ const MODELS := [
 		"paint": Color("#84c5af"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/kestrel.glb"),
+		"source": "res://assets/vehicles/kestrel.glb",
 		"id": "kestrel",
 		"name": "Kestrel RS",
 		"category": "sport",
@@ -270,7 +270,7 @@ const MODELS := [
 		"paint": Color("#d7a12d"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/linara.glb"),
+		"source": "res://assets/vehicles/linara.glb",
 		"id": "linara",
 		"name": "Linara Liftback",
 		"category": "sedan",
@@ -284,7 +284,7 @@ const MODELS := [
 		"paint": Color("#cdd09d"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/lowtide.glb"),
+		"source": "res://assets/vehicles/lowtide.glb",
 		"id": "lowtide",
 		"name": "Lowtide Mini",
 		"category": "pickup",
@@ -298,7 +298,7 @@ const MODELS := [
 		"paint": Color("#7653a6"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/meridian_gt.glb"),
+		"source": "res://assets/vehicles/meridian_gt.glb",
 		"id": "meridian_gt",
 		"name": "Meridian GT",
 		"category": "supercar",
@@ -312,7 +312,7 @@ const MODELS := [
 		"paint": Color("#803c39"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/mesa_camper.glb"),
+		"source": "res://assets/vehicles/mesa_camper.glb",
 		"id": "mesa_camper",
 		"name": "Mesa Cabover",
 		"category": "utility",
@@ -326,7 +326,7 @@ const MODELS := [
 		"paint": Color("#e5d6b7"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/mistral.glb"),
+		"source": "res://assets/vehicles/mistral.glb",
 		"id": "mistral",
 		"name": "Mistral",
 		"category": "hatchback",
@@ -340,7 +340,7 @@ const MODELS := [
 		"paint": Color("#669b96"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/nacre_barchetta.glb"),
+		"source": "res://assets/vehicles/nacre_barchetta.glb",
 		"id": "nacre_barchetta",
 		"name": "Nacre Barchetta",
 		"category": "supercar",
@@ -355,7 +355,7 @@ const MODELS := [
 		"paint": Color("#eee9dc"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/nerezza.glb"),
+		"source": "res://assets/vehicles/nerezza.glb",
 		"id": "nerezza",
 		"name": "Nerezza R",
 		"category": "supercar",
@@ -369,7 +369,7 @@ const MODELS := [
 		"paint": Color("#574f65"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/oriole.glb"),
+		"source": "res://assets/vehicles/oriole.glb",
 		"id": "oriole",
 		"name": "Oriole Seven",
 		"category": "van",
@@ -383,7 +383,7 @@ const MODELS := [
 		"paint": Color("#c9c4b8"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/pacifica_wagon.glb"),
+		"source": "res://assets/vehicles/pacifica_wagon.glb",
 		"id": "pacifica_wagon",
 		"name": "Pacifica Estate",
 		"category": "wagon",
@@ -397,7 +397,7 @@ const MODELS := [
 		"paint": Color("#577888"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/redtail.glb"),
+		"source": "res://assets/vehicles/redtail.glb",
 		"id": "redtail",
 		"name": "Redtail 440",
 		"category": "classic",
@@ -411,7 +411,7 @@ const MODELS := [
 		"paint": Color("#a74d31"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/salt_flat.glb"),
+		"source": "res://assets/vehicles/salt_flat.glb",
 		"id": "salt_flat",
 		"name": "Salt Flat 84",
 		"category": "supercar",
@@ -425,7 +425,7 @@ const MODELS := [
 		"paint": Color("#c97742"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/saltmarsh.glb"),
+		"source": "res://assets/vehicles/saltmarsh.glb",
 		"id": "saltmarsh",
 		"name": "Saltmarsh Trail",
 		"category": "wagon",
@@ -439,7 +439,7 @@ const MODELS := [
 		"paint": Color("#c56332"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/seawall.glb"),
+		"source": "res://assets/vehicles/seawall.glb",
 		"id": "seawall",
 		"name": "Seawall Sweeper",
 		"category": "service",
@@ -453,7 +453,7 @@ const MODELS := [
 		"paint": Color("#239b94"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/solena.glb"),
+		"source": "res://assets/vehicles/solena.glb",
 		"id": "solena",
 		"name": "Solena De Luxe",
 		"category": "classic",
@@ -467,7 +467,7 @@ const MODELS := [
 		"paint": Color("#74c9bf"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/sundial.glb"),
+		"source": "res://assets/vehicles/sundial.glb",
 		"id": "sundial",
 		"name": "Sundial",
 		"category": "classic",
@@ -481,7 +481,7 @@ const MODELS := [
 		"paint": Color("#ad937c"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/sunline_taxi.glb"),
+		"source": "res://assets/vehicles/sunline_taxi.glb",
 		"id": "sunline_taxi",
 		"name": "Sunline Taxi",
 		"category": "taxi",
@@ -495,7 +495,7 @@ const MODELS := [
 		"paint": Color("#f0ad28"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/surfside.glb"),
+		"source": "res://assets/vehicles/surfside.glb",
 		"id": "surfside",
 		"name": "Surfside Microbus",
 		"category": "van",
@@ -509,7 +509,7 @@ const MODELS := [
 		"paint": Color("#299c96"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/tamarack.glb"),
+		"source": "res://assets/vehicles/tamarack.glb",
 		"id": "tamarack",
 		"name": "Tamarack",
 		"category": "sport",
@@ -523,7 +523,7 @@ const MODELS := [
 		"paint": Color("#20519c"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/tideline.glb"),
+		"source": "res://assets/vehicles/tideline.glb",
 		"id": "tideline",
 		"name": "Tideline Dropside",
 		"category": "utility",
@@ -537,7 +537,7 @@ const MODELS := [
 		"paint": Color("#a74e39"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/tidepool.glb"),
+		"source": "res://assets/vehicles/tidepool.glb",
 		"id": "tidepool",
 		"name": "Tidepool Patrol",
 		"category": "service",
@@ -551,7 +551,7 @@ const MODELS := [
 		"paint": Color("#f4be27"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/upland_recovery.glb"),
+		"source": "res://assets/vehicles/upland_recovery.glb",
 		"id": "upland_recovery",
 		"name": "Upland Rollback",
 		"category": "service",
@@ -565,7 +565,7 @@ const MODELS := [
 		"paint": Color("#c85a31"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/vela_spider.glb"),
+		"source": "res://assets/vehicles/vela_spider.glb",
 		"id": "vela_spider",
 		"name": "Vela Spider",
 		"category": "supercar",
@@ -580,7 +580,7 @@ const MODELS := [
 		"paint": Color("#e4442c"),
 	},
 	{
-		"scene": preload("res://assets/vehicles/wickline.glb"),
+		"source": "res://assets/vehicles/wickline.glb",
 		"id": "wickline",
 		"name": "Wickline Step Van",
 		"category": "utility",

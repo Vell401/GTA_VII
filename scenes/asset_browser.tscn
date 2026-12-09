@@ -1,6 +1,7 @@
-[gd_scene load_steps=11 format=3]
+[gd_scene load_steps=12 format=3]
 
 [ext_resource type="Script" path="res://tools/asset_browser.gd" id="1_browser"]
+[ext_resource type="Script" path="res://tools/asset_info_panel.gd" id="2_info"]
 
 [sub_resource type="StyleBoxFlat" id="Panel"]
 content_margin_left = 14.0
@@ -215,6 +216,15 @@ theme_override_colors/font_color = Color(0.59, 0.678, 0.754, 1)
 theme_override_font_sizes/font_size = 14
 text_overrun_behavior = 3
 
+[node name="InfoToggle" type="Button" parent="Margin/Layout/Workspace/Inspector/Layout/Asset"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 4
+toggle_mode = true
+button_pressed = true
+text = "Сведения"
+tooltip_text = "Показать характеристики модели и выбор уровня детализации"
+
 [node name="GridToggle" type="CheckButton" parent="Margin/Layout/Workspace/Inspector/Layout/Asset"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(112, 0)
@@ -274,6 +284,43 @@ material_override = SubResource("GridMaterial")
 unique_name_in_owner = true
 current = true
 fov = 43.0
+
+[node name="ModelInfo" type="PanelContainer" parent="Margin/Layout/Workspace/Inspector/Layout"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_styles/panel = SubResource("ListPanel")
+script = ExtResource("2_info")
+
+[node name="Layout" type="VBoxContainer" parent="Margin/Layout/Workspace/Inspector/Layout/ModelInfo"]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="Toolbar" type="HBoxContainer" parent="Margin/Layout/Workspace/Inspector/Layout/ModelInfo/Layout"]
+layout_mode = 2
+theme_override_constants/separation = 9
+
+[node name="Memory" type="Label" parent="Margin/Layout/Workspace/Inspector/Layout/ModelInfo/Layout/Toolbar"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.646, 0.882, 0.803, 1)
+text = "Видеопамять"
+text_overrun_behavior = 3
+mouse_filter = 1
+tooltip_text = "Суммарный объём буферов мешей и текстур модели с mip-уровнями. Фактическое выделение памяти видеодрайвером зависит от платформы."
+
+[node name="LOD" type="Label" parent="Margin/Layout/Workspace/Inspector/Layout/ModelInfo/Layout/Toolbar"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "Детализация"
+
+[node name="Levels" type="OptionButton" parent="Margin/Layout/Workspace/Inspector/Layout/ModelInfo/Layout/Toolbar"]
+layout_mode = 2
+custom_minimum_size = Vector2(115, 0)
+
+[node name="Figures" type="HFlowContainer" parent="Margin/Layout/Workspace/Inspector/Layout/ModelInfo/Layout"]
+layout_mode = 2
+theme_override_constants/h_separation = 22
+theme_override_constants/v_separation = 5
 
 [node name="Info" type="HBoxContainer" parent="Margin/Layout/Workspace/Inspector/Layout"]
 layout_mode = 2

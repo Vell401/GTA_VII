@@ -65,24 +65,34 @@ class ArchitectureGltf(BinaryGltf):
             "asset": {"version": "2.0", "generator": "Luma Bay architecture"},
             "scene": 0, "nodes": [], "meshes": [], "materials": [], "bufferViews": [], "accessors": [],
         }
+        self._material_indices = {}
+        root = self.node(model_id, mesh=self.add_mesh(model_id, model))
+        self.doc["scenes"] = [{"name": model_id, "nodes": [root], "extras": {
+            "id": model_id, "title": title, "category": category}}]
+
+    def add_mesh(self, mesh_name, model, pivot=None):
+        """Store a mesh in local coordinates, sharing the model's material palette."""
         primitives = []
         for name, surface in model.surfaces.items():
-            mat_index = len(self.doc["materials"])
-            self.doc["materials"].append(self.material(model, name))
+            if name not in self._material_indices:
+                self._material_indices[name] = len(self.doc["materials"])
+                self.doc["materials"].append(self.material(model, name))
+            mat_index = self._material_indices[name]
             positions, normals, uv = zip(*surface.vertices)
+            if pivot is not None:
+                x, y, z = pivot
+                positions = [(px - x, py - y, pz - z) for px, py, pz in positions]
             attributes = {"POSITION": self.vectors(positions, 3, bounds=True), "NORMAL": self.vectors(normals, 3)}
-            if model.materials[name][-1] or name in model.lettering:
+            if model.materials[name][-1] or name in model.lettering or name in model.cutouts:
                 attributes["TEXCOORD_0"] = self.vectors(uv, 2)
             small = len(positions) <= 65535
             indices = self.accessor(pack_values("H" if small else "I", surface.indices),
                                     5123 if small else 5125, "SCALAR", len(surface.indices), 34963)
             primitives.append({"attributes": attributes, "indices": indices, "material": mat_index})
         if not primitives:
-            raise ValueError(f"{model_id} has no geometry")
-        self.doc["meshes"].append({"name": model_id, "primitives": primitives})
-        root = self.node(model_id, mesh=0)
-        self.doc["scenes"] = [{"name": model_id, "nodes": [root], "extras": {
-            "id": model_id, "title": title, "category": category}}]
+            raise ValueError(f"{mesh_name} has no geometry")
+        self.doc["meshes"].append({"name": mesh_name, "primitives": primitives})
+        return len(self.doc["meshes"]) - 1
 
     def vectors(self, vectors, count, bounds=False):
         limits = ([min(col) for col in zip(*vectors)], [max(col) for col in zip(*vectors)]) if bounds else None
@@ -115,6 +125,12 @@ class ArchitectureGltf(BinaryGltf):
             pbr["baseColorTexture"] = self.texture(name, "image/png", sign_image(model.lettering[name]))
             # Averaged alpha keeps narrow letter strokes legible in distant mip levels.
             material["alphaMode"] = "BLEND"
+        if name in model.cutouts:
+            source = model.cutouts[name]
+            pbr["baseColorTexture"] = self.texture(source.as_posix(), "image/png", (ROOT / source).read_bytes())
+            material.update(alphaMode="MASK", alphaCutoff=.40, doubleSided=True)
+        if name in model.two_sided:
+            material["doubleSided"] = True
         return material
 
 

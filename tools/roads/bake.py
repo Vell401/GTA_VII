@@ -16,15 +16,19 @@ from architecture.bake import ArchitectureGltf
 from architecture.designs import northspan_crossing
 from architecture.geometry import Model
 from gltf_binary import embedded_textures, replace_if_changed
-from roads import junctions, sections
+from roads import interchanges, junctions, paths, sections, transit_tunnels
+from roads.curve_template import add_bending_rings
 
 ICON_WIDTH, ICON_HEIGHT, COLUMNS = 64, 42, 4
+CURVE_TEMPLATES = {"avenue_straight_32", "street_straight_32", "path_straight_16", "park_straight_24",
+                   "viaduct_span_32", "avenue_monorail_straight_32", "street_tunnel_straight_32"}
 
 
 def plan_icon(model):
     tones = {"Broom finished pedestrian concrete": "#adb8ae", "Pale precast edge": "#d2cdbd",
              "Fine charcoal road aggregate": "#637a7b", "White road paint": "#e9e9d9",
-             "Ochre centre line": "#ffc465"}
+             "Ochre centre line": "#ffc465", "Harbor clay pavers": "#cd9c79",
+             "Compacted park gravel": "#bbad82", "Sea green box girder steel": "#82a7a4"}
     faces = []
     for name, tint in tones.items():
         surf = model.surfaces.get(name)
@@ -33,15 +37,15 @@ def plan_icon(model):
         for i in range(0, len(surf.indices), 3):
             verts = [surf.vertices[n] for n in surf.indices[i:i + 3]]
             if verts[0][1][1] > .55:
-                faces.append((tint, [(v[0][0], v[0][2]) for v in verts]))
-    points = [p for _, poly in faces for p in poly]
+                faces.append((sum(v[0][1] for v in verts) / 3, tint, [(v[0][0], v[0][2]) for v in verts]))
+    points = [p for _, _, poly in faces for p in poly]
     x0, z0 = map(min, zip(*points))
     x1, z1 = map(max, zip(*points))
     scale = min((ICON_WIDTH - 6) / (x1 - x0), (ICON_HEIGHT - 6) / (z1 - z0))
     factor = 4
     image = Image.new("RGBA", (ICON_WIDTH * factor, ICON_HEIGHT * factor))
     draw = ImageDraw.Draw(image)
-    for tint, poly in faces:
+    for _, tint, poly in sorted(faces, key=lambda face: face[0]):
         draw.polygon([((ICON_WIDTH / 2 + (x - (x0 + x1) / 2) * scale) * factor,
                        (ICON_HEIGHT / 2 + (z - (z0 + z1) / 2) * scale) * factor) for x, z in poly],
                      fill=tint)
@@ -80,20 +84,25 @@ def bridge_scene(ports, model):
 
 def main():
     parts = sections.designs()
-    nodes = junctions.designs()
-    if parts.keys() & nodes.keys():
-        raise ValueError("Duplicate road ID")
-    parts.update(nodes)
+    for family in (junctions, paths, interchanges, transit_tunnels):
+        designs = family.designs()
+        if parts.keys() & designs.keys():
+            raise ValueError("Duplicate road ID")
+        parts.update(designs)
     parts["northspan_crossing"] = (northspan_crossing.TITLE, "Мосты и уклоны",
                                    northspan_crossing.road_ports(), northspan_crossing.build)
     icons = Image.new("RGBA", (ICON_WIDTH * COLUMNS, ICON_HEIGHT * ((len(parts) + COLUMNS - 1) // COLUMNS)))
     catalogue = {}
-    for i, (part_id, (title, category, ports, make)) in enumerate(parts.items()):
+    for i, (part_id, definition) in enumerate(parts.items()):
+        title, category, ports, make = definition[:4]
+        extras = definition[4] if len(definition) > 4 else {}
         model = Model()
         make(model)
+        if part_id in CURVE_TEMPLATES:
+            add_bending_rings(model)
         for port in ports:
             if (len(port["at"]) != 3 or len(port["out"]) != 2 or not all(isfinite(x) for x in port["at"])
-                    or abs(hypot(*port["out"]) - 1) > 1e-5 or port["profile"] not in ("avenue", "street")):
+                    or abs(hypot(*port["out"]) - 1) > 1e-5 or not port["profile"]):
                 raise ValueError(f"{part_id}: invalid port {port}")
         if part_id == "northspan_crossing":
             path = DEST / (part_id + ".tscn")
@@ -105,6 +114,7 @@ def main():
             gltf = ArchitectureGltf(part_id, title, category, model)
             gltf.doc["asset"]["generator"] = "Luma Bay road kit"
             gltf.doc["scenes"][0]["extras"]["ports"] = ports
+            gltf.doc["scenes"][0]["extras"].update(extras)
             # Automatic simplification folds the long fascia over the crowned road at survey distances.
             embedded_textures(path, basis_universal=True, import_script="res://tools/roads/import_road.gd",
                               generate_lods=False)
@@ -112,14 +122,17 @@ def main():
         coords = list(zip(*(v[0] for s in model.surfaces.values() for v in s.vertices)))
         bounds = [[round(fn(axis), 5) for axis in coords] for fn in (min, max)]
         catalogue[part_id] = {"title": title, "category": category, "ports": ports, "bounds": bounds,
-                              "path": "res://assets/roads/" + path.name, "icon": i}
+                              "path": "res://assets/roads/" + path.name, "icon": i, **extras}
         icons.paste(plan_icon(model), ((i % COLUMNS) * ICON_WIDTH, (i // COLUMNS) * ICON_HEIGHT))
         print(f"{part_id}: {sum(len(s.indices) // 3 for s in model.surfaces.values())} triangles, {len(ports)} ports")
     buf = BytesIO()
     icons.save(buf, format="PNG", optimize=True)
     replace_if_changed(DEST / "plan_icons.png", buf.getvalue())
     lines = ['extends RefCounted', '', '## Generated by tools/roads/bake.py from the road and bridge designs.',
-             'const PARTS := {']
+             'const PROFILES := {']
+    for kind, profile in [('avenue', sections.AVENUE), ('street', sections.STREET)]:
+        lines.append(f'\t"{kind}": Vector2({profile.half_road}, {profile.half_walk}),')
+    lines.extend(['}', '', 'const PARTS := {'])
     for key, entry in catalogue.items():
         lines.append('\t"' + key + '": ' + json.dumps(entry, ensure_ascii=False, allow_nan=False) + ',')
     replace_if_changed(ROOT / "scripts/roads/road_parts.gd", "\n".join(lines + ['}', '']).encode("utf-8"))

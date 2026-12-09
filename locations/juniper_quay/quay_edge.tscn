@@ -1,0 +1,65 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Texture2D" path="res://assets/surfaces/quay_concrete_albedo.jpg" id="1_quay"]
+[ext_resource type="Texture2D" path="res://assets/surfaces/quay_concrete_normal.jpg" id="2_quay_normal"]
+
+[sub_resource type="StandardMaterial3D" id="Concrete_wall"]
+albedo_color = Color(0.8, 0.78, 0.72, 1)
+albedo_texture = ExtResource("1_quay")
+roughness = 0.91
+normal_enabled = true
+normal_scale = 0.52
+normal_texture = ExtResource("2_quay_normal")
+uv1_scale = Vector3(0.42, 0.42, 0.42)
+uv1_triplanar = true
+uv1_world_triplanar = true
+
+[sub_resource type="BoxMesh" id="Retaining_wall"]
+material = SubResource("Concrete_wall")
+size = Vector3(24, 2.2, 0.7)
+
+[sub_resource type="StandardMaterial3D" id="Precast_coping"]
+albedo_color = Color(0.77, 0.72, 0.62, 1)
+roughness = 0.85
+
+[sub_resource type="BoxMesh" id="Coping_slab"]
+material = SubResource("Precast_coping")
+size = Vector3(2.98, 0.21, 0.98)
+
+[node name="QuayEdge" type="Node3D"]
+
+[node name="Wall" type="MeshInstance3D" parent="."]
+position = Vector3(0, -1.14, 0)
+mesh = SubResource("Retaining_wall")
+
+[node name="Coping1" type="MeshInstance3D" parent="."]
+position = Vector3(-10.5, 0.032, 0.02)
+mesh = SubResource("Coping_slab")
+
+[node name="Coping2" type="MeshInstance3D" parent="."]
+position = Vector3(-7.5, 0.032, 0.02)
+mesh = SubResource("Coping_slab")
+
+[node name="Coping3" type="MeshInstance3D" parent="."]
+position = Vector3(-4.5, 0.032, 0.02)
+mesh = SubResource("Coping_slab")
+
+[node name="Coping4" type="MeshInstance3D" parent="."]
+position = Vector3(-1.5, 0.032, 0.02)
+mesh = SubResource("Coping_slab")
+
+[node name="Coping5" type="MeshInstance3D" parent="."]
+position = Vector3(1.5, 0.032, 0.02)
+mesh = SubResource("Coping_slab")
+
+[node name="Coping6" type="MeshInstance3D" parent="."]
+position = Vector3(4.5, 0.032, 0.02)
+mesh = SubResource("Coping_slab")
+
+[node name="Coping7" type="MeshInstance3D" parent="."]
+position = Vector3(7.5, 0.032, 0.02)
+mesh = SubResource("Coping_slab")
+
+[node name="Coping8" type="MeshInstance3D" parent="."]
+position = Vector3(10.5, 0.032, 0.02)
+mesh = SubResource("Coping_slab")

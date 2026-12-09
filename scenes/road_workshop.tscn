@@ -37,13 +37,22 @@ size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 27
 text = "Дороги Luma Bay"
 
+[node name="ModelCatalog" type="Button" parent="Layout/Header/Row"]
+unique_name_in_owner = true
+text = "Каталог моделей"
+
 [node name="New" type="Button" parent="Layout/Header/Row"]
 unique_name_in_owner = true
 text = "Новый план"
 
 [node name="Example" type="Button" parent="Layout/Header/Row"]
 unique_name_in_owner = true
-text = "Пример"
+text = "Мост Northspan"
+
+[node name="NetworkExample" type="Button" parent="Layout/Header/Row"]
+unique_name_in_owner = true
+text = "Транспортный узел"
+tooltip_text = "Собрать демонстрацию монорельса, тоннеля, развязки и пешеходных путей"
 
 [node name="Separator" type="VSeparator" parent="Layout/Header/Row"]
 
@@ -72,6 +81,53 @@ theme_override_constants/separation = 10
 [node name="LibraryTitle" type="Label" parent="Layout/Body/Sidebar/Tools"]
 theme_override_font_sizes/font_size = 22
 text = "Дорожные секции"
+
+[node name="Draw" type="Button" parent="Layout/Body/Sidebar/Tools"]
+unique_name_in_owner = true
+toggle_mode = true
+text = "Рисовать по точкам   ·   B"
+tooltip_text = "Свободный изгиб по трём точкам. Повторное нажатие возвращает библиотеку."
+
+[node name="DrawTools" type="VBoxContainer" parent="Layout/Body/Sidebar/Tools"]
+unique_name_in_owner = true
+visible = false
+size_flags_vertical = 3
+theme_override_constants/separation = 10
+
+[node name="ProfileLabel" type="Label" parent="Layout/Body/Sidebar/Tools/DrawTools"]
+text = "Профиль участка"
+
+[node name="DrawProfile" type="OptionButton" parent="Layout/Body/Sidebar/Tools/DrawTools"]
+unique_name_in_owner = true
+
+[node name="HeightLabel" type="Label" parent="Layout/Body/Sidebar/Tools/DrawTools"]
+text = "Подъём конца относительно начала"
+
+[node name="DrawRise" type="SpinBox" parent="Layout/Body/Sidebar/Tools/DrawTools"]
+unique_name_in_owner = true
+min_value = -48.0
+max_value = 48.0
+step = 0.25
+suffix = "м"
+tooltip_text = "При замыкании на существующий стык используется его высота."
+
+[node name="DrawGuide" type="Label" parent="Layout/Body/Sidebar/Tools/DrawTools"]
+unique_name_in_owner = true
+autowrap_mode = 3
+
+[node name="DrawMeasure" type="Label" parent="Layout/Body/Sidebar/Tools/DrawTools"]
+unique_name_in_owner = true
+autowrap_mode = 3
+theme_override_colors/font_color = Color(0.94, 0.76, 0.49, 1)
+
+[node name="DrawBack" type="Button" parent="Layout/Body/Sidebar/Tools/DrawTools"]
+unique_name_in_owner = true
+text = "На точку назад   ·   ПКМ"
+
+[node name="DrawFinish" type="Button" parent="Layout/Body/Sidebar/Tools/DrawTools"]
+unique_name_in_owner = true
+theme_type_variation = &"Primary"
+text = "Проложить   ·   Enter"
 
 [node name="Category" type="OptionButton" parent="Layout/Body/Sidebar/Tools"]
 unique_name_in_owner = true
@@ -113,6 +169,31 @@ unique_name_in_owner = true
 text = "Поставить отдельно на сетку"
 tooltip_text = "Выбери начало новой дороги щелчком по сетке (шаг 4 м). Также работает Alt + ЛКМ."
 
+[node name="GridLevels" type="HBoxContainer" parent="Layout/Body/Sidebar/Tools"]
+unique_name_in_owner = true
+visible = false
+
+[node name="Label" type="Label" parent="Layout/Body/Sidebar/Tools/GridLevels"]
+text = "Старт"
+
+[node name="GridHeight" type="SpinBox" parent="Layout/Body/Sidebar/Tools/GridLevels"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+min_value = -64.0
+max_value = 128.0
+step = 0.25
+suffix = "м"
+tooltip_text = "Высота начала на сетке"
+
+[node name="GridYaw" type="SpinBox" parent="Layout/Body/Sidebar/Tools/GridLevels"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+min_value = -180.0
+max_value = 180.0
+step = 1.0
+suffix = "°"
+tooltip_text = "Направление первой секции"
+
 [node name="Place" type="Button" parent="Layout/Body/Sidebar/Tools"]
 unique_name_in_owner = true
 theme_type_variation = &"Primary"
@@ -144,7 +225,7 @@ render_target_update_mode = 4
 unique_name_in_owner = true
 
 [node name="Floor" type="MeshInstance3D" parent="Layout/Body/ViewArea/View/Preview/Viewport/Stage"]
-position = Vector3(0, -0.46, 0)
+position = Vector3(0, -0.12, 0)
 cast_shadow = 0
 mesh = SubResource("GroundMesh")
 
@@ -157,6 +238,7 @@ far = 12000.0
 
 [node name="PortOverlay" type="Control" parent="Layout/Body/ViewArea/View"]
 unique_name_in_owner = true
+focus_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
@@ -177,6 +259,12 @@ size_flags_horizontal = 3
 unique_name_in_owner = true
 text = "К стыку"
 tooltip_text = "Показать выбранный стык вблизи (F)"
+
+[node name="Landmark" type="OptionButton" parent="Layout/Body/ViewArea/ViewBar/Row"]
+unique_name_in_owner = true
+tooltip_text = "Перенести обзор к объекту на собранном плане"
+fit_to_longest_item = false
+custom_minimum_size = Vector2(151, 0)
 
 [node name="Fit" type="Button" parent="Layout/Body/ViewArea/ViewBar/Row"]
 unique_name_in_owner = true
@@ -222,6 +310,14 @@ tooltip_text = "Щёлкни по готовой дороге и нажми Dele
 unique_name_in_owner = true
 text = "Повторить"
 tooltip_text = "Ctrl+Y"
+
+[node name="ModelCatalogWindow" type="Window" parent="."]
+unique_name_in_owner = true
+own_world_3d = true
+title = "Каталог моделей"
+size = Vector2i(1280, 800)
+visible = false
+transient = true
 
 [node name="Files" type="FileDialog" parent="."]
 unique_name_in_owner = true

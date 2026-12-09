@@ -78,6 +78,7 @@ func _review() -> void:
 		_require(list.item_count == 1, "Missing from the general street group")
 	search.clear()
 	search.text_changed.emit("")
+	_require(list.item_count == library.size(), "Street list differs from the published GLBs")
 	groups.select(Catalog.Group.VEHICLES)
 	groups.item_selected.emit(Catalog.Group.VEHICLES)
 	_require(list.item_count > 0 and not browser.get_node("%Fit").disabled, "Vehicle preview failed")
