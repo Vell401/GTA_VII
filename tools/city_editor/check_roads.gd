@@ -4,6 +4,7 @@ const Document := preload("res://tools/city_editor/document.gd")
 const RoadTool := preload("res://tools/city_editor/road_tool.gd")
 const Layout := preload("res://scripts/roads/kit_layout.gd")
 const RoadCurve := preload("res://scripts/roads/road_curve.gd")
+const Frontage := preload("res://tools/city_editor/frontage.gd")
 
 var doc := Document.new()
 var tool := RoadTool.new()
@@ -45,6 +46,8 @@ func _run() -> void:
 	_curve_join()
 	_profiles()
 	_grid_and_foundations()
+	_driveways()
+	_roadside_export()
 	_check(tool.preview._mesh_root.find_children("*", "CollisionObject3D", true, false).is_empty(), "Transient preview never enters picking or physics")
 	_check(tool.preview.mouse_filter == Control.MOUSE_FILTER_IGNORE, "Port overlay leaves navigation and canvas input available")
 	stage.free()
@@ -57,6 +60,55 @@ func _run() -> void:
 func _camera_at(eye: Vector3, target: Vector3) -> void:
 	camera.position = eye
 	camera.look_at(target, Vector3.UP)
+
+
+func _driveways() -> void:
+	doc.new_empty()
+	doc.add_road("street_driveway_32", Vector3(-12.2, 0, .34), 27.3)
+	var end: Transform3D = doc.layout.port_at(0, 2).pose
+	for id: String in Frontage.APRONS:
+		var fit := Frontage.align(doc, id, end.origin, 1.12)
+		_check(not fit.is_empty(), id + " has an apron")
+		if fit.is_empty(): continue
+		var index := doc.add_object(id, fit.position, fit.yaw)
+		doc.set_object_scale(index, 1.12)
+		var building: Transform3D = doc.node_for("object", index).transform
+		var threshold: Vector3 = building * Frontage.APRONS[id]
+		_check(threshold.distance_to(end.origin + Vector3.UP * .055) < .003 and
+				building.basis.z.normalized().dot(end.basis.x) > .99999, id + " meets the off-grid entrance")
+		_check(tool.preview.ports.size() == 2, id + " consumes entrance")
+		doc.remove("object", index)
+		_check(tool.preview.ports.size() == 3, id + " releases entrance")
+	var frontage := Frontage.align(doc, "side_b_records", doc.layout.pieces[0].pose * Vector3(7.42, 0, -6.4))
+	_check(not frontage.is_empty() and absf(frontage.yaw + 152.7) < .01, "Facade follows an arbitrary street bearing")
+	doc.new_empty()
+	doc.add_object("point_relay_garage", Vector3(8, 0, 22), -12.0)
+	tool.select_part("street_driveway_32")
+	var garage: Transform3D = tool.preview.ports[0].pose
+	_check(_click(garage.origin, false) and tool.preview.ports.size() == 2, "Attach a driveway to an existing garage")
+	_check(doc.undo() and tool.preview.ports.size() == 1, "Undo makes garage socket available")
+	_check(doc.redo() and tool.preview.ports.size() == 2, "Redo closes garage socket")
+
+
+func _roadside_export() -> void:
+	doc.new_empty()
+	var x := 0.0
+	for id in ["street_parking_48", "street_bus_bay", "street_retail_64", "street_taxi_bay"]:
+		doc.add_road(id, Vector3(x, 0, 0))
+		x += Layout.local_port(id, 1).origin.x
+	_check(doc.layout.open_ports.size() == 2, "Street variants meet at standard Northspan ends")
+	var path := "res://.godot/roadside-check.tscn"
+	_check(doc.export_scene(path) == OK, "Save dressed streets")
+	var packed := ResourceLoader.load(path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+	if not packed:
+		_check(false, "Reload streets and attachments")
+		return
+	var scene := packed.instantiate() as Node3D
+	for item in doc.layout.roadside_objects():
+		var fitting := scene.find_child(item.id + "_*", true, false) as Node3D
+		_check(fitting != null and fitting.get_child_count() > 0, "Restored " + item.id)
+	_check(not scene.find_children("ParkedBody", "StaticBody3D", true, false).is_empty(), "Exported parking collision")
+	scene.free()
 
 
 func _motion(point: Vector3, ground := true) -> void:
@@ -151,14 +203,14 @@ func _profiles() -> void:
 			tool.rotate()
 		_click(start)
 		_click(Vector3(8, 0, -16))
-		var end := Vector3(62, 3, 8)
+		var end := Vector3(62, 0 if id == "canal" else 3, 8)
 		var added := _click(end)
 		_check(added and doc.layout.pieces.size() == 1, "Three-click construction of " + id)
 		if doc.layout.pieces.size() != 1:
 			continue
 		var record: Dictionary = doc.layout.pieces[0]
 		var curve := Layout.alignment(record)
-		_check(curve.profile == id and is_equal_approx(curve.rise, 3.0) and doc.layout.port_at(0, 1).pose.origin.distance_to(end) < .004,
+		_check(curve.profile == id and is_equal_approx(curve.rise, end.y) and doc.layout.port_at(0, 1).pose.origin.distance_to(end) < .004,
 				"Free rise and cursor projection match the finished " + id)
 		if id == "rail":
 			_check(curve.backwards and doc.layout.port_at(0, 0).profile == "avenue_rail_end", "Reverse monorail keeps the proper handed sockets")

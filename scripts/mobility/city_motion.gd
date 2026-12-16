@@ -1,0 +1,330 @@
+extends Node3D
+
+## A visual simulation in local city coordinates. Only the road network can
+## supply paths. Its participants never enter picking, input or driving groups.
+const Plan := preload("res://scripts/mobility/traffic_plan.gd")
+const Actor := preload("res://scripts/mobility/motion_actor.gd")
+const Course := preload("res://scripts/mobility/motion_path.gd")
+const Crowd := preload("res://scripts/life/pedestrians.gd")
+const Fleet := preload("res://scripts/mobility/traffic_fleet.gd")
+const Train := preload("res://scripts/mobility/line_train.gd")
+const CAPACITY := {"walk": 224, "car": 96, "bus": 64, "rail": 8}
+const CELL := 30.0
+
+## Scene exports contain resolved paths, never AStar ids, transient agents,
+## Resource refs to the document, or a dependency on an editor camera.
+@export_storage var itineraries: Array[Dictionary] = []
+@export_storage var parking: Array[Dictionary] = []
+@export_storage var traffic_seed := Plan.SEED
+@export_storage var traffic_variation := Plan.VARIATION
+
+var actors: Array[Actor] = []
+var _plan := Plan.new()
+var _camera: Camera3D
+var _player: CharacterBody3D
+var _capsule: CollisionShape3D
+var _crowd: Crowd
+var _fleet: Fleet
+var _trains: Dictionary[Actor, Train] = {}
+var _parked: Array[Actor] = []
+var _drivers: Dictionary[Actor, Node3D] = {}
+var _observer := Actor.new()
+var _cells := {}
+var _near: Array[Actor] = []
+var _eye := Vector3.ZERO
+var _radius := 0.0
+
+
+static func export_routes(root: Node3D, doc) -> void:
+	var motion := new()
+	motion.name = "CityMotion"
+	motion._read_plan(doc)
+	root.add_child(motion)
+	motion.owner = root
+
+
+func _ready() -> void:
+	set_physics_process(false)
+	if not itineraries.is_empty():
+		_start()
+
+
+func refresh(doc, camera: Camera3D, player: CharacterBody3D) -> void:
+	_camera = camera
+	_player = player
+	_capsule = null
+	if is_instance_valid(player):
+		for child in player.get_children():
+			if child is CollisionShape3D:
+				_capsule = child
+				break
+	if not _read_plan(doc):
+		if _crowd:
+			_crowd.explorer = player
+		return
+	_clear()
+	if is_inside_tree() and not itineraries.is_empty():
+		_start(doc)
+
+
+func _read_plan(doc) -> bool:
+	if not _plan.update(doc):
+		return false
+	itineraries = _plan.routes
+	parking = _plan.parked
+	traffic_seed = _plan.traffic_seed
+	traffic_variation = _plan.traffic_variation
+	return true
+
+
+func _clear() -> void:
+	set_physics_process(false)
+	for actor in actors:
+		actor.active = false
+	actors.clear()
+	_trains.clear()
+	_cells.clear()
+	_near.clear()
+	_parked.clear()
+	_drivers.clear()
+	for child in get_children():
+		child.free()
+	_fleet = null
+	_crowd = null
+
+
+func _start(doc = null) -> void:
+	for row in parking:
+		var obstacle := Actor.new()
+		obstacle.vehicle_size(row.id, row.scale)
+		obstacle.at = row.pose.origin
+		obstacle.forward = -row.pose.basis.z
+		_parked.append(obstacle)
+		if doc and row.index >= 0:
+			var live: Node3D = doc.node_for("object", row.index)
+			if live is RigidBody3D:
+				_drivers[obstacle] = live
+	var duplicates := {}
+	var walker_keys := PackedInt64Array()
+	var remaining := CAPACITY.duplicate()
+	for route in itineraries:
+		var course := Course.new(route)
+		var count := mini(remaining[course.mode], int(route.get("count", 1)))
+		if course.mode == "rail":
+			var buffers := int(course.has_start_buffer) + int(course.has_end_buffer)
+			var usable := course.length - buffers * Actor.BUFFER
+			count = mini(count, floori(usable / (Actor.TRAIN_HALF * 2.0 + .6)))
+		if count < 1 or course.length < .05:
+			continue
+		# Older exported scenes have no key yet. Identical trips may occur
+		# more than once, particularly in a small automatic network.
+		var key: int = route.variant_key if route.has("variant_key") else Plan.route_key(route)
+		var copy: int = duplicates.get(key, 0)
+		duplicates[key] = copy + 1
+		for i in count:
+			var actor := Actor.new()
+			actor.variant_key = hash([traffic_seed, key, copy, i])
+			if course.mode == "car":
+				var model := hash([actor.variant_key, "model"]) % Actor.Traffic.size()
+				actor.vehicle_size(Actor.Traffic[model])
+			var rng := RandomNumberGenerator.new()
+			rng.seed = hash([actor.variant_key, "motion"])
+			actor.configure(course, rng, i, count, route.get("automatic", false), traffic_variation)
+			if actor.last <= actor.first:
+				continue
+			remaining[course.mode] -= 1
+			actor.number = actors.size()
+			actors.append(actor)
+			if actor.mode == "walk":
+				walker_keys.append(actor.variant_key)
+			elif actor.mode in ["car", "bus"]:
+				if not _fleet:
+					_fleet = Fleet.new()
+					_fleet.name = "Traffic"
+					add_child(_fleet)
+				_fleet.reserve(actor)
+	if not walker_keys.is_empty():
+		_crowd = Crowd.new()
+		_crowd.name = "RouteWalkers"
+		add_child(_crowd)
+		_crowd.setup_controlled(walker_keys.size(), _player, traffic_seed, walker_keys)
+		var bounds := AABB()
+		for actor in actors:
+			if actor.mode == "walk":
+				for p in actor.path.points:
+					bounds = bounds.expand(p)
+		for batch: MultiMeshInstance3D in _crowd.get_children():
+			batch.multimesh.custom_aabb = bounds.grow(3.0)
+	_view()
+	_index()
+	var placement := RandomNumberGenerator.new()
+	for actor in actors:
+		# Offset independent lines sharing the same lane. Participants that
+		# cannot yet fit queue off stage until the origin clears.
+		placement.seed = hash([actor.variant_key, "placement"])
+		for attempt in 14:
+			if _admit(actor):
+				break
+			actor.place(placement.randf_range(actor.first, actor.last))
+			actor.dwell = 0.0
+		if not actor.active:
+			actor.place(actor.first)
+	_draw(0.0)
+	set_physics_process(not actors.is_empty())
+
+
+func _view() -> void:
+	if not is_instance_valid(_camera) or not _camera.is_inside_tree():
+		_camera = get_viewport().get_camera_3d()
+	if _camera:
+		_eye = to_local(_camera.global_position)
+	_radius = clampf(245.0 + (_eye.y - 20.0) * 1.65, 245.0, 480.0)
+
+
+func _index() -> void:
+	_cells.clear()
+	for actor in _drivers:
+		var target := _drivers[actor]
+		if is_instance_valid(target) and target.is_inside_tree():
+			actor.at = to_local(target.global_position)
+			actor.forward = -target.global_basis.z
+	for obstacle in _parked:
+		_insert(obstacle)
+	if is_instance_valid(_player) and _player.is_inside_tree():
+		var car := _player.get("vehicle") as Node3D
+		if is_instance_valid(car) and car.is_inside_tree():
+			var id := String(car.get_meta(&"model_id", ""))
+			if id != _observer.id:
+				_observer.vehicle_size(id)
+			_observer.at = to_local(car.global_position)
+			_observer.forward = -car.global_basis.z
+			_observer.mode = "driver"
+			_insert(_observer)
+		elif not _capsule or not _capsule.disabled:
+			if _observer.mode != "player":
+				_observer = Actor.new()
+				_observer.mode = "player"
+			_observer.at = to_local(_player.global_position)
+			_insert(_observer)
+	for actor in actors:
+		if actor.active:
+			_insert(actor)
+
+
+static func _cell(at: Vector3) -> Vector2i:
+	return Vector2i(floori(at.x / CELL), floori(at.z / CELL))
+
+
+func _insert(actor: Actor) -> void:
+	var cell := _cell(actor.at)
+	if not _cells.has(cell):
+		_cells[cell] = []
+	_cells[cell].append(actor)
+
+
+func _nearby(actor: Actor) -> void:
+	_near.clear()
+	var radius := 110.0 if actor.mode == "rail" else 29.0
+	if actor.mode == "walk" and actor.approach.is_empty() and actor.crossing.is_empty():
+		radius = 7.0
+	var low := _cell(actor.at - Vector3.ONE * radius)
+	var high := _cell(actor.at + Vector3.ONE * radius)
+	for x in range(low.x, high.x + 1):
+		for z in range(low.y, high.y + 1):
+			for other: Actor in _cells.get(Vector2i(x, z), []):
+				if other != actor and other.at.distance_squared_to(actor.at) <= radius * radius:
+					_near.append(other)
+
+
+func _admit(actor: Actor) -> bool:
+	_nearby(actor)
+	for other in _near:
+		if not actor.crossing.is_empty() and other.mode != "walk" and other.overlaps(actor.crossing, .2):
+			return false
+		if actor.overlaps(other, .2 if actor.mode == "walk" else 1.0) or (actor.mode != "walk"
+				and not other.crossing.is_empty() and actor.overlaps(other.crossing, .2)):
+			return false
+	actor.active = true
+	_insert(actor)
+	return true
+
+
+func _in_view(actor: Actor) -> bool:
+	if not _camera or _eye.distance_squared_to(actor.at) > _radius * _radius:
+		return false
+	var center := actor.at + Vector3.UP * actor.height * .5
+	if _eye.distance_squared_to(center) < 225.0:
+		return true
+	for end: int in [-1, 0, 1]:
+		if _camera.is_position_in_frustum(to_global(center + actor.forward * actor.half_length * end)):
+			return true
+	return false
+
+
+func _physics_process(delta: float) -> void:
+	_step(delta, Time.get_ticks_msec())
+	_draw(delta)
+
+
+func _step(delta: float, msec: int) -> void:
+	_view()
+	_index()
+	for actor in actors:
+		if not actor.active:
+			if not _in_view(actor):
+				_admit(actor)
+			continue
+		if actor.finished and actor.mode in ["car", "bus"] and actor.dwell <= 0.0:
+			if not _in_view(actor):
+				actor.active = false
+				actor.finished = false
+				actor.place(actor.first)
+			continue
+		_nearby(actor)
+		actor.advance(delta, msec, _near)
+
+
+func _draw(delta: float) -> void:
+	if _crowd:
+		_crowd.begin_walkers(delta)
+	var index := -1
+	for actor in actors:
+		var dist_sq := _eye.distance_squared_to(actor.at)
+		if actor.mode == "walk":
+			index += 1
+		if not actor.active or dist_sq > _radius * _radius:
+			if _trains.has(actor):
+				_trains[actor].hide()
+			continue
+		match actor.mode:
+			"walk":
+				var heading := actor.walk_heading()
+				if actor.finished:
+					heading = heading.rotated(Vector3.UP, PI * (1.0 - smoothstep(0.0, .5, actor.dwell)))
+				_crowd.draw_walker(index, actor.at, heading, actor.metres, actor.speed, dist_sq)
+			"rail":
+				if not _trains.has(actor):
+					var train := Train.new()
+					train.name = "OceanLine%d" % _trains.size()
+					add_child(train)
+					_trains[actor] = train
+				_trains[actor].show()
+				_trains[actor].follow(actor)
+			_:
+				_fleet.draw(actor, dist_sq)
+	if _fleet:
+		_fleet.finish()
+	if _crowd:
+		_crowd.finish_walkers(_eye, delta)
+
+
+func headlight_candidates(eye: Vector3, focus: Vector3, distance: float, limit: int) -> Array:
+	var result := []
+	if limit <= 0:
+		return result
+	for actor in actors:
+		if actor.active and actor.mode in ["car", "bus"] and actor.at.distance_squared_to(eye) < distance * distance:
+			result.append(actor)
+	result.sort_custom(func(a: Actor, b: Actor) -> bool:
+		return a.at.distance_squared_to(focus) < b.at.distance_squared_to(focus))
+	return result.slice(0, limit)

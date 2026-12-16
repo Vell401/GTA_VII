@@ -33,14 +33,16 @@ func _run() -> void:
 
 func _catalog() -> void:
 	var layout := Layout.new()
+	# Individual interchanges can span over 530 m before rotation.
+	var cell := 780.0
 	for id: String in Parts.PARTS:
 		var i := layout.pieces.size()
-		var pose := Transform3D(Basis(Vector3.UP, .19 * (i % 5)), Vector3(i % 8 * 380, 0, (i >> 3) * 380))
+		var pose := Transform3D(Basis(Vector3.UP, .19 * (i % 5)), Vector3(i % 8 * cell, 0, (i >> 3) * cell))
 		layout.pieces.append({"id": id, "pose": pose})
 	for profile: String in Layout.RoadCurve.TEMPLATES:
 		var i := layout.pieces.size()
-		var pose := Transform3D(Basis(Vector3.UP, .34), Vector3(i % 8 * 380, 0, (i >> 3) * 380))
-		var course := {"profile": profile, "a": [20, 0], "b": [39, 18], "end": [64, 3.2, 19], "reverse": true}
+		var pose := Transform3D(Basis(Vector3.UP, .34), Vector3(i % 8 * cell, 0, (i >> 3) * cell))
+		var course := {"profile": profile, "a": [20, 0], "b": [39, 18], "end": [64, 0 if profile == "canal" else 3.2, 19], "reverse": true}
 		_check(layout.add_piece("drawn", pose, course) >= 0, profile + " custom curve")
 		drawn_profiles += 1
 	var city := layout.scene_root()

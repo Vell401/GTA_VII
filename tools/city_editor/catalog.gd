@@ -8,7 +8,7 @@ const Vehicles := preload("res://scripts/vehicles/vehicle_library.gd")
 const Vessels := preload("res://scripts/vessels/vessel_library.gd")
 const Aircraft := preload("res://scripts/aircraft/aircraft_library.gd")
 const Surfaces := preload("res://scripts/world/surface_materials.gd")
-const PavingStyles := preload("res://scripts/world/paving_styles.gd")
+const Paving := preload("res://scripts/world/paving_patch.gd")
 const ParkedVehicle := preload("res://tools/city_editor/parked_vehicle.gd")
 const HarborProfile := preload("res://locations/juniper_quay/harbor_profile.gd")
 const Foothills := preload("res://locations/juniper_quay/foothills.gd")
@@ -21,6 +21,8 @@ const PLANTS := {
 	"jacaranda": ["tree", 1, "Жакаранда"], "shore_pine": ["pine", 0, "Береговая сосна"],
 	"agave": ["agave", 1, "Цветущая агава"], "coastal_shrub": ["shrub", 0, "Прибрежный кустарник"],
 	"dune_grass": ["dune_grass", 0, "Дюнная трава"],
+	"sycamore": ["sycamore", 0, "Платан"], "eucalyptus": ["eucalyptus", 0, "Эвкалипт"],
+	"italian_cypress": ["italian_cypress", 0, "Кипарис"], "magnolia": ["magnolia", 0, "Магнолия"],
 }
 const PAVING_ID := "marea_court_paving"
 const PAVING_SIZE := Vector3(24, .28, 16)
@@ -29,6 +31,9 @@ const LAWN_SIZE := Vector3(32, .20, 32)
 const APRON_ID := "marea_passage_paving"
 const LOTS := {PAVING_ID: PAVING_SIZE, LAWN_ID: LAWN_SIZE, APRON_ID: Vector3(8, .28, 16)}
 const TRAIN_ID := "ocean_line_train"
+const TRAIN_PATH := "res://locations/ocean_line/train.tscn"
+# Include the guide rollers below the railhead as well as both cab noses.
+const TRAIN_BOUNDS := AABB(Vector3(-1.48, -.895, -15.02), Vector3(2.96, 4.55, 30.04))
 const WATER_ID := "juniper_harbor_water"
 const FOOTHILLS_ID := "juniper_foothills"
 const QUAY_EDGE_ID := "juniper_quay_edge"
@@ -70,9 +75,8 @@ func _init() -> void:
 		_register_transport(id, Vessels.MODELS[id], "vessel")
 	for id: String in Aircraft.MODELS:
 		_register_transport(id, Aircraft.MODELS[id], "aircraft")
-	_register(TRAIN_ID, "Поезд Ocean Line", "rail", "Транспорт", "Рельсовый транспорт",
-			"res://locations/ocean_line/train.tscn")
-	_bounds[TRAIN_ID] = AABB(Vector3(-1.5, 0, -15), Vector3(3, 3.8, 30))
+	_register(TRAIN_ID, "Поезд Ocean Line · Монорельс", "rail", "Транспорт", "Рельсовый транспорт", TRAIN_PATH)
+	_bounds[TRAIN_ID] = TRAIN_BOUNDS
 	_register(WATER_ID, "Акватория причала Juniper", "streetscape", "Благоустройство", "Берег",
 			"res://locations/juniper_quay/harbor_water.tscn")
 	_bounds[WATER_ID] = HarborProfile.BOUNDS
@@ -145,8 +149,9 @@ func instantiate_object(id: String, editor_pick := false) -> Node3D:
 			# The original GLB contains the painted body and all four mounted wheels.
 			object.set_script(ParkedVehicle)
 			object.set("model_id", id)
-			var size: Vector3 = item.size
-			_add_box(object, "ParkedBody", size * Vector3(.94, .88, .95), Vector3.UP * size.y * .5)
+			if not object.has_node("ParkedBody"):
+				var size: Vector3 = item.size
+				_add_box(object, "ParkedBody", size * Vector3(.94, .88, .95), Vector3.UP * size.y * .5)
 		elif id == "marina_streetlamp":
 			var lens := Marker3D.new()
 			var spec: Dictionary = Streetscape.Furniture.LOCAL_LIGHTS[id]
@@ -169,36 +174,51 @@ func _make_plant(id: String, editor_pick: bool) -> MeshInstance3D:
 	var plant := MeshInstance3D.new()
 	plant.mesh = _meshes[id]
 	var box := plant.get_aabb()
-	if spec[0] in Streetscape.CANOPY:
+	if Streetscape.is_canopy(spec[0]):
 		var trunk := CylinderShape3D.new()
 		trunk.height = box.size.y * .64
-		trunk.radius = .29 if spec[0] == "palm" else .23
+		trunk.radius = Streetscape.trunk_radius(spec[0])
 		_add_shape(plant, "Trunk", trunk, Vector3.UP * trunk.height * .5, 1)
 	if editor_pick:
 		var crown := box
-		if spec[0] in Streetscape.CANOPY:
+		if Streetscape.is_canopy(spec[0]):
 			crown.position.y += box.size.y * .54
 			crown.size.y = box.size.y * .46
 		_add_box(plant, "EditorPick", crown.size, crown.get_center(), PICK_LAYER)
 	return plant
 
 
+static func lawn_row(pose: Transform3D) -> Dictionary:
+	var half_size := LAWN_SIZE * .5
+	var row := Paving.make("lawn", "rect", PackedVector3Array([
+			Vector3(-half_size.x, 0, -half_size.z), Vector3(half_size.x, 0, half_size.z)]))
+	row.pose = pose
+	return row
+
+
 func _make_lot(id: String) -> Node3D:
 	var size: Vector3 = LOTS[id]
+	var pad := Node3D.new()
+	if id == LAWN_ID:
+		var row := lawn_row(Transform3D.IDENTITY)
+		if not _meshes.has(id): _meshes[id] = Paving.mesh_for(row, size.y, true)
+		var lawn := Paving.LawnSurface.new()
+		lawn.name = "Surface"
+		lawn.mesh = _meshes[id]
+		lawn.configure(row, [])
+		pad.add_child(lawn)
+		_add_box(pad, "Foundation", size, Vector3.DOWN * size.y * .5)
+		return pad
 	if not _meshes.has(id):
 		var slab := BoxMesh.new()
 		slab.size = size
-		if id == LAWN_ID:
-			slab.material = PavingStyles.material_for("lawn")
-		else:
-			var material := ShaderMaterial.new()
-			material.shader = preload("res://tools/city_editor/lot_surface.gdshader")
-			material.set_shader_parameter("diffuse_map", Surfaces.PAVING)
-			material.set_shader_parameter("normal_map", Surfaces.PAVING_NORMAL)
-			material.set_shader_parameter("tint", Color("#cec4aa"))
-			slab.material = material
+		var material := ShaderMaterial.new()
+		material.shader = preload("res://tools/city_editor/lot_surface.gdshader")
+		material.set_shader_parameter("diffuse_map", Surfaces.PAVING)
+		material.set_shader_parameter("normal_map", Surfaces.PAVING_NORMAL)
+		material.set_shader_parameter("tint", Color("#cec4aa"))
+		slab.material = material
 		_meshes[id] = slab
-	var pad := Node3D.new()
 	var surface := MeshInstance3D.new()
 	surface.name = "Surface"
 	surface.mesh = _meshes[id]

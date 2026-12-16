@@ -4,7 +4,8 @@ const Layout := preload("res://scripts/roads/kit_layout.gd")
 const Foundations := preload("res://scripts/roads/kit_foundations.gd")
 const ROAD_HEIGHT := 4.8
 const PEDESTRIAN_HEIGHT := 2.3
-const CLEARANCE := {"Fine charcoal road aggregate": ROAD_HEIGHT, "Broom finished pedestrian concrete": PEDESTRIAN_HEIGHT,
+const CLEARANCE := {"Fine charcoal road aggregate": ROAD_HEIGHT, "Paved asphalt shoulder": ROAD_HEIGHT,
+		"Broom finished pedestrian concrete": PEDESTRIAN_HEIGHT,
 		"Harbor clay pavers": PEDESTRIAN_HEIGHT, "Compacted park gravel": PEDESTRIAN_HEIGHT}
 const SEAM := .002
 const CELL := Vector3(8, 4, 8)

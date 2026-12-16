@@ -1,0 +1,364 @@
+extends SceneTree
+
+const Document := preload("res://tools/city_editor/document.gd")
+const Preview := preload("res://tools/city_editor/preview_walkers.gd")
+const Motion := preload("res://scripts/mobility/city_motion.gd")
+const Actor := Motion.Actor
+const Lamps := preload("res://scripts/mobility/traffic_signals.gd")
+const Layout := Document.Layout
+
+class PassingProbe extends Preview.Crowd:
+	var detours := 0
+
+	func _make_room(_person: Walker, at: Vector3, _right: Vector3, _player: Vector3,
+			_space: PhysicsDirectSpaceState3D, _step: float) -> Vector3:
+		detours += 1
+		return at + Vector3.RIGHT
+
+
+var doc := Document.new()
+var motion := Motion.new()
+var camera := Camera3D.new()
+var player := CharacterBody3D.new()
+var checks := 0
+var failed := 0
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _expect(condition: bool, message: String) -> void:
+	checks += 1
+	if not condition:
+		failed += 1
+		push_error(message)
+
+
+func _run() -> void:
+	root.add_child(camera)
+	root.add_child(player)
+	root.add_child(motion)
+	camera.look_at_from_position(Vector3(38, 45, 70), Vector3(38, 0, 0))
+	player.position = Vector3(20, 0, 42)
+	_routes()
+	_signals()
+	_obstacles()
+	_transit()
+	_driveway()
+	_automatic()
+	_old_preview()
+	_controlled_pose()
+	_promenade()
+	_paints()
+	_empty()
+	print("CITY_MOTION checks=%d failed=%d" % [checks, failed])
+	quit(1 if failed else 0)
+
+
+func _apply(routes: Array) -> void:
+	_expect(doc.replace_layer("routes", routes), "Store valid authored routes")
+	motion.refresh(doc, camera, player)
+
+
+func _empty() -> void:
+	doc.new_empty()
+	motion.refresh(doc, camera, player)
+	_expect(motion.actors.is_empty() and motion.get_child_count() == 0 and not motion.is_physics_processing(),
+			"No residual actors, meshes, lights or simulation after clearing the plan")
+
+
+func _simulate(seconds: float, msec := 0) -> void:
+	for i in roundi(seconds * 30):
+		motion._step(1.0 / 30.0, msec)
+	motion._draw(1.0 / 30.0)
+
+
+func _routes() -> void:
+	for i in 3:
+		doc.add_road("street_straight_32", Vector3(i * 32, 0, 0))
+	_apply([{"mode": "walk", "points": [[0, 5.4], [94, 5.4]], "count": 3},
+			{"mode": "car", "points": [[0, 1.8], [94, 1.8]], "count": 2},
+			{"mode": "bus", "points": [[0, -1.8], [94, -1.8]]}])
+	_expect(motion.actors.size() == 5, "Counts, no background and no actor for an impossible direction")
+	_expect(motion.find_children("*", "CollisionObject3D", true, false).is_empty(), "Editor picking stays clear")
+	if motion.actors.size() != 5:
+		return
+	var walker := motion.actors[0]
+	var car := motion.actors[3]
+	var a := walker.at
+	var b := car.at
+	var graph: Object = motion._plan.network._graphs.car
+	camera.position.x += 8
+	motion.refresh(doc, camera, player)
+	_simulate(.7)
+	_expect(walker.at.x > a.x + .4 and car.at.x > b.x + 2.0 and car.forward.x > .99,
+			"Walking and driving follow the selected direction")
+	_expect(motion.actors[0] == walker and motion._plan.network._graphs.car == graph, "Camera preserves actors and AStar")
+	_expect(motion.headlight_candidates(camera.position, Vector3.ZERO, 200, 1).size() == 1, "Headlight limit")
+	var wheels := motion._fleet._models[car.id].wheels.mesh
+	camera.position = car.at + Vector3(0, 3, 5)
+	motion._view()
+	motion._draw(.1)
+	_expect(wheels.visible_instance_count >= 4 and motion._crowd.near_count() > 0, "Near wheels and pedestrian rigs")
+	var axle := car.wheel_roll()
+	_simulate(.1)
+	_expect(not car.wheel_roll().is_equal_approx(axle), "Wheels rotate with distance")
+	camera.position.x = 8000
+	motion._draw(.1)
+	motion._physics_process(.02)
+	_expect(wheels.visible_instance_count == 0 and motion._crowd.near_count() == 0, "Far camera sheds detail")
+	camera.look_at_from_position(Vector3(38, 45, 70), Vector3(38, 0, 0))
+	doc.remove("road", 1)
+	motion.refresh(doc, camera, player)
+	_expect(motion.actors.is_empty() and motion.get_child_count() == 0, "Discard broken paths")
+	doc.undo()
+	motion.refresh(doc, camera, player)
+	_expect(motion.actors.size() == 5, "Undo reconnects lanes")
+	_export()
+	_empty()
+
+
+func _export() -> void:
+	var file := "res://.godot/check-motion-%d.tscn" % OS.get_process_id()
+	var error := doc.export_scene(file)
+	_expect(error == OK, "Export district with baked routes")
+	if error:
+		return
+	var scene := ResourceLoader.load(file, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(file))
+	var district := scene.instantiate()
+	root.add_child(district)
+	var live := district.get_node_or_null("CityMotion") as Motion
+	_expect(live and live.actors.size() == 5 and not live._player, "Scene plays without the editor or a visitor")
+	if live and live.actors.size() == 5:
+		var actor := live.actors[0]
+		var start := actor.at
+		live._physics_process(.05)
+		_expect(actor.at.distance_to(start) > .02, "Instantiated scene advances")
+	district.free()
+
+
+func _signals() -> void:
+	doc.add_road("street_cross", Vector3.ZERO)
+	var pose := Transform3D.IDENTITY
+	# Select the west socket by its actual position, independent of catalogue order.
+	for i in 4:
+		if Layout.point(Layout.ports_for(doc.layout.pieces[0])[i].at).x < -1:
+			pose = Layout.snap("street_straight_32", 1, doc.layout.port_at(0, i))
+	doc.layout.add_piece("street_straight_32", pose)
+	_apply([{"mode": "car", "points": [[-45, 1.8], [15, 1.8]]}])
+	_expect(Lamps.allows(0, 0) and not Lamps.allows(1, 0) and not Lamps.allows(0, 16000)
+			and Lamps.allows(1, 16000), "Two local signal phases")
+	var car := motion.actors[0]
+	_simulate(6, 16000)
+	var line: float = car.path.signals[0].distance
+	_expect(car.speed < .01 and absf(line - car.along - car.half_length - .25) < .02, "Nose stops at red")
+	_simulate(2.5, 0)
+	_expect(car.along > line and car.speed > 2.0, "Accelerate through green")
+	_apply([{"mode": "walk", "points": [[-23, 5.4], [-15, -5.4]]}])
+	var person := motion.actors[0]
+	_simulate(6, 0)
+	_expect(person.speed < .01 and person.at.z >= 5.0 and person.along < person.path.signals[0].distance, "Wait on the near kerb")
+	_simulate(5, 16000)
+	_expect(not person.crossing.is_empty() and person.at.z < 4.0, "Green allows a walk across")
+	_simulate(12, 0)
+	_expect(person.direction < 0 and person.at.z < -5.0 and person.speed < .01, "Opposite kerb on return")
+	_empty()
+
+
+func _obstacles() -> void:
+	for i in 4:
+		doc.add_road("street_straight_32", Vector3(i * 32, 0, 0))
+	doc.objects.append({"id": "juniper", "pose": Transform3D(Basis(Vector3.UP, -PI * .5), Vector3(100, 0, 1.8))})
+	_apply([{"mode": "car", "points": [[0, 1.8], [128, 1.8]], "count": 2}])
+	var tail := motion.actors[0]
+	var lead := motion.actors[1]
+	tail.cruise = 13
+	lead.cruise = 2
+	lead.speed = 2
+	player.position = Vector3(86, 0, 1.8)
+	var clear := true
+	for i in 420:
+		motion._step(1.0 / 30.0, 0)
+		clear = clear and not tail.overlaps(lead, 0) and not lead.overlaps(motion._observer, 0)
+	_expect(clear and tail.speed < .05 and lead.speed < .05 and lead.at.x < 85, "Faster follower brakes behind the player queue")
+	player.position = Vector3(0, 0, 30)
+	_simulate(10)
+	_expect(lead.at.x > 90 and lead.at.x < 96 and not lead.overlaps(motion._parked[0], 0), "Queue restarts and respects the parked car")
+	_empty()
+
+
+func _transit() -> void:
+	doc.add_road("street_bus_bay", Vector3.ZERO)
+	_apply([{"mode": "bus", "points": [[0, 1.8], [56, 1.8]]}])
+	var bus := motion.actors[0]
+	var visited := false
+	for i in 480:
+		motion._step(1.0 / 30.0, 0)
+		if bus.dwell > 1 and bus.at.z > 5.0 and bus.speed < .01:
+			visited = true
+	_expect(visited and bus.id == "baylink_shuttle" and bus.along > bus.path.stations[1] + 3, "Baylink serves the bay and departs")
+	_empty()
+	doc.add_road("avenue_monorail_entry", Vector3.ZERO)
+	for id: String in ["avenue_monorail_straight_32", "avenue_monorail_exit"]:
+		var port := doc.layout.port_at(doc.layout.pieces.size() - 1, 1)
+		doc.layout.add_piece(id, Layout.snap(id, 0, port))
+	_apply([{"mode": "rail", "points": [[12, 11.5, 13.2], [48, 11.5, 13.2], [84, 11.5, 13.2]]}])
+	var train := motion.actors[0]
+	var model := motion._trains[train]
+	_expect(train.id == "ocean_line_train" and is_equal_approx(model.position.y, 11.427)
+			and model.find_child("LeadShell", true, false) != null, "Ocean Line on Northspan guideway")
+	var served := false
+	var returned := false
+	for i in 900:
+		motion._step(1.0 / 30.0, 0)
+		if train.dwell > 1.0 and absf(train.at.x - 48.0) < .1:
+			served = true
+		if train.direction == -1 and train.speed > .5:
+			returned = true
+	_expect(served and returned and train.metres > 43, "Stop at the authored station and reverse before buffers")
+	_empty()
+
+
+func _driveway() -> void:
+	doc.add_road("street_driveway_32", Vector3.ZERO)
+	doc.set_traffic(true)
+	_apply([{"mode": "bus", "points": [[0, 1.8], [32, 1.8]]},
+			{"mode": "walk", "points": [[0, 5.4], [32, 5.4]]}])
+	var service: PackedVector3Array = motion.itineraries[0].points
+	var clear := true
+	for route in motion.itineraries:
+		if route.mode == "car" and route.get("automatic", false) and not route.loop:
+			for point in route.points:
+				if service.has(point):
+					clear = false
+	_expect(clear, "No extra one-way traffic retiring on a scheduled service")
+	_expect(not motion.actors[1].path.crossings.is_empty(), "Pedestrians reserve the driveway apron")
+	_empty()
+
+
+func _automatic() -> void:
+	doc.new_starter()
+	motion.refresh(doc, camera, player)
+	var bus: Actor
+	var car: Actor
+	for actor in motion.actors:
+		if actor.mode == "bus" and actor.path.loop:
+			bus = actor
+		elif actor.mode == "car" and actor.path.loop:
+			car = actor
+	_expect(bus and car and motion._crowd, "Marea has repeatable traffic and pedestrians")
+	if bus and car:
+		var clear := true
+		for i in 1200:
+			motion._step(.1, i * 100)
+			clear = clear and not bus.overlaps(car, 0)
+		_expect(clear and bus.metres > bus.path.length and car.metres > 100, "Marea circulates for two signal cycles and longer")
+	doc.set_traffic(false)
+	motion.refresh(doc, camera, player)
+	_expect(motion.get_child_count() == 0, "Disabling automatic service clears the starter")
+	_empty()
+
+
+func _old_preview() -> void:
+	camera.position = Vector3(38, 1.65, 72)
+	var old := Preview.new()
+	root.add_child(old)
+	old.refresh([{"points": [[36, 0, 68], [40, 0, 68]], "count": 3}], player, camera)
+	_expect(old._crowd.near_count() == 3 and old._crowd.is_physics_processing(), "Original walk preview still runs independently")
+	old.free()
+
+
+func _controlled_pose() -> void:
+	var cast := PassingProbe.new()
+	root.add_child(cast)
+	cast.setup_controlled(1, player)
+	for distance: float in [1.0, 60.0, 1.0]:
+		cast.begin_walkers(.1)
+		cast.draw_walker(0, Vector3.ZERO, Vector3.FORWARD, 2.0, 0.0, distance * distance)
+		cast.finish_walkers(Vector3.RIGHT * distance, .1)
+	_expect(cast.detours == 0 and cast.near_count() == 1 and cast._people[0].gait == 0.0,
+			"No second passing offset at the close rig or after a camera change")
+	cast.free()
+
+
+func _promenade() -> void:
+	var preview := Preview.new()
+	root.add_child(preview)
+	var rows := [{"points": [[28, 0, 68], [48, 0, 68]], "count": 1, "lane": .44}]
+	preview.refresh(rows, player, camera, 31, 1.0)
+	var actor := preview._crowd.walkers[0]
+	var start := actor.at
+	var top := preview._crowd._people[0].top
+	preview.refresh(rows.duplicate(true), player, camera, 31, 1.0)
+	_expect(actor == preview._crowd.walkers[0], "Preview keeps progress when options are unchanged")
+	preview.refresh(rows, player, camera, 32, 1.0)
+	_expect(preview._crowd.walkers[0].at != start, "Changing the preview seed redistributes walkers")
+	preview.refresh(rows, player, camera, 32, 0.0)
+	actor = preview._crowd.walkers[0]
+	_expect(actor.at.z == 68.0 and actor.cruise == 1.36, "Variation alone refreshes the old walk")
+	preview.refresh(rows, player, camera, 31, 1.0)
+	actor = preview._crowd.walkers[0]
+	var person := preview._crowd._people[0]
+	_expect(actor.at == start and person.top == top, "The same preview seed restores both position and outfit")
+	var near := actor.at.z
+	var far := actor.at.z
+	var initial := actor.direction
+	var turning := false
+	var reversed := false
+	var planted := true
+	for i in 1800:
+		var before := actor.at
+		var phase := person.stride_phase
+		var stopped := actor.finished
+		preview._crowd._physics_process(1.0 / 60.0)
+		near = minf(near, actor.at.z)
+		far = maxf(far, actor.at.z)
+		if stopped and actor.finished:
+			turning = turning or absf(person.heading.x) < .7
+			planted = planted and actor.at == before and person.stride_phase == phase and person.gait == 0.0
+		reversed = reversed or actor.direction != initial
+	_expect(near >= 67.56 and far <= 68.44 and far - near > .035, "Legacy walks drift inside the authored width")
+	_expect(turning and planted and reversed, "Turn in place without advancing the stride")
+	# Force a mid-walk pause while a lateral detour is already in progress.
+	actor.place(10.0)
+	actor.finished = false
+	actor.dwell = 0.0
+	person.pause = 1.0
+	person.phase = 0.0
+	person.detour = .2
+	preview._crowd.offsets[0] = Vector3.BACK * .2
+	preview._crowd._time = 10.1
+	preview._crowd._draw_people(1.0 / 30.0)
+	var waiting := person.at
+	var stride := person.stride_phase
+	for i in 60:
+		preview._crowd._physics_process(1.0 / 60.0)
+	_expect(person.at == waiting and person.stride_phase == stride and person.gait == 0.0
+			and preview._crowd.offsets[0] == Vector3.BACK * .2, "A waiting walker keeps both feet and the passing offset still")
+	preview.free()
+
+
+func _paints() -> void:
+	var fleet := Motion.Fleet.new()
+	for id: String in ["mistral", "sunline_taxi", Actor.BUS]:
+		var paints := {}
+		for i in 16:
+			var actor := Actor.new()
+			actor.vehicle_size(id)
+			actor.variant_key = i
+			fleet.reserve(actor)
+			paints[fleet._paint[actor]] = true
+			if i == 0:
+				var copy := Actor.new()
+				copy.vehicle_size(id)
+				copy.variant_key = actor.variant_key
+				fleet.reserve(copy)
+				_expect(fleet._paint[actor] == fleet._paint[copy], "Same traffic enamel after a restart")
+		if id == "mistral":
+			_expect(paints.size() > 2, "Independent civilian finishes on a shared model")
+		else:
+			var original: Color = fleet.Catalog.model(id).paint
+			_expect(paints.size() == 1 and paints.has(original.srgb_to_linear()), "Preserve the " + id + " livery")
+	fleet.free()

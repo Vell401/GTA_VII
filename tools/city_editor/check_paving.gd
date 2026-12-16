@@ -68,19 +68,20 @@ func _run() -> void:
 	await _settle()
 	await _tools()
 	await _files()
+	await _lawn_paths()
 	app._replace_plan("new")
 	app.command("paving_example")
 	await _settle()
-	_check(app.doc.surfaces.size() == 7 and app.doc.file_path.is_empty() and not app.doc.dirty, "Open editable six-style sample as a new document")
+	_check(app.doc.surfaces.size() == 9 and app.doc.file_path.is_empty() and not app.doc.dirty, "Open the paving and trail example as an editable plan")
 	var styles := {}
 	for row in app.doc.surfaces: styles[row.id] = true
-	_check(styles.size() == 6, "All six library styles load through the example panel command")
+	_check(styles.size() == Patch.Styles.STYLES.size(), "Every paving style and the worn-path brush load through the example panel")
 	var lot := app.doc.catalog.instantiate_object(Editor.Document.Catalog.LAWN_ID)
 	var lawn := lot.get_node("Surface") as MeshInstance3D
 	var lawn_index := app.doc.surfaces.find_custom(func(row: Dictionary) -> bool: return row.id == "lawn")
 	var drawn := app.doc.node_for("surface", lawn_index) as MeshInstance3D
-	_check(drawn != null and drawn.get_active_material(0) == lawn.get_active_material(0),
-			"Drawn grass and the existing Marea lawn use the same turf material")
+	_check(drawn != null and drawn.get_active_material(0).shader == lawn.get_active_material(0).shader,
+			"Painted park and the existing Marea lawn use the same turf shader")
 	lot.free()
 	for probe in [[-27.0, 6.37, "road"], [-27.0, 6.43, "surface"], [-28.0, 9.02, "surface"], [-18.98, 17.0, "surface"]]:
 		var hit := _hit(probe[0], probe[1])
@@ -197,6 +198,100 @@ func _files() -> void:
 		_check(mesh != null and mesh.mesh.surface_get_material(0) != null and mesh.get_node("WalkableSurface/Shape").shape is ConcavePolygonShape3D, "Reload exact mesh, material and collider")
 	restored.free()
 
+
+func _plants(node: Node) -> int:
+	var total := 0
+	for batch: MultiMeshInstance3D in node.find_children("*", "MultiMeshInstance3D", true, false):
+		total += batch.multimesh.instance_count
+	return total
+
+
+func _has_wear(node: MeshInstance3D) -> bool:
+	var value: Variant = node.get_active_material(0).get_shader_parameter("worn_lawn_tile_metres")
+	return value is float and value > 0
+
+
+func _lawn_paths() -> void:
+	var doc := app.doc
+	doc.new_empty()
+	doc.add_surface({"style":"lawn", "rect":[-6,-3,0,3]})
+	doc.add_surface({"style":"clover", "rect":[0,-3,6,3]})
+	app.navigation.frame_from(Vector3(0, 15, 11), Vector3.ZERO)
+	app.command("pave")
+	var menu: OptionButton = app.panels.paving_style
+	for i in menu.item_count:
+		if menu.get_item_metadata(i) == Patch.Styles.TRAIL:
+			menu.select(i)
+			menu.item_selected.emit(i)
+			break
+	await _settle()
+	var park := doc.node_for("surface", 0) as MeshInstance3D
+	var clover := doc.node_for("surface", 1) as MeshInstance3D
+	var plants := _plants(park) + _plants(clover)
+	_check(plants > 100 and app.placement.paving.form == "strip" and app.panels.paving_form.disabled,
+			"Both lawn styles grow vegetation and the trail palette selects a brush")
+	var center := Vector3(1, .15, .55)
+	_mouse(Vector3(-4, .15, -.5), true)
+	for spot: Vector3 in [Vector3(-2, .15, -.05), center, Vector3(3.2, .15, .4)]:
+		var move := InputEventMouseMotion.new()
+		move.position = app.outline.screen(spot)
+		move.button_mask = MOUSE_BUTTON_MASK_LEFT
+		app.canvas.gui_input.emit(move)
+	_mouse(Vector3(4, .15, .22), false)
+	if doc.surfaces.size() != 3:
+		_check(false, "Dragging the brush commits one editable stroke at release")
+		return
+	var trail := doc.surfaces[2]
+	_check(trail.id == Patch.Styles.TRAIL and trail.controls.size() >= 3 and doc.trail_at(center) == 2,
+			"Curved stroke retains the brush centreline and can be picked on grass")
+	_check(_has_wear(park) and _has_wear(clover) and _plants(park) + _plants(clover) < plants,
+			"Stroke crosses the seam and clears raised blades on both materials")
+	_check(doc.identify_node(_hit(1, .55).get("collider")).get("index") == 1 and
+			doc.node_for("surface", 2).find_children("*", "CollisionShape3D", true, false).is_empty(), "Feet stay on the original lawn")
+	_check(doc.undo() and not _has_wear(park) and not _has_wear(clover) and _plants(park) + _plants(clover) == plants,
+			"One undo restores both original lawns")
+	_check(doc.redo() and _has_wear(park) and _has_wear(clover), "Redo restores both sides of the trail")
+	app.command("select")
+	_click(1, .55)
+	_check(doc.selection == {"kind": "surface", "index": 2}, "Clicking the path selects its editable axis above the grass")
+	app.command("edit_paving")
+	app.panels.paving_width.value = 1.65
+	_key(KEY_ENTER)
+	_check(is_equal_approx(doc.surfaces[2].width, 1.65) and doc.undo() and
+			is_equal_approx(doc.surfaces[2].width, trail.width), "Edit and undo brush width on an existing path")
+	app.command("pave")
+	_click(-4, 1.25)
+	_click(-2, 1.8)
+	_check(doc.surfaces.size() == 3 and app.placement.paving.points.size() == 2, "Clicks lay anchors without committing a dragged stroke")
+	_key(KEY_ENTER)
+	_check(doc.surfaces.size() == 4 and doc.undo(), "Enter commits the anchor-defined stroke")
+	_check(doc.set_transform("surface", 2, trail.pose.origin + Vector3.UP * 4, 17) and not _has_wear(park) and
+			not _has_wear(clover) and doc.undo() and _has_wear(park), "A trail on another level does not paint the lower lawn")
+	doc.set_surface_style(0, "clover")
+	park = doc.node_for("surface", 0)
+	_check(park.get_node_or_null("CloverTrifoliate") != null and _has_wear(park), "Restyling retains the path")
+	doc.add_object(Editor.Document.Catalog.LAWN_ID, Vector3(34, .15, 0), 25)
+	doc.set_object_scale(0, .7)
+	doc.add_surface({"style":"worn_path", "strip":[[31,0],[34,1],[37,0]], "width":1.1})
+	var lot := doc.node_for("object", 0).get_node("Surface") as MeshInstance3D
+	_check(_plants(lot) > 0 and _has_wear(lot), "A rotated and scaled Marea park accepts the same brush")
+	var grass_batch := lot.find_children("*", "MultiMeshInstance3D", true, false).front() as MultiMeshInstance3D
+	_check(is_equal_approx(grass_batch.global_basis.x.length(), 1) and
+			is_equal_approx(lot.get_active_material(0).get_shader_parameter("worn_lawn_uv_metres"), .7),
+			"Scaling a lot preserves grass blade size and the brush width in world metres")
+	var json := folder + "lawns.json"
+	_check(doc.save_json(json) == OK and doc.new_empty() == OK and doc.load_json(json) == OK,
+			"Reopen both editable stroke centrelines from compact JSON")
+	var scene := folder + "lawns.tscn"
+	_check(doc.export_scene(scene) == OK, "Export worn lawns with planting recipes")
+	var district := (load(scene) as PackedScene).instantiate()
+	var exported: MeshInstance3D = district.get_node("Surfaces").get_child(0)
+	_check(_plants(exported) == 0, "Export stores compact planting recipes")
+	root.add_child(district)
+	_check(_plants(exported) > 0 and _has_wear(exported) and
+			_has_wear(district.get_node("Objects").get_child(0).get_node("Surface")),
+			"Standalone packed district regrows both the grass and its paths")
+	district.free()
 
 func _capture() -> void:
 	app.shell.set_panel("catalog", false)

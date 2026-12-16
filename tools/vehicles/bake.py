@@ -15,7 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from gltf_binary import (BinaryGltf, embedded_textures, library_lock, linear_color,
                          pack_values, read_gltf, replace_if_changed, rgb_bytes)
 from fittings import build_fittings, build_wheel
-from geometry import Geometry, add, build_body, dot, mul, unit
+from geometry import Geometry, add, build_body, dot, mul, sub, unit
+from vehicle_motion import bake_motion
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -47,10 +48,17 @@ FINISHES = {
     "distant_glass":     (17, "#425c66",  .28, .23, "#000000"),
     "reverse_lens":      (18, "#bac2c2",  .39, .21, "#000000"),
 }
+# Only coaches with a furnished cabin need the extra columns in the palette.
+CABIN_FINISHES = {
+    "oak":               (19, "#a3643e",  .02, .50, "#000000"),
+    "plaid":             (20, "#bc864f",  .00, .87, "#000000"),
+    "linen":             (21, "#e4d4b8",  .00, .92, "#000000"),
+    "bulb":              (22, "#ffdfa3",  .03, .31, "#ffca80"),
+}
 KEYS = ("id", "name", "category", "length", "width", "height", "radius", "tire", "axles", "paint")
 
 
-def finish(name, spec, distant):
+def finish(name, spec, distant, finishes=FINISHES):
     if name.startswith("#"):
         slot, _, metal, rough, _ = FINISHES["colour"]
         return slot, linear_color(name), metal, rough
@@ -58,7 +66,7 @@ def finish(name, spec, distant):
         name = "driver_cloth"
     if name == "glass" and distant:
         name = "distant_glass"
-    slot, hex_color, metal, rough, _ = FINISHES[name]
+    slot, hex_color, metal, rough, _ = finishes[name]
     if name in ("accent", "paint"):
         hex_color = spec.get(name, hex_color)
     return slot, linear_color(hex_color), metal, rough
@@ -73,8 +81,9 @@ def png_line(rgb):
 
 
 class GLB(BinaryGltf):
-    def __init__(self, spec):
+    def __init__(self, spec, furnished=False):
         self.spec = spec
+        self.finishes = (FINISHES | CABIN_FINISHES) if furnished else FINISHES
         self.binary = bytearray()
         self.doc = {
             "asset": {"version": "2.0", "generator": "Luma Bay coachworks"},
@@ -95,7 +104,7 @@ class GLB(BinaryGltf):
     def materials(self):
         props = [bytes((255, 120, 0))] * 32
         emit = [bytes(3)] * 32
-        for slot, _, metal, rough, light in FINISHES.values():
+        for slot, _, metal, rough, light in self.finishes.values():
             props[slot] = bytes((255, round(255 * rough), round(255 * metal)))
             emit[slot] = rgb_bytes(light)
         self.doc["materials"] = [
@@ -112,7 +121,7 @@ class GLB(BinaryGltf):
                 "extensions": {"KHR_materials_clearcoat": {"clearcoatFactor": .90, "clearcoatRoughnessFactor": .11}}},
         ]
 
-    def mesh(self, name, geometries, compact=False):
+    def mesh(self, name, geometries, compact=False, pivot=None):
         groups = [[], [], []]
         for g in geometries:
             for mat, surface in g.parts.items():
@@ -126,11 +135,14 @@ class GLB(BinaryGltf):
             for mat, surface in parts:
                 n = len(surface.positions)
                 base = len(positions)
-                positions.extend(surface.positions)
+                if pivot is None:
+                    positions.extend(surface.positions)
+                else:
+                    positions.extend(sub(p, pivot) for p in surface.positions)
                 normals.extend(surface.normals)
                 indices.extend(base + i for i in surface.indices)
                 if group == 1:
-                    slot, color, metal, rough = finish(mat, self.spec, name == "Distant")
+                    slot, color, metal, rough = finish(mat, self.spec, name == "Distant", self.finishes)
                     colors.extend([tuple(round(65535 * x) for x in color) + (65535,)] * n)
                     uv.extend([((slot + .5) / 32, .5)] * n)
                     pbr.extend([(metal, rough)] * n)
@@ -151,7 +163,23 @@ class GLB(BinaryGltf):
         self.doc["meshes"].append({"name": name, "primitives": primitives})
         return len(self.doc["meshes"]) - 1
 
-    def assemble(self, body, detail, wheel, distant):
+    def cabin(self, design):
+        # Parts and box centres are drawn in the vehicle frame. Convert both to
+        # hinge space here, so rotating a part also rotates its physical shape.
+        parts, anchors = [], []
+        boxes = design.get("PART_COLLIDERS", {})
+        for name, pivot, build in design["PARTS"]:
+            part = Geometry(self.spec)
+            build(part)
+            mesh = self.mesh(name, [part], pivot=pivot)
+            local = [local_box(box, pivot) for box in boxes.get(name, ())]
+            parts.append(self.node(name, mesh=mesh, translation=pivot, extras={"boxes": local}))
+        for name, (point, yaw) in design["ANCHORS"].items():
+            angle = math.radians(yaw) * .5
+            anchors.append(self.node(name, translation=point, rotation=[0, math.sin(angle), 0, math.cos(angle)]))
+        return [self.node("Parts", children=parts), self.node("Anchors", children=anchors)]
+
+    def assemble(self, body, detail, wheel, distant, design=None):
         b = self.mesh("Body", [body, detail])
         w = self.mesh("Wheel", [wheel], compact=True)
         low = self.mesh("Distant", [distant], compact=True)
@@ -175,8 +203,21 @@ class GLB(BinaryGltf):
         proxy = self.node("Distant", mesh=low)
         children.append(self.node("LevelOfDetail", children=[proxy], scale=[.0001] * 3,
                                   translation=[0, spec["radius"], spec["axles"][0]]))
-        root = self.node(spec["name"], children=children, extras=metrics)
+        extras = metrics
+        if design is not None:
+            children.extend(self.cabin(design))
+            extras = dict(metrics, boxes=[local_box(box) for box in design["COLLIDERS"]],
+                          lights=design.get("LIGHTS", ()))
+        root = self.node(spec["name"], children=children, extras=extras)
         self.doc["scenes"] = [{"name": spec["name"], "nodes": [root], "extras": metrics}]
+
+
+def local_box(box, origin=(0, 0, 0)):
+    center, size, *angles = box
+    if len(angles) not in (1, 2) or len(center) != 3 or len(size) != 3 or min(size) <= 0:
+        raise ValueError(f"Invalid vehicle collider: {box!r}")
+    return [sub(center, origin), size, *angles]
+
 
 def distant_detail(target, source):
     """Cluster only the artist's additional surfaces, preserving large cargo bodies and light graphics."""
@@ -242,18 +283,25 @@ def bake(model):
     if spec["id"] != model or spec["axles"][0] >= spec["axles"][1]:
         raise ValueError(f"Invalid id or axle order in {model}")
     body, detail, wheel, proxy = [Geometry(spec, design.get("flank")) for _ in range(4)]
-    build_body(body)
-    build_fittings(body, spec)
+    if "coach" in design:
+        design["coach"](body)
+        design["coach"](proxy, distant=True)
+    else:
+        build_body(body)
+        build_fittings(body, spec)
+        build_body(proxy, distant=True)
     design["detail"](detail)
     build_wheel(wheel, spec)
-    build_body(proxy, distant=True)
-    distant_detail(proxy, detail)
+    if "coach" not in design:
+        distant_detail(proxy, detail)
     distant_wheels(proxy)
-    asset = GLB(spec)
-    asset.assemble(body, detail, wheel, proxy)
+    cabin = design if "PARTS" in design else None
+    asset = GLB(spec, furnished=cabin is not None)
+    asset.assemble(body, detail, wheel, proxy, cabin)
+    bake_motion(asset, design)
     data = asset.bytes()
     path = DEST / (model + ".glb")
-    embedded_textures(path)
+    embedded_textures(path, import_script="res://tools/vehicles/import_coach.gd" if cabin else None)
     replace_if_changed(path, data)
     counts = [sum(len(s.indices) // 3 for g in group for s in g.parts.values())
               for group in ((body, detail), (wheel,), (proxy,))]

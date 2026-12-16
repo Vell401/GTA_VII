@@ -1,6 +1,6 @@
 """Oriole H3, a three-seat sightseeing helicopter for the Luma Bay waterfront."""
 from functools import lru_cache
-from math import cos, pi, radians, sin, tau
+from math import atan2, cos, degrees, hypot, pi, radians, sin, tau
 
 from PIL import ImageFont
 
@@ -198,6 +198,27 @@ def _pane(side, start, end):
 def _door_pins(side):
     at = _pane(side, DOOR_FRONT, DOOR_REAR)
     return [_shell(*at(0, v), .047) for v in (.18, .74)]
+
+
+def _swing(side, label):
+    low, high = _door_pins(side)
+    # Approximate the convex glazing with short tangent boxes. A single
+    # large box at the hinge would block the approach beside the open door.
+    pane = _pane(side, DOOR_FRONT, DOOR_REAR)
+    boxes = []
+    for a, b in ((.02, .28), (.28, .72), (.72, .98)):
+        center = _shell(*pane((a+b)*.5, .44))
+        dx, _, dz = sub(_shell(*pane(b, .44)), _shell(*pane(a, .44)))
+        boxes.append(len(COLLIDERS))
+        COLLIDERS.append((center, (.08, .82, hypot(dx, dz)), degrees(atan2(dx, dz))))
+    # The raked post lifts the free end of the door as it swings out.
+    return dict(parts=["Door" + label], boxes=boxes,
+                steps=[dict(pivot=low, axis=unit(sub(high, low)), angle=side*59)])
+
+
+DOOR_OPENS = True
+MOTION_SECONDS = {"door": .8}
+MOTION = {"door": [_swing(-1, "Left"), _swing(1, "Right")]}
 
 
 def _windows(m, p):

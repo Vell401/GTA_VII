@@ -12,6 +12,7 @@ const MAX_DISTANCE := 10500.0
 const RAY_LENGTH := 28000.0
 const STREET_PITCH := deg_to_rad(8.0)
 const MOVE_KEYS := [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_SHIFT, KEY_SPACE]
+const Footsteps := preload("res://scripts/game/player/footsteps.gd")
 
 var walking := false
 var walk_tools_open := false
@@ -21,6 +22,7 @@ var _stage: Node3D
 var _camera: Camera3D
 var _canvas: Control
 var _body: CharacterBody3D
+var _footsteps: Footsteps
 var walker: CharacterBody3D:
 	get: return _body
 var _collider: CollisionShape3D
@@ -61,6 +63,9 @@ func setup(stage: Node3D, camera: Camera3D, canvas: Control) -> void:
 	_collider.position.y = BODY_HEIGHT * .5
 	_collider.disabled = true
 	_body.add_child(_collider)
+	if DisplayServer.get_name() != "headless":
+		_footsteps = Footsteps.new()
+		_body.add_child(_footsteps)
 	_stage.add_child(_body)
 	_canvas.get_window().focus_exited.connect(_focus_lost)
 	_canvas.get_window().focus_entered.connect(_focus_gained)
@@ -143,6 +148,7 @@ func set_walking(enabled: bool) -> bool:
 		_focus = eye + forward * _distance
 		_collider.disabled = true
 	walking = enabled
+	if _footsteps: _footsteps.reset()
 	walk_tools_open = false
 	_body.velocity = Vector3.ZERO
 	_clear_input()
@@ -265,6 +271,7 @@ func _physics_process(delta: float) -> void:
 			_body.velocity.y = 6.6
 		_jump = false
 		_body.move_and_slide()
+		if _footsteps: _footsteps.travel(_body, delta, _keys.has(KEY_SHIFT))
 		_apply_walk()
 	elif _enabled:
 		lateral.y = float(_keys.has(KEY_E)) - float(_keys.has(KEY_Q))

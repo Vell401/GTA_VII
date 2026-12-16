@@ -3,13 +3,21 @@ extends RefCounted
 signal changed
 signal selection_changed
 signal history_changed
+signal edit_applied(kind: String, action: String)
 
 const Layout := preload("res://scripts/roads/kit_layout.gd")
 const Catalog := preload("res://tools/city_editor/catalog.gd")
 const Starter := preload("res://tools/city_editor/starter_block.gd")
 const Paving := preload("res://scripts/world/paving_patch.gd")
+const Shoreline := preload("res://scripts/roads/shoreline.gd")
+const Ground := preload("res://tools/city_editor/ground.gd")
+const Terrain := preload("res://scripts/terrain/terrain.gd")
+const Plantings := preload("res://scripts/world/plantings.gd")
+const RouteNetwork := preload("res://scripts/mobility/route_network.gd")
+const CityMotion := preload("res://scripts/mobility/city_motion.gd")
+const LAYERS := {"terrain": Terrain, "plantings": Plantings, "routes": RouteNetwork}
 const FORMAT := "luma-bay-city"
-const VERSION := 2
+const VERSION := 3
 const MIN_SCALE := .05
 const MAX_SCALE := 100.0
 
@@ -17,12 +25,24 @@ var layout := Layout.new()
 var catalog := Catalog.new()
 var objects: Array[Dictionary] = []
 var surfaces: Array[Dictionary] = []
+var terrain: Array[Dictionary] = []
+var plantings: Array[Dictionary] = []
+var routes: Array[Dictionary] = []
 var selection: Dictionary = {}
 var title := "Без названия"
 var file_path := ""
 var load_problem := ""
 var presentation: Dictionary = {}
+var traffic_seed: int:
+	get: return int(presentation.get("traffic_seed", CityMotion.Plan.SEED))
+var traffic_variation: float:
+	get: return float(presentation.get("traffic_variation", CityMotion.Plan.VARIATION))
 var road_revision := 0
+var object_revision := 0
+var surface_revision := 0
+var terrain_revision := 0
+var planting_revision := 0
+var route_revision := 0
 var dirty: bool:
 	get: return _cursor != _saved_cursor
 
@@ -31,6 +51,7 @@ var _content: Node3D
 var _road_nodes: Array[Node3D] = []
 var _object_nodes: Array[Node3D] = []
 var _surface_nodes: Array[Node3D] = []
+var _planting_node: Plantings
 var _history: Array[Dictionary] = []
 var _cursor := 0
 var _saved_cursor := 0
@@ -53,7 +74,7 @@ func new_starter() -> Error:
 	var roads := Layout.new()
 	var props: Array[Dictionary] = []
 	Starter.build(roads, props)
-	return _replace(roads, props, Starter.TITLE, "", false)
+	return _replace(roads, props, Starter.TITLE, "", false, {"traffic": true})
 
 
 func new_empty() -> Error:
@@ -61,7 +82,8 @@ func new_empty() -> Error:
 
 
 func _replace(roads: Layout, props: Array[Dictionary], new_title: String,
-		path: String, imported: bool, view: Dictionary = {}, paving: Array[Dictionary] = []) -> Error:
+		path: String, imported: bool, view: Dictionary = {}, paving: Array[Dictionary] = [],
+		layers: Dictionary = {}) -> Error:
 	var road_nodes: Array[Node3D] = []
 	var object_nodes: Array[Node3D] = []
 	var surface_nodes: Array[Node3D] = []
@@ -73,9 +95,19 @@ func _replace(roads: Layout, props: Array[Dictionary], new_title: String,
 	# Keep the Layout instance stable for subscribed road tools.
 	layout.pieces = roads.pieces
 	layout.open_ports = roads.open_ports
+	layout.joints = roads.joints
 	objects = props
 	surfaces = paving
+	for layer: String in LAYERS:
+		var rows: Array[Dictionary] = []
+		rows.assign(layers.get(layer, []))
+		set(layer, rows)
 	road_revision += 1
+	object_revision += 1
+	surface_revision += 1
+	terrain_revision += 1
+	planting_revision += 1
+	route_revision += 1
 	selection = {}
 	_history.clear()
 	_cursor = 0
@@ -95,6 +127,7 @@ func _build_content(roads: Layout, props: Array[Dictionary], paving: Array[Dicti
 		road_nodes: Array[Node3D], object_nodes: Array[Node3D], surface_nodes: Array[Node3D]) -> Node3D:
 	var content := Node3D.new()
 	content.name = "EditableCity"
+	var paths := _paths_in(paving)
 	for i in roads.pieces.size():
 		var instance := _instantiate("road", i, roads.pieces[i])
 		if not instance:
@@ -103,18 +136,25 @@ func _build_content(roads: Layout, props: Array[Dictionary], paving: Array[Dicti
 		content.add_child(instance)
 		road_nodes.append(instance)
 	for i in props.size():
-		var instance := _instantiate("object", i, props[i])
+		var instance := _instantiate("object", i, props[i], paths)
 		if not instance:
 			content.free()
 			return null
 		content.add_child(instance)
 		object_nodes.append(instance)
 	for i in paving.size():
-		var instance := _instantiate("surface", i, paving[i])
+		var instance := _instantiate("surface", i, paving[i], paths)
 		content.add_child(instance)
 		surface_nodes.append(instance)
-	Layout.RoadLights.rebuild(content, roads.pieces, Layout.routes_for)
+	roads.rebuild_fixtures(content)
+	_refresh_shore(roads, props, object_nodes)
 	return content
+
+
+static func _refresh_shore(roads: Layout, props: Array[Dictionary], nodes: Array[Node3D]) -> void:
+	for i in props.size():
+		if props[i].id == Catalog.WATER_ID:
+			nodes[i].set_inlets(Shoreline.openings(roads, _render_pose(props[i])))
 
 
 func _swap_content(stage: Node3D, content: Node3D, roads: Array[Node3D], props: Array[Node3D], patches: Array[Node3D]) -> void:
@@ -125,18 +165,41 @@ func _swap_content(stage: Node3D, content: Node3D, roads: Array[Node3D], props: 
 	_road_nodes = roads
 	_object_nodes = props
 	_surface_nodes = patches
+	_planting_node = null
 	if content:
 		stage.add_child(content)
+		_refresh_plantings()
 
 
-func _instantiate(kind: String, index: int, record: Dictionary) -> Node3D:
+func _refresh_plantings() -> void:
+	if plantings.is_empty():
+		if _planting_node:
+			_planting_node.free()
+			_planting_node = null
+		return
+	if not _planting_node:
+		_planting_node = Plantings.new()
+		_content.add_child(_planting_node)
+	_planting_node.refresh(self)
+
+
+static func _paths_in(paving: Array[Dictionary]) -> Array[Dictionary]:
+	var paths: Array[Dictionary] = []
+	for row in paving:
+		if row.id == Paving.Styles.TRAIL: paths.append(row)
+	return paths
+
+
+func _instantiate(kind: String, index: int, record: Dictionary, paths: Array[Dictionary] = []) -> Node3D:
 	var instance: Node3D
 	if kind == "road":
 		instance = Layout.instantiate_piece(record.id, record.get("curve", {}), record.pose.origin.y)
 	elif kind == "surface":
-		instance = Paving.build(record)
+		instance = Paving.build(record, paths)
 	else:
 		instance = catalog.instantiate_object(record.id, true)
+		if instance and record.id == Catalog.LAWN_ID:
+			instance.get_node("Surface").configure(Catalog.lawn_row(_render_pose(record)), paths)
 	if instance:
 		instance.name = _node_name(kind, record.id, index)
 		instance.set_meta(&"editor_kind", kind)
@@ -180,6 +243,18 @@ func node_for(kind: String, index: int) -> Node3D:
 	if not is_instance_valid(_content) or not _exists(kind, index):
 		return null
 	return _nodes(kind)[index]
+
+
+func is_lawn(selected: Dictionary) -> bool:
+	if selected.get("kind") == "surface": return Paving.Styles.is_lawn(surfaces[selected.index].id)
+	return selected.get("kind") == "object" and objects[selected.index].id == Catalog.LAWN_ID
+
+
+func trail_at(point: Vector3) -> int:
+	for i in range(surfaces.size() - 1, -1, -1):
+		var row := surfaces[i]
+		if row.id == Paving.Styles.TRAIL and Paving.hits_trail(row, point): return i
+	return -1
 
 
 func identify_node(node: Node) -> Dictionary:
@@ -299,6 +374,7 @@ func set_surface_style(index: int, style: String) -> bool:
 		return false
 	var old := surfaces[index]
 	if old.id == style: return true
+	if old.id == Paving.Styles.TRAIL or style == Paving.Styles.TRAIL: return false
 	var updated := old.duplicate()
 	updated.id = style
 	return _commit("surface", index, old, updated, selection)
@@ -365,7 +441,64 @@ func remove(kind: String, index: int) -> bool:
 	return _commit(kind, index, _rows(kind)[index], {}, chosen)
 
 
-func _commit(kind: String, index: int, before: Dictionary, after: Dictionary, chosen: Dictionary) -> bool:
+static func _layer_problem(layer: String, rows: Variant) -> String:
+	if not rows is Array:
+		return "Поле %s должно содержать массив." % layer
+	var validator: GDScript = LAYERS[layer]
+	for i in rows.size():
+		if not rows[i] is Dictionary or not validator.validate(rows[i]):
+			return "%s[%d] · Проверь параметры и координаты записи." % [layer, i]
+	return ""
+
+
+## A complete stroke, route edit or planting change is one history entry.
+## Reuse unchanged records across snapshots and detach new rows from the tool.
+func replace_layer(layer: String, rows: Array) -> bool:
+	if not LAYERS.has(layer) or not _layer_problem(layer, rows).is_empty():
+		return false
+	var current: Array[Dictionary] = get(layer)
+	if current == rows:
+		return true
+	var updated: Array[Dictionary] = []
+	for i in rows.size():
+		var row: Dictionary = rows[i]
+		updated.append(current[i] if i < current.size() and current[i] == row else row.duplicate(true))
+	return _commit(layer, -1, current, updated, selection)
+
+
+func set_traffic(enabled: bool) -> bool:
+	if presentation.get("traffic", false) == enabled:
+		return true
+	return _change_traffic({"traffic": enabled})
+
+
+static func _valid_seed(value: Variant) -> bool:
+	return _number(value) and value >= 0 and value <= CityMotion.Plan.MAX_SEED and value == floorf(value)
+
+
+static func _valid_variation(value: Variant) -> bool:
+	return _number(value) and value >= 0.0 and value <= 1.0
+
+
+func set_traffic_options(seed_value: Variant, variation: Variant) -> bool:
+	if not _valid_seed(seed_value) or not _valid_variation(variation):
+		return false
+	var changes := {}
+	if traffic_seed != seed_value:
+		changes.traffic_seed = int(seed_value)
+	if traffic_variation != variation:
+		changes.traffic_variation = float(variation)
+	return changes.is_empty() or _change_traffic(changes)
+
+
+func _change_traffic(changes: Dictionary) -> bool:
+	var before := {}
+	for field: String in changes:
+		before[field] = presentation.get(field)
+	return _commit("traffic", -1, before, changes, selection)
+
+
+func _commit(kind: String, index: int, before: Variant, after: Variant, chosen: Dictionary) -> bool:
 	var edit := {"kind": kind, "index": index, "before": before, "after": after,
 			"previous_selection": selection, "selection": chosen}
 	if not _apply(edit, true):
@@ -377,6 +510,7 @@ func _commit(kind: String, index: int, before: Dictionary, after: Dictionary, ch
 	_history.append(edit)
 	_cursor += 1
 	_notify_edit(edit.previous_selection)
+	edit_applied.emit(edit.kind, "commit")
 	return true
 
 
@@ -396,6 +530,7 @@ func undo() -> bool:
 		return false
 	_cursor -= 1
 	_notify_edit(previous)
+	edit_applied.emit(_history[_cursor].kind, "undo")
 	return true
 
 
@@ -407,6 +542,7 @@ func redo() -> bool:
 		return false
 	_cursor += 1
 	_notify_edit(previous)
+	edit_applied.emit(_history[_cursor - 1].kind, "redo")
 	return true
 
 
@@ -418,25 +554,58 @@ func _notify_edit(previous: Dictionary) -> void:
 
 
 func _apply(edit: Dictionary, forward: bool) -> bool:
+	var value: Variant = edit.after if forward else edit.before
+	match edit.kind:
+		"terrain":
+			terrain = value
+			terrain_revision += 1
+		"plantings":
+			plantings = value
+			planting_revision += 1
+		"routes":
+			routes = value
+			route_revision += 1
+		"traffic":
+			for field: String in value:
+				if value[field] == null:
+					presentation.erase(field)
+				else:
+					presentation[field] = value[field]
+			route_revision += 1
+		_:
+			if not _apply_row(edit, forward):
+				return false
+	if is_instance_valid(_content) and edit.kind not in ["routes", "traffic"]:
+		_refresh_plantings()
+	selection = edit.selection if forward else edit.previous_selection
+	return true
+
+
+func _apply_row(edit: Dictionary, forward: bool) -> bool:
 	var kind: String = edit.kind
 	var index: int = edit.index
 	var before: Dictionary = edit.before if forward else edit.after
 	var after: Dictionary = edit.after if forward else edit.before
 	var rows := _rows(kind)
 	var nodes := _nodes(kind)
-	if kind == "surface" and not after.is_empty() and (before.is_empty() or before.pose != after.pose or before.ring != after.ring):
+	var switches_trail: bool = not before.is_empty() and not after.is_empty() and before.id != after.id and (
+			before.id == Paving.Styles.TRAIL or after.id == Paving.Styles.TRAIL)
+	if kind == "surface" and not after.is_empty() and (before.is_empty() or switches_trail or before.pose != after.pose or before.ring != after.ring):
 		for i in surfaces.size():
 			if (before.is_empty() or i != index) and Paving.overlaps(after, surfaces[i]):
 				return false
 	var live := is_instance_valid(_content)
 	# A drawn trench embeds its grade in the mesh. Moving a regular section or
 	# changing an object's pose keeps its existing mesh instance and physics body.
-	var rebuild: bool = not after.is_empty() and (before.is_empty() or
+	var rebuild: bool = not after.is_empty() and (before.is_empty() or switches_trail or
 			(after.id == "drawn" and before.curve.ground != after.curve.ground) or
-			(kind == "surface" and before.ring != after.ring))
+			(kind == "surface" and (before.ring != after.ring or (before.id != after.id and
+			(Paving.Styles.is_lawn(before.id) or Paving.Styles.is_lawn(after.id))))))
 	var instance: Node3D
 	if live and rebuild:
-		instance = _instantiate(kind, index, after)
+		var paths: Array[Dictionary] = []
+		if Paving.Styles.is_lawn(after.id) or after.id == Catalog.LAWN_ID: paths = _paths_in(surfaces)
+		instance = _instantiate(kind, index, after, paths)
 		if not instance:
 			return false
 	if before.is_empty():
@@ -458,6 +627,10 @@ func _apply(edit: Dictionary, forward: bool) -> bool:
 				nodes[index] = instance
 			else:
 				nodes[index].transform = _render_pose(after)
+				if kind == "surface" and Paving.Styles.is_lawn(after.id):
+					nodes[index].call("configure", after, _paths_in(surfaces))
+				elif kind == "object" and after.id == Catalog.LAWN_ID:
+					nodes[index].get_node("Surface").configure(Catalog.lawn_row(_render_pose(after)), _paths_in(surfaces))
 				if kind == "surface" and before.id != after.id:
 					(nodes[index] as MeshInstance3D).set_surface_override_material(0, Paving.Styles.material_for(after.id))
 					nodes[index].name = _node_name(kind, after.id, index)
@@ -466,13 +639,44 @@ func _apply(edit: Dictionary, forward: bool) -> bool:
 	if live and (before.is_empty() or after.is_empty()):
 		for i in range(index, nodes.size()):
 			nodes[i].set_meta(&"editor_index", i)
+	if live and (before.get("id") == Paving.Styles.TRAIL or after.get("id") == Paving.Styles.TRAIL):
+		_refresh_trail_lawns(before, after)
 	if kind == "road":
 		layout.rebuild_ports()
 		road_revision += 1
 		if live:
-			Layout.RoadLights.rebuild(_content, layout.pieces, Layout.routes_for)
-	selection = edit.selection if forward else edit.previous_selection
+			layout.rebuild_fixtures(_content)
+	elif kind == "object":
+		object_revision += 1
+	else:
+		surface_revision += 1
+	if live and (kind == "road" or after.get("id") == Catalog.WATER_ID):
+		_refresh_shore(layout, objects, _object_nodes)
 	return true
+
+
+func _refresh_trail_lawns(previous: Dictionary, current: Dictionary) -> void:
+	var areas: Array[AABB] = []
+	for stroke: Dictionary in [previous, current]:
+		if not stroke.is_empty():
+			var bounds: AABB = stroke.pose * stroke.bounds
+			areas.append(bounds.grow(.5))
+	var paths := _paths_in(surfaces)
+	for i in surfaces.size():
+		var row := surfaces[i]
+		if Paving.Styles.is_lawn(row.id) and _in_areas(row, areas):
+			_surface_nodes[i].call("configure", row, paths)
+	for i in objects.size():
+		if objects[i].id == Catalog.LAWN_ID:
+			var row := Catalog.lawn_row(_render_pose(objects[i]))
+			if _in_areas(row, areas): _object_nodes[i].get_node("Surface").configure(row, paths)
+
+
+static func _in_areas(row: Dictionary, areas: Array[AABB]) -> bool:
+	var bounds: AABB = row.pose * row.bounds
+	for area in areas:
+		if area.intersects(bounds): return true
+	return false
 
 
 static func _yaw(pose: Transform3D) -> float:
@@ -494,7 +698,11 @@ static func _encode(rows: Array[Dictionary]) -> Array[Dictionary]:
 
 
 func save_json(path: String) -> Error:
-	var data := {"format": FORMAT, "version": 1 if surfaces.is_empty() else VERSION, "name": title,
+	var version := 1 if surfaces.is_empty() else 2
+	if not terrain.is_empty() or not plantings.is_empty() or not routes.is_empty() or (
+			presentation.has("traffic") or presentation.has("traffic_seed") or presentation.has("traffic_variation")):
+		version = VERSION
+	var data := {"format": FORMAT, "version": version, "name": title,
 			"roads": {"version": Layout.SAVE_VERSION, "pieces": _encode(layout.pieces)}, "objects": _encode(objects)}
 	if not presentation.is_empty():
 		data.presentation = presentation
@@ -502,13 +710,18 @@ func save_json(path: String) -> Error:
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
 	if not file:
 		return FileAccess.get_open_error()
-	var json := JSON.stringify(data, "\t", false, true)
-	if not surfaces.is_empty():
-		# One record per line keeps generated districts easy to search and patch by hand.
+	# One record per line keeps generated districts easy to search and patch by hand.
+	var sections := PackedStringArray([JSON.stringify(data, "\t", false, true).trim_suffix("\n}")])
+	for layer: String in ["surfaces"] + LAYERS.keys():
+		var rows: Array[Dictionary] = get(layer)
+		if rows.is_empty():
+			continue
 		var lines := PackedStringArray()
-		for row in surfaces:
-			lines.append("\t\t" + JSON.stringify(Paving.encode(row), "", false))
-		json = json.trim_suffix("\n}") + ",\n\t\"surfaces\": [\n" + ",\n".join(lines) + "\n\t]\n}"
+		for row in rows:
+			var record := Paving.encode(row) if layer == "surfaces" else row
+			lines.append("\t\t" + JSON.stringify(record, "", false, layer != "surfaces"))
+		sections.append("\t\"%s\": [\n%s\n\t]" % [layer, ",\n".join(lines)])
+	var json := ",\n".join(sections) + "\n}"
 	var bytes := json.to_utf8_buffer()
 	file.store_buffer(bytes)
 	var error := file.get_error()
@@ -545,9 +758,11 @@ func load_json(path: String, as_template := false) -> Error:
 	var road_data := data
 	var props: Array[Dictionary] = []
 	var paving: Array[Dictionary] = []
+	var layers := {}
 	var view: Dictionary = {}
 	if not imported:
-		if data.get("format") != FORMAT or not _number(data.get("version")) or (data.version != 1 and data.version != VERSION):
+		if data.get("format") != FORMAT or not _number(data.get("version")) or (
+				data.version != 1 and data.version != 2 and data.version != VERSION):
 			return ERR_FILE_UNRECOGNIZED
 		if not data.get("roads") is Dictionary or not data.get("objects") is Array or not data.get("name", "") is String:
 			return ERR_INVALID_DATA
@@ -569,18 +784,38 @@ func load_json(path: String, as_template := false) -> Error:
 					load_problem = "surfaces[%d] перекрывает surfaces[%d] на той же отметке." % [paving.size(), j]
 					return ERR_INVALID_DATA
 			paving.append(patch)
+		for layer: String in LAYERS:
+			if not data.has(layer):
+				continue
+			load_problem = _layer_problem(layer, data[layer])
+			if not load_problem.is_empty():
+				return ERR_INVALID_DATA
+			layers[layer] = data[layer]
 		var supplied: Variant = data.get("presentation", {})
 		if not supplied is Dictionary or not _valid_presentation(supplied):
+			load_problem = "Проверь параметры отображения в presentation."
+			return ERR_INVALID_DATA
+		if not supplied.get("traffic", false) is bool:
+			load_problem = "Поле presentation.traffic должно быть true или false."
+			return ERR_INVALID_DATA
+		if supplied.has("traffic_seed"):
+			if not _valid_seed(supplied.traffic_seed):
+				load_problem = "Поле presentation.traffic_seed должно быть целым числом от 0 до %d." % CityMotion.Plan.MAX_SEED
+				return ERR_INVALID_DATA
+			supplied.traffic_seed = int(supplied.traffic_seed)
+		if supplied.has("traffic_variation") and not _valid_variation(supplied.traffic_variation):
+			load_problem = "Поле presentation.traffic_variation должно быть числом от 0 до 1."
 			return ERR_INVALID_DATA
 		view = supplied
-	if not _number(road_data.get("version")) or (road_data.version != 1 and road_data.version != Layout.SAVE_VERSION) or not road_data.get("pieces") is Array:
+	if not Layout.supports_version(road_data.get("version")) or not road_data.get("pieces") is Array:
 		return ERR_FILE_UNRECOGNIZED
 	var roads := Layout.new()
 	error = _decode(road_data.pieces, "road", roads.pieces)
 	if error != OK:
 		return error
+	roads.upgrade_plan(int(road_data.version))
 	roads.rebuild_ports()
-	return _replace(roads, props, city_title, "" if imported or as_template else path, imported, view, paving)
+	return _replace(roads, props, city_title, "" if imported or as_template else path, imported, view, paving, layers)
 
 
 static func _valid_presentation(view: Dictionary) -> bool:
@@ -682,10 +917,12 @@ func export_scene(path: String) -> Error:
 		return ERR_CANT_CREATE
 	root.name = "LumaBayDistrict"
 	root.set_meta(&"district_name", title)
+	Ground.export_terrain(root, layout, harbor_poses(), terrain)
 	var placements := Node3D.new()
 	placements.name = "Objects"
 	root.add_child(placements)
 	placements.owner = root
+	var paths := _paths_in(surfaces)
 	for i in objects.size():
 		var row := objects[i]
 		var instance := catalog.instantiate_object(row.id)
@@ -694,6 +931,10 @@ func export_scene(path: String) -> Error:
 			return ERR_CANT_CREATE
 		instance.name = _node_name("object", row.id, i)
 		instance.transform = _render_pose(row)
+		if row.id == Catalog.WATER_ID:
+			instance.set_inlets(Shoreline.openings(layout, instance.transform))
+		if row.id == Catalog.LAWN_ID:
+			instance.get_node("Surface").configure(Catalog.lawn_row(instance.transform), paths)
 		placements.add_child(instance)
 		instance.owner = root
 		Catalog.assign_owners(instance, root)
@@ -704,12 +945,17 @@ func export_scene(path: String) -> Error:
 		paving.owner = root
 		for i in surfaces.size():
 			var row := surfaces[i]
-			var patch := Paving.build(row)
+			if row.id == Paving.Styles.TRAIL: continue
+			var patch := Paving.build(row, paths)
 			patch.name = _node_name("surface", row.id, i)
 			patch.transform = row.pose
 			paving.add_child(patch)
 			patch.owner = root
 			Catalog.assign_owners(patch, root)
+	if not plantings.is_empty():
+		Plantings.export_plantings(root, self)
+	if not routes.is_empty() or presentation.get("traffic", false):
+		CityMotion.export_routes(root, self)
 	var packed := PackedScene.new()
 	var error := packed.pack(root)
 	root.free()

@@ -25,6 +25,7 @@ const MODELS := {
 	"montara_picket_fence": {"title": "Деревянная ограда Montara", "category": "Ограждения и озеленение", "snap_x": 2.4, "collision_boxes": 9},
 	"ocean_bus_shelter": {"title": "Остановка Ocean Line", "category": "Транспорт и навигация", "collision_boxes": 20},
 	"ocean_ticket_kiosk": {"title": "Билетный автомат Ocean Line", "category": "Транспорт и навигация", "collision_boxes": 15},
+	"pacific_mast_signal": {"title": "Автомобильный светофор Pacific", "category": "Дорога и парковка", "collision_boxes": 5},
 	"palisade_bench": {"title": "Скамья Palisade", "category": "Скамьи и отдых", "collision_boxes": 9},
 	"paloma_civic_fountain": {"title": "Фонтан Paloma", "category": "Скамьи и отдых", "collision_boxes": 44},
 	"paloma_newsbox": {"title": "Газетный автомат Paloma Press", "category": "Чистота и сервис", "collision_boxes": 13},

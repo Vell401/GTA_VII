@@ -1,6 +1,6 @@
 extends SceneTree
 
-## Check the playable scene via the player's inputs. Pass -- --capture for four in-game views.
+## Check the playable scene via the player's inputs. Pass -- --capture for in-game views.
 const DistrictScene := preload("res://scenes/architecture_district.tscn")
 const District := preload("res://tools/architecture/district.gd")
 var failures: PackedStringArray = []
@@ -45,6 +45,14 @@ func _run() -> void:
 			mesh = node.find_children("*", "MeshInstance3D", true, false).front() as MeshInstance3D
 		var box := mesh.global_transform * mesh.get_aabb()
 		var footprint := Rect2(Vector2(box.position.x, box.position.z), Vector2(box.size.x, box.size.z))
+		if entry.category == "Промзона":
+			_require(footprint.end.x <= -256.4 and (footprint.end.y <= 103.6 or footprint.position.y >= 128.4),
+					"Industrial site blocks the harbor street or crossing: " + id)
+		if id in ["alondra_airworks", "rivet_truck_works", "redwood_joinery"]:
+			var lamps := node.find_children("*", "SpotLight3D", true, false)
+			_require(not lamps.is_empty(), "Missing workshop lighting on " + id)
+			for lamp: SpotLight3D in lamps:
+				_require(lamp.light_energy > 0 and lamp.distance_fade_enabled, "Invalid workshop light in " + id)
 		for placed: String in footprints:
 			if not (District.FRONTAGES.has(placed) and District.FRONTAGES.has(id)):
 				_require(not footprint.intersects(footprints[placed]), "Buildings overlap: %s and %s" % [id, placed])
@@ -68,7 +76,8 @@ func _run() -> void:
 	if capture:
 		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder))
 	var previous := Vector3.INF
-	for index in 4:
+	_require(player.viewpoint_count == 5, "The industrial street needs its own viewpoint")
+	for index in player.viewpoint_count:
 		root.push_input(_key(KEY_1 + index))
 		_require(not player.global_position.is_equal_approx(previous) and player.flying, "Viewpoint %d" % (index + 1))
 		previous = player.global_position
@@ -88,7 +97,7 @@ func _run() -> void:
 	root.push_input(_key(KEY_L))
 	_require(district.lighting.evening != previous_evening, "Day and evening did not switch")
 	await _cross_on_foot(district)
-	print("ARCHITECTURE_DISTRICT_CHECK ", JSON.stringify({"models": footprints.size(), "views": 4,
+	print("ARCHITECTURE_DISTRICT_CHECK ", JSON.stringify({"models": footprints.size(), "views": player.viewpoint_count,
 			"bridge_surface_probes": bridge_samples, "window": str(root.size), "errors": failures}))
 	district.free()
 	quit(0 if failures.is_empty() else 1)

@@ -114,10 +114,21 @@ def road_patch(m, road, material, points, lift):
         m.tri(material, vertices[c], vertices[b], vertices[a])
 
 
-def carriageway(m, road, p):
+def carriageway(m, road, p, shoulders=False):
     def pavement(s):
-        w = road.profile_at(s).half_road
+        profile = road.profile_at(s)
+        w = profile.half_road
+        if shoulders:
+            edge = profile.half_walk
+            return [(-edge, BASE), (edge, BASE), (edge, 0), (w, 0),
+                    (0, .055), (-w, 0), (-edge, 0)]
         return [(-w, BASE), (w, BASE), (w, 0), (0, .055), (-w, 0)]
+
+    if shoulders:
+        # One slab with no concealed vertical faces under the edge lines.
+        sweep(m, road, p["asphalt"], pavement,
+              faces=[p["shoulder"]] * 3 + [p["asphalt"]] * 2 + [p["shoulder"]] * 2)
+        return
 
     def kerb(s):
         w = road.profile_at(s).half_road

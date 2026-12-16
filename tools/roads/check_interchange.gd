@@ -4,8 +4,8 @@ extends SceneTree
 const Layout := preload("res://scripts/roads/kit_layout.gd")
 const Overlap := preload("res://tools/roads/road_overlap.gd")
 const Foundations := preload("res://scripts/roads/kit_foundations.gd")
-const RADIUS := 256.0 / PI
-const BRANCH_ARM := 96.0 - RADIUS
+const RADIUS := 224.0 / PI
+const BRANCH_ARM := 82.0 - RADIUS
 
 var layout := Layout.new()
 var space: PhysicsDirectSpaceState3D
@@ -46,6 +46,7 @@ func _join(id: String, from_piece: int, from_slot: int, new_slot := 0) -> int:
 
 func _run() -> void:
 	_check_placement()
+	_check_legacy_sockets()
 	var stack := layout.add_piece("stack_interchange", Transform3D.IDENTITY)
 	_join("street_straight_32", stack, 0, 1)
 	_join("street_straight_32", stack, 1)
@@ -86,14 +87,17 @@ func _run() -> void:
 	walker.shape = capsule
 
 	for lane: float in [-1.85, 1.85]:
-		for x in range(-131, 56, 2):
+		for x in range(-118, 56, 2):
 			_drive(Vector3(x, 0, 0), Vector3.RIGHT, lane)
-		for z in range(-55, 134, 2):
+		for z in range(-55, 118, 2):
 			_drive(Vector3(0, 8, z), Vector3.BACK, lane)
 		_drive_transfer(lane)
 		for s in range(-8, 144, 2):
 			_drive(Vector3(180 + s, _level(s), -40), Vector3(1, _slope(s), 0), lane)
 	_check_underpass(body)
+	_check_shoulder_join()
+	body.size = Vector3(4.80, 2.30, 2.10)
+	await _check_slips()
 
 	_walk_segment(access, Vector3(4, 0, 5.2), Vector3(16, 0, 5.2))
 	_walk_segment(access, Vector3(16, 0, 5.2), Vector3(16, 0, 12.4))
@@ -123,6 +127,52 @@ func _run() -> void:
 
 func _ray(a: Vector3, b: Vector3) -> Dictionary:
 	return space.intersect_ray(PhysicsRayQueryParameters3D.create(a, b))
+
+
+func _check_legacy_sockets() -> void:
+	var old := Layout.new()
+	for id in ["stack_interchange", "diamond_interchange", "clover_interchange", "trumpet_interchange"]:
+		old.add_piece(id, Transform3D(Basis(Vector3.UP, .42), Vector3(old.pieces.size() * 700, 0, 0)))
+	var sockets: Array[Vector3] = []
+	var old_lengths := [[112, 32, 32, 112], [208, 208, 96, 96], [268, 268, 268, 268], [200, 200, 200]]
+	for port in old.open_ports:
+		var pose: Transform3D = old.pieces[port.piece].pose
+		var level := Vector3.UP * float(port.pose.origin.y)
+		sockets.append(pose.origin + level + port.pose.basis.x * float(old_lengths[port.piece][port.slot]))
+	old.upgrade_plan(2)
+	old.rebuild_ports()
+	_require(old.open_ports.size() == sockets.size(), "Legacy tangent left a gap", Vector3.ZERO)
+	for port in old.open_ports:
+		var at: Vector3 = port.pose.origin
+		_require(sockets.any(func(p: Vector3) -> bool: return p.distance_to(at) < .002),
+				"Legacy socket moved", at)
+	var count := old.pieces.size()
+	old.upgrade_plan(Layout.SAVE_VERSION)
+	_require(old.pieces.size() == count, "Do not extend a v3 layout twice", Vector3.ZERO)
+
+
+func _check_slips() -> void:
+	for id in ["diamond_interchange", "clover_interchange", "trumpet_interchange"]:
+		var part := Layout.instantiate_piece(id)
+		part.position.x = -750
+		root.add_child(part)
+		await physics_frame
+		await physics_frame
+		for route: Dictionary in Layout.Parts.PARTS[id].movement:
+			if not route.oneway:
+				continue
+			for i in range(1, route.points.size()):
+				var a := Layout.point(route.points[i - 1])
+				var b := Layout.point(route.points[i])
+				var axis := a.lerp(b, .5)
+				var tangent := b - a
+				var right := Vector3(-tangent.z, 0, tangent.x).normalized()
+				var world := axis + part.position
+				_drive(world, tangent, 0.0)
+				if axis.y > .45 and axis.y < 7.55:
+					for side in [-1, 1]:
+						_floor_point(world + right * side * (float(route.half_width) + .55), .035)
+		part.free()
 
 
 func _check_placement() -> void:
@@ -258,17 +308,27 @@ func _turn(center: Vector3, lane: float) -> void:
 		_drive(at, Vector3(cos(a), 0, sin(a)), lane)
 
 
+func _compact_level(s: float) -> float:
+	var x := clampf(s - 2, 0, 108)
+	if x < 6:
+		return x * x / 153.0
+	if x > 102:
+		return 8.0 - (108.0 - x) ** 2 / 153.0
+	return (x - 3.0) * (8.0 / 102.0)
+
+
 func _drive_transfer(lane: float) -> void:
-	var bottom := Vector3(-96, 0, 0)
-	var top := Vector3(0, 8, 96)
+	var bottom := Vector3(-82, 0, 0)
+	var top := Vector3(0, 8, 82)
 	_turn(bottom, lane)
 	for i in 8:
 		_drive(bottom + Vector3.BACK * lerpf(8, BRANCH_ARM, i / 7.0), Vector3.BACK, lane)
 	var last_floor := Vector3.ZERO
-	for s in 129:
+	for s in 113:
 		var a := s / RADIUS
-		var axis := Vector3(-96 + RADIUS * (1 - cos(a)), _level(s), BRANCH_ARM + RADIUS * sin(a))
-		_drive(axis, Vector3(sin(a), _slope(s), cos(a)), lane)
+		var axis := Vector3(-82 + RADIUS * (1 - cos(a)), _compact_level(s), BRANCH_ARM + RADIUS * sin(a))
+		var grade_at := (_compact_level(s + .05) - _compact_level(s - .05)) * 10
+		_drive(axis, Vector3(sin(a), grade_at, cos(a)), lane)
 		var floor_at := _floor_point(axis + Vector3.UP * .055, .025)
 		if s > 0:
 			var run := Vector2(floor_at.x - last_floor.x, floor_at.z - last_floor.z).length()
@@ -279,6 +339,16 @@ func _drive_transfer(lane: float) -> void:
 	for i in 8:
 		_drive(top + Vector3.LEFT * lerpf(BRANCH_ARM, 8, i / 7.0), Vector3.RIGHT, lane)
 	_turn(top, lane)
+
+
+func _check_shoulder_join() -> void:
+	for side in [-1, 1]:
+		for i in range(-4, 33):
+			var s := i * .1
+			var y := .15 * clampf(1.0 - s / 2.4, 0, 1)
+			_floor_point(Vector3(-96 + s, y, side * 5.2), .008)
+			# Consecutive viaduct sections must stay flush on the same station.
+			_floor_point(Vector3(side * 5.2, 8, 96 - s), .008)
 
 
 func _check_underpass(body: BoxShape3D) -> void:

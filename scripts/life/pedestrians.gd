@@ -10,6 +10,8 @@ const HAIR := [Color("#382d2a"), Color("#555043"), Color("#946b45"), Color("#e0c
 const PANTS := [Color("#2b414b"), Color("#5e676a"), Color("#665749"), Color("#a39b85")]
 const STANCE := 0.62
 const STRIDE := 1.16
+const Steps := preload("res://scripts/game/player/footsteps.gd")
+const Sounds := preload("res://scripts/audio/sounds.gd")
 const CLOSE_ENTER := 29.0
 const CLOSE_EXIT := 34.0
 const HIP_REST := Vector3(0, 0.906, 0.006)
@@ -27,6 +29,7 @@ class Walker:
 	var at: Vector3
 	var heading: Vector3
 	var stride_phase: float
+	var last_contact := -1
 	var gait: float
 	var eye_distance_sq: float
 	var path: Curve3D
@@ -54,6 +57,7 @@ class Walker:
 
 var explorer: CharacterBody3D
 var _viewer: Node3D
+var _controlled := false
 var _people: Array[Walker] = []
 var _nearby: Array[Walker] = []
 var _batches := Cast.new()
@@ -65,16 +69,35 @@ var surface_height: Callable
 
 
 func setup(routes: Array[Dictionary], player: CharacterBody3D, ground_height := Callable(),
-		viewer: Node3D = null) -> Dictionary:
+		viewer: Node3D = null, seed_value := 104551, actor_keys := PackedInt64Array()) -> Dictionary:
 	name = "PedestrianLife"
 	explorer = player
 	_viewer = viewer
 	surface_height = ground_height
+	_dress(routes, seed_value, actor_keys)
+	_draw_people(0.0)
+	return {"walkers": _people.size(), "routes": routes.size(), "outfits": COLORS.size()}
+
+
+## CityMotion already resolves passing at every distance. Only the wardrobe,
+## gait and foot placement are shared with free walks.
+func setup_controlled(count: int, player: CharacterBody3D, seed_value := 517,
+		actor_keys := PackedInt64Array()) -> void:
+	set_physics_process(false)
+	_controlled = true
+	explorer = player
+	_dress([{"count": count, "curve": null, "length": 1.0}], seed_value, actor_keys)
+
+
+func _dress(routes: Array[Dictionary], seed_value := 104551, actor_keys := PackedInt64Array()) -> void:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 104551
+	rng.seed = seed_value
 	for route: Dictionary in routes:
 		var first_cut := 0
 		for i in int(route.count):
+			# A controlled walker keeps their look when other routes change.
+			if _people.size() < actor_keys.size():
+				rng.seed = hash([seed_value, actor_keys[_people.size()], "outfit"])
 			var person := Walker.new()
 			person.path = route.curve
 			person.length = route.length
@@ -108,7 +131,7 @@ func setup(routes: Array[Dictionary], player: CharacterBody3D, ground_height := 
 				person.top = [Color("#de9850"), Color("#a5ad6a"), Color("#cfa65b")][i % 3]
 				person.lower = Color("#40545b")
 				person.outfit = 0
-			elif not person.idle and not route.has("outfit"):
+			elif actor_keys.is_empty() and not person.idle and not route.has("outfit"):
 				# Neighbours can arrive together on short walks. Rotate three
 				# garment cuts from an independently seeded starting look.
 				if i % 3 == 0:
@@ -121,8 +144,6 @@ func setup(routes: Array[Dictionary], player: CharacterBody3D, ground_height := 
 				person.prop = {2: 0, 4: 1, 5: 2}.get(person.activity, -1)
 			_people.append(person)
 	_batches.setup(self, _people)
-	_draw_people(0.0)
-	return {"walkers": _people.size(), "routes": routes.size(), "outfits": COLORS.size()}
 
 
 func _physics_process(delta: float) -> void:
@@ -135,9 +156,13 @@ func _physics_process(delta: float) -> void:
 func _draw_people(step_time: float) -> void:
 	var eye := _viewer.global_position if is_instance_valid(_viewer) else explorer.global_position
 	var radius := clampf(218.0 + (eye.y - 18.0) * 1.75, 218.0, 395.0)
-	var space := get_world_3d().direct_space_state
 	_batches.begin()
 	_nearby.clear()
+	_draw_routes(eye, radius, step_time)
+	finish_walkers(eye, step_time)
+
+
+func _draw_routes(eye: Vector3, radius: float, _step_time: float) -> void:
 	for person in _people:
 		var clock := _time + person.pause
 		var cycle := fposmod(clock, 24.0)
@@ -165,23 +190,55 @@ func _draw_people(step_time: float) -> void:
 		var gait := 0.0 if person.idle else 1.0
 		if has_pause:
 			gait *= 1.0 - smoothstep(9.55, 10.0, cycle) * (1.0 - smoothstep(12.0, 12.55, cycle))
-		var limit := CLOSE_EXIT if person.detailed else CLOSE_ENTER
-		person.detailed = dist_sq < limit * limit and _nearby.size() < Cast.POSE_CAPACITY
-		if person.detailed:
-			person.at = p
-			person.heading = along
-			person.stride_phase = phase
-			person.gait = gait
-			person.eye_distance_sq = dist_sq
-			_nearby.append(person)
-		else:
-			person.detour = 0.0
-			_batches.draw(person, _transform(person, p, along), phase, gait, false, dist_sq < 65.0 * 65.0)
+		_place(person, p, along, phase, gait, dist_sq)
+
+
+func begin_walkers(delta: float) -> void:
+	_time += delta
+	_batches.begin()
+	_nearby.clear()
+
+
+func draw_walker(index: int, at: Vector3, heading: Vector3, metres: float, speed: float, dist_sq: float) -> void:
+	var person := _people[index]
+	var phase := person.phase + metres * TAU / (STRIDE * person.scale)
+	_place(person, at, heading, phase, smoothstep(0.0, .85, speed), dist_sq)
+
+
+func _place(person: Walker, at: Vector3, along: Vector3, phase: float, gait: float, dist_sq: float) -> void:
+	var limit := CLOSE_EXIT if person.detailed else CLOSE_ENTER
+	person.detailed = dist_sq < limit * limit and _nearby.size() < Cast.POSE_CAPACITY
+	if person.detailed:
+		person.at = at
+		person.heading = along
+		person.stride_phase = phase
+		person.gait = gait
+		person.eye_distance_sq = dist_sq
+		_nearby.append(person)
+	else:
+		person.detour = 0.0
+		_batches.draw(person, _transform(person, at, along), phase, gait, false, dist_sq < 65.0 * 65.0)
+
+
+func finish_walkers(eye: Vector3, step_time: float) -> void:
+	var space := get_world_3d().direct_space_state
+	var audible := is_instance_valid(explorer) and explorer.has_method(&"board") and explorer.get("vehicle") == null
+	var budget := 3
 	for person in _nearby:
 		var at := person.at
-		if not person.idle and (person.eye_distance_sq < 225.0 or person.detour != 0.0):
+		if not _controlled and not person.idle and (person.eye_distance_sq < 225.0 or person.detour != 0.0):
 			at = _make_room(person, at, person.heading.cross(Vector3.UP), eye, space, step_time)
 		var pose := _transform(person, at, person.heading)
+		var contact := floori(person.stride_phase / PI)
+		if audible and budget > 0 and person.eye_distance_sq < 64.0 and person.gait > .38 and contact == person.last_contact + 1 and person.last_contact >= 0:
+			var style := Steps.surface(self, to_global(at))
+			if style in ["brick", "stone", "concrete"]:
+				style = ["business", "sandal", "concrete"][person.index % 3]
+			var id := "step_" + style + str((person.index + contact) % 4)
+			var host := get_parent_node_3d()
+			Sounds.nearby(host, host.to_local(to_global(at)), id, Steps.PASSER_DB, 8.0)
+			budget -= 1
+		person.last_contact = contact
 		_pose_walker(person, pose, person.stride_phase, person.gait, space, person.eye_distance_sq < 625.0)
 		_batches.draw(person, pose, person.stride_phase, person.gait, true, true)
 	_batches.finish()
@@ -338,7 +395,8 @@ func _make_room(person: Walker, at: Vector3, right: Vector3, player: Vector3,
 		return at
 	var candidate := at + right * width
 	var obstacle := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 0.78, candidate + Vector3.UP * 0.78)
-	obstacle.exclude = [explorer.get_rid()]
+	if is_instance_valid(explorer):
+		obstacle.exclude = [explorer.get_rid()]
 	var floor := PhysicsRayQueryParameters3D.create(candidate + Vector3.UP * 0.37, candidate - Vector3.UP * 0.33)
 	floor.exclude = obstacle.exclude
 	var support := space.intersect_ray(floor)
@@ -390,7 +448,8 @@ func _passing_offset(person: Walker, right: Vector3) -> float:
 
 func _support(space: PhysicsDirectSpaceState3D, sole: Vector3) -> Dictionary:
 	var query := PhysicsRayQueryParameters3D.create(sole + Vector3.UP * 0.44, sole + Vector3.DOWN * 0.52)
-	query.exclude = [explorer.get_rid()]
+	if is_instance_valid(explorer):
+		query.exclude = [explorer.get_rid()]
 	var ground := space.intersect_ray(query)
 	if ground.is_empty() or ground.normal.y < 0.70:
 		return {}

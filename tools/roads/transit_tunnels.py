@@ -44,10 +44,12 @@ def palette(m):
 
 
 def street_surface(m, road, p):
-    carriageway(m, road, p)
+    tunnel = road.start == STREET
+    carriageway(m, road, p, shoulders=tunnel)
     markings(m, road, p)
     for side in (-1, 1):
-        paving_joints(m, road, p, side)
+        if not tunnel:
+            paving_joints(m, road, p, side)
         for s in range(6 if side > 0 else 14, road.length, 32):
             grate(m, road, p, s, side)
 
@@ -245,15 +247,15 @@ def shell_profile(width, top, inset=0):
 
 
 def arch_rib(m, road, p, s):
-    edge = bore(.105, WALK_HEIGHT + .002) + bore(0, WALK_HEIGHT + .002)[::-1]
+    edge = bore(.105, .002) + bore(0, .002)[::-1]
     swept_outline(m, road, p["curb"], edge, s - .13, s + .13)
-    joint = bore(.018, WALK_HEIGHT + .005) + bore(0, WALK_HEIGHT + .005)[::-1]
+    joint = bore(.018, .005) + bore(0, .005)[::-1]
     swept_outline(m, road, p["joint"], joint, s + .14, s + .195)
 
 
 def tunnel_guides(m, road, p, start):
     # A service handrail, a teal enamel course and amber studs follow the grade
-    # on both escape walks. Leave the first, shallow end of each retaining wing bare.
+    # on both emergency shoulders. Keep the shallow ends of the retaining wings bare.
     for side in (-1, 1):
         sweep(m, road, p["enamel"], lambda s: rect(WALL_IN - .055, WALL_IN + .005, .42, .76),
               side=side, start=start)

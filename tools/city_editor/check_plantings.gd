@@ -1,0 +1,330 @@
+extends SceneTree
+
+const Document := preload("res://tools/city_editor/document.gd")
+const Browser := preload("res://tools/asset_browser_catalog.gd")
+const Plantings := preload("res://scripts/world/plantings.gd")
+const Street := preload("res://scripts/streetscape/streetscape_builder.gd")
+const Brush := preload("res://tools/city_editor/plantings_tool.gd")
+const Placement := preload("res://tools/city_editor/placement.gd")
+const Outline := preload("res://tools/city_editor/selection_overlay.gd")
+const UI := preload("res://tools/city_editor/ui_style.gd")
+const Lighting := preload("res://scripts/world/coastal_lighting.gd")
+const STORE := "res://.godot/city-plantings/"
+const TREES := {"sycamore": .55, "eucalyptus": .31, "italian_cypress": .16, "magnolia": .23}
+
+var doc := Document.new()
+var stage := Node3D.new()
+var camera := Camera3D.new()
+var ground := Document.Ground.new()
+var outline: Outline
+var placement: Placement
+var brush: Brush
+var checks := 0
+var failed := 0
+var output := ""
+var status := ""
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _expect(condition: bool, message: String) -> void:
+	checks += 1
+	if not condition:
+		failed += 1
+		push_error(message)
+
+
+func notice(value: String) -> void:
+	status = value
+
+
+func command(id: String) -> void:
+	brush.set_active(id == "plantings")
+
+
+func _run() -> void:
+	output = STORE + RenderingServer.get_current_rendering_method()
+	DirAccess.make_dir_recursive_absolute(output)
+	root.add_child(stage)
+	stage.add_child(camera)
+	stage.add_child(ground)
+	if "--capture" in OS.get_cmdline_user_args():
+		await _capture()
+	else:
+		await _catalog()
+		_validation()
+		_samples()
+		_obstacles()
+		_live()
+		await _files()
+		await _editor()
+		doc.bind_stage(null)
+	stage.free()
+	print("CITY_PLANTINGS_CHECK checks=%d failed=%d" % [checks, failed])
+	quit(1 if failed else 0)
+
+
+func _catalog() -> void:
+	var cards := {}
+	for item in Browser.collect():
+		if item.group == Browser.Group.PLANTS: cards[item.id] = item
+	var row := []
+	var hand_placed := Node3D.new()
+	stage.add_child(hand_placed)
+	_expect(Street.CITY_TREES == TREES.keys() and Street.PLANT_VARIANT_COUNT == 4, "Four new trees with four variants")
+	for id: String in TREES:
+		_expect(doc.catalog.entry(id).get("group") == "vegetation" and Street.is_canopy(id)
+				and Street.GAME_PLANT_RANGES.has(id), "%s is available in the city" % id)
+		var model := doc.catalog.instantiate_object(id, true)
+		_expect(model != null and model.has_node("EditorPick") and model.has_node("Trunk/Shape"),
+				"%s has a pickable crown and a physical trunk" % id)
+		var x := 20 * row.size()
+		if model:
+			model.position.x = x
+			hand_placed.add_child(model)
+		row.append({"species": [id], "points": [[x, 25]], "radius": 1, "spacing": 10, "variation": 0})
+		for variant in 4:
+			var key := "%s/%d" % [id, variant]
+			var card: Dictionary = cards.get(key, {})
+			_expect(card.get("source") == "res://scripts/streetscape/trees/%s.gd" % id, "%s catalogue entry" % key)
+			if not card.is_empty():
+				var preview := Node3D.new()
+				card.assemble.call(preview)
+				var batch := preview.get_child(0) as MultiMeshInstance3D
+				_expect(batch and batch.multimesh.mesh.get_surface_count() >= 2 and batch.multimesh.mesh.get_aabb().size.y > 3,
+						"%s actually assembles in the 3D catalogue" % key)
+				preview.free()
+	_expect(doc.bind_stage(stage) == OK and doc.replace_layer("plantings", row) and doc._planting_node.count == 4,
+			"All four trees assemble with the brush")
+	await physics_frame
+	await physics_frame
+	var space := stage.get_world_3d().direct_space_state
+	for i in TREES.size():
+		var id: String = TREES.keys()[i]
+		var radius: float = TREES[id]
+		for z in [0, 25]:
+			var a := Vector3(20 * i, 1.4, z - 1)
+			var b := a + Vector3.BACK * 2
+			var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(a, b, 1))
+			_expect(not hit.is_empty() and absf(hit.position.z - (z - radius)) < .025, "%s trunk radius at z=%d" % [id, z])
+			var side := Vector3.RIGHT * (radius + .12)
+			_expect(space.intersect_ray(PhysicsRayQueryParameters3D.create(a + side, b + side, 1)).is_empty(),
+					"%s crown leaves room beside the trunk at z=%d" % [id, z])
+	hand_placed.free()
+	doc.bind_stage(null)
+	doc.new_empty()
+
+
+func _row() -> Dictionary:
+	return {"species": ["live_oak", "jacaranda", "shore_pine"], "points": [[5, 5], [35, 5]],
+			"radius": 4, "spacing": 5, "pattern": "row", "seed": 37}
+
+
+func _validation() -> void:
+	doc.new_empty()
+	_expect(Plantings.validate(_row()), "Valid mixed row")
+	for field: Array in [["points", []], ["points", [[0, INF]]], ["points", [1]], ["points", [[1, 15000]]],
+			["pattern", "bad"], ["seed", .5], ["erase", 1], ["species", []], ["species", [null]],
+			["species", ["unknown"]], ["radius", 0], ["scale", NAN], ["spacing", 0], ["variation", 1]]:
+		var bad := _row()
+		bad[field[0]] = field[1]
+		_expect(not doc.replace_layer("plantings", [bad]), "Reject malformed %s" % field[0])
+	_expect(not doc.dirty and not doc.can_undo(), "Validation leaves the plan untouched")
+	_expect(not Plantings.validate({"species": ["palm"], "points": [[0, 0], [4000, 3000]],
+			"radius": 64, "spacing": .5}), "Refuse a runaway stroke before sampling")
+
+
+func _samples() -> void:
+	var site := Plantings.Site.new(doc)
+	var row := _row()
+	var line := site.paint(row, false)
+	_expect(line.size() == 7 and line.back().position.x == 35 and site.tiles().is_empty(),
+			"Row follows metres, preview leaves no instances")
+	row.points = [[5, 5], [8, 5], [8, 17]]
+	var bent := site.paint(row, false)
+	_expect(bent.size() == 4 and bent[1].position.z == 7, "Spacing continues through a bend")
+	row.points = [[5, 5], [35, 50]]
+	row.pattern = "scatter"
+	row.radius = 11
+	var first := site.paint(row, false)
+	_expect(first.size() > 35 and first == site.paint(row, false), "Deterministic scatter along a diagonal")
+	row.seed += 1
+	_expect(first != site.paint(row, false), "Changing the seed changes the planting")
+	row.species = ["jacaranda"]
+	row.variation = 0
+	row.scale = .8
+	var single := site.paint(row)
+	_expect(single.all(func(p: Dictionary) -> bool:
+		return p.kind == "tree" and p.variant in [1, 3] and is_equal_approx(p.scale, .8)
+	), "A single species retains only its own variants")
+	_expect(site.paint(row, false).is_empty(), "Repeated stroke does not stack duplicate trunks")
+	var erase := {"erase": true, "points": [[5, 5], [35, 50]], "radius": 11.1}
+	_expect(site.paint(erase).size() == single.size() and site.tiles().is_empty() and site.paint(row) == single,
+			"Erase only previous rows and permit replanting")
+
+
+func _obstacles() -> void:
+	doc.add_road("street_straight_32", Vector3.ZERO)
+	doc.add_road("canal_32", Vector3(0, 0, 32))
+	doc.add_road("quay_32", Vector3(0, 0, 60))
+	doc.add_road("park_straight_24", Vector3(0, 0, 105))
+	doc.add_object("redwood_corner", Vector3(-30, 0, 0), 35)
+	doc.add_object(Document.Catalog.WATER_ID, Vector3(2000, -1.05, 0), 45)
+	doc.add_object(Document.Catalog.LAWN_ID, Vector3(95, 1, 0), 25)
+	doc.add_surface({"style": "brick", "rect": [50, 0, 60, 10]})
+	doc.add_surface({"style": "clover", "points": [[40, 1, 20], [60, 3, 20], [60, 3, 40], [40, 1, 40]]})
+	doc.add_surface({"style": "worn_path", "strip": [[40, 1, 30], [60, 3, 30]], "width": 1.5})
+	doc.presentation.walkers = [{"points": [[-5, 0, 32], [-40, 0, 32]], "count": 1}]
+	var site := Plantings.Site.new(doc)
+	for p: Vector2 in [Vector2(12, 0), Vector2(12, 6), Vector2(12, 32), Vector2(12, 80),
+			Vector2(12, 105), Vector2(-30, 0), Vector2(2000, 0), Vector2(55, 5), Vector2(50, 30), Vector2(-20, 32)]:
+		_expect(not is_finite(site.height(p)), "Protected footprint at %s" % p)
+	_expect(is_finite(site.height(Vector2(15, 11))), "Plantable verge beyond the sidewalk")
+	_expect(is_equal_approx(site.height(Vector2(95, 0)), 1.0) and is_equal_approx(site.height(Vector2(50, 25)), 2.0),
+			"Rotated lot and tilted lawn use their visible tops")
+	doc.new_empty()
+
+
+func _live() -> void:
+	_expect(doc.bind_stage(stage) == OK and doc.replace_layer("plantings", [_row()]), "Commit a complete stroke")
+	var layer := doc._planting_node as Plantings
+	_expect(layer.count == 7 and layer.find_children("*", "MultiMeshInstance3D", true, false).size() <= 7
+			and layer.find_children("*", "CollisionShape3D", true, false).size() == 7, "Batches and physical trunks")
+	var before := layer.get_child(0)
+	doc.add_road("street_straight_32", Vector3(0, 0, -40))
+	_expect(is_instance_valid(before) and layer.get_child(0) == before, "A distant change reuses the multimeshes")
+	doc.set_transform("road", 0, Vector3.ZERO, 0)
+	_expect(layer.count == 0 and doc.undo() and layer.count == 7, "Road edit and undo re-evaluate clearance")
+	doc.add_surface({"style": "concrete", "rect": [4, 4, 6, 6]})
+	_expect(layer.count == 6 and doc.undo() and layer.count == 7, "Paving edit and undo")
+	doc.add_object("palisade_bench", Vector3(10, 0, 5))
+	_expect(layer.count == 6 and doc.undo() and layer.count == 7, "Object edit and undo")
+	var erase := {"erase": true, "points": [[4, 5], [16, 5]], "radius": 2}
+	_expect(doc.replace_layer("plantings", [_row(), erase]) and layer.count == 4
+			and doc.undo() and layer.count == 7 and doc.redo() and layer.count == 4, "Eraser is one history entry")
+	var pad := {"op": "flatten", "center": [27, 5], "size": [32, 16], "height": 2.25}
+	doc.replace_layer("terrain", [pad])
+	var batch := layer.find_children("*", "MultiMeshInstance3D", true, false)[0] as MultiMeshInstance3D
+	_expect(batch.multimesh.buffer.size() >= 12 and is_equal_approx(batch.multimesh.buffer[7], 2.25 + Document.Ground.LEVEL),
+			"Plant roots follow the changed terrain")
+
+
+func _files() -> void:
+	var plan := output + "/plantings.json"
+	var scene := output + "/plantings.tscn"
+	var snapshot := Plantings.Site.new(doc).tiles()
+	_expect(doc.save_json(plan) == OK and doc.load_json(plan) == OK and Plantings.Site.new(doc).tiles() == snapshot,
+			"Seeded arrangement and eraser survive JSON")
+	_expect(doc.export_scene(scene) == OK, "Export baked planting")
+	var packed := ResourceLoader.load(scene, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+	_expect(packed != null, "Reopen exported scene")
+	doc.new_empty()
+	if not packed: return
+	var instance := packed.instantiate() as Node3D
+	stage.add_child(instance)
+	await physics_frame
+	await physics_frame
+	var trees := instance.get_node("Plantings")
+	var positions := PackedFloat32Array()
+	for batch: MultiMeshInstance3D in trees.find_children("*", "MultiMeshInstance3D", true, false):
+		var buffer := batch.multimesh.buffer
+		for i in range(3, buffer.size(), 12): positions.append(buffer[i])
+	positions.sort()
+	_expect(positions == PackedFloat32Array([20, 25, 30, 35]), "Export retains every rendered transform, including headless")
+	_expect(trees.get_script() == null and trees.find_children("*", "MultiMeshInstance3D", true, false).size() > 0
+			and trees.find_children("*", "CollisionShape3D", true, false).size() == 4,
+			"Export carries multimeshes and trunk shapes without editor logic")
+	var ray := PhysicsRayQueryParameters3D.create(Vector3(20, 3.25, 4), Vector3(20, 3.25, 6), 1)
+	var hit := stage.get_world_3d().direct_space_state.intersect_ray(ray)
+	_expect(not hit.is_empty() and trees.is_ancestor_of(hit.collider), "Trunk blocks a player-height ray")
+	instance.free()
+
+
+func _editor() -> void:
+	outline = Outline.new()
+	placement = Placement.new()
+	brush = Brush.new()
+	root.size = Vector2i(1280, 800)
+	camera.look_at_from_position(Vector3(12, 58, 18), Vector3(12, 0, 0))
+	camera.make_current()
+	var canvas := Control.new()
+	root.add_child(canvas)
+	canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	canvas.theme = UI.editor_theme()
+	canvas.add_child(outline)
+	outline.setup(camera)
+	placement.overlay = outline
+	placement.camera = camera
+	placement.stage = stage
+	var panel := VBoxContainer.new()
+	panel.size = Vector2(234, 540)
+	canvas.add_child(panel)
+	canvas.add_child(brush)
+	brush.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	brush.setup(self, panel)
+	brush.set_active(true)
+	await physics_frame
+	await physics_frame
+	_expect(panel.get_combined_minimum_size().x <= 234, "Brush fits the narrow dock")
+	brush._preset.item_selected.emit(1)
+	brush._mix.button_pressed = false
+	brush._species.live_oak.pressed.emit()
+	var a := outline.screen(Vector3(0, Document.Ground.LEVEL, 0))
+	var b := outline.screen(Vector3(25, Document.Ground.LEVEL, 0))
+	brush.click(a, true)
+	brush.hover(b)
+	_expect(brush.dragging() and doc.plantings.is_empty() and brush.cancel() and not brush.dragging(),
+			"Cancel a live stroke without touching the plan")
+	brush.click(a, true)
+	brush.hover(b)
+	brush.click(b, false)
+	_expect(doc.plantings.size() == 1 and doc.plantings[0].species == ["live_oak"] and doc._planting_node.count == 4,
+			"Release commits the sampled row")
+	_expect(doc.undo() and not doc.can_undo() and doc.plantings.is_empty() and doc.redo(), "One stroke, one undo")
+	brush._buttons.erase.pressed.emit()
+	brush.click(a, true)
+	brush.finish()
+	_expect(doc.plantings.size() == 2 and doc._planting_node.count == 3, "Enter commits an eraser dab")
+	brush._remove.pressed.emit()
+	_expect(doc.plantings.size() == 1 and doc._planting_node.count == 4, "Remove the selected eraser")
+	brush.set_active(false)
+	_expect(not brush.visible and not brush.dragging(), "Close brush mode")
+	canvas.free()
+
+
+func _capture() -> void:
+	var light := Lighting.new()
+	stage.add_child(light)
+	ground.material.set_shader_parameter("show_grid", false)
+	ground.material.set_shader_parameter("coastal_ground", true)
+	var width := 0.0
+	var height := 0.0
+	var depth := 0.0
+	var entries := []
+	var templates := {}
+	for id: String in TREES:
+		var model := Street.new()._model(id, 0)
+		templates[id + "_0"] = model
+		var bounds: AABB = model.mesh.get_aabb()
+		if not entries.is_empty(): width += 1.5
+		entries.append({"kind": id, "position": Vector3(-width - bounds.end.x, Document.Ground.LEVEL, 0)})
+		width += bounds.size.x
+		height = maxf(height, bounds.end.y)
+		depth = maxf(depth, bounds.size.z)
+		print("TREE_CARD ", id, " ", bounds.size)
+	_expect(entries.size() == 4, "All four city trees for capture")
+	for entry: Dictionary in entries: entry.position.x += width * .5
+	Street.build_game(stage, entries, templates)
+	var aspect := float(root.size.x) / root.size.y
+	camera.fov = 24
+	var distance := maxf(width / aspect, height) * .555 / tan(deg_to_rad(camera.fov) * .5) + depth * .27
+	camera.look_at_from_position(Vector3(0, 3.5, -distance), Vector3(0, height * .47, 0))
+	camera.make_current()
+	light.follow(camera, [], null)
+	for i in 16: await process_frame
+	await RenderingServer.frame_post_draw
+	var image := root.get_texture().get_image()
+	_expect(image != null and image.save_png(output + "/trees.png") == OK, "Capture the tree lineup")
+	print("TREE_CARD ", output, "/trees.png")

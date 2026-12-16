@@ -94,6 +94,20 @@ class ArchitectureGltf(BinaryGltf):
         self.doc["meshes"].append({"name": mesh_name, "primitives": primitives})
         return len(self.doc["meshes"]) - 1
 
+    def add_lights(self, fixtures):
+        if not fixtures:
+            return
+        extension = "KHR_lights_punctual"
+        lights = []
+        self.doc.setdefault("extensionsUsed", []).append(extension)
+        self.doc.setdefault("extensions", {})[extension] = {"lights": lights}
+        root = self.doc["nodes"][self.doc["scenes"][0]["nodes"][0]]
+        for node, light in fixtures:
+            index = len(lights)
+            lights.append(light)
+            child = self.node(**node, extensions={extension: {"light": index}})
+            root.setdefault("children", []).append(child)
+
     def vectors(self, vectors, count, bounds=False):
         limits = ([min(col) for col in zip(*vectors)], [max(col) for col in zip(*vectors)]) if bounds else None
         return self.accessor(pack_values("f", chain.from_iterable(vectors)), 5126, f"VEC{count}",
@@ -141,6 +155,7 @@ def bake(model_id):
     model = Model()
     design["build"](model)
     asset = ArchitectureGltf(model_id, design["TITLE"], design["CATEGORY"], model)
+    asset.add_lights(design.get("LIGHTS"))
     path = DEST / f"{model_id}.glb"
     embedded_textures(path, basis_universal=True, import_script="res://tools/architecture/import_building.gd",
                       generate_lods=False if model_id == "northspan_crossing" else None)

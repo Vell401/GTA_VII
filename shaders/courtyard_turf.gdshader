@@ -67,13 +67,6 @@ void fragment() {
 		vec3 sward = mix(olive, fresh, damp);
 		sward = mix(sward, sage, 0.13 + 0.34 * tussocks);
 
-		// Adjacent passes lay the leaves in opposite directions, with soft wandering edges.
-		float across = dot(p, vec2(0.894, 0.448)) + 0.28 * broad + 0.10 * tussocks;
-		float pass = sin(across * 2.18);
-		float mow = (smoothstep(-0.69, 0.69, pass) - 0.5) * (0.09 + 0.07 * broad);
-		float pixel = max(fwidth(p.x), fwidth(p.y));
-		mow *= 1.0 - smoothstep(0.25, 1.05, pixel);
-
 		vec2 leaf_uv = (p + 0.13 * warp) / 0.72;
 		vec4 leaf = texture(blade_map, leaf_uv);
 		float straw = smoothstep(0.36, 0.85, leaf.g) * (0.29 + 0.24 * (1.0 - damp));
@@ -81,7 +74,8 @@ void fragment() {
 		float lightness = dot(sward, vec3(0.2126, 0.7152, 0.0722));
 		sward = mix(vec3(lightness), sward, 0.61);
 		float undergrowth = dot(field, vec3(0.29, 0.58, 0.13)) - 0.38;
-		colour = sward * (0.59 + 0.84 * leaf.r) * (1.0 + mow + 0.50 * undergrowth);
+		colour = sward * (0.59 + 0.84 * leaf.r) * (1.0 + 0.50 * undergrowth);
+		float pixel = max(fwidth(p.x), fwidth(p.y));
 		float near_leaf = 1.0 - smoothstep(0.012, 0.07, pixel);
 		slope = ((leaf.ba * 2.0 - 1.0) * 0.84
 				+ (texture(normal_map, field_uv).rg * 2.0 - 1.0) * 0.25) * near_leaf;

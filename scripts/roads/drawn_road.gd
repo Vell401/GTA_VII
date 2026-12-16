@@ -23,7 +23,7 @@ static func _template(id: String) -> Dictionary:
 	for instance: MeshInstance3D in meshes:
 		for i in instance.mesh.get_surface_count():
 			surfaces.append({"arrays": instance.mesh.surface_get_arrays(i),
-					"material": instance.mesh.surface_get_material(i)})
+					"material": instance.get_active_material(i)})
 	var faces := PackedVector3Array()
 	for collision: CollisionShape3D in source.find_children("*", "CollisionShape3D", true, false):
 		if collision.shape is ConcavePolygonShape3D:

@@ -14,6 +14,7 @@ sys.path.insert(0, str(HERE.parent))
 from architecture.bake import ArchitectureGltf
 from architecture.geometry import Model
 from gltf_binary import embedded_textures, library_lock, read_gltf, replace_if_changed
+from vehicle_motion import bake_motion
 
 DEST = ROOT / "assets" / "aircraft"
 LIBRARY = ROOT / "scripts" / "aircraft" / "aircraft_library.gd"
@@ -21,6 +22,14 @@ LIBRARY = ROOT / "scripts" / "aircraft" / "aircraft_library.gd"
 
 def vector(value):
     return len(value) == 3 and all(math.isfinite(x) for x in value)
+
+
+def valid_collider(box):
+    """A local box has a center, size, yaw and optional roll for sloping surfaces."""
+    if len(box) not in (3, 4):
+        return False
+    center, size, *angles = box
+    return vector(center) and vector(size) and min(size) > 0 and all(map(math.isfinite, angles))
 
 
 class Aircraft(Model):
@@ -88,6 +97,7 @@ def assemble(model_id, design, model):
         if "SearchLight" not in model.parts or not vector(origin) or not vector(direction) or math.hypot(*direction) < .001:
             raise ValueError(f"Invalid searchlight mount on {model_id}")
         extras["searchlight"] = [origin, direction]
+    bake_motion(asset, design)
     return asset
 
 
@@ -104,8 +114,7 @@ def bake(model_id):
     eye, target = design["DETAIL_VIEW"]
     if len(contacts) < 3 or any(not vector(p) or abs(p[1]) > .025 for p in contacts):
         raise ValueError(f"Invalid ground contacts for {model_id}")
-    if not boxes or any(not vector(c) or not vector(s) or min(s) <= 0 or not math.isfinite(yaw)
-                        for c, s, yaw in boxes):
+    if not boxes or not all(map(valid_collider, boxes)):
         raise ValueError(f"Invalid collision shapes for {model_id}")
     if not vector(eye) or not vector(target) or math.dist(eye, target) < .02:
         raise ValueError(f"Invalid cockpit camera for {model_id}")

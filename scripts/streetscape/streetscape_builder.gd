@@ -8,9 +8,22 @@ const COLORS := {
 	"dune_grass": "84904f", "dune_straw": "b3a36a", "dune_shade": "737b4d",
 	"galvanized": "7f8988", "lamp_lens": "e1dbbb", "banner_cloth": "4e8d85",
 }
-const PLANTS := ["palm", "tree", "pine", "shrub", "agave", "dune_grass"]
+const CITY_TREES := ["sycamore", "eucalyptus", "italian_cypress", "magnolia"]
+const TREE_MODELS := {
+	"sycamore": preload("res://scripts/streetscape/trees/sycamore.gd"),
+	"eucalyptus": preload("res://scripts/streetscape/trees/eucalyptus.gd"),
+	"italian_cypress": preload("res://scripts/streetscape/trees/italian_cypress.gd"),
+	"magnolia": preload("res://scripts/streetscape/trees/magnolia.gd"),
+}
+const PLANTS := ["palm", "tree", "pine", "shrub", "agave", "dune_grass"] + CITY_TREES
 const PLANT_VARIANT_COUNT := 4
+# Fixed planting palettes in the transit districts use this original subset.
 const CANOPY := ["palm", "tree", "pine"]
+const GAME_PLANT_RANGES := {
+	"palm": 640.0, "pine": 560.0, "tree": 520.0,
+	"sycamore": 560.0, "eucalyptus": 640.0, "italian_cypress": 560.0, "magnolia": 520.0,
+	"shrub": 185.0, "agave": 160.0, "dune_grass": 145.0,
+}
 const LEAF_SHADER := preload("res://shaders/coastal_foliage.gdshader")
 const BARK_SHADER := preload("res://shaders/coastal_bark.gdshader")
 const LAMP_SHADER := preload("res://shaders/street_lamp_lens.gdshader")
@@ -27,8 +40,64 @@ const Furniture := preload("res://scripts/streetscape/street_furniture.gd")
 var surfaces: Dictionary = {}
 
 
+static func plant_source(kind: String) -> String:
+	if TREE_MODELS.has(kind):
+		return TREE_MODELS[kind].resource_path
+	return "res://scripts/streetscape/streetscape_builder.gd"
+
+
+static func is_canopy(kind: String) -> bool:
+	return kind in CANOPY or kind in CITY_TREES
+
+
+static func trunk_radius(kind: String) -> float:
+	match kind:
+		"sycamore": return .55
+		"palm": return .29
+		"eucalyptus": return .31
+		"italian_cypress": return .16
+		_: return .23
+
+
 static func build(parent: Node3D, placements: Array, streamer: Node3D = null) -> Dictionary:
-	var templates: Dictionary = {}
+	return _build(parent, placements, streamer, false)
+
+
+static func build_game(parent: Node3D, placements: Array, templates: Dictionary = {}) -> Dictionary:
+	return _build(parent, placements, null, true, templates)
+
+
+## Apply the same distances to the play session's individual catalog instances.
+## Only instance properties change. Meshes, pick shapes and trunk bodies stay intact.
+static func configure_game_object(instance: Node3D, id: String, catalog_plants: Dictionary) -> void:
+	if catalog_plants.has(id) and instance is MeshInstance3D:
+		var kind: String = catalog_plants[id][0]
+		var distance := float(GAME_PLANT_RANGES[kind]) * instance.basis.y.length()
+		_set_game_range(instance, maxf(85.0, distance))
+		return
+	if not Furniture.Library.MODELS.has(id) or Furniture.LOCAL_LIGHTS.has(id):
+		return
+	# Match Furniture.template's size rule for small props. Leave landmarks,
+	# multi-part models and light fixtures at their authored distances.
+	var meshes := instance.find_children("*", "MeshInstance3D", true, false)
+	if instance is MeshInstance3D:
+		meshes.append(instance)
+	if meshes.size() != 1:
+		return
+	var mesh := meshes[0] as MeshInstance3D
+	var extent := (mesh.get_aabb().size * mesh.global_basis.get_scale()).length()
+	if extent <= 4.0:
+		_set_game_range(mesh, maxf(85.0, extent * 52.0))
+
+
+static func _set_game_range(node: GeometryInstance3D, distance: float) -> void:
+	node.visibility_range_end = distance
+	# With fading disabled the margin is hysteresis. A wider gap on the
+	# skyline keeps distant trees stable as a chase camera orbits its target.
+	node.visibility_range_end_margin = 32.0 if distance >= GAME_PLANT_RANGES.tree else 12.0
+
+
+static func _build(parent: Node3D, placements: Array, streamer: Node3D, game: bool, templates: Dictionary = {}) -> Dictionary:
 	var batches: Dictionary = {}
 	var report := {"placed": 0, "batches": 0, "labels": 0, "skipped": 0}
 	for placement in placements:
@@ -54,33 +123,45 @@ static func build(parent: Node3D, placements: Array, streamer: Node3D = null) ->
 		var transform := Transform3D(basis, at)
 		if model.has("colliders"):
 			Furniture.add_collision(parent, model, transform, kind)
-		var distant := kind in CANOPY or bool(placement.get("long_view", false))
+		var distant := is_canopy(kind) or bool(placement.get("long_view", false))
 		var view_distance := 1820.0 if distant else float(model.get("view_distance", 585.0))
 		if streamer != null and not distant:
 			streamer.register_instance(model_key, model.mesh, transform, view_distance, Callable())
 			report.placed += 1
 			continue
 		var tile_size := 260.0 if distant else 184.0
+		if game:
+			view_distance = float(GAME_PLANT_RANGES.get(kind, view_distance))
+			# Cull compact groups of nearby detail independently of the canopy.
+			tile_size = 160.0 if distant else minf(96.0, view_distance * 0.6)
 		var tile := Vector2i(floori(at.x / tile_size), floori(at.z / tile_size))
 		var batch_key := "%s_%d_%d_%d" % [model_key, tile.x, tile.y, int(distant)]
 		if not batches.has(batch_key):
-			batches[batch_key] = {"mesh": model.mesh, "transforms": [],
+			batches[batch_key] = {"mesh": model.mesh, "buffer": PackedFloat32Array(),
 					"view_distance": view_distance}
-		batches[batch_key].transforms.append(transform)
+		# MultiMesh stores three rows of four floats per transform. Assigning
+		# the complete buffer also preserves it in a headless PackedScene save.
+		var buffer: PackedFloat32Array = batches[batch_key].buffer
+		buffer.append_array(PackedFloat32Array([
+				basis.x.x, basis.y.x, basis.z.x, at.x,
+				basis.x.y, basis.y.y, basis.z.y, at.y,
+				basis.x.z, basis.y.z, basis.z.z, at.z]))
 		report.placed += 1
 	for batch_key in batches:
 		var batch: Dictionary = batches[batch_key]
 		var multimesh := MultiMesh.new()
 		multimesh.transform_format = MultiMesh.TRANSFORM_3D
 		multimesh.mesh = batch.mesh
-		multimesh.instance_count = batch.transforms.size()
-		for index in multimesh.instance_count:
-			multimesh.set_instance_transform(index, batch.transforms[index])
+		multimesh.instance_count = batch.buffer.size() / 12
+		multimesh.buffer = batch.buffer
 		var node := MultiMeshInstance3D.new()
 		node.name = batch_key
 		node.multimesh = multimesh
-		node.visibility_range_end = batch.view_distance
-		node.visibility_range_end_margin = 24.0
+		if game:
+			_set_game_range(node, batch.view_distance)
+		else:
+			node.visibility_range_end = batch.view_distance
+			node.visibility_range_end_margin = 24.0
 		parent.add_child(node)
 		report.batches += 1
 	return report
@@ -124,7 +205,8 @@ func _model(kind: String, variant: int) -> Dictionary:
 		"boulevard_lamp":
 			_boulevard_lamp()
 		_:
-			return {}
+			if not TREE_MODELS.has(kind): return {}
+			TREE_MODELS[kind].build(self, variant)
 	var mesh := ArrayMesh.new()
 	for color in surfaces:
 		var surface: SurfaceTool = surfaces[color]

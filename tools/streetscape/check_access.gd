@@ -29,6 +29,8 @@ func _run() -> void:
 		circle.append(Vector3(3.12 * sin(angle), 0, -3.12 * cos(angle)))
 	await _walk("assets/streetscape/paloma_civic_fountain.glb", circle)
 	for yaw: float in [0.0, PI * .5]:
+		await _walk_housing(yaw)
+		await _walk_workshops(yaw)
 		await _walk("assets/streetscape/brisa_courtyard_park.glb", [Vector3(-10,0,2.1),
 				Vector3(-9,.024,2.1), Vector3(-6,.024,1.45), Vector3(-2,.024,.2), Vector3(-2,.024,-.65),
 				Vector3(-2,.024,.2), Vector3(1,.024,-.04), Vector3(3.4,.024,-.05), Vector3(3.4,.024,.5),
@@ -44,8 +46,56 @@ func _run() -> void:
 				Vector3(-8.51,1.08,12.76), Vector3(-3.9,0,12.76)], yaw)
 	await _walk("locations/mirador_observatory/observatory.tscn", [Vector3(13.45,0,0),
 			Vector3(7.05,.10,0), Vector3(-2.7,.94,0)])
+	# Board Aster from the apron, reach the aft seats and return without jumping.
+	var apron := Vector3(-5, 0, -4.11)
+	var entrance := Vector3(0, 1.08, -4.11)
+	await _walk("assets/aircraft/aster_sj90.glb", [apron, entrance,
+			Vector3(0, 1.08, 2.35), entrance, apron], deg_to_rad(33))
+	# Check the narrowest parts of the parked motorhome in both directions.
+	var outside := Vector3(3.2, 0, -1.24)
+	var aisle := Vector3(0, .72, -1.24)
+	await _walk("assets/vehicles/mesa_suntrail.glb", [outside, aisle, Vector3(0, .72, -3.0),
+			Vector3(0, .72, 2.08), aisle, outside], PI * .5)
 	print("FIXTURE_ACCESS_CHECK ", JSON.stringify({"waypoints": reached, "errors": errors}))
 	quit(0 if errors.is_empty() else 1)
+
+
+func _walk_workshops(yaw: float) -> void:
+	# Circle the high-wing aircraft, then cross both service bays and the two mill doors.
+	await _walk("assets/architecture/alondra_airworks.glb", [Vector3(-6.66,0,-14.5),
+			Vector3(-6.66,.043,6.93), Vector3(6.72,.043,6.93), Vector3(6.72,.043,-7.23),
+			Vector3(-6.66,.043,-7.23), Vector3(-6.66,0,-14.5)], yaw)
+	await _walk("assets/architecture/rivet_truck_works.glb", [Vector3(8.53,0,-12.5),
+			Vector3(8.53,.036,4.2), Vector3(2.03,.036,4.2), Vector3(2.03,.036,-10.65),
+			Vector3(-5.4,.036,-10.65), Vector3(-5.4,.036,3.8), Vector3(-5.4,0,-12.5)], yaw)
+	await _walk("assets/architecture/redwood_joinery.glb", [Vector3(-1.25,0,-15.4),
+			Vector3(-1.25,.032,-10.65), Vector3(-6.89,.032,-8.08), Vector3(-6.89,.032,-1.15),
+			Vector3(-1.25,.032,-1.15), Vector3(1.2,.032,.54), Vector3(13.45,0,.54),
+			Vector3(1.2,.032,.54), Vector3(-.95,.032,-3), Vector3(-1.25,.032,-8.4),
+			Vector3(-1.25,0,-15.4)], yaw)
+	await _walk("assets/architecture/pelago_boatyard.glb", [Vector3(1.5,0,-13.1),
+			Vector3(1.5,.032,0), Vector3(1.5,0,13.1), Vector3(1.5,0,-13.1)], yaw)
+
+
+func _walk_housing(yaw: float) -> void:
+	# Small vertical seams in the parking slab used to catch the player's feet.
+	for x: float in [-8.25, -4.65, -1.05, 2.55]:
+		await _walk("assets/architecture/azahar_dingbat.glb", [Vector3(x,0,-8.5),
+				Vector3(x,.06,0), Vector3(x,0,8.5), Vector3(x,0,-8.5)], yaw)
+	await _walk("assets/architecture/azahar_dingbat.glb", [Vector3(9.115,0,-8.5),
+			Vector3(9.115,.15,-6.5), Vector3(9.115,0,-8.5)], yaw)
+	await _walk("assets/architecture/mariposa_walkup.glb", [Vector3(0,0,-8.6),
+			Vector3(0,.3,-4.8), Vector3(0,0,-8.6)], yaw)
+	var stairs: Array[Vector3] = [Vector3(-.41,0,-8.4), Vector3(-.41,.065,-5.375)]
+	for floor_index in 3:
+		var landing := .065 + 3.06 * (floor_index + .5)
+		var gallery := landing + 1.53
+		stairs.append_array([Vector3(3.84,landing,-5.375), Vector3(3.84,landing,-3.94),
+				Vector3(-.41,gallery,-3.94), Vector3(-.41,gallery,-2.31), Vector3(-.41,gallery,-5.375)])
+	var descent := stairs.slice(0, -1)
+	descent.reverse()
+	stairs.append_array(descent)
+	await _walk("assets/architecture/canal_gardens.glb", stairs, yaw)
 
 
 func _walk(source: String, route: Array[Vector3], yaw := 0.0) -> void:

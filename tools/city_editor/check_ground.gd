@@ -126,6 +126,45 @@ func _run() -> void:
 			_check(scene.get_node("Objects").get_child_count() == 1 and scene.get_node("Objects").get_child(0).position.is_equal_approx(BENCH_AT) and
 					scene.find_children("*", "Camera3D", true, false).is_empty(), "Export retains the bench at its original elevation")
 			scene.free()
+	await _channel_access()
 	app.free()
 	print("CITY_EDITOR_GROUND_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))
 	quit(0 if errors.is_empty() else 1)
+
+
+func _channel_access() -> void:
+	var doc := app.doc
+	doc.new_empty()
+	var water := doc.add_object(doc.catalog.WATER_ID, Vector3(3, -1.05, 165), 17.4)
+	var harbor := doc.harbor_poses()[0]
+	var dock := doc.Shoreline.dock("canal_32", harbor * Vector3(12.62, 1, -151), doc.harbor_poses())
+	_check(not dock.is_empty(), "Canal mouth snaps to a rotated bank without grid rounding")
+	if dock.is_empty(): return
+	var frame: Transform3D = dock.pose
+	doc.add_road_pose("canal_32", frame)
+	var bridge := Layout.snap("canal_bridge", 0, doc.layout.port_at(0, 1))
+	doc.add_road_pose("canal_bridge", bridge)
+	await _settle()
+	var source := doc.node_for("object", water)
+	_check(source.get("inlets").size() == 1, "The sea wall opens at the channel")
+	var mouth := PhysicsRayQueryParameters3D.create(frame * Vector3(-2, -.65, 0), frame * Vector3(12, -.65, 0))
+	var space := app.stage.get_world_3d().direct_space_state
+	_check(space.intersect_ray(mouth).is_empty(), "No collision wall across the mouth")
+	var bed := _hit(frame * Vector3(7, 0, 0))
+	_check(not bed.is_empty() and absf(bed.position.y + 4.25) < .02, "The construction plane is cut down to the canal bed")
+	for side in [-1, 1]:
+		var ray := PhysicsRayQueryParameters3D.create(bridge * Vector3(1, 2.24, side * 9.4), bridge * Vector3(31, 2.24, side * 9.4))
+		_check(space.intersect_ray(ray).is_empty(), "Continuous promenade under bridge")
+	doc.remove("road", 0)
+	await _settle()
+	_check(source.get("inlets").is_empty(), "Removing the channel restores the bank")
+	doc.undo()
+	await _settle()
+	_check(source.get("inlets").size() == 1 and space.intersect_ray(mouth).is_empty(), "Undo reopens the inlet for navigation")
+	var marina := doc.Shoreline.dock("marina_32", harbor * Vector3(80, 1, -151), doc.harbor_poses())
+	var pier := doc.add_road_pose("marina_32", marina.pose)
+	doc.add_road_pose("quay_32", Layout.snap("quay_32", 0, doc.layout.port_at(pier, 1)))
+	await _settle()
+	_check(source.get("inlets").size() == 3, "Quay and marina join the same tidal basin")
+	var slip := PhysicsRayQueryParameters3D.create(marina.pose * Vector3(29, -.48, 28), marina.pose * Vector3(29, -.48, 39))
+	_check(space.intersect_ray(slip).is_empty(), "Open water from the berth to the bay")

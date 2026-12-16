@@ -9,15 +9,18 @@ func _review() -> void:
 	var list := browser.get_node("%AssetList") as ItemList
 	var search := browser.get_node("%Search") as LineEdit
 	var types := browser.get_node("%ArchitectureTypes") as OptionButton
-	var camera := browser.get_node("%Camera") as Camera3D
 	var capture := "--capture" in OS.get_cmdline_user_args()
 	var directory := "res://.godot/streetscape-preview/" + RenderingServer.get_current_rendering_method()
+	if "--evening" in OS.get_cmdline_user_args():
+		directory += "-evening"
 	if capture:
 		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(directory))
 	if "--streetscape" in OS.get_cmdline_user_args():
 		_require(groups.get_selected_id() == Catalog.Group.STREETSCAPE, "Launcher did not select the street collection")
 	groups.select(Catalog.Group.STREETSCAPE)
 	groups.item_selected.emit(Catalog.Group.STREETSCAPE)
+	if await _capture_selected(browser, list, directory):
+		return
 	var library: Dictionary = Catalog.StreetLibrary.MODELS
 	_require(library.size() > 0 and list.item_count == library.size(), "Incomplete street library")
 	var seen := {}
@@ -51,14 +54,7 @@ func _review() -> void:
 		for collider in colliders:
 			_require(collider.shape is BoxShape3D and collider.get_parent() is StaticBody3D, "Invalid box " + id)
 		if capture:
-			browser.get_node("%GridToggle").button_pressed = false
-			await RenderingServer.frame_post_draw
-			await RenderingServer.frame_post_draw
-			var photo := camera.get_viewport().get_texture().get_image()
-			var frame := _screen_rect(camera, meshes, photo.get_size())
-			_require(frame.has_area(), "Missing projected silhouette " + id)
-			if frame.has_area():
-				_require(photo.get_region(frame).save_png(directory + "/" + id + ".png") == OK, "Save " + id)
+			await _capture_card(browser, directory, id)
 			if row == 0:
 				_require(root.get_texture().get_image().save_jpg(directory + "/catalog.jpg") == OK, "Save catalog")
 		await process_frame

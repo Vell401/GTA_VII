@@ -2,6 +2,9 @@ extends RefCounted
 
 const Surfaces := preload("res://scripts/world/surface_materials.gd")
 const PAVING_SHADER := preload("res://shaders/paving_surface.gdshader")
+const Park := preload("res://tools/surfaces/lawn_studies/park_tuft/variant.gd")
+const Clover := preload("res://tools/surfaces/lawn_studies/clover_court/variant.gd")
+const TRAIL := "worn_path"
 
 const STYLES := {
 	"concrete": {
@@ -50,21 +53,22 @@ const STYLES := {
 		},
 	},
 	"lawn": {
-		"name": "Газон", "color": Color("#63885c"),
-		"shader": preload("res://shaders/courtyard_turf.gdshader"),
-		"finish": {
-			"albedo_map": preload("res://assets/surfaces/grass_albedo.jpg"),
-			"normal_map": preload("res://assets/surfaces/grass_normal.jpg"),
-			"blade_map": preload("res://assets/surfaces/courtyard_turf_blades.png"),
-			"soil_map": preload("res://assets/surfaces/sand_albedo.jpg"),
-		},
+		"name": "Городской сквер", "color": Color("#82976c"),
 	},
+	"clover": {"name": "Клеверный двор", "color": Color("#58794d")},
+	TRAIL: {"name": "Протоптанная тропа", "color": Color("#a58b6a")},
 }
 
 static var _materials: Dictionary[String, Material] = {}
 
+static func is_lawn(id: String) -> bool:
+	return id == "lawn" or id == "clover"
+
 
 static func material_for(id: String) -> Material:
+	if id == "lawn": return Park.ground_material()
+	if id == "clover": return Clover.ground_material()
+	if id == TRAIL: return null
 	if not STYLES.has(id):
 		id = "concrete"
 	if not _materials.has(id):

@@ -38,6 +38,18 @@ const ENGINEERING := {
 	"northspan_crossing": Vector3(-385, 232, 0),
 	"golden_stack": Vector3(-670, 124, 0),
 }
+# West of the cross street, the two housing rows face one another on Tower Street.
+const WEST_APARTMENTS := [
+	"nopal_corner", "bayshore_flats", "mariposa_walkup", "azahar_dingbat", "canal_gardens", "corte_mirto",
+]
+const WEST_HOUSES := ["mesa_starter", "loma_block_house", "silt_creek_house", "delta_singlewide"]
+# Clear the bridge approach at x = -283 and keep the three open workshops together.
+const HARBOR_WORKSHOPS := [
+	"alondra_airworks", "rivet_truck_works", "redwood_joinery", "toro_salvage", "pelago_boatyard",
+]
+const HARBOR_PLANTS := [
+	"cinder_steam_plant", "costa_bottling", "frostline_cold_store", "arroyo_batch_plant", "gaviota_grain",
+]
 const SKYLINE := {
 	"bellweather_tower": Vector3(366, -71, -18), "caldera_commons": Vector3(436, -120, 25),
 	"oceanic_labs": Vector3(397, 12, 9), "vermilion_tower": Vector3(476, 62, -23),
@@ -113,6 +125,7 @@ func _ready() -> void:
 	_add_street_furniture()
 
 	explorer.bounds = GROUNDS
+	explorer.viewpoint_count = 5
 	add_child(explorer)
 	if photo_mode:
 		explorer.set_physics_process(false)
@@ -227,6 +240,10 @@ func _place_building(id: String, site: Vector3) -> void:
 func _add_west_district() -> void:
 	for id: String in ENGINEERING:
 		_place_building(id, ENGINEERING[id])
+	_place_row(WEST_APARTMENTS, -96, -259, 1, 2.2)
+	_place_row(WEST_HOUSES, -96, -264, -1, 5.5)
+	_place_row(HARBOR_WORKSHOPS, 116, -301, 1, 5.0)
+	_place_row(HARBOR_PLANTS, 116, -261, -1, 5.0)
 	_frontage_row("Жильё", 0, -46, 1, 2.8)
 	_frontage_row("Магазин", 0, -46, -1, 2.8)
 	_frontage_row("Общественное здание", 0, -259, 0, 5.0)
@@ -235,12 +252,17 @@ func _add_west_district() -> void:
 
 
 func _frontage_row(category: String, street_z: float, east_edge: float, side: int, gap: float) -> void:
+	var ids: Array[String] = []
+	for entry: Dictionary in Architecture.MODELS:
+		if entry.category == category and not collection.has_node(NodePath(entry.id)):
+			ids.append(entry.id)
+	_place_row(ids, street_z, east_edge, side, gap)
+
+
+func _place_row(ids: Array, street_z: float, east_edge: float, side: int, gap: float) -> void:
 	var south := east_edge
 	var north := east_edge
-	for entry: Dictionary in Architecture.MODELS:
-		var id: String = entry.id
-		if entry.category != category or FRONTAGES.has(id) or ENGINEERING.has(id):
-			continue
+	for id: String in ids:
 		# On a two-sided street, use the shorter row. Measure the rotated facade before moving it.
 		var faces_north := side > 0 or (side == 0 and south >= north)
 		var instance := _building(id)
@@ -337,9 +359,10 @@ func photo_view(skyline: bool) -> void:
 func _visit(index: int) -> void:
 	match index:
 		0: explorer.reveal(_ground(-44, -7, 9.5), _ground(27, 15.0, 5.3))
-		1: explorer.reveal(_ground(-94, -7, 7.5), _ground(-142, 18, 3.8))
+		1: explorer.reveal(_ground(-347, -94, 6.3), _ground(-301, -96, 4.2))
 		2: explorer.reveal(_ground(-5, -290, 101), _ground(-130, -96, 66))
 		3: explorer.reveal(_ground(-235, 181, 32), _ground(-355, 230, 15))
+		4: explorer.reveal(_ground(-296, 112, 6.2), _ground(-337, 127, 3.9))
 
 
 func _show_controls() -> void:
@@ -347,7 +370,7 @@ func _show_controls() -> void:
 	add_child(hud)
 	var hint := Label.new()
 	hint.position = Vector2(18, 12)
-	hint.text = "1  Бульвар Aster Link     2  Жилая улица     3  Башни     4  Инфраструктура\nWASD  Полёт     Q / E  Высота     F  Пешком / полёт     L  Освещение     Tab  Скрыть подсказку"
+	hint.text = "1  Бульвар Aster Link     2  Жилая улица     3  Башни     4  Инфраструктура     5  Промзона\nWASD  Полёт     Q / E  Высота     F  Пешком / полёт     L  Освещение     Tab  Скрыть подсказку"
 	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hint.add_theme_constant_override("outline_size", 4)
 	hint.add_theme_color_override("font_outline_color", Color("#203036"))

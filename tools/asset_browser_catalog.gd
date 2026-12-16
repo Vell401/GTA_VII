@@ -16,6 +16,14 @@ const GROUPS := [
 const PLANT_NAMES := {
 	"palm": "Пальма", "tree": "Лиственное дерево", "pine": "Береговая сосна",
 	"shrub": "Кустарник", "agave": "Агава", "dune_grass": "Дюнная трава",
+	"sycamore": "Платан", "eucalyptus": "Эвкалипт", "italian_cypress": "Кипарис", "magnolia": "Магнолия",
+}
+# Look below the lintels into the workshops and broadside at the suspended boat.
+const ARCHITECTURE_VIEWS := {
+	"alondra_airworks": Vector2(166, 6),
+	"rivet_truck_works": Vector2(161, 8),
+	"redwood_joinery": Vector2(152, 8),
+	"pelago_boatyard": Vector2(125, 10),
 }
 
 
@@ -40,8 +48,11 @@ static func collect() -> Array[Dictionary]:
 
 	for model: Dictionary in Architecture.MODELS:
 		var source := "res://assets/architecture/%s.glb" % model.id
-		entries.append(_entry(Group.ARCHITECTURE, model.id, model.title, source,
-			_imported_scene.bind(source), model.category))
+		var entry := _entry(Group.ARCHITECTURE, model.id, model.title, source,
+				_imported_scene.bind(source), model.category)
+		if ARCHITECTURE_VIEWS.has(model.id):
+			entry.view_angles = ARCHITECTURE_VIEWS[model.id]
+		entries.append(entry)
 
 	for id: String in StreetLibrary.MODELS:
 		var model: Dictionary = StreetLibrary.MODELS[id]
@@ -52,10 +63,10 @@ static func collect() -> Array[Dictionary]:
 		entries.append(entry)
 
 	for kind: String in Streetscape.PLANTS:
+		var source := Streetscape.plant_source(kind)
 		for variant in Streetscape.PLANT_VARIANT_COUNT:
 			var title := "%s · %d" % [PLANT_NAMES.get(kind, kind.capitalize()), variant + 1]
-			entries.append(_entry(Group.PLANTS, "%s/%d" % [kind, variant], title,
-					"res://scripts/streetscape/streetscape_builder.gd", _plant.bind(kind, variant)))
+			entries.append(_entry(Group.PLANTS, "%s/%d" % [kind, variant], title, source, _plant.bind(kind, variant)))
 
 	_add_places_and_transport(entries)
 	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
@@ -88,13 +99,24 @@ static func _plant(parent: Node3D, kind: String, variant: int) -> void:
 	Streetscape.build(parent, [{"kind": kind, "variant": variant, "position": Vector3.ZERO}])
 
 
+static func _train(parent: Node3D) -> void:
+	var train := (load("res://locations/ocean_line/train.tscn") as PackedScene).instantiate()
+	train.prepare_preview()
+	parent.add_child(train)
+
+
 static func _add_places_and_transport(entries: Array[Dictionary]) -> void:
+	# The scene operates the doors and signs. Inspect the size of the underlying GLB.
+	var train := _entry(Group.TRANSIT, "ocean_line", "Поезд Ocean Line",
+			"res://locations/ocean_line/ocean_line_train.glb", _train, "Монорельс")
+	train.search += " ocean_line_train"
+	train.view_angles = Vector2(125.0, 12.0)
+	entries.append(train)
 	const MODELS := [
 		[Group.TRANSIT, "harbor_launch", "Портовый катер", "harbor_fleet/harbor_launch"],
 		[Group.TRANSIT, "bay_ferry", "Паром залива", "harbor_fleet/bay_ferry"],
 		[Group.TRANSIT, "madrigal", "Контейнеровоз Madrigal", "harbor_fleet/madrigal"],
 		[Group.TRANSIT, "juniper_sound", "Контейнеровоз Juniper Sound", "harbor_fleet/juniper_sound"],
-		[Group.TRANSIT, "ocean_line", "Поезд Ocean Line", "ocean_line/train"],
 		[Group.PLACES, "paloma_wheel", "Колесо Палома", "paloma_wheel/wheel"],
 		[Group.PLACES, "casa_de_la_garza", "Каса-де-ла-Гарса", "casa_de_la_garza/villa"],
 		[Group.PLACES, "las_terrazas", "Пентхаус Las Terrazas", "las_terrazas/penthouse"],

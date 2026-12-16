@@ -14,6 +14,7 @@ var minimum_landing_y := -3.0
 var viewpoint_count := 4
 var camera := Camera3D.new()
 var flying := true
+var _footsteps := preload("res://scripts/game/player/footsteps.gd").new()
 var _capsule := CollisionShape3D.new()
 var _speed := 36.0
 var _pitch := 0.0
@@ -21,6 +22,7 @@ var _pitch := 0.0
 
 func _ready() -> void:
 	name = "Visitor"
+	add_child(_footsteps)
 	var shape := CapsuleShape3D.new()
 	shape.height = 1.8
 	shape.radius = .36
@@ -114,6 +116,7 @@ func _physics_process(delta: float) -> void:
 		if is_on_floor() and Input.is_physical_key_pressed(KEY_SPACE):
 			velocity.y = 6.6
 		move_and_slide()
+		_footsteps.travel(self, delta, boost)
 	if bounds.has_area():
 		global_position.x = clampf(global_position.x, bounds.position.x + .5, bounds.end.x - .5)
 		global_position.z = clampf(global_position.z, bounds.position.y + .5, bounds.end.y - .5)
@@ -134,6 +137,7 @@ func _land() -> void:
 
 func _flight(enabled: bool) -> void:
 	flying = enabled
+	_footsteps.reset()
 	_capsule.set_deferred("disabled", enabled)
 	velocity = Vector3.ZERO
 

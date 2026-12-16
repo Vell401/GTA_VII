@@ -375,6 +375,8 @@ func _tune() -> void:
 	tuning = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	tuning.tween_property(tuning_needle,"position:z",6.47,.65)
 	tuning.parallel().tween_property(tuning_knob,"rotation:x",1.77,.65)
+	preload("res://locations/casa_de_la_garza/scripts/foley.gd").play(receiver,
+			preload("res://locations/casa_de_la_garza/art/audio/radio_tune.wav"), -17)
 	receiver.play()
 	for i in signal_lights.size():
 		tuning.tween_interval(.42 if i>0 else .03)

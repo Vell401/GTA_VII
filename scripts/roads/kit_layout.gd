@@ -4,15 +4,19 @@ const Parts := preload("res://scripts/roads/road_parts.gd")
 const RoadCurve := preload("res://scripts/roads/road_curve.gd")
 const DrawnScene := preload("res://assets/roads/drawn_road.tscn")
 const RoadLights := preload("res://scripts/roads/kit_lighting.gd")
+const TrafficSignals := preload("res://scripts/mobility/traffic_signals.gd")
 const Ground := preload("res://scripts/roads/portal_ground.gd")
 const Foundations := preload("res://scripts/roads/kit_foundations.gd")
-const SAVE_VERSION := 2
+const Catalog := preload("res://tools/city_editor/catalog.gd")
+const SAVE_VERSION := 3
 const PROFILE_NAMES := {"avenue": "4 полосы", "street": "2 полосы", "path": "Проход 4,8 м",
 		"park": "Тропа 3,6 м", "street_tunnel": "Тоннель", "avenue_rail_start": "Авеню + рельс",
-		"avenue_rail_end": "Авеню + рельс"}
+		"avenue_rail_end": "Авеню + рельс", "alley": "Переулок 6 м", "canal": "Канал 14 м",
+		"quay_start": "Набережная 6 м", "quay_end": "Набережная 6 м"}
 
 var pieces: Array[Dictionary] = []
 var open_ports: Array[Dictionary] = []
+var joints: Array[Vector4i] = []
 
 
 static func point(values: Array) -> Vector3:
@@ -63,6 +67,12 @@ static func title_for(record: Dictionary) -> String:
 	return RoadCurve.TEMPLATES[record.curve.profile][0] + " по точкам" if record.id == "drawn" else Parts.PARTS[record.id].title
 
 
+static func side_widths(route: Dictionary, side: int) -> Array:
+	if side == 1 and route.has("right_widths"):
+		return route.right_widths
+	return route.get("widths", [])
+
+
 static func mates(a: Dictionary, b: Dictionary) -> bool:
 	return a.get("mate", a.profile) == b.profile and b.get("mate", b.profile) == a.profile
 
@@ -97,6 +107,7 @@ func add_piece(id: String, pose: Transform3D, course: Dictionary = {}) -> int:
 
 func rebuild_ports() -> void:
 	# Group nearby unmatched ports so closing a loop consumes both ends.
+	joints.clear()
 	var cells := {}
 	var ports: Array[Dictionary] = []
 	var used := {}
@@ -116,6 +127,7 @@ func rebuild_ports() -> void:
 							if pose.origin.distance_squared_to(other.pose.origin) < .000025 and pose.basis.x.dot(other.pose.basis.x) < -.99999:
 								mate = j
 			if mate >= 0:
+				joints.append(Vector4i(ports[mate].piece, ports[mate].slot, index, slot))
 				used[mate] = true
 			else:
 				if not cells.has(cell):
@@ -135,6 +147,18 @@ func find_open(piece: int, slot: int) -> int:
 	return -1
 
 
+static func _fitting_pose(item: Dictionary) -> Transform3D:
+	return Transform3D(Basis(Vector3.UP, deg_to_rad(item.get("yaw", 0.0))), point(item.at))
+
+
+func roadside_objects() -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for piece in pieces:
+		for item: Dictionary in Parts.PARTS.get(piece.id, {}).get("fittings", []):
+			result.append({"id": item.id, "pose": piece.pose * _fitting_pose(item)})
+	return result
+
+
 static func instantiate_piece(id: String, course: Dictionary = {}, placement_y := 0.0) -> Node3D:
 	if id == "drawn":
 		var dynamic := DrawnScene.instantiate()
@@ -145,7 +169,101 @@ static func instantiate_piece(id: String, course: Dictionary = {}, placement_y :
 		return null
 	var instance := packed.instantiate() as Node3D
 	Foundations.apply(instance, id, placement_y)
+	var fittings: Array = Parts.PARTS[id].get("fittings", [])
+	if not fittings.is_empty():
+		var catalog := Catalog.new()
+		for item: Dictionary in fittings:
+			var prop := catalog.instantiate_object(item.id)
+			if not prop:
+				push_error("Missing roadside object %s on %s" % [item.id, id])
+				instance.free()
+				return null
+			prop.name = "%s_%d" % [item.id, instance.get_child_count()]
+			prop.transform = _fitting_pose(item)
+			instance.add_child(prop)
 	return instance
+
+
+static func has_shoulder(record: Dictionary) -> bool:
+	var id: String = alignment(record).template_id if record.id == "drawn" else record.id
+	return Parts.PARTS[id].get("shoulder", false)
+
+
+func rebuild_fixtures(parent: Node3D, scene_owner: Node = null) -> void:
+	RoadLights.rebuild(parent, pieces, routes_for, scene_owner)
+	TrafficSignals.rebuild(parent, pieces, scene_owner)
+	_rebuild_transitions(parent, scene_owner)
+
+
+## Only a change of profile needs a descent. Repeated mountain and viaduct
+## tiles, including the tiles inside a drawn bend, keep a continuous shoulder.
+func _rebuild_transitions(parent: Node3D, scene_owner: Node) -> void:
+	var previous := parent.get_node_or_null("ShoulderTransitions")
+	if previous:
+		previous.free()
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var empty := true
+	for pair in joints:
+		var first := has_shoulder(pieces[pair.x])
+		if first == has_shoulder(pieces[pair.z]):
+			continue
+		var index := pair.x if first else pair.z
+		var slot := pair.y if first else pair.w
+		var port := port_at(index, slot)
+		if port.profile not in ["street", "avenue"]:
+			continue
+		var widths: Vector2 = Parts.PROFILES[port.profile]
+		_add_transition(surface, pieces[index], slot, port.pose, widths)
+		empty = false
+	if empty:
+		return
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color("55595a")
+	mat.roughness = .95
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	surface.set_material(mat)
+	surface.generate_normals()
+	var transition := MeshInstance3D.new()
+	transition.name = "ShoulderTransitions"
+	transition.mesh = surface.commit()
+	parent.add_child(transition)
+	transition.owner = scene_owner
+	var body := StaticBody3D.new()
+	transition.add_child(body)
+	body.owner = scene_owner
+	var collider := CollisionShape3D.new()
+	var shape := transition.mesh.create_trimesh_shape()
+	shape.backface_collision = true
+	collider.shape = shape
+	body.add_child(collider)
+	collider.owner = scene_owner
+
+
+static func _add_transition(surface: SurfaceTool, record: Dictionary, slot: int,
+		pose: Transform3D, widths: Vector2) -> void:
+	var previous := PackedVector3Array()
+	for i in 7:
+		var distance := i * .4
+		var frame := pose.translated_local(Vector3.LEFT * distance)
+		if record.id == "drawn":
+			var curve := alignment(record)
+			frame = record.pose * curve.frame_at(distance if slot == 0 else curve.length - distance)
+			if slot == 0:
+				frame = frame.rotated_local(Vector3.UP, PI)
+		var height := .15 * (1.0 - distance / 2.4)
+		var row := PackedVector3Array()
+		for side in [-1, 1]:
+			for pt in [Vector2(widths.x, -.01), Vector2(widths.x, height * .095 / .15),
+					Vector2(widths.x + .055, height), Vector2(widths.y, height), Vector2(widths.y, -.01)]:
+				row.append(frame * Vector3(0, pt.y, side * pt.x))
+		if i > 0:
+			for k in [0, 1, 2, 3, 5, 6, 7, 8]:
+				var a: int = k if k < 5 else k + 1
+				var b: int = k + 1 if k < 5 else k
+				for v in [previous[a], row[a], row[b], previous[a], row[b], previous[b]]:
+					surface.add_vertex(v)
+		previous = row
 
 
 func scene_root() -> Node3D:
@@ -162,7 +280,9 @@ func scene_root() -> Node3D:
 		root.add_child(instance)
 		instance.owner = root
 		Foundations.assign_owner(instance, root)
-	RoadLights.rebuild(root, pieces, routes_for, root)
+		if Parts.PARTS.get(record.id, {}).has("fittings"):
+			Catalog.assign_owners(instance, root)
+	rebuild_fixtures(root, root)
 	var openings := ground_openings()
 	if not openings.is_empty():
 		root.set_meta("terrain_cutouts_xz", openings)
@@ -178,7 +298,7 @@ func subsurface_routes() -> Array:
 	var result := []
 	for record in pieces:
 		var buried_curve: bool = record.id == "drawn" and (record.curve.profile == "tunnel" or
-				(record.curve.profile != "viaduct" and record.pose.origin.y + minf(0, record.curve.end[1]) < -.23))
+				(record.curve.profile not in ["viaduct", "canal"] and record.pose.origin.y + minf(0, record.curve.end[1]) < -.23))
 		if not str(record.id).begins_with("street_tunnel_") and not buried_curve:
 			continue
 		for route: Dictionary in routes_for(record):
@@ -193,7 +313,11 @@ func ground_openings(grade: float = NAN) -> Array:
 	var openings := []
 	for record in pieces:
 		if record.id == "drawn":
-			for section: Array in alignment(record).trench_sections():
+			var curve := alignment(record)
+			if curve.profile == "canal":
+				openings.append_array(curve.channel_cuts(record.pose))
+				continue
+			for section: Array in curve.trench_sections():
 				var ring := PackedVector2Array()
 				for i in 4:
 					var normal: Vector3 = section[4 if i in [0, 3] else 5]
@@ -202,7 +326,8 @@ func ground_openings(grade: float = NAN) -> Array:
 				openings.append(ring)
 			continue
 		for polygon: Array in Parts.PARTS[record.id].get("cuts", []):
-			if is_finite(grade) and record.pose.origin.y - 8.0 >= grade:
+			var bottom := float(Parts.PARTS[record.id].bounds[0][1])
+			if is_finite(grade) and record.pose.origin.y + bottom >= grade:
 				continue
 			var outline := PackedVector2Array()
 			for v: Array in polygon:
@@ -252,12 +377,36 @@ func save_plan(path: String) -> Error:
 	return error
 
 
+## Keep every old socket in place, including the free ones. Editable tangents
+## fill the shorter arms without moving buildings, neighbouring roads or loops.
+func upgrade_plan(version: int) -> void:
+	if version >= 3:
+		return
+	for index in pieces.size():
+		var part: Dictionary = Parts.PARTS.get(pieces[index].id, {})
+		var lengths: Array = part.get("legacy_extensions", [])
+		for slot in lengths.size():
+			var run := float(lengths[slot])
+			if run <= 0.0:
+				continue
+			var port: Dictionary = part.ports[slot]
+			var pose: Transform3D = pieces[index].pose * port_transform(port)
+			var profile: String = "viaduct" if port.profile == "street" and port.at[1] > 0 else port.profile
+			pieces.append({"id": "drawn", "pose": pose, "curve": {"profile": profile,
+					"a": [run / 3.0, 0], "b": [run * 2.0 / 3.0, 0], "end": [run, 0, 0],
+					"ground": -pose.origin.y}})
+
+
+static func supports_version(value: Variant) -> bool:
+	return _number(value) and (value == 1 or value == 2 or value == SAVE_VERSION)
+
+
 func load_plan(path: String) -> Error:
 	var file := FileAccess.open(path, FileAccess.READ)
 	if not file:
 		return FileAccess.get_open_error()
 	var doc: Variant = JSON.parse_string(file.get_as_text())
-	if not doc is Dictionary or not _number(doc.get("version")) or (doc.version != 1 and doc.version != SAVE_VERSION) or not doc.get("pieces") is Array:
+	if not doc is Dictionary or not supports_version(doc.get("version")) or not doc.get("pieces") is Array:
 		return ERR_FILE_CORRUPT
 	var restored: Array[Dictionary] = []
 	for row: Variant in doc.pieces:
@@ -278,6 +427,7 @@ func load_plan(path: String) -> Error:
 				return ERR_INVALID_DATA
 		restored.append(record)
 	pieces = restored
+	upgrade_plan(int(doc.version))
 	rebuild_ports()
 	return OK
 

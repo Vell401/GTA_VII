@@ -21,7 +21,7 @@ static func _slice(ring: PackedVector2Array, a: Vector2, edge: Vector2, sign_: f
 	return [inside, outside]
 
 
-static func build(cuts: Array, floor_mesh: PlaneMesh) -> Mesh:
+static func build(cuts: Array, floor_mesh: PlaneMesh, banks: Array = [], floor_y := 0.0) -> Mesh:
 	if cuts.is_empty():
 		return floor_mesh
 	var half := floor_mesh.size * .5
@@ -35,7 +35,23 @@ static func build(cuts: Array, floor_mesh: PlaneMesh) -> Mesh:
 			for p: Vector2 in [ring[0], ring[i], ring[i + 1]]:
 				surface.set_normal(Vector3.UP)
 				surface.add_vertex(Vector3(p.x, 0, p.y))
-	return surface.commit()
+	var ground := surface.commit()
+	if not banks.is_empty():
+		var concrete := StandardMaterial3D.new()
+		concrete.albedo_color = Color("#aea795")
+		var wall := SurfaceTool.new()
+		wall.begin(Mesh.PRIMITIVE_TRIANGLES)
+		wall.set_material(concrete)
+		for ends: Array in banks:
+			var a: Vector3 = ends[0] - Vector3.UP * floor_y
+			var b: Vector3 = ends[1] - Vector3.UP * floor_y
+			var c := Vector3(b.x, 0, b.z)
+			var d := Vector3(a.x, 0, a.z)
+			for point: Vector3 in [a, b, c, a, c, d, c, b, a, d, c, a]:
+				wall.add_vertex(point)
+		wall.generate_normals()
+		wall.commit(ground)
+	return ground
 
 
 static func subtract(tiles: Array, cuts: Array) -> Array:

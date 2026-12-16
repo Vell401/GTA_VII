@@ -1,13 +1,15 @@
 extends Control
 
+signal plan_synced
+
 const Layout := preload("res://scripts/roads/kit_layout.gd")
 const Parts := preload("res://scripts/roads/road_parts.gd")
 const Lighting := preload("res://scripts/world/coastal_lighting.gd")
 const Overlay := preload("res://tools/roads/port_overlay.gd")
 const Overlap := preload("res://tools/roads/road_overlap.gd")
 const CurveTool := preload("res://tools/roads/curve_tool.gd")
-const RoadLights := preload("res://scripts/roads/kit_lighting.gd")
 const Ground := preload("res://scripts/roads/portal_ground.gd")
+const Shoreline := preload("res://scripts/roads/shoreline.gd")
 const Foundations := preload("res://scripts/roads/kit_foundations.gd")
 const ICONS := preload("res://assets/roads/plan_icons.png")
 const HINT := "ЛКМ по кругу — выбрать стык   ·   ЛКМ с движением — обзор   ·   СКМ — сдвиг   ·   Колесо — масштаб"
@@ -410,10 +412,11 @@ func _refresh() -> void:
 		instance.set_meta("road_id", record.id)
 		instance.transform = record.pose
 		_placed.add_child(instance)
-	RoadLights.rebuild(stage, layout.pieces, Layout.routes_for)
+	layout.rebuild_fixtures(stage)
 	var cuts := layout.ground_openings(stage.get_node("Floor").position.y)
 	if cuts != _cuts:
-		stage.get_node("Floor").mesh = Ground.build(cuts, _floor_mesh)
+		var floor_node := stage.get_node("Floor") as MeshInstance3D
+		floor_node.mesh = Ground.build(cuts, _floor_mesh, Shoreline.banks(layout, []), floor_node.position.y)
 		_cuts = cuts
 	target = clampi(target, 0, layout.open_ports.size() - 1) if not layout.open_ports.is_empty() else -1
 	overlay.ports = layout.open_ports
@@ -642,6 +645,8 @@ func _file_selected(path: String) -> void:
 				_draft_path = path
 		FileAction.EXPORT:
 			error = layout.export_scene(path)
+	if error == OK and _file_action != FileAction.EXPORT:
+		plan_synced.emit()
 	_status(("%s  ·  %s" % [["План открыт", "План сохранён", "Сцена сохранена"][_file_action], path]) if error == OK else "Ошибка файла  ·  %s" % error_string(error))
 
 

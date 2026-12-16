@@ -2,6 +2,7 @@ extends RefCounted
 
 ## Extend the existing pier shafts of a fixed module when placed above their cast footings.
 const BASE := {"viaduct_rise_8": -.45, "viaduct_span_32": -8.45, "stack_interchange": -.45,
+		"diamond_interchange": -.45, "clover_interchange": -.45, "trumpet_interchange": -.45,
 		"avenue_ramp_4": -9.65, "northspan_approach": -9.65}
 const PIER_MATERIAL := "Salt washed pier concrete"
 const NODE_NAME := &"PierFoundations"

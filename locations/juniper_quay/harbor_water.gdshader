@@ -3,10 +3,11 @@ render_mode diffuse_burley, specular_schlick_ggx;
 
 varying vec3 world_position;
 varying float basin_z;
+uniform bool shore_water = false;
 
 void vertex() {
 	world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	basin_z = VERTEX.z;
+	basin_z = shore_water ? -152.0 : VERTEX.z;
 }
 
 void fragment() {

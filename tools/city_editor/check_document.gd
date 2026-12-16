@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Document := preload("res://tools/city_editor/document.gd")
+const Validator := preload("res://tools/city_editor/validate_plan.gd")
 const Lighting := preload("res://scripts/world/coastal_lighting.gd")
 const Catalog := preload("res://tools/city_editor/catalog.gd")
 const STUDIO := "res://.godot/city-editor-document/"
@@ -28,6 +29,7 @@ func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(output)
 	root.add_child(stage)
 	_check(doc.bind_stage(stage) == OK and doc.new_starter() == OK, "Instantiate the editable district")
+	_check(doc.presentation.get("traffic", false) and not doc.dirty, "The starter enables traffic without an edit")
 	var summary := {"catalog": doc.catalog.entries().size(), "starter_roads": doc.layout.pieces.size(), "starter_objects": doc.objects.size()}
 	var bounds := doc.bounds_for("road", 0)
 	for placed in doc.entries():
@@ -49,6 +51,8 @@ func _run() -> void:
 		await _capture()
 	_history()
 	await _files()
+	_motion_settings()
+	await _layers()
 	doc.bind_stage(null)
 	stage.free()
 	summary.merge({"checks": checks, "errors": failures})
@@ -164,6 +168,7 @@ func _files() -> void:
 	doc.set_transform("object", prop, Vector3(110, .3, 20), 0)
 	_check(doc.dirty and not doc.can_redo(), "Branching before the saved revision invalidates redo")
 	_check(doc.load_json(json) == OK and not doc.dirty and not doc.can_undo(), "Open the saved plan with a clean history")
+	_check(not doc.presentation.get("traffic", false), "Old plans default to no traffic")
 	_check(doc.objects.size() == 3 and doc.layout.pieces[drawn].curve.reverse and
 			doc.entry("object", prop).position.is_equal_approx(Vector3(112, .3, 20)) and
 			is_equal_approx(doc.entry("object", car).scale_num, 1.5), "Object pose, scale and cubic parameters survive round trip")
@@ -224,6 +229,152 @@ func _files() -> void:
 		_write(old, legacy)
 		_check(doc.load_json(old) == OK and doc.layout.pieces.size() == version and doc.objects.is_empty() and
 				doc.file_path.is_empty() and doc.dirty, "Import road plan v%d as a fresh document" % version)
+
+
+func _motion_settings() -> void:
+	var settings := Document.new()
+	var path := output + "/movement.json"
+	_check(settings.traffic_seed == 517 and settings.traffic_variation == 1.0
+			and settings.set_traffic_options(517, 1.0) and not settings.dirty and settings.presentation.is_empty(),
+			"Missing movement settings keep their defaults without upgrading old plans")
+	_check(not settings.set_traffic_options(-1, .7) and not settings.set_traffic_options(1.5, 1)
+			and not settings.set_traffic_options(10, NAN) and not settings.set_traffic_options(1, INF)
+			and not settings.dirty and not settings.can_undo(), "Reject invalid options before touching history")
+	_check(settings.set_traffic_options(0, 0) and settings.set_traffic_options(0, 0.0)
+			and settings.undo() and not settings.dirty and settings.presentation.is_empty()
+			and settings.redo() and settings.traffic_seed == 0 and settings.traffic_variation == 0,
+			"Zero is valid. Undo removes both absent fields and skips repeated input")
+	_check(settings.save_json(path) == OK, "Save motion settings independently of routes and automatic traffic")
+	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	_check(data.version == 3 and not data.presentation.has("traffic") and settings.load_json(path) == OK
+			and settings.traffic_seed == 0 and settings.traffic_variation == 0, "Motion-only plan uses version 3")
+	for field: String in ["traffic_seed", "traffic_variation"]:
+		var invalid := [-1, null, false, "10", .75, 2147483648] if field == "traffic_seed" else [-.01, null, false, "0.5", 1.01]
+		for value: Variant in invalid:
+			data.presentation = {field: value}
+			_write(path, data)
+			_check(settings.load_json(path) == ERR_INVALID_DATA and settings.load_problem.contains(field)
+					and not settings.dirty and settings.traffic_seed == 0 and settings.traffic_variation == 0,
+					"Reject malformed %s value %s without replacing the open plan" % [field, str(value)])
+
+
+func _layers() -> void:
+	doc.new_empty()
+	_check(not doc.presentation.get("traffic", false) and doc.terrain.is_empty()
+			and doc.routes.is_empty() and doc.plantings.is_empty(), "Empty plans start with all optional features off")
+	doc.add_road("street_straight_32", Vector3.ZERO)
+	doc.add_road("street_straight_32", Vector3.RIGHT * 32)
+	doc.add_surface({"style": "lawn", "rect": [0, 7, 32, 15]})
+	var original := output + "/paving.json"
+	_check(doc.save_json(original) == OK, "Save the baseline paving plan")
+	var baseline: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(original))
+	_check(baseline.version == 2 and not baseline.has("terrain") and not baseline.has("routes") and
+			not baseline.has("plantings"), "Paving alone still saves as a compact v2 plan")
+	var same_road := doc.node_for("road", 0)
+	var road_revision := doc.road_revision
+	var terrain_revision := doc.terrain_revision
+	var route_revision := doc.route_revision
+	var changes: Array[int] = []
+	var notice := func() -> void: changes.append(doc.terrain_revision)
+	doc.changed.connect(notice)
+	var pad := {"op": "flatten", "center": [95, 25], "size": [12, 12], "height": 3.25}
+	var stroke := {"op": "raise", "points": [[89, 15], [95, 22]], "radius": 4, "strength": 1.5}
+	var route := {"name": "Портовая", "mode": "car", "points": [[2, 1.8], [60, 0, 1.8]], "count": 1}
+	_check(not doc.replace_layer("objects", []) and not doc.replace_layer("terrain", [pad, {}]) and
+			not doc.replace_layer("routes", [route, null]) and not doc.replace_layer("plantings", [false]) and
+			not doc.dirty and changes.is_empty(), "Reject an invalid layer or row before changing any history")
+	_check(doc.replace_layer("terrain", [stroke, pad]) and doc.replace_layer("terrain", [stroke, pad])
+			and doc.dirty and changes.size() == 1 and changes[0] == terrain_revision + 1,
+			"One change and one terrain revision for a whole layer, no edit on a duplicate")
+	stroke.points[0][0] = 900
+	_check(doc.undo() and not doc.dirty and doc.terrain.is_empty() and doc.redo() and
+			doc.terrain.size() == 2 and doc.terrain[0].points[0][0] == 89 and doc.terrain_revision == terrain_revision + 3,
+			"Undo and redo preserve an independent copy of the complete brush geometry")
+	_check(doc.replace_layer("routes", [route]) and doc.set_traffic(true) and doc.set_traffic(true)
+			and doc.route_revision == route_revision + 2 and changes.size() == 5,
+			"Route and traffic edits invalidate motion independently of terrain")
+	_check(doc.undo() and not doc.presentation.has("traffic") and doc.undo() and doc.routes.is_empty()
+			and doc.redo() and doc.redo() and doc.presentation.get("traffic", false),
+			"Traffic undo restores an omitted flag and route undo restores all anchors")
+	doc.changed.disconnect(notice)
+	var planting_revision := doc.planting_revision
+	var grove := {"species": ["live_oak"], "points": [[92, 27], [98, 27]], "pattern": "row",
+			"radius": 1, "spacing": 6, "seed": 37}
+	_check(doc.replace_layer("plantings", [grove]) and doc._planting_node.count == 2
+			and doc.undo() and not doc._planting_node and doc.redo() and doc._planting_node.count == 2
+			and doc.planting_revision == planting_revision + 3 and doc.routes.size() == 1,
+			"Adding and undoing a grove preserves terrain and routes")
+	_check(doc.road_revision == road_revision and doc.node_for("road", 0) == same_road,
+			"Layer history leaves static road instances and buffers alone")
+	_check(doc.set_traffic_options(2147483647, .375) and doc.road_revision == road_revision
+			and doc.node_for("road", 0) == same_road, "Movement options keep static instance identity")
+	var path := output + "/layers.json"
+	_check(doc.save_json(path) == OK, "Save combined district")
+	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	_check(data.version == 3 and data.terrain.size() == 2 and data.plantings.size() == 1
+			and data.routes.size() == 1 and data.presentation.traffic
+			and data.presentation.traffic_seed == 2147483647 and data.presentation.traffic_variation == .375,
+			"Layered plan records complete optional sections")
+	_check(doc.load_json(path) == OK and not doc.dirty and not doc.can_undo() and doc.layout.joints.size() == 1
+			and doc.surfaces.size() == 1 and doc.terrain[1].height == 3.25 and doc.routes[0].points[1][0] == 60
+			and doc.presentation.get("traffic", false) and doc._planting_node.count == 2
+			and doc.traffic_seed == 2147483647 and doc.traffic_variation == .375
+			and Validator.route_problems(doc).is_empty(), "Paving, raised grove, road joints and valid traffic reopen together")
+	doc.select("road", 0)
+	same_road = doc.node_for("road", 0)
+	doc.set_traffic(false)
+	var live_grove := doc._planting_node
+	var invalid := output + "/invalid-layers.json"
+	for pair: Array in [["terrain", {}], ["terrain", [pad, {"op": "bad"}]], ["routes", [route, 1]],
+			["plantings", [null]], ["presentation", {"traffic": 1}], ["version", 3.5]]:
+		var broken := data.duplicate()
+		broken[pair[0]] = pair[1]
+		_write(invalid, broken)
+		_check(doc.load_json(invalid) != OK and (pair[0] == "version" or doc.load_problem.contains(pair[0]))
+				and doc.file_path == path and doc.dirty and doc.node_for("road", 0) == same_road
+				and doc.selection == {"kind": "road", "index": 0} and doc.can_undo() and not doc.presentation.traffic
+				and live_grove == doc._planting_node,
+				"Reject malformed %s with no change to the live district, history or path" % pair[0])
+	_check(doc.undo() and not doc.dirty, "Undo still returns to the saved layers after failed loads")
+	var scene_path := output + "/layers.tscn"
+	_check(doc.export_scene(scene_path) == OK, "Export layered district")
+	var packed := ResourceLoader.load(scene_path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+	_check(packed != null, "Reopen layered district")
+	if packed:
+		var instance := packed.instantiate() as Node3D
+		root.add_child(instance)
+		await physics_frame
+		await physics_frame
+		var hit := _ray(Vector3(95, 8, 25), Vector3(95, -2, 25))
+		_check(instance.has_node("Terrain") and instance.has_node("Surfaces") and
+				not hit.is_empty() and absf(hit.position.y - 3.25 - Document.Ground.LEVEL) < .005,
+				"Exported paving and baked terrain retain the designed elevation and collision")
+		var trees := instance.get_node_or_null("Plantings")
+		var motion := instance.get_node_or_null("CityMotion") as Document.CityMotion
+		_check(trees and trees.find_children("*", "CollisionShape3D", true, false).size() == 2
+				and motion and motion.itineraries.size() > 1 and motion.itineraries[0].name == route.name
+				and motion.traffic_seed == doc.traffic_seed and motion.traffic_variation == doc.traffic_variation
+				and motion.actors.any(func(actor) -> bool: return actor.active and actor.metres > 0),
+				"Reopened scene contains the grove, authored path and moving background traffic")
+		instance.free()
+	_check_routes(data)
+	_check(doc.load_json(original) == OK and doc.terrain.is_empty() and doc.routes.is_empty()
+			and doc.plantings.is_empty() and not doc._planting_node
+			and not doc.presentation.get("traffic", false) and doc.traffic_seed == 517
+			and doc.traffic_variation == 1.0, "Opening v2 clears all v3 layers")
+
+
+func _check_routes(data: Dictionary) -> void:
+	var path := output + "/unresolved.json"
+	data.routes.append({"name": "Против движения", "mode": "car", "points": [[30, 1.8], [2, 1.8]]})
+	data.routes.append({"id": "missing", "mode": "walk", "points": [[2, 5.4], [500, 70]]})
+	_write(path, data)
+	_check(doc.load_json(path) == OK and doc.routes.size() == 3, "Broken paths remain editable in a valid plan")
+	var problems := Validator.route_problems(doc)
+	_check(problems.size() == 2 and problems[0].contains("routes[1] «Против движения»")
+			and problems[1].contains("routes[2] «missing»"), "Validator identifies each unreachable route and its reason")
+	_check(doc.replace_layer("routes", [doc.routes[0]]) and Validator.route_problems(doc).is_empty()
+			and doc.undo() and Validator.route_problems(doc).size() == 2, "Route repairs and undo revalidate on the live network")
 
 
 static func _write(path: String, data: Dictionary) -> void:

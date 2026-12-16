@@ -3,10 +3,16 @@ extends Control
 const Document := preload("res://tools/city_editor/document.gd")
 const Navigation := preload("res://tools/city_editor/navigation.gd")
 const RoadTool := preload("res://tools/city_editor/road_tool.gd")
+const TerrainTool := preload("res://tools/city_editor/terrain_tool.gd")
+const PlantingsTool := preload("res://tools/city_editor/plantings_tool.gd")
+const RoutesTool := preload("res://tools/city_editor/routes_tool.gd")
+const CityMotion := preload("res://scripts/mobility/city_motion.gd")
+const MenuSounds := preload("res://scripts/audio/menu_sounds.gd")
 const Ground := preload("res://tools/city_editor/ground.gd")
 const Outline := preload("res://tools/city_editor/selection_overlay.gd")
 const Placement := preload("res://tools/city_editor/placement.gd")
 const Shell := preload("res://tools/city_editor/shell.gd")
+const ModeHost := preload("res://tools/city_editor/mode_host.gd")
 const Panels := preload("res://tools/city_editor/panels.gd")
 const Lighting := preload("res://scripts/world/coastal_lighting.gd")
 const Walkers := preload("res://tools/city_editor/preview_walkers.gd")
@@ -14,6 +20,7 @@ const StorefrontPreview := preload("res://tools/city_editor/storefront_preview.g
 const START_EYE := Vector3(54, 52, 68)
 const START_FOCUS := Vector3(-16, .5, 9.6)
 const PAVING_EXAMPLE := "res://tools/city_editor/examples/paving_court.json"
+const NORTHSPAN_EXAMPLE := "res://tools/city_editor/examples/northspan.json"
 
 @onready var viewport: SubViewport = %Viewport
 @onready var stage: Node3D = %Stage
@@ -27,15 +34,18 @@ var ground := Ground.new()
 var outline := Outline.new()
 var placement := Placement.new()
 var shell := Shell.new()
+var modes := ModeHost.new()
 var panels := Panels.new()
 var lighting := Lighting.new()
 var walkers := Walkers.new()
+var motion := CityMotion.new()
 var files := FileDialog.new()
 var confirm := ConfirmationDialog.new()
 var evening := false
 var _file_action := ""
 var _pending := ""
-var _revision := -1
+var _road_revision := -1
+var _terrain_revision := -1
 var _basins: Array[Transform3D] = []
 var _storefronts: Array[Dictionary] = []
 var _view_dirty := true
@@ -43,9 +53,15 @@ var _was_over_canvas := false
 var _cursor := Vector2.ZERO
 var _status_until := 0
 var _quit_policy := true
+var _sounds: MenuSounds
 
 
 func _ready() -> void:
+	if DisplayServer.get_name() != "headless":
+		_sounds = MenuSounds.new()
+		add_child(_sounds)
+		doc.edit_applied.connect(func(_kind: String, action: String) -> void:
+			_sounds.cue("undo" if action == "undo" else "place"))
 	var window := get_window()
 	window.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
 	window.content_scale_factor = 1.0
@@ -55,21 +71,29 @@ func _ready() -> void:
 	_resize_preview()
 	stage.add_child(ground)
 	stage.add_child(lighting)
-	lighting.follow(camera, [], null)
+	stage.add_child(motion)
+	lighting.follow(camera, [], motion, _storefronts)
 	doc.bind_stage(%Authored)
 	add_child(navigation)
 	navigation.setup(stage, camera, canvas)
 	stage.add_child(walkers)
 	add_child(roads)
-	roads.setup(stage, camera, canvas, doc)
+	roads.setup(stage, camera, canvas, doc, ground)
 	canvas.add_child(outline)
 	outline.setup(camera)
-	placement.setup(doc, stage, camera, outline, roads)
+	placement.setup(doc, stage, camera, outline, roads, ground)
 	roads.set_grid(placement.snap, placement.grid_step)
 	add_child(shell)
 	shell.setup(remember_panels and not OS.get_cmdline_user_args().has("--editor-qa"))
 	panels.setup(shell, doc)
+	placement.planners = {"terrain": TerrainTool.new(), "plantings": PlantingsTool.new(), "routes": RoutesTool.new()}
+	for id: String in placement.planners:
+		var tool: Control = placement.planners[id]
+		canvas.add_child(tool)
+		tool.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		tool.setup(self, shell.panes[id])
 	_make_dialogs()
+	add_child(modes)
 	_connect_editor()
 	evening = OS.get_cmdline_user_args().has("--evening")
 	_replace_plan("starter")
@@ -86,7 +110,7 @@ func _resize_preview() -> void:
 func _connect_editor() -> void:
 	shell.command.connect(command)
 	shell.focus_view_changed.connect(_clean_view)
-	shell.panel_changed.connect(func(_id: String, _opened: bool) -> void: _view_dirty = true)
+	shell.panel_changed.connect(_panel_changed)
 	panels.action.connect(command)
 	panels.asset_chosen.connect(_choose_asset)
 	panels.scene_chosen.connect(func(kind: String, index: int) -> void: doc.select(kind, index))
@@ -106,34 +130,60 @@ func _connect_editor() -> void:
 	navigation.camera_moved.connect(_camera_moved)
 	navigation.walking_changed.connect(_walking_changed)
 	canvas.gui_input.connect(_canvas_input)
-	canvas.mouse_entered.connect(func() -> void: _cursor = canvas.get_local_mouse_position())
-	canvas.mouse_exited.connect(func() -> void:
-		if not navigation.walking and not placement.is_dragging(): placement.leave())
+	canvas.mouse_entered.connect(func() -> void:
+		_cursor = canvas.get_local_mouse_position()
+		_view_dirty = true)
+	canvas.mouse_exited.connect(_leave_canvas)
 	placement.feedback.connect(notice)
 	placement.focus_requested.connect(_frame_selection)
 	doc.changed.connect(_document_changed)
 	doc.selection_changed.connect(_selection_changed)
 	doc.history_changed.connect(_update_history)
-	get_window().focus_exited.connect(func() -> void: placement.finish_drag(false))
+	get_window().focus_exited.connect(_suspend_edit)
+	get_window().focus_entered.connect(func() -> void: _view_dirty = true)
 	_quit_policy = get_tree().auto_accept_quit
 	get_tree().auto_accept_quit = false
-	get_window().close_requested.connect(func() -> void: _guard("quit"))
+	modes.quit_requested.connect(_guard.bind("quit"))
+
+
+func _panel_changed(id: String, opened: bool) -> void:
+	_view_dirty = true
+	if opened and id in placement.planners and shell.active[1] == id:
+		if placement.mode != id: command(id)
+	elif placement.planner and shell.active[1] != placement.mode:
+		command("select")
+
+
+func _leave_canvas() -> void:
+	if navigation.walking and not navigation.walk_tools_open: return
+	if placement.planner: placement.finish_drag(false)
+	if not placement.is_dragging(): placement.leave()
+
+
+func _suspend_edit() -> void:
+	placement.finish_drag(false)
+	placement.leave()
+	if placement.planner: command("select")
+	_view_dirty = true
 
 
 func _document_changed() -> void:
 	ground.material.set_shader_parameter("coastal_ground", doc.presentation.get("coastal_ground", false))
 	var basins := doc.harbor_poses()
-	if _revision != doc.road_revision or _basins != basins:
-		ground.refresh(doc.layout, basins)
-		_revision = doc.road_revision
+	if _road_revision != doc.road_revision or _terrain_revision != doc.terrain_revision or _basins != basins:
+		ground.refresh(doc.layout, basins, doc.terrain)
+		_road_revision = doc.road_revision
+		_terrain_revision = doc.terrain_revision
 		_basins = basins
-	walkers.refresh(doc.presentation.get("walkers", []), navigation.walker, camera)
-	var storefronts: Array[Dictionary] = []
+	motion.refresh(doc, camera, navigation.walker)
+	walkers.refresh(doc.presentation.get("walkers", []), navigation.walker, camera,
+			doc.traffic_seed, doc.traffic_variation)
+	var storefronts := StorefrontPreview.fixtures(doc.layout.roadside_objects())
 	if doc.presentation.get("lit_storefronts", false):
-		storefronts = StorefrontPreview.fixtures(doc.objects)
+		storefronts.append_array(StorefrontPreview.fixtures(doc.objects))
 	if _storefronts != storefronts:
 		_storefronts = storefronts
-		lighting.follow(camera, [], null, _storefronts)
+		lighting.follow(camera, [], motion, _storefronts)
 	var display_name := doc.title
 	if display_name == "Без названия" and not doc.file_path.is_empty():
 		display_name = doc.file_path.get_file().get_basename()
@@ -158,6 +208,7 @@ func _update_history() -> void:
 
 
 func _choose_asset(id: String) -> void:
+	if _sounds: _sounds.cue("browse")
 	placement.choose(id)
 	canvas.grab_focus()
 	_tool_changed()
@@ -258,7 +309,7 @@ func _camera_moved(position_: Vector3) -> void:
 
 
 func _walking_changed(on: bool) -> void:
-	placement.finish_drag(false)
+	_suspend_edit()
 	_status_until = 0
 	shell.set_walking(on)
 	if on: shell.set_focus_view(false)
@@ -269,8 +320,7 @@ func _walking_changed(on: bool) -> void:
 
 
 func _clean_view(on: bool) -> void:
-	placement.finish_drag(false)
-	placement.leave()
+	_suspend_edit()
 	outline.show_selection = not on
 	outline.queue_redraw()
 	roads.preview.visible = not on and roads.active
@@ -279,7 +329,7 @@ func _clean_view(on: bool) -> void:
 
 
 func _walk_tools(on: bool) -> void:
-	placement.finish_drag(false)
+	_suspend_edit()
 	navigation.set_walk_tools(on)
 	shell.set_walk_tools(on)
 	outline.reticle = not on
@@ -296,7 +346,7 @@ func _process(_delta: float) -> void:
 		return
 	var reticle := navigation.walking and not navigation.walk_tools_open
 	var over := reticle or get_viewport().gui_get_hovered_control() == canvas or placement.is_dragging()
-	if _view_dirty or _was_over_canvas != over:
+	if _view_dirty or _was_over_canvas != over or (over and placement.planner):
 		if over:
 			placement.hover(canvas.size * .5 if reticle else _cursor)
 		else:
@@ -350,10 +400,11 @@ func _input(event: InputEvent) -> void:
 		match key:
 			KEY_TAB: action = "focus_view"
 			KEY_ESCAPE: action = "back"
-			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6:
-				action = ["select", "place", "move", "rotate", "curve", "pave"][key - KEY_1]
+			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9:
+				action = Shell.TOOLS.keys()[key - KEY_1]
 			KEY_ENTER, KEY_KP_ENTER:
-				if placement.mode == "pave": action = "finish_paving"
+				if placement.planner: action = "finish_plan"
+				elif placement.mode == "pave": action = "finish_paving"
 			KEY_R: action = "rotate_part"
 			KEY_F: action = "frame"
 			KEY_L: action = "evening"
@@ -371,19 +422,25 @@ func command(id: String) -> void:
 		var panel := id.trim_prefix("toggle_")
 		shell.set_panel(panel, not shell.opened[panel])
 		return
+	if id in Shell.TOOLS:
+		if id == "place" and placement.asset.is_empty():
+			if navigation.walking and not navigation.walk_tools_open: _walk_tools(true)
+			shell.set_panel("catalog", true)
+			shell.set_tool(placement.mode)
+			notice("Выбери модель в каталоге.")
+			return
+		var panel := "paving" if id == "pave" else id
+		if id == "pave" or id in placement.planners:
+			if navigation.walking and not navigation.walk_tools_open: _walk_tools(true)
+		placement.set_mode(id)
+		if (id == "pave" or placement.planner) and shell.active[1] != panel:
+			shell.set_panel(panel, true)
+		canvas.grab_focus()
+		_tool_changed()
+		return
 	match id:
-		"select", "move", "rotate", "curve", "place", "pave":
-			if id == "place" and placement.asset.is_empty():
-				if navigation.walking and not navigation.walk_tools_open: _walk_tools(true)
-				shell.set_panel("catalog", true)
-				notice("Выбери модель в каталоге.")
-				return
-			placement.set_mode(id)
-			if id == "pave":
-				if navigation.walking and not navigation.walk_tools_open: _walk_tools(true)
-				shell.set_panel("paving", true)
-				canvas.grab_focus()
-			_tool_changed()
+		"finish_plan":
+			if placement.planner: placement.planner.finish()
 		"finish_paving":
 			if placement.mode == "pave": placement.paving.finish()
 		"edit_paving":
@@ -406,8 +463,12 @@ func command(id: String) -> void:
 			else:
 				shell.set_focus_view(not shell.focus_view)
 		"evening": _set_evening(not evening)
+		"show_fps": shell.fps_counter.set_enabled(not shell.fps_counter.visible)
 		"back":
-			if placement.is_dragging():
+			if placement.planner:
+				if not placement.planner.cancel(): command("select")
+				else: _tool_changed()
+			elif placement.is_dragging():
 				placement.finish_drag(false)
 			elif placement.mode == "pave" and placement.paving.back():
 				_view_dirty = true
@@ -433,11 +494,14 @@ func command(id: String) -> void:
 				var s := doc.selection
 				if id == "delete": doc.remove(s.kind, s.index)
 				else: doc.duplicate_selection(Vector3.BACK * (doc.bounds_for(s.kind, s.index).size.z + 1.0))
-		"new", "starter", "open", "paving_example": _guard(id)
+		"new", "starter", "open", "paving_example", "northspan_example": _guard(id)
 		"save":
 			if doc.file_path.is_empty(): _file_dialog("save_as")
 			else: _file_result("save_as", doc.file_path)
 		"save_as", "export": _file_dialog(id)
+		"play", "play_plan", "catalog_3d", "workshop", "district", "villa":
+			_suspend_edit()
+			modes.open.call_deferred(id)
 
 
 func notice(message: String) -> void:
@@ -447,7 +511,9 @@ func notice(message: String) -> void:
 
 func _show_hint() -> void:
 	if _status_until > Time.get_ticks_msec(): return
-	if navigation.walking:
+	if placement.planner:
+		shell.status.text = placement.planner.hint()
+	elif navigation.walking:
 		shell.status.text = "Пешком   ·   Tab — вернуться к ходьбе" if navigation.walk_tools_open else "Пешком   ·   WASD — идти    Пробел — прыжок    Tab — инструменты    Esc — полёт"
 	elif roads.active:
 		shell.status.text = roads.hint
@@ -478,9 +544,7 @@ func _make_dialogs() -> void:
 
 func _modal_changed() -> void:
 	navigation.set_enabled(not files.visible and not confirm.visible)
-	placement.finish_drag(false)
-	placement.leave()
-	_view_dirty = true
+	_suspend_edit()
 
 
 func _guard(id: String) -> void:
@@ -496,6 +560,7 @@ func _guarded_action(id: String) -> void:
 		"quit": get_tree().quit()
 		"open": _file_dialog(id)
 		"paving_example": _file_result(id, PAVING_EXAMPLE)
+		"northspan_example": _file_result(id, NORTHSPAN_EXAMPLE)
 		"new", "starter": _replace_plan(id)
 
 
@@ -514,9 +579,12 @@ func _file_dialog(id: String) -> void:
 
 func _file_result(id: String, path: String) -> void:
 	var error := OK
-	if id in ["open", "paving_example"]:
-		placement.finish_drag(false)
-		error = doc.load_json(path, id == "paving_example")
+	var opening := id in ["open", "paving_example", "northspan_example"]
+	# Direct Ctrl+S on an existing plan bypasses the modal dialog. Roll back
+	# a held brush before saving the committed document and notifying tools.
+	placement.finish_drag(false)
+	if opening:
+		error = doc.load_json(path, id != "open")
 		if error == OK:
 			navigation.set_walking(false)
 			command("select")
@@ -533,10 +601,12 @@ func _file_result(id: String, path: String) -> void:
 		if path.get_extension().is_empty(): path += ".json"
 		error = doc.save_json(path)
 	if error == OK:
-		var done: String = {"open":"Открыт план", "paving_example":"Открыт пример", "save_as":"Сохранён план", "export":"Сохранена сцена"}[id]
+		var done: String = {"open":"Открыт план", "paving_example":"Открыт пример", "northspan_example":"Открыт пример", "save_as":"Сохранён план", "export":"Сохранена сцена"}[id]
+		if not opening and _sounds:
+			_sounds.cue("save")
 		notice("%s · %s" % [done, path.get_file()])
 	else:
-		var detail := doc.load_problem if id in ["open", "paving_example"] else ""
+		var detail := doc.load_problem if opening else ""
 		notice("Ошибка файла · %s · %s" % [path.get_file(), detail if not detail.is_empty() else error_string(error)])
 
 

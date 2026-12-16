@@ -26,18 +26,16 @@ def bake(model_id):
     model = Model()
     design["build"](model)
     asset = ArchitectureGltf(model_id, design["TITLE"], design["CATEGORY"], model)
+    triangles = sum(len(s.indices)//3 for s in model.surfaces.values())
+    if "build_extension" in design:
+        # A removable second section shares the mast's palette and pivot.
+        extension = Model()
+        design["build_extension"](extension)
+        node = asset.node("Extension", mesh=asset.add_mesh("Extension", extension))
+        asset.doc["nodes"][asset.doc["scenes"][0]["nodes"][0]]["children"] = [node]
+        triangles += sum(len(s.indices)//3 for s in extension.surfaces.values())
     asset.doc["asset"]["generator"] = "Luma Bay streetscape"
-    if design.get("LIGHTS"):
-        extension = "KHR_lights_punctual"
-        lights = []
-        asset.doc.setdefault("extensionsUsed", []).append(extension)
-        asset.doc.setdefault("extensions", {})[extension] = {"lights": lights}
-        root = asset.doc["nodes"][asset.doc["scenes"][0]["nodes"][0]]
-        for node, light in design["LIGHTS"]:
-            index = len(lights)
-            lights.append(light)
-            child = asset.node(**node, extensions={extension: {"light": index}})
-            root.setdefault("children", []).append(child)
+    asset.add_lights(design.get("LIGHTS"))
     extras = asset.doc["scenes"][0]["extras"]
     for center, size, yaw in design["COLLIDERS"]:
         if (len(center) != 3 or len(size) != 3 or min(size) <= 0
@@ -55,7 +53,7 @@ def bake(model_id):
     path = DEST / f"{model_id}.glb"
     embedded_textures(path, basis_universal=True, import_script="res://tools/streetscape/import_prop.gd")
     replace_if_changed(path, asset.bytes())
-    print(f"{model_id}: {sum(len(s.indices)//3 for s in model.surfaces.values())} triangles")
+    print(f"{model_id}: {triangles} triangles")
 
 
 def write_library():

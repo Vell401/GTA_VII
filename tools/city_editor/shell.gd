@@ -2,15 +2,24 @@ extends Control
 
 const UI := preload("res://tools/city_editor/ui_style.gd")
 const Glyph := preload("res://tools/city_editor/glyph.gd")
-const PANELS := {"catalog": "Каталог", "scene": "Сцена", "inspector": "Инспектор", "road": "Дороги", "paving": "Покрытия", "view": "Вид"}
-const TOOLS := {"select": "Выбрать", "place": "Поставить", "move": "Переместить", "rotate": "Повернуть", "curve": "Кривая", "pave": "Уложить покрытие"}
+const FpsCounter := preload("res://scripts/game/fps_counter.gd")
+const PANELS := {"catalog": "Каталог", "scene": "Сцена", "inspector": "Инспектор", "road": "Дороги",
+		"paving": "Покрытия", "terrain": "Рельеф", "plantings": "Растительность", "routes": "Маршруты", "view": "Вид"}
+const TOOLS := {"select": "Выбрать", "place": "Поставить", "move": "Переместить", "rotate": "Повернуть",
+		"curve": "Кривая", "pave": "Уложить покрытие", "terrain": "Рельеф", "plantings": "Растительность", "routes": "Маршруты"}
+const TIPS := {
+	"terrain": "Поднять или сгладить землю, выровнять площадку, построить стену или откос",
+	"plantings": "Высадить рощу кистью, провести аллею или убрать лишние растения",
+	"routes": "Проложить путь для людей и транспорта или включить автодвижение",
+}
+const RIGHT_WIDTH := 258
 const PREFS := "user://city_editor_panels.cfg"
 signal command(id: String)
 signal panel_changed(id: String, opened: bool)
 signal focus_view_changed(on: bool)
 
 var panes := {}
-var opened := {"catalog": true, "scene": false, "inspector": false, "road": false, "paving": false, "view": false}
+var opened := {}
 var active := ["catalog", ""]
 var docks := []
 var strips := []
@@ -18,6 +27,7 @@ var containers := []
 var tool_buttons := {}
 var menu := {}
 var mode_buttons := {}
+var fps_counter: FpsCounter
 var title: Label
 var status: Label
 var coords: Label
@@ -36,6 +46,8 @@ func setup(use_preferences := true) -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	theme = UI.editor_theme()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	for id: String in PANELS:
+		opened[id] = id == "catalog"
 	if persist:
 		var config := ConfigFile.new()
 		if config.load(PREFS) == OK:
@@ -43,11 +55,13 @@ func setup(use_preferences := true) -> void:
 				opened[key] = bool(config.get_value("panels", key, opened[key]))
 			for i in 2:
 				active[i] = str(config.get_value("dock", str(i), active[i]))
+	fps_counter = FpsCounter.new(persist)
 	_header()
 	_dock(0)
 	_dock(1)
 	_toolbar()
 	_footer()
+	place_fps()
 	restore_button = UI.button("Вернуть панели  ·  Tab", "Выйти из чистого вида")
 	add_child(restore_button)
 	restore_button.position = Vector2(12, 12)
@@ -79,18 +93,31 @@ func _header() -> void:
 	row.add_child(brand)
 	row.add_child(UI.label("Luma Bay", 14))
 	_divider(row)
-	_menu(row, "Файл", "file", [["Новый план", "new"], ["Квартал Мареа", "starter"], [],
+	_menu(row, "Файл", "file", [["Новый план", "new"], ["Квартал Мареа", "starter"],
+			["Улицы и каналы Northspan", "northspan_example"], [],
 			["Открыть…", "open"], ["Сохранить", "save"], ["Сохранить как…", "save_as"],
 			["Экспорт сцены .tscn…", "export"]])
 	_menu(row, "Правка", "edit", [["Отменить     Ctrl+Z", "undo"], ["Повторить     Ctrl+Y", "redo"], [],
 			["Дублировать     Ctrl+D", "duplicate"], ["Удалить     Delete", "delete"], ["К выделению     F", "frame"]])
 	_menu(row, "Панели", "panels", [])
+	var actions := []
+	for id: String in TIPS:
+		actions.append([_caption(id), id])
+	actions.append_array([[], ["3D-каталог", "catalog_3d"], ["Дорожная мастерская", "workshop"], [],
+			["Прогулка по выставочному кварталу", "district"], ["Вилла Каса-де-ла-Гарса", "villa"]])
+	_menu(row, "Инструменты", "tools", actions)
+	_menu(row, "Game", "game", [["Играть", "play"], ["Играть на плане", "play_plan"]])
+	menu.game.set_item_tooltip(0, "Начать в квартале Мареа у автодома")
+	menu.game.set_item_tooltip(1, "Проверить открытый план со всеми несохранёнными правками")
+	_menu(row, "Настройки", "settings", [[FpsCounter.CAPTION, "show_fps"]])
+	menu.settings.set_item_as_checkable(0, true)
+	menu.settings.set_item_checked(0, fps_counter.visible)
+	fps_counter.toggled.connect(func(on: bool) -> void: menu.settings.set_item_checked(0, on))
 	_divider(row)
 	title = UI.label("Квартал Мареа", 12, UI.QUIET)
 	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	title.custom_minimum_size.x = 155
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(title)
-	row.add_child(UI.spacer())
 	for id: String in ["flight","walk"]:
 		var b := _icon_button(id, "Полёт" if id == "flight" else "Пешком", true)
 		b.pressed.connect(func() -> void: command.emit(id))
@@ -122,6 +149,8 @@ func _menu(row: HBoxContainer, text_: String, key: String, actions: Array) -> vo
 		else:
 			popup.add_item(option[0])
 			popup.set_item_metadata(popup.item_count - 1, option[1])
+			if TIPS.has(option[1]):
+				popup.set_item_tooltip(popup.item_count - 1, TIPS[option[1]])
 	popup.index_pressed.connect(func(i: int) -> void: command.emit(popup.get_item_metadata(i)))
 
 
@@ -175,20 +204,24 @@ func _icon_button(id: String, caption: String, with_text: bool) -> Button:
 	return b
 
 
+static func _caption(id: String) -> String:
+	return "%s   ·   %d" % [TOOLS[id], TOOLS.keys().find(id) + 1]
+
+
 func _toolbar() -> void:
 	toolbox = PanelContainer.new()
 	add_child(toolbox)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 2)
 	toolbox.add_child(UI.margins(row, 4, 3))
-	var index := 1
 	for key: String in TOOLS:
-		var b := _icon_button(key, "%s   ·   %d" % [TOOLS[key], index], false)
+		var b := _icon_button(key, _caption(key), false)
+		if TIPS.has(key):
+			b.tooltip_text += "\n" + TIPS[key]
 		b.custom_minimum_size = Vector2(34,30)
 		b.pressed.connect(func() -> void: command.emit(key))
 		row.add_child(b)
 		tool_buttons[key] = b
-		index += 1
 	_divider(row)
 	for id: String in ["undo","redo"]:
 		var b := _icon_button(id, "Отменить   ·   Ctrl+Z" if id == "undo" else "Повторить   ·   Ctrl+Y", false)
@@ -213,13 +246,22 @@ func _footer() -> void:
 	row.add_child(coords)
 
 
+func place_fps() -> void:
+	fps_counter.attach(self)
+	fps_counter.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 10)
+	fps_counter.offset_top = -54
+	fps_counter.offset_bottom = -29
+
+
 func _arrange() -> void:
 	if docks.size() < 2:
 		return
-	var width := clampf(size.x * .16, 222, 254)
+	var left_width := clampf(size.x * .16, 222, 254)
 	if size.x < 850:
-		width = clampf(size.x * .30, 190, 226)
+		left_width = clampf(size.x * .30, 190, 226)
+	var w := toolbox.get_combined_minimum_size().x
 	for i in 2:
+		var width: float = left_width if i == 0 else RIGHT_WIDTH
 		var p: PanelContainer = docks[i]
 		p.anchor_top = 0
 		p.anchor_bottom = 1
@@ -228,9 +270,8 @@ func _arrange() -> void:
 		p.offset_left = 10 if i == 0 else -width - 10
 		p.offset_right = width + 10 if i == 0 else -10
 		p.offset_top = 42
-		p.offset_bottom = -60
+		p.offset_bottom = -82 if size.x < w + (width + 16) * 2 else -60
 	toolbox.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	var w := toolbox.get_combined_minimum_size().x
 	toolbox.offset_left = -w * .5
 	toolbox.offset_right = w * .5
 	toolbox.offset_top = -72
@@ -271,18 +312,27 @@ func _rebuild_docks() -> void:
 		for key: String in PANELS:
 			if _side(key) == side:
 				panes[key].get_parent().visible = key == active[side]
+		# Keep the active tab readable even with all seven right-hand tabs open.
+		var compact := keys.size() > 2
+		strip.add_theme_constant_override("separation", 1 if compact else 2)
 		for key in keys:
-			var b := UI.button(PANELS[key], "Открыть вкладку «%s»" % PANELS[key])
-			if keys.size() > 2:
-				b.clip_text = true
-				b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-			b.add_theme_font_size_override("font_size", 12)
-			b.add_theme_stylebox_override("normal", UI.box(Color.TRANSPARENT, 3, Color.TRANSPARENT, 5, 4))
-			b.add_theme_color_override("font_color", UI.ACCENT if key == active[side] else UI.QUIET)
+			var tip := _caption(key) if TIPS.has(key) else "Открыть вкладку «%s»" % PANELS[key]
+			var b: Button
+			if compact and key != active[side]:
+				b = _icon_button(key, tip, false)
+				b.custom_minimum_size.x = 19 if keys.size() == 7 else 24
+				b.toggle_mode = false
+			else:
+				b = UI.button(PANELS[key], tip)
+				if compact:
+					b.clip_text = true
+					b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+				b.add_theme_stylebox_override("normal", UI.box(Color.TRANSPARENT, 3, Color.TRANSPARENT, 4, 4))
+				b.add_theme_color_override("font_color", UI.ACCENT if key == active[side] else UI.QUIET)
 			b.pressed.connect(set_panel.bind(key, true))
 			strip.add_child(b)
-		strip.add_child(UI.spacer())
+		if not compact: strip.add_child(UI.spacer())
 		var close := _icon_button("close", "Закрыть активную вкладку", false)
 		close.custom_minimum_size = Vector2(24,25)
 		close.toggle_mode = false
@@ -291,7 +341,9 @@ func _rebuild_docks() -> void:
 	var popup: PopupMenu = menu.panels
 	popup.clear()
 	for id: String in PANELS:
-		popup.add_check_item(PANELS[id])
+		popup.add_check_item(_caption(id) if TIPS.has(id) else PANELS[id])
+		if TIPS.has(id):
+			popup.set_item_tooltip(popup.item_count - 1, TIPS[id])
 		popup.set_item_checked(popup.item_count - 1, opened[id])
 		popup.set_item_metadata(popup.item_count - 1, "toggle_" + id)
 	popup.add_separator()

@@ -1,6 +1,9 @@
 [gd_scene format=3]
 
 [ext_resource type="Script" path="res://locations/ocean_line/train.gd" id="1"]
+[ext_resource type="PackedScene" path="res://locations/ocean_line/ocean_line_train.glb" id="2"]
 
 [node name="OceanLine" type="Node3D"]
 script = ExtResource("1")
+
+[node name="Artwork" parent="." instance=ExtResource("2")]

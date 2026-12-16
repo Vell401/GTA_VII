@@ -8,6 +8,9 @@ const Layout := preload("res://scripts/roads/kit_layout.gd")
 const RoadCurve := preload("res://scripts/roads/road_curve.gd")
 const Overlap := preload("res://tools/roads/road_overlap.gd")
 const Preview := preload("res://tools/city_editor/road_preview.gd")
+const Frontage := preload("res://tools/city_editor/frontage.gd")
+const Ground := preload("res://tools/city_editor/ground.gd")
+const Shoreline := preload("res://scripts/roads/shoreline.gd")
 const GEOMETRY_DELAY := .10
 
 var active := false
@@ -23,6 +26,7 @@ var hint := ""
 var _stage: Node3D
 var _camera: Camera3D
 var _doc: Variant
+var _ground: Ground
 var _overlap := Overlap.new()
 var _world := Vector3.INF
 var _cursor := Vector2.INF
@@ -37,6 +41,7 @@ var _socket: Dictionary = {}
 var _matching: Array[int] = []
 var _start := Vector3.ZERO
 var _origin_socket: Dictionary = {}
+var _ports: Array[Dictionary] = []
 var _reverse := false
 var _handle := Vector3.ZERO
 var _point := Vector3.INF
@@ -52,14 +57,16 @@ var _checked_course := {}
 var _check_error := ""
 
 
-func setup(stage: Node3D, camera: Camera3D, canvas: Control, doc: Variant) -> void:
+func setup(stage: Node3D, camera: Camera3D, canvas: Control, doc: Variant, ground: Ground = null) -> void:
 	_stage = stage
 	_camera = camera
 	_doc = doc
+	_ground = ground
 	preview = Preview.new()
 	preview.setup(stage, camera, canvas, _accepts)
 	preview.hide()
 	_doc.changed.connect(_document_changed)
+	_ports = Frontage.open_ports(_doc)
 	set_process(false)
 
 
@@ -215,12 +222,11 @@ func _view_changed() -> bool:
 
 func _document_changed() -> void:
 	_checked_id = ""
+	_ports = Frontage.open_ports(_doc)
 	if active and not _origin_socket.is_empty():
 		# Undo, deletion or a newly occupied socket invalidates the first click.
-		var layout: Layout = _doc.layout
-		var index := layout.find_open(_origin_socket.piece, _origin_socket.slot)
-		if index < 0 or layout.open_ports[index].pose != _origin_socket.pose or not Layout.mates(
-				layout.open_ports[index], Parts.PARTS[RoadCurve.TEMPLATES[profile][1]].ports[1 if _reverse else 0]):
+		if not _ports.has(_origin_socket) or not Layout.mates(
+				_origin_socket, Parts.PARTS[RoadCurve.TEMPLATES[profile][1]].ports[1 if _reverse else 0]):
 			_reset_steps()
 	_refresh()
 
@@ -268,7 +274,7 @@ func _refresh() -> void:
 	_last_projection = _camera.get_camera_projection()
 	_last_size = preview.size
 	var layout: Layout = _doc.layout
-	preview.ports = layout.open_ports
+	preview.ports = _ports
 	if not _inside or _after_drop:
 		if curve_mode and step > 0:
 			preview.guides.append(_start)
@@ -279,7 +285,7 @@ func _refresh() -> void:
 	if not curve_mode or step != 1:
 		preview.hovered = preview.pick_port(_cursor)
 		if preview.hovered >= 0:
-			_socket = layout.open_ports[preview.hovered]
+			_socket = preview.ports[preview.hovered]
 	if curve_mode:
 		_preview_curve()
 	else:
@@ -304,7 +310,8 @@ func _preview_part() -> void:
 	if not _socket.is_empty():
 		_pose = Layout.snap(part_id, input_slot, _socket)
 	elif _world.is_finite():
-		_pose = Transform3D(Basis(Vector3.UP, _yaw), _surface_point())
+		var dock := Shoreline.dock(part_id, _stage.to_local(_world), _doc.harbor_poses())
+		_pose = Transform3D(Basis(Vector3.UP, _yaw), _surface_point()) if dock.is_empty() else dock.pose
 	else:
 		return
 	_id = part_id
@@ -323,6 +330,11 @@ func _preview_curve() -> void:
 			_point = _socket.pose.origin
 		elif _world.is_finite():
 			_point = _surface_point()
+			if profile == "canal":
+				var dock := Shoreline.dock("canal_32", _stage.to_local(_world), _doc.harbor_poses())
+				if not dock.is_empty():
+					_point = dock.pose.origin
+					_socket = {"profile": "canal", "piece": -1, "slot": 1, "pose": dock.pose}
 		if _point.is_finite():
 			preview.guides.append(_point)
 		return
@@ -335,7 +347,8 @@ func _preview_curve() -> void:
 		return
 
 	preview.guides.append(_handle)
-	_point = _socket.pose.origin if not _socket.is_empty() else _at_level(_start.y + rise)
+	var level := _start.y if profile == "canal" else _start.y + rise
+	_point = _socket.pose.origin if not _socket.is_empty() else _at_level(level)
 	if not _point.is_finite():
 		return
 	preview.guides.append(_point)
@@ -388,6 +401,8 @@ func _surface_point() -> Vector3:
 	var point := _on_grid(raw)
 	if point == raw:
 		return raw
+	if _ground and absf(raw.y - _ground.height_at(raw.x, raw.z)) < .01:
+		point.y = _ground.height_at(point.x, point.z)
 	# Rounding horizontally can move a point off a kerb. Re-sample just the
 	# current level so that an overhead deck cannot capture a placement below it.
 	var height := clampf(_grid_spacing * .3, .5, 3.0)
@@ -395,7 +410,9 @@ func _surface_point() -> Vector3:
 			_stage.to_global(point - Vector3.UP * height), 1)
 	var hit := _stage.get_world_3d().direct_space_state.intersect_ray(query)
 	if not hit.is_empty():
-		point.y = 0.0 if hit.collider.has_meta(&"editor_ground") else _stage.to_local(hit.position).y
+		point.y = _stage.to_local(hit.position).y
+		if hit.collider.has_meta(&"editor_ground"):
+			point.y -= Ground.LEVEL
 	return point
 
 

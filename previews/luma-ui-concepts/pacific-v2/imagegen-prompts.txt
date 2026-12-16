@@ -1,0 +1,61 @@
+Luma Bay — Pacific 2
+Концепты игрового интерфейса • 16.12.2026
+Встроенный генератор изображений image_gen
+
+В движении оставляем игровой кадр чистым. Адрес и район предназначены для будущей карты. Скорость временно скрыта. Поиск, выбор и подтверждение сгруппированы в меню транспорта. В паузе клавиши стоят на одной оси рядом со своими действиями.
+
+В source находятся исходные кадры Godot 4.7.2 с отключённым интерфейсом. Съёмка Forward+, 2560 × 1421, NVIDIA GeForce RTX 5070, 12 кадров прогрева на ракурс. Освещение, отражения и детали на концептах доработаны генератором.
+
+01-transport.png
+Входные изображения по порядку
+../02-pacific.png
+../source/sedan-no-ui.jpg
+
+Use case: ui-mockup. Make a refined full-screen redesign of ONLY the top transport screen in reference image 1, for an original Russian-language single-player PC game, Luma Bay. Reference image 2 shows the actual Juniper LX body, paint, geometry and wheels to preserve. Output ONE uninterrupted widescreen 16:9 screenshot at high resolution, 2560×1440. Discard both smaller panels at the bottom of image 1 completely. No collage, no mockup device, no black bars.
+
+Art direction: mature cinematic California, the quiet confidence of a beautifully typeset contemporary film title sequence. One continuous game-rendered scene, restrained warmth, light ivory type, precision-thin amber accents. Preserve the low three-quarter front view of the slate-blue Juniper LX in the top scene, its face, long smooth body, silver five-spoke rims, slim LED lamps, no branding. The car is parked, windows empty. Keep entire car in the right 60% of the screen with a generous margin, nose facing right. Compose it at an authentic human eye level. All wheels visibly contact the asphalt. Delicious low golden side light glances across the metal, reflections of palm trees in the windows, long soft contact shadows on worn textured asphalt. In depth, a low timber overlook rail and coastal shrubs catch sunlight, a sweeping Pacific bay bordered by palms, hazy sculpted hills, a few high-rises of the fictional city seen receding in sea air. Calm peach and pale gray blue sky. A shaded palm trunk and fronds frame the left edge, naturally darkened under the text. Match the first image as a premium but achievable three-dimensional game render. Keep visual emphasis on the car, not lens flare, not sun disk.
+
+Completely replace the cluttered UI in image 1. Gather ALL the interface into ONE coherent, beautifully spaced, left-aligned menu over the shaded LEFT third of the picture. Keep the rest of the picture free and unobstructed. Black-brown photographic shadow, feathered smoothly into the scene toward the center with NO hard edge or panel. No floating words or controls elsewhere. All text starts on one strong vertical axis, at 7% from the left edge. Generous breathing room at the top and bottom, deliberate fine typographic alignment. A mature high contrast book serif with lovely Cyrillic forms for the title; refined regular humanist sans-serif for all interactive text. Clean typeset vector sharpness, excellent contrast. Only the exact following words may appear. No literal quotation marks.
+
+From top to bottom:
+1. At about 10% of image height, small widely tracked ivory serif wordmark “LUMA BAY”. Beneath with a close gap, large graceful mixed-case ivory serif heading “Транспорт”.
+2. Below the title, a compact horizontal row of four unboxed, well spaced text tabs within the left column only: “Автомобили”   “Суда”   “Авиация”   “Поезд”. The first is selected with a thin muted amber underline directly under that word. Other tabs gently dimmed.
+3. Below, a single fine search glyph and “Найти модель”, with a hairline below the width of the tabs.
+4. An airy vertical list of five model names, one per line, regular-weight sans, aligned left:
+“Harbor Parcel Van”
+“Headland Crossover”
+“Juniper LX”
+“Kelp E2”
+“Kestrel RS”
+The central selected row “Juniper LX” is larger and brighter, in a beautifully cut ivory serif, preceded in the left margin by one short amber horizontal dash. Under it a small neat single line of secondary text “Седан   ·   4,7 × 1,8 × 1,5 м” aligned to the name. The names above and below are readable but quieter. The selected model appears once only.
+5. Conclude the same column at about 87% height with a very fine short horizontal rule and a compact pair of actions side by side, “Enter   За руль” and “Esc   Назад”. Set tiny “Enter” and “Esc” in understated fine square key outlines beside the actions, warm emphasis on the primary action, nothing in the far corners.
+
+Prioritize spacious, exact Russian typography and realism. No additional copy, no street name, NO location marker or label, NO map, NO speed, speedometer or driving HUD, NO navigation across the top of the picture, no graphic at the right edge. No rounded panels, solid buttons, neon glows, gradients visible as rectangles, decorative borders, mascots, arbitrary badges, telemetry, prices, watermark, people or other vehicles.
+
+02-pause.png
+Входные изображения по порядку
+source/promenade.png
+01-transport.png
+
+Use case: ui-mockup. Make ONE full-screen 16:9 Russian-language PAUSE menu, high fidelity 2560×1440, widescreen PC game Luma Bay.
+Image 1 = in-engine screenshot to EDIT. Keep its exact third-person gameplay camera and streetscape: an adult dark-haired character from behind in a burgundy and cream varsity jacket with number 27 stands on the sidewalk. Open ivory motorhome door with steps and striped gold / copper trim on right, visible interior, palm-lined California skyline, red-crossbraced glass tower and shops behind. Keep scene composition. Remove the distracting striped shirt pedestrian under the menu on the left. Maintain believable proportions and grounded character feet. Bring lighting and finish up to the premium in-engine coastal golden hour quality of image 2 with warm glancing light, long gentle shadows, atmospheric depth, subtle rich car window reflections, cooler softly shaded areas. No new props or rearranged vehicles. No art style change to cartoons.
+Image 2 = art direction reference for exactly matching the polished typography system, spacing, levels of contrast and warm light of the other menu of this game. Do NOT duplicate its contents, background, bay, model names, car, or its vehicle controls. This new picture is only the PAUSE state on image 1.
+Create a single calm left-aligned menu column in the shaded left third of the picture. Soft dark brown-black feathered exposure that dissolves seamlessly into the scene toward the centre. No visible rectangular panel. The character and right side of the frame receive natural light. All interface at x=6.2% to 29% only. Match the top left of image 2 precisely in cap height, placement, warm ivory, and beautiful book serif Cyrillic. Same small widely letterspaced embossed-free ivory serif wordmark “LUMA BAY” y=9%, followed closely at y=17% by the large mixed-case serif title “Пауза”. The header size must match “Транспорт” in image 2. 
+Below this, a short generous interval, then a tidy menu of six readable actions in refined, restrained, regular humanist sans serif with generous even line spacing. Keep all six labels vertically aligned to the same axis. Selection on “Продолжить” indicated by only a thin short amber horizontal dash in the left margin, and brighter text. Tiny, understated shortcuts in fine square outline keycaps, right-aligned on a secondary aligned axis at x=27% alongside those first three labels, like the small Enter key in image 2. No shortcuts on the last three. All six labels MUST be spelled exactly as follows, in Cyrillic, using the exact Latin shortcuts indicated. Do not render quote marks.
+“Продолжить”    “Esc”
+“Транспорт”    “Tab”
+“Включить вечер”    “L”
+“К началу маршрута”
+A slight extra vertical gap with a very short warm-gray, hairline divider at left, then
+“Настройки”
+“В редактор”
+That is ALL the UI. No other overlays. No location name, street badge, speedometer, speed, FPS, minimap, date, time, free floating words in corners or help strips. Leave the base of the screen and entire right two thirds clean. Straight on single screen, no device frame, no collage, no dressing, no decorative graphics, no rounded buttons, no icons besides the focus dash and the three keys, no neon. Emphasis on believable mature PC game menu that is a set with the transport screen.
+
+03-drive.png
+Входные изображения по порядку
+source/drive-109.png
+01-transport.png
+
+Use case: style-transfer. This is a cinematic lighting pass on the first input image for a completely UI-free gameplay frame of Luma Bay. Make one 16:9 widescreen picture edge to edge, 2560×1440. CRITICAL: the entire screen is completely free of interface, overlays, captions, speedometer, street or location names, logo, titles, map, menus, vignettes or prompts. No text floating anywhere. All corners show the original scene. 
+Image 1 = EDIT TARGET. Preserve the third-person driving screenshot as precisely as possible. Preserve the camera, the centered rear view of the slate-blue sedan in the foreground with narrow red taillights, the teal-and-white city bus cropped at the right, red signal lights, zebra crossing, double yellow and white road markings, existing pedestrians, actual shops, palms and the skyline of the original street. Retain the game's stylized 3D geometry, medium poly models and road layout. Preserve signs that are already on physical buildings and the original plate, no extra captions. Goal: a realistic in-game example of the unobstructed view the player will have while driving.
+Image 2 = only the LIGHTING & MATERIAL finish reference for the time of day. Borrow the low warm California sunlight, calm golden atmospheric depth and reflections in car paint. Ignore all its words and UI completely; do not copy any of that menu or any text, do not copy its vehicle angle or its coastline. Give image 1 plausible raking amber sidelight on the upper façades, rich shadow detail on the street, subtle texture on pavement in the shadows of palm trees, convincing reflections of high rises and sky on the sedan glass and paint, gentle warm edge light. High-quality polished 3D game frame with a cinematic sense of depth. Do not change the setting. No lens flare, no visible sun, no motion blur, no film bars, no poster design, no alternative composition. This single scene is entirely HUD-free.

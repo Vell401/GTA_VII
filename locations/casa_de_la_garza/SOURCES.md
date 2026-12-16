@@ -1,5 +1,7 @@
 # Материалы Каса-де-ла-Гарса
 
+Для дополнительных слоёв проигрывателя, воды, настройки радио и ящика использованы [записи из аудиокаталога](../../assets/audio/SOURCES.md).
+
 Керамическое панно с белой цаплей во дворе создано для проекта с помощью ImageGen. [Панно](art/casa-garza-mural.png)
 
 Пять наборов фотоматериалов Poly Haven использованы в разрешении 1K. Для каждого сохранены диффузный цвет, нормали OpenGL и шероховатость. [Терракота](https://polyhaven.com/a/terracotta_floor_tiles) · [Паркет](https://polyhaven.com/a/herringbone_parquet) · [Мрамор](https://polyhaven.com/a/marble_01) · [Дубовый шпон](https://polyhaven.com/a/oak_veneer_01) · [Коричневая кожа](https://polyhaven.com/a/brown_leather) · [CC0](https://polyhaven.com/license)

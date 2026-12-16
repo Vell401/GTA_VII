@@ -10,6 +10,8 @@ func _post_import(scene: Node) -> Object:
 	var document: Dictionary = JSON.parse_string(file.get_buffer(length).get_string_from_utf8())
 	var extras: Dictionary = document.scenes[int(document.scene)].extras
 	scene.set_meta("street_id", extras.id)
+	if extras.id == "pacific_mast_signal":
+		scene.set_script(preload("res://scripts/mobility/traffic_signals.gd"))
 	if extras.has("snap_x"):
 		scene.set_meta("snap_x", float(extras.snap_x))
 	if extras.colliders.is_empty():

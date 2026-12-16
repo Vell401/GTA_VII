@@ -79,6 +79,7 @@ func refresh() -> void:
 
 func _profile_changed(index: int) -> void:
 	profile = RoadCurve.TEMPLATES.keys()[index]
+	ui.get_node("%DrawRise").editable = profile != "canal"
 	reset()
 
 
@@ -102,11 +103,15 @@ func _start_at(at: Vector3, socket: Dictionary) -> void:
 	origin_port = socket
 	backwards = false
 	if not socket.is_empty():
-		var preferred := {"avenue": "avenue", "street": "street", "path": "path", "park": "park",
+		var preferred := {"avenue": "avenue", "street": "street", "path": "path", "park": "park", "alley": "alley", "canal": "canal",
 				"street_tunnel": "tunnel", "avenue_rail_start": "rail", "avenue_rail_end": "rail"}
 		var template_id: String = RoadCurve.TEMPLATES[profile][1]
 		if not Layout.mates(socket, Parts.PARTS[template_id].ports[0]) and not Layout.mates(socket, Parts.PARTS[template_id].ports[1]):
-			profile = preferred.get(socket.profile, "street")
+			if not preferred.has(socket.profile):
+				ui._status("Продолжите набережную секцией из каталога.")
+				return
+			profile = preferred[socket.profile]
+			ui.get_node("%DrawRise").editable = profile != "canal"
 			ui.get_node("%DrawProfile").select(RoadCurve.TEMPLATES.keys().find(profile))
 		template_id = RoadCurve.TEMPLATES[profile][1]
 		backwards = not Layout.mates(socket, Parts.PARTS[template_id].ports[0])
@@ -150,7 +155,7 @@ func motion(pos: Vector2) -> void:
 		overlay.queue_redraw()
 		return
 	overlay.guides.append(start)
-	var height: float = start.y + (ui.get_node("%DrawRise").value if step == 2 else 0.0)
+	var height: float = start.y + (ui.get_node("%DrawRise").value if step == 2 and profile != "canal" else 0.0)
 	var at: Variant = _plane(pos, height)
 	if not at is Vector3:
 		candidate = null

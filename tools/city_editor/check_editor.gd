@@ -39,7 +39,7 @@ func _run() -> void:
 	for i in file.item_count:
 		if not file.is_item_separator(i):
 			actions.append(file.get_item_metadata(i))
-	_check(actions == ["new", "starter", "open", "save", "save_as", "export"], "File menu offers the two authored starting plans and document actions")
+	_check(actions == ["new", "starter", "northspan_example", "open", "save", "save_as", "export"], "File menu offers the sample districts and document actions")
 	_check(app.viewport.size == Vector2i(root.get_visible_rect().size), "Preview renders at native root viewport size")
 	_check(app.shell.header.size.y == 32 and app.shell.theme.default_font_size == 12, "32 px header and 12 px menu")
 	_check(app.shell.docks[0].visible and not app.shell.docks[1].visible, "Inspector starts closed")
@@ -128,8 +128,44 @@ func _panels() -> void:
 	_check(app.shell.active[0] == "scene" and app.shell.docks[0].visible, "Leaving clean view restores tabs")
 	_menu("panels", "toggle_scene")
 	_check(app.shell.active[0] == "catalog", "Closing scene reveals catalog")
+	await _planning_panels()
 	_menu("file", "new")
 	_check(app.doc.entries().is_empty(), "File menu creates an empty plan")
+
+
+func _planning_panels() -> void:
+	var dock: PanelContainer = app.shell.docks[1]
+	var strip: HBoxContainer = app.shell.strips[1]
+	var ids := ["inspector", "road", "paving", "terrain", "plantings", "routes", "view"]
+	for id: String in ids:
+		_menu("panels", "toggle_" + id)
+		if id in app.placement.planners:
+			_check(app.placement.mode == id, "Opening panel activates " + id)
+	await _settle()
+	_check(app.placement.mode == "select" and strip.get_child_count() == 8, "Switching to View stops the tool and keeps all seven tabs")
+	for id: String in app.placement.planners:
+		var shortcut := str(Editor.Shell.TOOLS.keys().find(id) + 1)
+		var button: Button = app.shell.tool_buttons[id]
+		_check(button.tooltip_text.contains(shortcut) and button.tooltip_text.contains(Editor.Shell.PANELS[id]),
+				"Toolbar names the command and shortcut for " + id)
+		_menu("tools", id)
+		await _settle()
+		var pane: Control = app.shell.panes[id]
+		var tab := strip.get_child(ids.find(id)) as Button
+		var text_width := tab.get_theme_font("font").get_string_size(tab.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+		_check(pane.is_visible_in_tree() and app.placement.mode == id and button.button_pressed
+				and app.placement.planner.size == app.canvas.size, "Menu, overlay and panel agree for " + id)
+		_check(dock.size.x == 258 and dock.get_global_rect().encloses(strip.get_global_rect())
+				and dock.get_global_rect().encloses(pane.get_global_rect()) and tab.size.x >= text_width + 8,
+				"Seven tabs and active caption fit the 258 px dock for " + id)
+	_click((strip.get_child(ids.find("terrain")) as Control).get_global_rect().get_center())
+	await _settle()
+	_check(app.placement.mode == "terrain", "Tab icon switches tools")
+	_click((strip.get_child(-1) as Control).get_global_rect().get_center())
+	_check(not app.shell.opened.terrain and app.placement.mode == "select" and not app.placement.planners.terrain.visible,
+			"Close a planning tool with its cross")
+	for id: String in ids:
+		app.shell.set_panel(id, false)
 
 
 func _editing() -> void:
@@ -225,6 +261,8 @@ func _files() -> void:
 	app.files.hide()
 	app.files.file_selected.emit(path)
 	_check(app.doc.objects.size() == 1 and is_equal_approx(app.doc.entry("object", 0).get("scale_num", 0), 1.25), "Reopening restores the actual edit")
+	_menu("file", "northspan_example")
+	_check(app.doc.title == "Улицы и каналы Northspan" and app.doc.file_path.is_empty(), "Road sample opens as a new document")
 	await _settle()
 
 

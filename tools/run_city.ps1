@@ -4,6 +4,7 @@ param(
     [switch] $Editor,
     [switch] $DevTool,
     [switch] $Compatibility,
+    [switch] $Fullscreen,
     [switch] $Evening,
     [switch] $Villa,
     [switch] $Vehicles,
@@ -56,7 +57,12 @@ $logDir = Join-Path $project '.godot'
 $logPath = Join-Path $logDir 'library-run.log'
 
 if (-not $Editor) {
-    $assetRoots = @((Join-Path $project 'assets'), (Join-Path $project 'locations/casa_de_la_garza/art'), (Join-Path $project 'locations/las_terrazas/art'))
+    $assetRoots = @(
+        (Join-Path $project 'assets'),
+        (Join-Path $project 'locations/casa_de_la_garza/art'),
+        (Join-Path $project 'locations/las_terrazas/art'),
+        (Join-Path $project 'locations/ocean_line/ocean_line_train.glb')
+    )
     $needsImport = Get-ChildItem -LiteralPath $assetRoots -File -Recurse |
         Where-Object {
             $source = $_
@@ -117,6 +123,27 @@ if ($Check) {
         'tools/city_editor/check_roads.gd' = 'CITY_EDITOR_ROAD_CHECK'
         'tools/city_editor/check_ground.gd' = 'CITY_EDITOR_GROUND_CHECK'
         'tools/city_editor/check_paving.gd' = 'CITY_EDITOR_PAVING_CHECK'
+        'tools/city_editor/check_terrain.gd' = 'CITY_TERRAIN_CHECK'
+        'tools/city_editor/check_terrain_edges.gd' = 'TERRAIN_EDGES_CHECK'
+        'tools/city_editor/check_plantings.gd' = 'CITY_PLANTINGS_CHECK'
+        'tools/city_editor/check_route_network.gd' = 'ROUTE_NETWORK'
+        'tools/city_editor/check_route_network_editor.gd' = 'ROUTE_EDITOR'
+        'tools/city_editor/check_signals.gd' = 'CITY_TRAFFIC_SIGNALS_CHECK'
+        'tools/city_editor/check_city_motion.gd' = 'CITY_MOTION'
+        'tools/city_editor/check_natural_motion.gd' = 'NATURAL_MOTION'
+        'tools/city_editor/check_planning.gd' = 'CITY_PLANNING_CHECK'
+        'tools/game/cars/check_cars.gd' = 'CAR_DRIVING_CHECK'
+        'tools/game/player/check_player.gd' = 'GAME_PLAYER_CHECK'
+        'tools/game/player/check_pilot.gd' = 'PILOT_INPUT_CHECK'
+        'tools/game/player/check_chase.gd' = 'CAR_CAMERA_CHECK'
+        'tools/game/transit/check_drive.gd' = 'TRANSIT_DRIVE_CHECK'
+        'tools/game/transit/check_flight.gd' = 'FLIGHT_DYNAMICS_CHECK'
+        'tools/game/transit/check_ports.gd' = 'TRANSIT_PORTS_CHECK'
+        'tools/game/transit/check_audio.gd' = 'TRANSIT_AUDIO_CHECK'
+        'tools/game/check_soundscape.gd' = 'SOUNDSCAPE_CHECK'
+        'tools/game/session/check_session.gd' = 'GAME_SESSION_CHECK'
+        'tools/game/session/check_flight_ui.gd' = 'FLIGHT_UI_CHECK'
+        'tools/game/launcher/check_launcher.gd' = 'GAME_LAUNCHER_CHECK'
         'tools/roads/check_workshop.gd' = 'ROAD_WORKSHOP_CHECK'
         'tools/roads/check_curves.gd' = 'ROAD_CURVE_CHECK'
         'tools/roads/check_interchange.gd' = 'ROAD_INTERCHANGE_CHECK'
@@ -132,6 +159,7 @@ if ($Check) {
         'tools/check_vehicle_fleet.gd' = 'VEHICLE_FLEET_CHECK'
         'tools/vessels/check_vessels.gd' = 'VESSEL_LIBRARY_CHECK'
         'tools/aircraft/check_aircraft.gd' = 'AIRCRAFT_LIBRARY_CHECK'
+        'locations/ocean_line/check_train.gd' = 'OCEAN_LINE_CHECK'
         'locations/las_terrazas/check_walk.gd' = 'PENTHOUSE_CHECK'
         'locations/casa_de_la_garza/checks/check_house.gd' = 'ESTATE_CHECK'
         'locations/casa_de_la_garza/checks/check_wardrobe.gd' = 'WARDROBE'
@@ -162,18 +190,32 @@ if ($Editor) {
     if ($Streetscape) { $viewArgs += '--streetscape' }
 } elseif ($ArchitectureTour) {
     $engineArgs += 'res://scenes/architecture_district.tscn'
-    if ($Resolution) { $viewArgs += "--tour-resolution=$Resolution" }
+    if ($Resolution -and -not $Fullscreen) { $viewArgs += "--tour-resolution=$Resolution" }
 } elseif ($Villa) {
     $engineArgs += 'res://locations/casa_de_la_garza/visit.tscn'
 } elseif ($RoadKit) {
     $engineArgs += 'res://scenes/road_workshop.tscn'
-    if ($Resolution) { $viewArgs += "--workshop-resolution=$Resolution" }
+    if ($Resolution -and -not $Fullscreen) { $viewArgs += "--workshop-resolution=$Resolution" }
 } else {
     $engineArgs += 'res://scenes/city_editor.tscn'
-    if ($Resolution) { $viewArgs += "--devtool-resolution=$Resolution" }
+    if ($Resolution -and -not $Fullscreen) { $viewArgs += "--devtool-resolution=$Resolution" }
 }
-if ($Resolution) { $engineArgs += @('--windowed', '--resolution', $Resolution) }
+if ($Fullscreen) {
+    # Godot fits the fullscreen window to the current display, including non-QHD monitors.
+    if ($Resolution) { $engineArgs += @('--resolution', $Resolution) }
+    $engineArgs += '--fullscreen'
+} elseif ($Resolution) {
+    $engineArgs += @('--windowed', '--resolution', $Resolution)
+}
 if ($Evening) { $viewArgs += '--evening' }
 if ($viewArgs.Count -gt 0) { $engineArgs += @('--') + $viewArgs }
+if ($Fullscreen) {
+    # Keep console output for import and checks. Let the double-click launcher exit after startup.
+    $guiPath = $GodotPath -replace '_console\.exe$', '.exe'
+    if (-not (Test-Path -LiteralPath $guiPath -PathType Leaf)) { $guiPath = $GodotPath }
+    $quotedArgs = $engineArgs | ForEach-Object { '"' + $_ + '"' }
+    Start-Process -FilePath $guiPath -WorkingDirectory $project -ArgumentList $quotedArgs
+    exit 0
+}
 & $GodotPath @engineArgs
 exit $LASTEXITCODE

@@ -1,6 +1,7 @@
 extends Node3D
 
 const Streets := preload("res://scripts/streetscape/streetscape_builder.gd")
+const Parts := preload("res://scripts/roads/road_parts.gd")
 const Marina := preload("res://assets/streetscape/marina_streetlamp.glb")
 const TunnelStrip := preload("res://assets/roads/lighting/tunnel_strip.tscn")
 const CoastalLighting := preload("res://scripts/world/coastal_lighting.gd")
@@ -8,6 +9,7 @@ const Lightmap := preload("res://scripts/roads/kit_lightmap.gd")
 const NETWORKS := &"road_kit_network"
 const CELL := 24.0
 const MARINA_MAST_Z := .47
+const ALLEY_LAMP_SCALE := .60
 const WALK_LEVEL := .15
 
 ## The host city or workshop supplies its own evening switch. This setting is
@@ -110,6 +112,18 @@ static func _vector(value: Variant) -> Vector3:
 
 
 func _populate(fixtures: Node3D, pieces: Array, routes_for: Callable, scene_owner: Node) -> void:
+	for light in placements(pieces, routes_for):
+		if light.has("beam"):
+			var marker := _marker(fixtures, light.base, light.beam, "tunnel", scene_owner)
+			marker.set_meta(&"road_piece", light.piece)
+		else:
+			_place(fixtures, scene_owner, light)
+
+
+## Spacing is continuous across joints and a blocked mast can switch sides.
+## Routing needs the actual feet of the poles without creating scene nodes.
+static func placements(pieces: Array, routes_for: Callable) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
 	var routes: Array[Dictionary] = []
 	var sockets := {}
 	var surfaces := {}
@@ -137,14 +151,22 @@ func _populate(fixtures: Node3D, pieces: Array, routes_for: Callable, scene_owne
 			elif kind == "tunnel":
 				family = 2
 			var route := {"points": points, "along": along, "widths": widths, "kind": kind,
+					"level": 0.0 if spec.get("shoulder", false) else WALK_LEVEL,
 					"piece": index, "family": family, "side": int(spec.get("side", 0)),
 					"ceiling": float(spec.get("ceiling", 5.4))}
+			if piece.id == "street_retail_64":
+				# Keep a clear passage behind both stops. A mast opposite a
+				# seat would force walkers through the seat to pass the mast.
+				var furniture := PackedVector3Array()
+				for fitting: Dictionary in Parts.PARTS.street_retail_64.fittings:
+					if fitting.id in ["juniper_stop_post", "palisade_bench"]:
+						furniture.append(pose * _vector(fitting.at))
+				route.furniture = furniture
 			_index_surface(route, surfaces)
 			if family == 2 and not spec.get("lights", []).is_empty():
 				for light: Dictionary in spec.lights:
-					var marker := _marker(fixtures, pose * _vector(light.at), pose.basis * _vector(light.beam),
-							"tunnel", scene_owner)
-					marker.set_meta(&"road_piece", index)
+					result.append({"piece": index, "base": pose * _vector(light.at),
+							"beam": pose.basis * _vector(light.beam), "kind": "tunnel"})
 				continue
 			for end in 2:
 				var point := Vector3i((points[0 if end == 0 else -1] * 16.0).round())
@@ -164,10 +186,11 @@ func _populate(fixtures: Node3D, pieces: Array, routes_for: Callable, scene_owne
 	var visited := {}
 	for end in links.size():
 		if links[end] < 0 and not visited.has(end >> 1):
-			_light_run(end, links, visited, routes, surfaces, planted, fixtures, scene_owner)
+			_light_run(end, links, visited, routes, surfaces, planted, result)
 	for index in routes.size():
 		if not visited.has(index):
-			_light_run(index * 2, links, visited, routes, surfaces, planted, fixtures, scene_owner)
+			_light_run(index * 2, links, visited, routes, surfaces, planted, result)
+	return result
 
 
 static func _cell(point: Vector3) -> Vector2i:
@@ -189,8 +212,8 @@ static func _index_surface(route: Dictionary, cells: Dictionary) -> void:
 				cells.get_or_add(Vector2i(x, z), []).append(segment)
 
 
-func _light_run(entry: int, links: PackedInt32Array, visited: Dictionary, routes: Array[Dictionary],
-		surfaces: Dictionary, planted: Dictionary, fixtures: Node3D, scene_owner: Node) -> void:
+static func _light_run(entry: int, links: PackedInt32Array, visited: Dictionary, routes: Array[Dictionary],
+		surfaces: Dictionary, planted: Dictionary, result: Array[Dictionary]) -> void:
 	var run := PackedInt32Array()
 	var ends := PackedFloat32Array()
 	var length := 0.0
@@ -231,9 +254,9 @@ func _light_run(entry: int, links: PackedInt32Array, visited: Dictionary, routes
 			var width := lerpf(route.widths[segment - 1], route.widths[segment], t)
 			var hand := 1 if family == 1 or i % 2 == 0 else -1
 			var side := int(route.side) if route.side != 0 else (-hand if reverse else hand)
-			if _place(fixtures, scene_owner, route, at, normal * side, width, surfaces, planted):
+			if _reserve(result, route, at, normal * side, width, surfaces, planted):
 				break
-			if route.side == 0 and _place(fixtures, scene_owner, route, at, -normal * side, width, surfaces, planted):
+			if route.side == 0 and _reserve(result, route, at, -normal * side, width, surfaces, planted):
 				break
 
 
@@ -269,30 +292,64 @@ static func _clear_surface(point: Vector3, bottom: float, top: float, at_mast: b
 			if planar.distance_squared_to(start + delta * t) < (radius + .25) * (radius + .25):
 				return false
 		elif at_mast and absf(clearance) <= .60:
-			# Map the two Northspan outer walk widths back to their asphalt widths.
 			var open := radius - .88 if segment.family == 1 else lerpf(3.70, 7.23, (radius - 6.40) / (10.77 - 6.40))
+			if segment.family == 0 and radius <= 3.01:
+				open = 2.40
 			if planar.distance_squared_to(start + delta * t) < (open + .24) * (open + .24):
 				return false
 	return true
 
 
-func _place(fixtures: Node3D, owner_node: Node, route: Dictionary, at: Vector3,
+## Garage apron slopes from tools/roads/alley.py. Keep the lamp base on
+## the level half of the verge. Walkers use the same local datum.
+static func alley_drop(s: float, side: float) -> float:
+	var distance := absf(s - 12) if side > 0 else minf(absf(s - 6), absf(s - 18))
+	return clampf(2.0 - distance * .5, 0.0, 1.0)
+
+
+static func _reserve(result: Array[Dictionary], route: Dictionary, at: Vector3,
 		outward: Vector3, width: float, surfaces: Dictionary, planted: Dictionary) -> bool:
-	var axes := Basis(Vector3.UP.cross(outward), Vector3.UP, outward)
 	if route.family == 2:
-		var strip := TunnelStrip.instantiate() as Node3D
-		strip.transform = Transform3D(axes, at + outward * minf(width * .36, 2.05) + Vector3.UP * float(route.ceiling))
-		strip.set_meta(&"mount_height", float(route.ceiling) - .209)
-		_add(fixtures, strip, "TunnelStrip", owner_node, route.piece)
+		var mount := at + outward * minf(width * .36, 2.05) + Vector3.UP * float(route.ceiling)
+		result.append({"piece": route.piece, "kind": "tunnel", "base": mount,
+				"outward": outward, "ceiling": route.ceiling})
 		return true
 	var pedestrian: bool = route.family == 1
 	var boulevard: bool = not pedestrian and (width >= 8.5 or route.kind in ["viaduct", "rail_road"])
-	var base := at + outward * (width - (.40 if pedestrian else .93)) + Vector3.UP * WALK_LEVEL
-	var head := base - outward * (2.12 if boulevard else .86) + Vector3.UP * (7.16 if boulevard else 4.12)
+	var inset := .40 if pedestrian else .93
+	var scale_factor := 1.0
+	if route.kind == "road" and width <= 3.01:
+		var axis: Vector3 = route.points[-1] - route.points[0]
+		if alley_drop(at.distance_to(route.points[0]), axis.cross(Vector3.UP).dot(outward)) > .5:
+			return false
+		# The alley verge is only .60 m wide. A .21 m square foot fits
+		# inside its back edge. Scale the whole instance including physics.
+		inset = .11
+		scale_factor = ALLEY_LAMP_SCALE
+	var base := at + outward * (width - inset) + Vector3.UP * float(route.level)
+	if route.has("furniture"):
+		for object: Vector3 in route.furniture:
+			if base.distance_squared_to(object) < 5.5 * 5.5:
+				return false
+	var head := base + (-outward * (2.12 if boulevard else .86) + Vector3.UP * (7.16 if boulevard else 4.12)) * scale_factor
 	if not _clear_for_pole(base, head, surfaces, planted):
 		return false
 	planted.get_or_add(_cell(base), []).append(base)
-	if boulevard:
+	result.append({"piece": route.piece, "kind": route.kind, "base": base, "width": width,
+			"outward": outward, "boulevard": boulevard, "scale": scale_factor})
+	return true
+
+
+func _place(fixtures: Node3D, owner_node: Node, light: Dictionary) -> void:
+	var base: Vector3 = light.base
+	var outward: Vector3 = light.outward
+	var axes := Basis(Vector3.UP.cross(outward), Vector3.UP, outward)
+	if light.kind == "tunnel":
+		var strip := TunnelStrip.instantiate() as Node3D
+		strip.transform = Transform3D(axes, base)
+		strip.set_meta(&"mount_height", float(light.ceiling) - .209)
+		_add(fixtures, strip, "TunnelStrip", owner_node, light.piece)
+	elif light.boulevard:
 		if not _boulevard_mesh:
 			_boulevard_mesh = Streets.new()._model("boulevard_lamp", 0).mesh
 			_boulevard_mesh.resource_name = "Luma Bay boulevard lantern"
@@ -302,7 +359,7 @@ func _place(fixtures: Node3D, owner_node: Node, route: Dictionary, at: Vector3,
 		var pole := MeshInstance3D.new()
 		pole.mesh = _boulevard_mesh
 		pole.transform = Transform3D(axes, base)
-		_add(fixtures, pole, "Boulevard", owner_node, route.piece)
+		_add(fixtures, pole, "Boulevard", owner_node, light.piece)
 		var body := StaticBody3D.new()
 		body.name = "MastBody"
 		pole.add_child(body)
@@ -314,15 +371,17 @@ func _place(fixtures: Node3D, owner_node: Node, route: Dictionary, at: Vector3,
 		body.add_child(collider)
 		collider.owner = owner_node
 		var lens := _marker(pole, Streets.BOULEVARD_LENS - Vector3.UP * .11, Vector3(0, -1, -.52), "boulevard", owner_node)
-		if route.kind == "viaduct":
+		if light.kind == "viaduct":
 			lens.set_meta(&"raised_deck", true)
 	else:
 		var pole := Marina.instantiate() as Node3D
-		pole.transform = Transform3D(axes, base - outward * MARINA_MAST_Z)
-		_add(fixtures, pole, "Marina", owner_node, route.piece)
+		var factor: float = light.scale
+		pole.transform = Transform3D(axes.scaled(Vector3.ONE * factor), base - outward * MARINA_MAST_Z * factor)
 		var source: Dictionary = Streets.Furniture.LOCAL_LIGHTS.marina_streetlamp
+		if factor != 1.0:
+			pole.set_meta(&"mount_height", source.lens.y * factor + WALK_LEVEL)
+		_add(fixtures, pole, "Marina", owner_node, light.piece)
 		_marker(pole, source.lens, source.beam, "marina", owner_node)
-	return true
 
 
 static func _add(parent: Node3D, prop: Node3D, prefix: String, owner_node: Node, piece: int) -> void:

@@ -116,7 +116,7 @@
     ]
   },
   "objects": [
-    {"id": "ocean_line_train", "at": [104.0, 11.5, 8.3], "yaw": 1.5707963267948966},
+    {"id": "ocean_line_train", "at": [104.0, 11.427, 8.3], "yaw": 1.5707963267948966},
     {"id": "architecture/northspan_crossing", "at": [-276.75757242958497, 0.0, 312.6099549374359], "yaw": 4.555359204412958},
     {"id": "redwood_corner", "at": [20.27, 0.14, 18.805], "yaw": 0.0},
     {"id": "sienna_tailor", "at": [32.795, 0.14, 19.496], "yaw": 0.0},

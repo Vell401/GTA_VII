@@ -26,6 +26,7 @@ def crown(offset, half_road):
 def materials(m):
     return {
         "asphalt": m.mat("Fine charcoal road aggregate", "#484e50", .91),
+        "shoulder": m.mat("Paved asphalt shoulder", "#55595a", .95),
         "walk": m.mat("Broom finished pedestrian concrete", "#c3b39a", .89, finish="concrete"),
         "curb": m.mat("Pale precast edge", "#d9d5bd", .79, finish="concrete"),
         "white": m.mat("White road paint", "#e8e4d6", .74),

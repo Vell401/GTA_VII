@@ -316,6 +316,10 @@ func _set_grid_visible(transition: bool) -> void:
 func _fit_view() -> void:
 	_yaw = DEFAULT_YAW
 	_pitch = deg_to_rad(16.0) if _entries[_selected].group == Catalog.Group.ARCHITECTURE else DEFAULT_PITCH
+	if _entries[_selected].has("view_angles"):
+		var angles: Vector2 = _entries[_selected].view_angles
+		_yaw = deg_to_rad(angles.x)
+		_pitch = deg_to_rad(angles.y)
 	_zoom = 1.0
 	_pan = Vector3.ZERO
 	_update_camera()
@@ -329,9 +333,8 @@ func _update_camera() -> void:
 	var half_angle := atan(tan(vertical) * clampf(aspect, 0.15, 1.0))
 	var distance := _radius * _zoom * 1.09 / sin(half_angle)
 	var orbit := Vector3(sin(_yaw) * cos(_pitch), sin(_pitch), cos(_yaw) * cos(_pitch))
-	if _entries[_selected].group == Catalog.Group.AIRCRAFT:
-		# A bounding sphere leaves wide, low aircraft tiny in the catalogue.
-		# Fit the parked envelope in both dimensions, including the rotor tips.
+	if _entries[_selected].group == Catalog.Group.AIRCRAFT or _entries[_selected].has("view_angles"):
+		# Fit the projected corners of long trains and wide aircraft in both dimensions.
 		var axes := Basis.looking_at(-orbit)
 		var bounds := AABB(-_model_size * .5, _model_size)
 		var fit := 0.0
@@ -352,7 +355,8 @@ func _preview_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			var close_view: bool = _entries[_selected].group in [Catalog.Group.ARCHITECTURE, Catalog.Group.AIRCRAFT]
+			var close_view: bool = _entries[_selected].group in [Catalog.Group.ARCHITECTURE, Catalog.Group.AIRCRAFT] \
+					or _entries[_selected].has("view_angles")
 			var near_zoom := minf(.22, 1.8 / _radius) if close_view else .22
 			_zoom = clampf(_zoom * 0.87, near_zoom, 5.0)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:

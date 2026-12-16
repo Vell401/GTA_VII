@@ -16,8 +16,30 @@ MAIN_HUB = (0, 3.882, -.59)
 TAIL_HUB = (0, 3.005, 8.018)
 MAIN_WHEEL = (1.568, .356, 1.423)
 NOSE_WHEEL = (.131, .263, -3.622)
+MAIN_LEG = (1.533, 1.091, 1.423)
+NOSE_LEG = (0, .941, -3.560)
+MAIN_FOLD, NOSE_FOLD = 93., -109.
 DOOR_START, DOOR_END = -1.397, .795
 DOOR_TOP, DOOR_BOTTOM = .151, .800
+DOOR_MARGIN, DOOR_CORNER = .027, .130
+DOOR_TRAVEL, DOOR_OPEN_YAW = (.077, .014, 2.118), -4.05
+DOOR_SEATED = (1.287, 2.508, DOOR_START)
+DOOR_PARKED = add(DOOR_SEATED, DOOR_TRAVEL)
+DOOR_CLEARANCE = .101
+STEP_UPPER = (1.419, 1.014, -.304)
+STEP_LOWER = (1.605, .648, -.304)
+UPPER_TREAD = (1.542, .650, -.304)
+LOWER_TREAD = (1.815, .326, -.304)
+STEP_BAY = (.242, 1.139, -1.107, .499)
+STEP_HATCH = (STEP_BAY[1], .706, -.304)
+STEP_HATCH_PARK = -104.
+AXIS_X, AXIS_Y, AXIS_Z = (1, 0, 0), (0, 1, 0), (0, 0, 1)
+NOSE_BAY = (-3.909, -2.557, .272)
+MAIN_BAY = (.967, 1.955, .412)
+MAIN_BAY_SPLIT = 1.461
+MAIN_OUTER_PARK = 107.
+BAY_BELLY_Q = .744
+NOSE_WELL_CEILING, MAIN_WELL_CEILING = 1.422, 1.337
 TAIL_ROOT, TAIL_END = 3.41, 8.14
 NOSE = -5.15
 DETAIL_VIEW = ((3.62, 1.845, -1.36), (-.34, 1.78, -.23))
@@ -25,6 +47,47 @@ SEARCH_PIVOT = (.782, .869, -3.567)
 SEARCH_DIR = unit((.102, -.607, -.788))
 SEARCHLIGHT = (add(SEARCH_PIVOT, mul(SEARCH_DIR, .233)), SEARCH_DIR)
 GROUND_CONTACTS = [(side * x, 0, z) for x, _, z in (MAIN_WHEEL, NOSE_WHEEL) for side in (-1, 1)]
+
+
+def _rotate(vector, axis, angle):
+    """Right-handed rigid rotation with the same model axes used by Godot."""
+    c, s = cos(radians(angle)), sin(radians(angle))
+    return add(add(mul(vector, c), mul(cross(axis, vector), s)), mul(axis, dot(axis, vector)*(1-c)))
+
+
+def _turned_about(point, pivot, axis, angle):
+    return add(pivot, _rotate(sub(point, pivot), axis, angle))
+
+
+def _park_position(point):
+    return add(DOOR_PARKED, _rotate(sub(point, DOOR_SEATED), AXIS_Y, DOOR_OPEN_YAW))
+
+
+def _park_mesh(part, pivot, axis, angle, parked=None):
+    """Bake the static parked transform into a finished part's vertices and normals."""
+    target = pivot if parked is None else parked
+    for surface in part.surfaces.values():
+        surface.vertices = [(add(target, _rotate(sub(position, pivot), axis, angle)), _rotate(normal, axis, angle), uv)
+                            for position, normal, uv in surface.vertices]
+        surface.lookup = {vertex: i for i, vertex in enumerate(surface.vertices)}
+
+
+def _main_pivot(hand):
+    x, y, z = MAIN_LEG
+    return hand*x, y, z
+
+
+def _main_inner_hinge(hand):
+    z = (MAIN_BAY[0]+MAIN_BAY[1])*.5
+    return hand*MAIN_BAY[2],.864,z
+
+
+def _main_outer_hinge(hand, aft):
+    return hand*1.346,.795,MAIN_BAY[1 if aft else 0]
+
+
+def _nose_bay_hinge(hand):
+    return hand*NOSE_BAY[2], .799, (NOSE_BAY[0]+NOSE_BAY[1])*.5
 
 # The sill and roof boxes leave the starboard opening and cabin aisle clear.
 COLLIDERS = [
@@ -45,14 +108,75 @@ COLLIDERS = [
     ((0, 3.015, 7.151), (.421, 1.026, .285), 0),
     ((0, 3.139, 8.865), (.369, 1.036, .258), 0),
     ((0, 3.899, 8.169), (.370, .264, 1.082), 0),
-    ((1.815, .322, -.304), (.400, .065, 1.440), 0),
-    ((1.542, .649, -.304), (.325, .067, 1.440), 0),
     ((1.256, 1.001, -.304), (.239, .067, 1.808), 0),
+    ((0,1.226,-3.233),(.508,.390,1.339),0),
+    ((-.833,1.186,1.464),(.720,.302,.970),0),
+    ((.833,1.186,1.464),(.720,.302,.970),0),
 ]
-for _wheel, _width in ((MAIN_WHEEL, .217), (NOSE_WHEEL, .154)):
-    for _hand in (-1, 1):
-        _x, _y, _z = _wheel
-        COLLIDERS.append(((_hand * _x, _y, _z), (_width, 2*_y, 1.81*_y), 0))
+
+
+def _box(center, size, yaw=0, roll=None):
+    index = len(COLLIDERS)
+    entry = (center, size, yaw)
+    COLLIDERS.append(entry if roll is None else (*entry, roll))
+    return index
+
+
+def _wheel_box(wheel, hand, width):
+    x, y, z = wheel
+    return _box((hand*x,y,z),(width,2*y,1.81*y))
+
+
+def _motion():
+    def hinge(axis, pivot, angle, start=0., end=1., shift=None):
+        change = dict(axis=axis,pivot=pivot,angle=angle,start=start,end=end)
+        if shift is not None:
+            change["shift"] = shift
+        return change
+
+    door_box = _box(_park_position((1.360,1.918,(DOOR_START+DOOR_END)*.5)),(.117,1.723,2.042),DOOR_OPEN_YAW)
+    step_1_box = _box((1.542,.649,-.304),(.325,.067,1.440))
+    step_2_box = _box((1.815,.322,-.304),(.400,.065,1.440))
+    fold_lower = hinge(AXIS_Z,STEP_LOWER,165.,.26,.53)
+    fold_upper = hinge(AXIS_Z,STEP_UPPER,-117.,.53,.83)
+    park_treads = [dict(shift=(0,-.166,0),start=.52,end=.67),
+                   dict(shift=(-.56,0,0),start=.80,end=.949)]
+    door_motion = [
+        dict(parts=["SlidingRescueDoor"],boxes=[door_box],steps=[
+            hinge(AXIS_Y,DOOR_PARKED,-DOOR_OPEN_YAW,0.,.18,(DOOR_CLEARANCE,0,0)),
+            dict(shift=(0,0,-DOOR_TRAVEL[2]),start=.18,end=.59),
+            dict(shift=(-DOOR_TRAVEL[0]-DOOR_CLEARANCE,-DOOR_TRAVEL[1],0),start=.59,end=.74),
+        ]),
+        dict(parts=["RescueStepCarriage"],steps=park_treads),
+        dict(parts=["RescueStepUpperLinks"],steps=[fold_upper,*park_treads]),
+        dict(parts=["RescueStepLowerLinks"],steps=[fold_lower,fold_upper,*park_treads]),
+        dict(parts=["RescueStepsUpper"],boxes=[step_1_box],steps=[
+            hinge(AXIS_Z,UPPER_TREAD,117.,.53,.83),fold_upper,*park_treads]),
+        dict(parts=["RescueStepsLower"],boxes=[step_2_box],steps=[
+            hinge(AXIS_Z,LOWER_TREAD,-165.,.26,.53),hinge(AXIS_Z,LOWER_TREAD,117.,.53,.83),
+            fold_lower,fold_upper,*park_treads]),
+        dict(parts=["RescueStepHatch"],steps=[hinge(AXIS_Z,STEP_HATCH,-STEP_HATCH_PARK,.915,1.)]),
+    ]
+    nose_box = _box((0,.623,-3.586),(.185,.636,.19))
+    nose_wheels = [_wheel_box(NOSE_WHEEL,hand,.154) for hand in (-1,1)]
+    gear_motion = [dict(parts=["WheelNosePort","WheelNoseStarboard","NoseLeg"],
+                        boxes=[nose_box,*nose_wheels],steps=[hinge(AXIS_X,NOSE_LEG,NOSE_FOLD,.02,.76)])]
+    for hand, side in ((-1,"Port"),(1,"Starboard")):
+        gear_box = _box((hand*1.473,.650,MAIN_WHEEL[2]),(.233,.663,.236),roll=-hand*8)
+        wheel_box = _wheel_box(MAIN_WHEEL,hand,.217)
+        gear_motion.extend((
+            dict(parts=["WheelMain"+side,"MainLeg"+side],boxes=[gear_box,wheel_box],
+                 steps=[hinge(AXIS_Z,_main_pivot(hand),-hand*MAIN_FOLD,.01,.77)]),
+            dict(parts=["NoseBayDoor"+side],steps=[hinge(AXIS_Z,_nose_bay_hinge(hand),-hand*101.,.77,1.)]),
+            dict(parts=["MainBayInner"+side],steps=[hinge(AXIS_Z,_main_inner_hinge(hand),hand*97.,.75,1.)]),
+            dict(parts=["MainBayOuter"+side],steps=[hinge(AXIS_X,_main_outer_hinge(hand,False),-MAIN_OUTER_PARK,.77,1.)]),
+            dict(parts=["MainBayOuterAft"+side],steps=[hinge(AXIS_X,_main_outer_hinge(hand,True),MAIN_OUTER_PARK,.77,1.)]),
+        ))
+    return {"door":door_motion,"gear":gear_motion}
+
+
+MOTION = _motion()
+MOTION_SECONDS = {"door":1.7,"gear":2.0}
 
 # Longitudinal stations: Z, half-breadth, lowest point, widest belt, crown.
 # This mould continues through the side glazing, through the door skin and
@@ -157,13 +281,48 @@ def _curve_face(m, material, values, reverse=False, uvs=None):
                  tuple(normals[j] for j in pick), tuple(uvs[j] for j in pick) if uvs else None)
 
 
-def _grid(m, material, point, us, vs, reverse=False, with_uv=False):
+def _split_face(face, plane):
+    """Clip one convex skin face against a well wall, preserving its normals."""
+    inside, outside = [], []
+    old, old_d = face[-1], plane(face[-1][0])
+    for new in face:
+        d = plane(new[0])
+        if (old_d < 0) != (d < 0):
+            t = old_d / (old_d - d)
+            p = add(old[0], mul(sub(new[0], old[0]), t))
+            n = unit(add(old[1], mul(sub(new[1], old[1]), t)))
+            inside.append((p, n))
+            outside.append((p, n))
+        (inside if d >= 0 else outside).append(new)
+        old, old_d = new, d
+    return inside, outside
+
+
+def _clear_openings(face, cuts):
+    """Return the pieces of a skin face outside the recessed bay apertures."""
+    pieces = [face]
+    for cut in cuts:
+        remaining = []
+        for piece in pieces:
+            for plane in cut:
+                piece, exposed = _split_face(piece, plane)
+                if len(exposed) >= 3:
+                    remaining.append(exposed)
+                if len(piece) < 3:
+                    break
+        pieces = remaining
+    return pieces
+
+
+def _grid(m, material, point, us, vs, reverse=False, with_uv=False, cuts=()):
     rows = [[point(u, v) for u in us] for v in vs]
     for i, (low, high) in enumerate(zip(rows, rows[1:])):
         for j in range(len(us)-1):
             uv = ((us[j], 1-vs[i]), (us[j+1], 1-vs[i]),
                   (us[j+1], 1-vs[i+1]), (us[j], 1-vs[i+1])) if with_uv else None
-            _curve_face(m, material, (low[j], low[j+1], high[j+1], high[j]), reverse, uv)
+            face = (low[j], low[j+1], high[j+1], high[j])
+            for piece in _clear_openings(face, cuts) if cuts else (face,):
+                _curve_face(m, material, piece, reverse, uv)
 
 
 def _basis(axis):
@@ -214,6 +373,30 @@ def _q_at(z, y):
     _, bottom, mid, top = AIRFRAME(z)
     extent = (top-mid) if y >= mid else (mid-bottom)
     return acos(clamp((y-mid)/extent, -1, 1)) / pi
+
+
+def _nose_opening():
+    front, rear, half = NOSE_BAY
+    return (lambda p: p[2]-front, lambda p: rear-p[2], lambda p: half-abs(p[0]))
+
+
+def _main_outer(z):
+    x, _, w, _ = POD(z)
+    return min(1.654,x+w-.018)
+
+
+def _main_opening(hand, paint=False):
+    front, rear, inner = MAIN_BAY
+    planes = (lambda p: p[2]-front, lambda p: rear-p[2],
+              lambda p: hand*p[0]-inner, lambda p: _main_outer(p[2])-hand*p[0])
+    if paint:
+        planes += (lambda p: _hull_xyz(p[2],BAY_BELLY_Q,hand)[1]+.003-p[1],)
+    return planes
+
+
+def _step_opening():
+    inner,outer,front,rear = STEP_BAY
+    return (lambda p: p[2]-front,lambda p: rear-p[2],lambda p: p[0]-inner,lambda p: outer-p[0])
 
 
 def _at(z, q, hand, depth=0):
@@ -321,7 +504,10 @@ def _body_panel(m, p, start, end, hand, openings=(), paint="ivory", interior=Tru
     spacing = .049 if start == NOSE else .137 if z0 >= TAIL_ROOT else .098
     count = max(5, int(round((z1-z0)/spacing)))
     us = tuple(i / count for i in range(count+1))
-    bands = sorted({0., .852, 1.} | {q for a, b, *_ in openings for q in (a, b)})
+    bands = {0., .852, 1.} | {q for a,b,*_ in openings for q in (a,b)}
+    if not any(a < BAY_BELLY_Q < b for a,b,*_ in openings):
+        bands.add(BAY_BELLY_Q)
+    bands = sorted(bands)
     for q0, q1 in zip(bands, bands[1:]):
         point = _section(start, end, q0, q1, hand)
         vs = [0.] + [(q-q0)/(q1-q0) for q in Q_LEVELS if q0+.000001 < q < q1-.000001] + [1.]
@@ -330,9 +516,12 @@ def _body_panel(m, p, start, end, hand, openings=(), paint="ivory", interior=Tru
             _, _, pane, trim, margin, radius = profile
             _aperture(m, p, point, us, vs, trim, pane, margin, radius)
         else:
-            _grid(m, p["belly" if q0 >= .852 else paint], point, us, vs)
+            cuts = (_nose_opening(), _main_opening(hand)) if q0 >= BAY_BELLY_Q else ()
+            if cuts and hand == 1:
+                cuts += (_step_opening(),)
+            _grid(m, p["belly" if q0 >= .852 else paint], point, us, vs, cuts=cuts)
             if interior and q0 < .852:
-                _grid(m, p["liner"], lambda u, v: point(u, v, -.063), us, vs, True)
+                _grid(m, p["liner"], lambda u, v: point(u, v, -.063), us, vs, True, cuts=cuts)
 
 
 def _airframe(m, p):
@@ -348,7 +537,7 @@ def _airframe(m, p):
         _body_panel(m, p, _cockpit_aft, DOOR_START, hand)
         if hand == 1:
             _body_panel(m, p, DOOR_START, DOOR_END, hand,
-                        ((DOOR_TOP, DOOR_BOTTOM, None, "ivory", .027, .130),))
+                        ((DOOR_TOP, DOOR_BOTTOM, None, "ivory", DOOR_MARGIN, DOOR_CORNER),))
         else:
             _body_panel(m, p, DOOR_START, -.418, hand, ((.237, .476, "glass", "ivory", .031, .142),))
             _body_panel(m, p, -.418, DOOR_END, hand, ((.237, .476, "glass", "ivory", .036, .153),))
@@ -370,19 +559,25 @@ BELT = Profile(((-5.134, .572, .836), (-4.945, .737, .836), (-4.04, .741, .835),
                 (4.39, .419, .804), (5.31, .440, .769), (7.02, .485, .825), (8.14, .489, .830)))
 
 
-def _belt(m, p, hand, start, end):
+def _belt(m, p, hand, start, end, sill_only=False):
     z_knots = divisions([start, end] + [z for z in BELT.z if start < z < end], .062)
     vs = tuple(j / 8 for j in range(9))
 
     def patch(z, v):
         a, b = BELT(z)
+        if sill_only:
+            a = DOOR_BOTTOM+.007
         return _at(z, lerp(a, b, v), hand, .010)
 
-    _grid(m, p["coral"], patch, z_knots, vs)
+    cuts = (_main_opening(hand,paint=True),)
+    if hand == 1:
+        cuts += (_step_opening(),)
+    _grid(m, p["coral"], patch, z_knots, vs, cuts=cuts)
     _grid(m, p["reflect"], lambda z, v: _at(z, BELT(z)[1] + lerp(.003, .017, v), hand, .011),
-          z_knots, (0, 1))
-    _grid(m, p["navy"], lambda z, v: _at(z, BELT(z)[0] + lerp(-.025, -.016, v), hand, .010),
-          z_knots, (0, 1))
+          z_knots, (0, 1), cuts=cuts)
+    if not sill_only:
+        _grid(m, p["navy"], lambda z, v: _at(z, BELT(z)[0] + lerp(-.025, -.016, v), hand, .010),
+              z_knots, (0, 1), cuts=cuts)
 
 
 @lru_cache(maxsize=2)
@@ -427,53 +622,62 @@ def _badge(m, p, zc, yc, hand, radius=.119):
         tube(m, p["case"], [point(u, v) for u, v in ribbon], .008, 8)
 
 
-DOOR_TRAVEL = 2.118
+def _door_mould():
+    """A plug leaf with four millimetres of clearance around the rounded seal."""
+    opening = _section(DOOR_START,DOOR_END,DOOR_TOP,DOOR_BOTTOM,1)
+    width = dist(opening(0,.5)[0],opening(1,.5)[0])
+    height = dist(opening(.5,0)[0],opening(.5,1)[0])
 
+    def point(u,v,depth=0.):
+        uv = _rounded_uv(u,v,DOOR_MARGIN+.031,DOOR_CORNER-.026,width,height)
+        return opening(*uv,depth-.014)
 
-def _slid(position, normal):
-    x, y, z = position
-    taper = smooth(.68, 2.89, z + DOOR_TRAVEL)
-    return (x + .077 - .155*taper, y+.014, z+DOOR_TRAVEL), unit(add(normal, (0, 0, .121*taper)))
+    return point
 
 
 def _door(m, p):
-    hinge = (1.364, 2.522, DOOR_START + DOOR_TRAVEL)
-    leaf = m.part("SlidingRescueDoor", hinge)
-    za, zb = DOOR_START+.045, DOOR_END-.040
+    leaf = m.part("SlidingRescueDoor",DOOR_PARKED)
+    full = _door_mould()
     us = samples(0, 1, .049)
-    for q0, q1, material in ((DOOR_TOP+.012, .244, "ivory"), (.244, .475, "glass"),
-                             (.475, .626, "ivory"), (.626, .754, "coral"),
-                             (.754, .768, "reflect"), (.768, DOOR_BOTTOM-.017, "coral_deep")):
-        patch = _section(za, zb, q0, q1, 1, _slid)
-        vs = samples(0, 1, min(.5, .020/(q1-q0)))
+    side_knots = []
+    for a,b,material in ((0,.146,"ivory"),(.146,.514,"glass"),(.514,.726,"ivory"),
+                         (.726,.933,"coral"),(.933,1,"coral_deep")):
+        def patch(u,v,depth=0.):
+            return full(u,lerp(a,b,v),depth)
+
+        vs = samples(0,1,min(.48,.025/(b-a)))
+        side_knots.extend(lerp(a,b,v) for v in vs[:-1])
         if material == "glass":
             _aperture(leaf, p, patch, us, vs, "ivory", "glass", .041, .174)
         else:
             _grid(leaf, p[material], patch, us, vs)
-            _grid(leaf, p["liner"], lambda u, v: patch(u, v, -.051), us, vs, True)
-    full = _section(za, zb, DOOR_TOP+.012, DOOR_BOTTOM-.017, 1, _slid)
-    uv = _perimeter(us, samples(0, 1, .041))
+            _grid(leaf, p["liner"], lambda u, v: patch(u, v, -.063), us, vs, True)
+    uv = _perimeter(us,[*side_knots,1.])
     outer = [full(u, v) for u, v in uv]
-    inner = [full(u, v, -.051) for u, v in uv]
+    inner = [full(u, v, -.063) for u, v in uv]
     center = full(.5, .5)[0]
     for i in range(len(uv)):
         poly = (outer[i-1][0], outer[i][0], inner[i][0], inner[i-1][0])
         _winding(leaf, p["graphite"], poly, sub(poly[0], center))
-    tube(leaf, p["coral_deep"], [q[0] for q in outer], .0065, 6, closed=True)
+    tube(leaf, p["coral_deep"], [q[0] for q in outer], .003, 6, closed=True)
     _text(leaf, "RESCUE", "#f6ebd7", 1.404, .256,
-          lambda u, v: _slid(*_at_height(.080-u, 1.354+v, 1, .017)), 13)
+          lambda u, v: _at_height(.080-u, 1.354+v, 1, .002), 13)
     _text(leaf, "SLIDE AFT", "#243b43", .326, .074,
-          lambda u, v: _slid(*_at_height(-.981-u, 1.582+v, 1, .016)), 3)
+          lambda u, v: _at_height(-.981-u, 1.582+v, 1, .002), 3)
 
-    # The forward handle is a separate inset latch in the parked leaf.
-    position, _ = _slid(*_at_height(za+.194, 1.722, 1, .015))
+    # Handles and bearing shoes are built in the seated pose with the leaf.
+    position, _ = _at_height(DOOR_START+.241,1.722,1,-.007)
     rounded_box(leaf, p["graphite"], position, (.025, .097, .226), .010)
     tube(leaf, p["steel"], [add(position, (.021, y, z)) for y, z in
                             ((-.023, -.080), (.014, -.052), (.014, .062), (-.014, .087))], .012, 10)
-    for z, q in ((.853, .183), (.927, .762), (2.371, .209)):
-        x, y, _ = _hull_xyz(z, q, 1)
-        rounded_box(leaf, p["fastener"], (x+.072, y, z), (.146, .057, .157), .017)
-        _revolve(leaf, p["steel"], (x+.126, y, z), (1, 0, 0), ((-.017, .025), (.010, .025), (.010, 0)), 12)
+    tube(leaf,p["trim"],[add(position,(x,y,z)) for x,y,z in
+                         ((-.059,-.085,-.067),(-.108,-.064,-.067),(-.109,.077,-.067),(-.061,.095,-.067))],.015,10)
+    for u,v in ((.088,.012),(.090,.981),(.736,.017)):
+        x,y,z = full(u,v,-.053)[0]
+        rounded_box(leaf,p["fastener"],(x-.027,y,z),(.095,.057,.127),.015)
+        _revolve(leaf,p["steel"],(x-.058,y,z),AXIS_Y,((-.027,.029),(.028,.029),(.034,.023),(.034,0)),14)
+
+    _park_mesh(leaf,DOOR_SEATED,AXIS_Y,DOOR_OPEN_YAW,DOOR_PARKED)
 
     for q, z0, z1 in ((.153, -1.316, 2.462), (.830, -.975, 2.324)):
         track = [_at(z, q, 1, .062)[0] for z in samples(z0, z1, .133)]
@@ -487,6 +691,7 @@ def _door(m, p):
 def _exterior_marks(m, p):
     _belt(m, p, -1, -5.120, TAIL_END)
     _belt(m, p, 1, -5.120, DOOR_START-.012)
+    _belt(m, p, 1, DOOR_START, DOOR_END, sill_only=True)
     _belt(m, p, 1, DOOR_END+.012, TAIL_END)
     for hand in (-1, 1):
         _side_text(m, "07", "#f5edda", hand, -4.847, 1.491, .308, .194)
@@ -549,7 +754,7 @@ def _mould(profile, z, angle, hand, pinching=.79):
     return x*hand+w*(abs(u)**pinching)*(1 if u >= 0 else -1), y+h*(abs(v)**pinching)*(1 if v >= 0 else -1), z
 
 
-def _mould_skin(m, material, profile, hand, z_values, angles, pinching=.79, depth=0):
+def _mould_skin(m, material, profile, hand, z_values, angles, pinching=.79, depth=0, cuts=()):
     def at(z, a):
         dz = sub(_mould(profile, min(profile.z[-1], z+.002), a, hand, pinching),
                  _mould(profile, max(profile.z[0], z-.002), a, hand, pinching))
@@ -557,7 +762,7 @@ def _mould_skin(m, material, profile, hand, z_values, angles, pinching=.79, dept
         normal = unit(cross(du, dz))
         return add(_mould(profile, z, a, hand, pinching), mul(normal, depth)), normal
 
-    _grid(m, material, at, z_values, angles)
+    _grid(m, material, at, z_values, angles, cuts=cuts)
 
 
 def _engine(m, p, side):
@@ -611,12 +816,12 @@ def _engine(m, p, side):
 
 def _pod(m, p, side):
     zs = divisions(POD.z, .086)
-    angles = samples(0, tau, tau/30)
-    _mould_skin(m, p["navy"], POD, side, zs, angles)
+    _mould_skin(m, p["navy"], POD, side, zs, samples(0,pi,tau/30))
+    _mould_skin(m, p["navy"], POD, side, zs, samples(pi,tau,tau/30),cuts=(_main_opening(side),))
     _mould_skin(m, p["silver_paint"], POD, side, zs, samples(.135, pi-.135, .139), depth=.006)
     out = 0 if side == 1 else pi
     _mould_skin(m, p["reflect"], POD, side, samples(.953, 2.241, .081),
-                samples(out-.078, out+.051, .059), depth=.008)
+                samples(out-.078, out+.051, .059), depth=.008,cuts=(_main_opening(side),))
     for z in (1.145, 1.917, 2.212):
         pos = _mould(POD, z, 0 if side == 1 else pi, side)
         _revolve(m, p["fastener"], pos, (side, 0, 0), ((-.012,.028), (.009,.026), (.015,.021), (.015,0)), 12)
@@ -696,58 +901,249 @@ def _wheel_tire(m, p, hub, radius, width):
         _revolve(m, p["steel"], face, aim, ((.031,.207*r),(.043,.203*r),(.049,.151*r),(.049,0)), 20)
 
 
+def _bay_skin_y(x,z,main):
+    half, bottom, waist, _ = AIRFRAME(z)
+    u = clamp(abs(x)/half)**(1/.683)
+    hull = waist - (waist-bottom)*sqrt(max(0,1-u*u))
+    if not main:
+        return hull
+    cx,cy,w,h = POD(z)
+    t = abs(abs(x)-cx)/w
+    if t > 1:
+        return hull
+    pod = cy-h*max(0,1-t**(2/.79))**(.79/2)
+    return min(hull,pod)
+
+
+def _cover_y(x,z,main):
+    skin = _bay_skin_y(x,z,main)
+    if not main:
+        return skin-.007
+    # The belly of each pod has a short blister over the folded tire.
+    front,rear,inner = MAIN_BAY
+    envelope = smooth(front+.005,front+.075,z)*smooth(rear-.005,rear-.083,z)
+    envelope *= smooth(inner+.006,.542,abs(x))*smooth(1.414,1.278,abs(x))
+    return lerp(skin,min(skin,.881),envelope)
+
+
+def _main_ceiling_y(x):
+    return MAIN_WELL_CEILING-.205*smooth(1.11,1.38,abs(x))
+
+
+def _bay_footprint(main,hand,u,v):
+    front,rear,edge = MAIN_BAY if main else NOSE_BAY
+    z = lerp(front,rear,v)
+    x = lerp(edge,_main_outer(z),u) if main else lerp(-edge,edge,u)
+    return x*hand,z
+
+
+def _bay_liner(m,p,main,hand):
+    """Close the mouth with a recessed wheelhouse instead of a painted recess."""
+    us,vs = samples(0,1,.0625),samples(0,1,.072)
+
+    def ring_at(u,v,top=False):
+        x,z = _bay_footprint(main,hand,u,v)
+        if not top:
+            return x,_bay_skin_y(x,z,main)+.003,z
+        if main:
+            x = hand*lerp(abs(x),1.481,smooth(1.20,1.66,abs(x)))
+            cap = _main_ceiling_y(x)
+        else:
+            cap = NOSE_WELL_CEILING
+        return x,cap,z
+
+    uv = _perimeter(us,vs)
+    rim = [ring_at(u,v) for u,v in uv]
+    high = [ring_at(u,v,True) for u,v in uv]
+    center = ring_at(.5,.5,True)
+    for i,b in enumerate(rim):
+        a,c,d = rim[i-1],high[i],high[i-1]
+        points = (a,b,c,d)
+        _winding(m,p["intake"],points,sub(center,b))
+        _winding(m,p["liner"],points,sub(b,center))
+    tube(m,p["fastener"],rim,.009,8,closed=True)
+
+    def ceiling(u,v):
+        return ring_at(u,v,True),(0,-1,0)
+
+    _grid(m,p["graphite"],ceiling,us,vs)
+    _grid(m,p["floor" if main else "seat_base"],ceiling,us,vs,True)
+    if main:
+        for z in (MAIN_BAY[0]+.055,MAIN_BAY[1]-.062):
+            tube(m,p["alloy"],[(hand*x,MAIN_WELL_CEILING+.008,z) for x in (.44,.76,1.019)],.009,8)
+    else:
+        rounded_box(m,p["graphite"],(0,NOSE_WELL_CEILING+.009,-2.731),(.386,.025,.258),.012)
+
+
+def _bay_cover(m,p,name,hand,main,hinge,angle,left,right,span=None):
+    leaf = m.part(name,hinge)
+    front,rear = span if span else (MAIN_BAY[:2] if main else NOSE_BAY[:2])
+    axis = AXIS_X if span else AXIS_Z
+
+    def at(u,v,depth=0):
+        z = lerp(front+.006,rear-.006,v)
+        x = hand*lerp(left(z),right(z),u)
+        y = _cover_y(x,z,main)
+        slope_x = (_cover_y(x+.002,z,main)-_cover_y(x-.002,z,main))/.004
+        slope_z = (_cover_y(x,z+.002,main)-_cover_y(x,z-.002,main))/.004
+        return (x,y-.006+depth,z),unit((slope_x,-1,slope_z))
+
+    us,vs = samples(0,1,.083),samples(0,1,.083)
+    _grid(leaf,p["navy" if main else "belly"],at,us,vs)
+    _grid(leaf,p["trim"],lambda u,v: at(u,v,.036),us,vs,True)
+    uv = _perimeter(us,vs)
+    outer = [at(u,v)[0] for u,v in uv]
+    inner = [at(u,v,.036)[0] for u,v in uv]
+    center = at(.5,.5)[0]
+    for i,b in enumerate(outer):
+        _winding(leaf,p["fastener"],(outer[i-1],b,inner[i],inner[i-1]),sub(b,center))
+    for v in (.15,.83):
+        tube(leaf,p["alloy"],[at(u,v,.043)[0] for u in samples(.078,.922,.142)],.012 if main else .009,8)
+    for f in (.231,.775):
+        if span:
+            x,y,z = at(f,0 if hinge[2] == front else 1,.029)[0]
+            joint = (x,hinge[1],hinge[2])
+        else:
+            side_u = min((0,1),key=lambda u: abs(at(u,f)[0][0]-hinge[0]))
+            x,y,z = at(side_u,f,.029)[0]
+            joint = (hinge[0],hinge[1],z)
+        tube(leaf,p["fastener"],[(x,y,z),joint],.018,8)
+        _revolve(m,p["alloy"],joint,axis,((-.040,.034),(.040,.034),(.043,.028),(.043,0)),14)
+    _park_mesh(leaf,hinge,axis,angle)
+
+
+def _landing_bays(m,p):
+    _bay_liner(m,p,False,1)
+    for side,hand in (("Port",-1),("Starboard",1)):
+        _bay_liner(m,p,True,hand)
+        _bay_cover(m,p,"NoseBayDoor"+side,hand,False,_nose_bay_hinge(hand),hand*101.,
+                   lambda z: .006,lambda z: NOSE_BAY[2]-.005)
+        _bay_cover(m,p,"MainBayInner"+side,hand,True,_main_inner_hinge(hand),-hand*97.,
+                   lambda z: MAIN_BAY[2]+.004,lambda z: 1.050)
+        for aft,span in ((False,(MAIN_BAY[0],MAIN_BAY_SPLIT)),(True,(MAIN_BAY_SPLIT,MAIN_BAY[1]))):
+            name = "MainBayOuter"+("Aft" if aft else "")+side
+            _bay_cover(m,p,name,hand,True,_main_outer_hinge(hand,aft),-MAIN_OUTER_PARK if aft else MAIN_OUTER_PARK,
+                       lambda z: 1.058,lambda z: _main_outer(z)-.004,span)
+
+
 def _gear(m, p):
     for name, mirror, hub, width in (("WheelMainStarboard", "WheelMainPort", MAIN_WHEEL, .214),
                                       ("WheelNoseStarboard", "WheelNosePort", NOSE_WHEEL, .151)):
         tire = m.part(name, hub)
         _wheel_tire(tire, p, hub, hub[1], width)
         m.instance(mirror, name, (-hub[0], hub[1], hub[2]))
-    for hand in (-1,1):
+    for hand,side in ((-1,"Port"),(1,"Starboard")):
         x,y,z = MAIN_WHEEL
-        foot = (hand*(x-.151), y+.014,z)
-        axis = unit((-.43*hand, .900, -.127))
-        _revolve(m, p["steel"], foot, axis, ((-.036,.072),(.015,.083),(.150,.063),(.346,.062),(.365,.080)), 24)
-        _revolve(m, p["alloy"], foot, axis, ((.261,.083),(.294,.103),(.394,.107),(.510,.092),(.614,.112),(.659,.118)), 24)
-        _revolve(m, p["graphite"], foot, axis, ((.308,.102),(.335,.110),(.353,.111),(.371,.105)), 24)
-        knee, stay = add(foot,mul(axis,.196)), (hand*1.094,.891,z+.439)
-        m.beam(p["alloy"], knee, stay, .095, .044)
-        m.beam(p["fastener"], add(foot,mul(axis,.072)), add(knee,(hand*.064,.077,-.078)), .062, .034)
-        for joint in (foot, knee, stay):
-            _revolve(m, p["steel"], joint, (hand,0,0), ((-.036,.048),(.037,.048),(.047,.036),(.047,0)), 14)
-        tube(m, p["black"], [(hand*1.267,.869,z-.116), (hand*1.303,.700,z-.136),
-                              (hand*1.448,.456,z-.141), (hand*1.472,.336,z+.033)], .010, 8)
+        pivot = _main_pivot(hand)
+        leg = m.part("MainLeg"+side,pivot)
+        foot = (hand*(x-.130), y+.014,z)
+        axis = unit(sub(pivot,foot))
+        length = dist(pivot,foot)
+        _revolve(leg,p["steel"],foot,axis,((-.036,.072),(.015,.083),(.150,.063),(.401,.062),(.418,.082)),24)
+        _revolve(leg,p["alloy"],foot,axis,
+                 ((.278,.079),(.324,.098),(.420,.101),(.579,.088),(length-.064,.105),(length-.015,.097)),24)
+        _revolve(leg,p["graphite"],foot,axis,((.316,.102),(.338,.110),(.359,.111),(.377,.105)),24)
+        knee, stay = add(foot,mul(axis,.306)), (hand*1.521,.929,z+.185)
+        leg.beam(p["alloy"],knee,stay,.086,.039)
+        leg.beam(p["fastener"],add(foot,mul(axis,.073)),add(knee,(hand*.041,.015,-.071)),.062,.034)
+        tube(leg,p["alloy"],[foot,(hand*(x+.060),y+.012,z)],.065,16)
+        for joint in (foot,knee,stay):
+            _revolve(leg,p["steel"],joint,(hand,0,0),((-.035,.043),(.029,.043),(.036,.032),(.036,0)),14)
+        tube(leg,p["black"],[(hand*1.511,1.039,z-.047),(hand*1.448,.866,z-.114),
+                             (hand*1.439,.553,z-.118),(hand*1.456,.335,z+.021)],.010,8)
+        _revolve(m,p["fastener"],pivot,AXIS_Z,((-.161,.076),(-.118,.090),(.119,.090),(.157,.071),(.157,0)),22)
         _pod(m,p,hand)
 
     x,y,z = NOSE_WHEEL
-    tube(m, p["steel"], [(-.175,y,z),(.175,y,z)], .052, 20)
+    leg = m.part("NoseLeg",NOSE_LEG)
+    tube(leg,p["steel"],[(-.174,y,z),(.174,y,z)],.052,20)
     for hand in (-1,1):
-        tube(m, p["alloy"], [(hand*.106,y,z),(hand*.115,.361,z-.018),(hand*.064,.480,z-.038)], .049, 14)
-    pylon = (0, .426, z-.036)
-    pylon_up = unit((0,.959,.275))
-    _revolve(m, p["steel"], pylon, pylon_up, ((0,.074),(.073,.073),(.219,.060),(.326,.060),(.332,.079)), 23)
-    _revolve(m, p["silver_paint"], pylon, pylon_up, ((.200,.078),(.254,.097),(.318,.096),(.475,.114)), 23)
-    tube(m,p["graphite"], [(0,.421,z-.105),(0,.550,z-.158),(0,.735,z-.110)], .029, 10)
-    rounded_box(m,p["graphite"], (0,.810,z+.073), (.458,.131,.624), .054)
+        tube(leg,p["alloy"],[(hand*.106,y,z),(hand*.115,.361,z-.018),(hand*.064,.480,z-.038)],.049,14)
+    pylon = (0,.426,z-.036)
+    pylon_up = unit(sub(NOSE_LEG,pylon))
+    _revolve(leg,p["steel"],pylon,pylon_up,((0,.074),(.073,.073),(.219,.060),(.326,.060),(.332,.079)),22)
+    _revolve(leg,p["silver_paint"],pylon,pylon_up,((.200,.078),(.254,.097),(.318,.096),(.474,.106),(.513,.092)),22)
+    tube(leg,p["graphite"],[(0,.421,z-.105),(0,.550,z-.158),(0,.735,z-.110),(0,.917,z-.055)],.026,10)
+    _revolve(m,p["fastener"],NOSE_LEG,AXIS_X,((-.214,.072),(-.145,.091),(.147,.091),(.214,.072),(.214,0)),22)
     _revolve(m,p["white_lamp"], (-.360,.904,-4.057), unit((0,-.412,-.912)),
              ((-.017,.095),(.012,.096),(.020,.087),(.020,0)), 28)
+    _landing_bays(m,p)
+
+
+def _step_cassette(m,p):
+    """A shallow underfloor sleeve with a hinged shutter at the outboard end."""
+    inner,outer,front,rear = STEP_BAY
+
+    def floor(x,z):
+        taper = smooth(front,front+.095,z)*smooth(rear,rear-.095,z)
+        level = lerp(.804,.706,smooth(inner,.525,x))
+        return lerp(_bay_skin_y(x,z,False),level,taper)
+
+    def skin(x,z):
+        dx = (floor(x+.002,z)-floor(x-.002,z))/.004
+        dz = (floor(x,z+.002)-floor(x,z-.002))/.004
+        return (x,floor(x,z),z),unit((dx,-1,dz))
+
+    xs,zs = samples(inner,outer,.064),samples(front,rear,.075)
+    _grid(m,p["belly"],skin,xs,zs)
+    _grid(m,p["intake"],lambda x,z: ((x,floor(x,z)+.019,z),(0,1,0)),xs,zs)
+    for z,normal in ((front,(0,0,1)),(rear,(0,0,-1))):
+        for a,b in zip(xs,xs[1:]):
+            _winding(m,p["belly"],((a,floor(a,z),z),(b,floor(b,z),z),(b,1.018,z),(a,1.018,z)),normal)
+    for z in (front+.073,rear-.073):
+        tube(m,p["track"],[(inner+.023,.870,z),(1.025,.870,z),(outer-.014,.870,z)],.013,9)
+        tube(m,p["graphite"],[(inner+.044,.924,z),(1.042,.924,z),(outer-.020,.924,z)],.017,10)
+        _revolve(m,p["alloy"],(outer,.712,z),AXIS_Z,((-.042,.025),(.042,.025),(.047,.019),(.047,0)),12)
+
+    hatch = m.part("RescueStepHatch",STEP_HATCH)
+    uvs = samples(0,1,.071)
+    vs = (0,.11,.31,.65,.89,1.)
+
+    def plate(u,v,depth=0.):
+        z = lerp(front+.068,rear-.068,u)
+        lip = .016*smooth(.118,0,u)+.016*smooth(.882,1,u)
+        x = outer+.018*sin(pi*v)-depth
+        return (x,lerp(.713+lip,.991-lip,v),z),(1,0,0)
+
+    _grid(hatch,p["navy"],plate,uvs,vs)
+    _grid(hatch,p["trim"],lambda u,v: plate(u,v,.021),uvs,vs,True)
+    uv = _perimeter(uvs,vs)
+    out = [plate(u,v)[0] for u,v in uv]
+    inside = [plate(u,v,.021)[0] for u,v in uv]
+    center = plate(.5,.5)[0]
+    for i,b in enumerate(out):
+        _winding(hatch,p["fastener"],(out[i-1],b,inside[i],inside[i-1]),sub(b,center))
+    _park_mesh(hatch,STEP_HATCH,AXIS_Z,STEP_HATCH_PARK)
 
 
 def _access_steps(m, p):
+    upper = m.part("RescueStepUpperLinks",STEP_UPPER)
+    lower = m.part("RescueStepLowerLinks",STEP_LOWER)
+    carriage = m.part("RescueStepCarriage",STEP_UPPER)
     for z in (-.962,.349):
-        tube(m, p["steel"], [(1.135,.986,z),(1.344,.808,z),(1.625,.627,z),(1.845,.373,z)], .028, 12)
-        tube(m, p["fastener"], [(1.252,.763,z+.074),(1.620,.614,z+.046),(1.810,.362,z+.026)], .024, 10)
-        _revolve(m,p["graphite"], (1.289,.808,z+.034), (0,0,1), ((-.052,.057),(.048,.057),(.056,.043),(.056,0)), 16)
-    for x,y,z,width,span in ((1.815,.326,-.304,.400,1.440), (1.542,.650,-.304,.325,1.440),
-                              (1.251,1.001,-.304,.239,1.808)):
-        rounded_box(m,p["alloy"], (x,y,z), (width,.065,span), .025)
-        rounded_box(m,p["graphite"], (x,y+.033,z), (width-.048,.014,span-.095), .007)
-        rounded_box(m,p["reflect"], (x+width*.416,y+.015,z), (.022,.041,span-.125), .009)
+        mount = (STEP_UPPER[0],STEP_UPPER[1],z)
+        joint = (STEP_LOWER[0],STEP_LOWER[1],z)
+        tube(carriage,p["fastener"],[(1.206,.980,z),(1.339,.974,z),mount],.031,10)
+        tube(upper,p["steel"],[mount,(1.479,.846,z),joint],.028,12)
+        tube(upper,p["fastener"],[(1.449,.931,z+.045),(1.499,.756,z+.045),(1.562,.654,z+.045)],.021,10)
+        tube(lower,p["steel"],[joint,(1.693,.477,z),(1.864,.334,z)],.026,12)
+        tube(lower,p["fastener"],[(1.632,.579,z+.044),(1.708,.433,z+.044),(1.820,.340,z+.044)],.020,10)
+        for part,hinge in ((carriage,mount),(upper,joint)):
+            _revolve(part,p["graphite"],hinge,AXIS_Z,((-.052,.052),(.048,.052),(.056,.041),(.056,0)),16)
+    lower_tread = m.part("RescueStepsLower",LOWER_TREAD)
+    upper_tread = m.part("RescueStepsUpper",UPPER_TREAD)
+    for part,(x,y,z),width,span in ((lower_tread,LOWER_TREAD,.400,1.440),
+                                   (upper_tread,UPPER_TREAD,.325,1.440),(m,(1.251,1.001,-.304),.239,1.808)):
+        rounded_box(part,p["alloy"],(x,y,z),(width,.065,span),.025)
+        rounded_box(part,p["graphite"],(x,y+.033,z),(width-.048,.014,span-.095),.007)
+        rounded_box(part,p["reflect"],(x+width*.416,y+.015,z),(.022,.041,span-.125),.009)
         for cut in samples(z-.5*span+.11,z+.5*span-.11,.113):
-            m.box(p["fastener"], (x,y+.041,cut), (width-.090,.007,.013))
+            part.box(p["fastener"],(x,y+.041,cut),(width-.090,.007,.013))
     for y,z in ((1.94,-1.412),(2.09,.755)):
         point = _at_height(z, y, 1, .018)[0]
         tube(m,p["steel"], [add(point,(0,-.137,0)), add(point,(.057,-.115,0)),
                              add(point,(.058,.114,0)), add(point,(0,.140,0))], .014, 11)
+    _step_cassette(m,p)
 
 
 MAIN_BLADE = Profile(((.312,.226,-.025,.036,10),(.52,.246,-.023,.053,10),(.89,.362,-.041,.079,9),
@@ -901,11 +1297,11 @@ def _tail(m,p):
     ellipsoid(m,p["white_lamp"],(0,3.054,9.002),(.123,.057,.039),20,10)
 
 
-def _seat(m, p, x, z, yaw=0, flight=False):
+def _seat(m, p, x, z, yaw=0, flight=False, rise=0):
     """Upholstered seat with a tubular frame, visible restraint and floor anchors."""
     angle = radians(yaw)
     w, lift = (.566, .393) if flight else (.520, .325)
-    base = (x,FLOOR,z)
+    base = (x,FLOOR+rise,z)
 
     def at(u,y,v):
         return add(base,(u*cos(angle)+v*sin(angle),y,v*cos(angle)-u*sin(angle)))
@@ -1081,11 +1477,24 @@ def _cockpit(m,p):
 
 def _floor(m,p):
     zs = samples(-4.091,2.414,.102)
-    edge = [(_at_height(z,FLOOR,1)[0][0]-.050,z) for z in zs]
-    m.prism(p["floor"],edge+[(-x,z) for x,z in reversed(edge)],FLOOR-.035,FLOOR)
+    cuts = (_nose_opening(),_main_opening(-1),_main_opening(1))
+
+    def deck(z,v,depth):
+        side = _at_height(z,FLOOR,1)[0][0]-.050
+        return ((2*v-1)*side,FLOOR+depth,z),(0,1,0)
+
+    vs = samples(0,1,.10)
+    _grid(m,p["floor"],lambda z,v: deck(z,v,0),zs,vs,cuts=cuts)
+    _grid(m,p["floor"],lambda z,v: deck(z,v,-.035),zs,vs,True,cuts=cuts)
+    for v in (0,1):
+        for a,b in zip(zs,zs[1:]):
+            outline = (deck(a,v,-.035)[0],deck(a,v,0)[0],deck(b,v,0)[0],deck(b,v,-.035)[0])
+            if b <= MAIN_BAY[0] or a >= MAIN_BAY[1]:
+                _winding(m,p["floor"],outline,(v*2-1,0,0))
     for x in (-.892,-.528,.296,.892):
-        rounded_box(m,p["track"],(x,FLOOR+.008,.290),(.042,.015,3.705),.007)
-        for z in samples(-1.490,2.057,.096):
+        rear = MAIN_BAY[0]-.014 if abs(x) > MAIN_BAY[2] else 2.057
+        rounded_box(m,p["track"],(x,FLOOR+.008,(-1.490+rear)*.5),(.042,.015,rear+1.490),.007)
+        for z in samples(-1.490,rear,.096):
             m.box(p["graphite"],(x,FLOOR+.016,z),(.024,.004,.033))
     for x in (-.590,.590):
         rounded_box(m,p["graphite"],(x,FLOOR+.014,-3.177),(.645,.020,.823),.010)
@@ -1186,8 +1595,8 @@ def _rescue_cabin(m,p):
     _floor(m,p)
     _back_wall(m,p)
     _cabin_trims(m,p)
-    _seat(m,p,-.515,1.684)
-    _seat(m,p,.508,1.684)
+    for hand in (-1,1):
+        _seat(m,p,hand*.624,1.653,rise=MAIN_WELL_CEILING-FLOOR)
     _seat(m,p,-.961,-1.280,-90)
     _stretcher(m,p)
     _rescue_kit(m,p)

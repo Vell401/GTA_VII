@@ -4,6 +4,8 @@ const Document := preload("res://tools/city_editor/document.gd")
 const Outline := preload("res://tools/city_editor/selection_overlay.gd")
 const RoadTool := preload("res://tools/city_editor/road_tool.gd")
 const PavingTool := preload("res://tools/city_editor/paving_tool.gd")
+const Frontage := preload("res://tools/city_editor/frontage.gd")
+const Ground := preload("res://tools/city_editor/ground.gd")
 signal feedback(message: String)
 signal focus_requested
 
@@ -13,6 +15,10 @@ var camera: Camera3D
 var overlay: Outline
 var road: RoadTool
 var paving: PavingTool
+var ground: Ground
+var planners := {}
+var planner: Variant:
+	get: return planners.get(mode)
 var mode := "select"
 var asset := ""
 var snap := true
@@ -25,12 +31,13 @@ var _placed_at := Vector2.INF
 var _placed_view := Transform3D.IDENTITY
 
 
-func setup(document: Document, world: Node3D, cam: Camera3D, outline: Outline, roads: RoadTool) -> void:
+func setup(document: Document, world: Node3D, cam: Camera3D, outline: Outline, roads: RoadTool, soil: Ground = null) -> void:
 	doc = document
 	stage = world
 	camera = cam
 	overlay = outline
 	road = roads
+	ground = soil
 	paving = PavingTool.new()
 	overlay.add_child(paving)
 	paving.setup(doc, overlay)
@@ -50,7 +57,11 @@ func choose(id: String) -> void:
 
 func set_mode(id: String) -> void:
 	finish_drag(false)
+	if planner and mode != id:
+		planner.set_active(false)
 	mode = id
+	if planner:
+		planner.set_active(true)
 	paving.set_active(mode == "pave")
 	_placed_at = Vector2.INF
 	overlay.mode = mode
@@ -74,6 +85,8 @@ func set_mode(id: String) -> void:
 
 
 func _prepare_ghost(node: Node) -> void:
+	if node is Document.Paving.LawnSurface:
+		node.clear_planting()
 	if node is CollisionObject3D:
 		node.collision_layer = 0
 		node.collision_mask = 0
@@ -99,11 +112,11 @@ func _pixel(cursor: Vector2) -> Vector2:
 	return cursor * camera.get_viewport().get_visible_rect().size / overlay.size.max(Vector2.ONE)
 
 
-func hit(cursor: Vector2, mask: int) -> Dictionary:
+func hit(cursor: Vector2, mask: int, exclude: Array[RID] = []) -> Dictionary:
 	var pixel := _pixel(cursor)
 	var origin := camera.project_ray_origin(pixel)
 	var target := origin + camera.project_ray_normal(pixel) * camera.far
-	var query := PhysicsRayQueryParameters3D.create(origin, target, mask)
+	var query := PhysicsRayQueryParameters3D.create(origin, target, mask, exclude)
 	return stage.get_world_3d().direct_space_state.intersect_ray(query)
 
 
@@ -117,7 +130,7 @@ func surface(cursor: Vector2) -> Vector3:
 func _hit_position(result: Dictionary) -> Vector3:
 	var point: Vector3 = result.position
 	if result.collider.has_meta("editor_ground"):
-		point.y = 0.0
+		point.y -= Ground.LEVEL
 	return point
 
 
@@ -132,20 +145,26 @@ func _object_position(cursor: Vector2) -> Vector3:
 	if result.is_empty(): return Vector3.INF
 	var point := _hit_position(result)
 	var snapped := _snapped(point)
-	if point.is_equal_approx(snapped) or result.normal.y < .35:
+	if point.is_equal_approx(snapped):
 		return snapped
 	# After horizontal snapping, find the actual sidewalk, sloping ground or deck at the new X/Z.
-	var reach := clampf(point.distance_to(snapped) + .4, .45, 10)
+	var reach := clampf(point.distance_to(snapped) + .4, .45, 3.0)
+	if ground and result.collider.has_meta(&"editor_ground"):
+		snapped.y = ground.height_at(snapped.x, snapped.z)
+	elif result.normal.y < .35:
+		return snapped
 	var ray := PhysicsRayQueryParameters3D.create(snapped + Vector3.UP * reach, snapped - Vector3.UP * reach, 1)
 	var floor_hit := stage.get_world_3d().direct_space_state.intersect_ray(ray)
 	return _hit_position(floor_hit) if not floor_hit.is_empty() else Vector3.INF
 
 
 func hover(cursor: Vector2) -> void:
-	if not _drag.is_empty():
+	if planner:
+		planner.hover(cursor)
+	elif not _drag.is_empty():
 		_update_drag(cursor)
 	elif mode == "pave":
-		paving.hover(cursor, snap, grid_step)
+		_hover_paving(cursor)
 	elif road.active:
 		road.move(surface(cursor), cursor)
 	elif is_instance_valid(_ghost):
@@ -155,14 +174,20 @@ func hover(cursor: Vector2) -> void:
 				_ghost.hide()
 				return
 		_placed_at = Vector2.INF
-		var point := _object_position(cursor)
+		var aligned := {}
+		if Input.is_key_pressed(KEY_SHIFT):
+			aligned = Frontage.align(doc, asset, surface(cursor))
+		var point: Vector3 = _object_position(cursor) if aligned.is_empty() else aligned.position
+		if asset == Document.Catalog.WATER_ID and point.is_finite():
+			point.y += Document.Shoreline.WATER_LEVEL
 		_ghost.visible = point.is_finite()
 		if _ghost.visible:
 			_ghost.position = point
-			_ghost.rotation.y = deg_to_rad(_yaw)
+			_ghost.rotation.y = deg_to_rad(aligned.get("yaw", _yaw))
 
 
 func leave() -> void:
+	if planner: planner.leave()
 	if mode == "pave": paving.leave()
 	if is_instance_valid(_ghost):
 		_ghost.hide()
@@ -170,8 +195,11 @@ func leave() -> void:
 
 
 func click(cursor: Vector2, pressed: bool, twice := false) -> void:
+	if planner:
+		planner.click(cursor, pressed, twice)
+		return
 	if mode == "pave":
-		paving.hover(cursor, snap, grid_step)
+		_hover_paving(cursor)
 		paving.click(cursor, pressed)
 		return
 	if not pressed:
@@ -185,7 +213,7 @@ func click(cursor: Vector2, pressed: bool, twice := false) -> void:
 	if mode == "place":
 		if is_instance_valid(_ghost):
 			hover(cursor)
-			if _ghost.visible and doc.add_object(asset, _ghost.position, _yaw) >= 0:
+			if _ghost.visible and doc.add_object(asset, _ghost.position, _ghost.rotation_degrees.y) >= 0:
 				_placed_at = cursor
 				_placed_view = camera.global_transform
 				_ghost.hide()
@@ -195,6 +223,9 @@ func click(cursor: Vector2, pressed: bool, twice := false) -> void:
 	if not gizmo:
 		var result := hit(cursor, 1 | Document.Catalog.PICK_LAYER)
 		var picked := doc.identify_node(result.get("collider"))
+		if doc.is_lawn(picked):
+			var path := doc.trail_at(result.position)
+			if path >= 0: picked = {"kind": "surface", "index": path}
 		if picked.is_empty():
 			doc.clear_selection()
 			return
@@ -205,8 +236,17 @@ func click(cursor: Vector2, pressed: bool, twice := false) -> void:
 		_begin_drag(cursor, axis)
 
 
+func _hover_paving(cursor: Vector2) -> void:
+	if paving.style == Document.Paving.Styles.TRAIL:
+		var result := hit(cursor, 1)
+		var on_lawn: bool = not result.is_empty() and result.normal.y > .05 and doc.is_lawn(doc.identify_node(result.collider))
+		paving.hover(cursor, false, grid_step, _hit_position(result) if not result.is_empty() else Vector3.INF, on_lawn)
+	else:
+		paving.hover(cursor, snap, grid_step)
+
+
 func rotate_piece() -> void:
-	if mode == "pave": return
+	if planner or mode == "pave": return
 	if road.active:
 		road.rotate()
 	elif is_instance_valid(_ghost):
@@ -231,6 +271,18 @@ func _begin_drag(cursor: Vector2, axis: int) -> void:
 	_drag = {"kind": s.kind, "index": s.index, "node": node, "initial": node.transform,
 			"position": item.position, "yaw": item.yaw, "cursor": cursor, "axis": axis,
 			"plane": _plane_hit(cursor, item.position.y), "next": item.position, "angle": item.yaw}
+	# Only free drags of an object already resting on the ground follow the hill.
+	# An explicit axis, a raised deck and a road keep their construction level.
+	if mode == "move" and axis < 0 and s.kind == "object" and ground and not doc.terrain.is_empty():
+		var gap: float = item.position.y - ground.height_at(item.position.x, item.position.z)
+		if absf(gap) <= .04:
+			_drag.ground_offset = gap
+			# The moving object's colliders must not obscure the slope on the next frame.
+			var exclude: Array[RID] = []
+			if node is CollisionObject3D: exclude.append(node.get_rid())
+			for body: CollisionObject3D in node.find_children("*", "CollisionObject3D", true, false):
+				exclude.append(body.get_rid())
+			_drag.exclude = exclude
 	if axis >= 0:
 		var origin := overlay.gizmo_origin()
 		var length := overlay.axis_size()
@@ -263,9 +315,21 @@ func _update_drag(cursor: Vector2) -> void:
 		position += Outline.AXES[_drag.axis] * displacement
 	else:
 		var point: Variant = _plane_hit(cursor, position.y)
+		if _drag.has("ground_offset"):
+			var floor_hit := hit(cursor, 1, _drag.exclude)
+			if not floor_hit.is_empty() and floor_hit.collider.has_meta(&"editor_ground"):
+				point = _hit_position(floor_hit)
 		if point is Vector3 and _drag.plane is Vector3:
 			var offset: Vector3 = point - _drag.plane
 			position += _snapped(offset)
+			if _drag.has("ground_offset"):
+				position.y = ground.height_at(position.x, position.z) + _drag.ground_offset
+			if _drag.kind == "object" and Input.is_key_pressed(KEY_SHIFT):
+				var row := doc.objects[_drag.index]
+				var aligned := Frontage.align(doc, row.id, point, row.get("scale", 1.0), _drag.index)
+				if not aligned.is_empty():
+					position = aligned.position
+					yaw = aligned.yaw
 	var node: Node3D = _drag.node
 	node.position = position
 	node.rotation.y = deg_to_rad(yaw)
@@ -275,10 +339,13 @@ func _update_drag(cursor: Vector2) -> void:
 
 
 func is_dragging() -> bool:
-	return not _drag.is_empty() or (is_instance_valid(paving) and paving.dragging())
+	return not _drag.is_empty() or (is_instance_valid(paving) and paving.dragging()) or (planner != null and planner.dragging())
 
 
 func finish_drag(commit: bool) -> void:
+	if planner and planner.dragging():
+		if commit: planner.finish()
+		else: planner.cancel()
 	if is_instance_valid(paving) and paving.dragging():
 		paving.finish_handle(not commit)
 	if _drag.is_empty():

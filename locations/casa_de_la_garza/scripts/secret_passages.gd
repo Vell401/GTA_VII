@@ -175,8 +175,13 @@ func register_sound(id: String, profile: String, pos: Vector3, amount := 0.0) ->
 	voice.latch = _player(id+"_Clasp",clips[0],pos,reach,-10)
 	voice.motor = _player(id+"_Travel",clips[1],pos,reach,-16)
 	voice.seat = _player(id+"_Stop",clips[2],pos,reach,-9)
-	var loop: AudioStreamOggVorbis = voice.motor.stream
-	loop.loop = true
+	if id == "armory_drawer":
+		voice.motor.stream = preload("res://locations/casa_de_la_garza/art/audio/drawer_slide.wav")
+		voice.seat.stream = preload("res://locations/casa_de_la_garza/art/audio/drawer_stop.wav")
+		voice.seat.volume_db = -14
+	else:
+		var loop: AudioStreamOggVorbis = voice.motor.stream
+		loop.loop = true
 	sounds[id] = voice
 
 

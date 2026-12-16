@@ -74,13 +74,10 @@ func _ready() -> void:
 	add_child(atmosphere)
 
 	_sun.name = "AfternoonSun"
-	_sun.light_angular_distance = 0.54
-	_sun.directional_shadow_max_distance = 680.0
-	_sun.directional_shadow_split_1 = 0.045
 	_sun.directional_shadow_split_2 = 0.16
 	_sun.directional_shadow_split_3 = 0.42
 	_sun.directional_shadow_blend_splits = true
-	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	set_flight_shadows(false)
 	add_child(_sun)
 	_sun.look_at_from_position(Surfaces.SUN * 120.0, Vector3.ZERO)
 	set_evening("--evening" in OS.get_cmdline_user_args())
@@ -108,6 +105,18 @@ func follow(camera: Camera3D, emitters: Array[Dictionary], traffic: Node3D,
 
 func toggle_evening() -> void:
 	set_evening(not evening)
+
+
+func set_flight_shadows(active: bool) -> void:
+	# Keep the entire aircraft inside the near 48 m cascade from the chase
+	# camera. Fade distant shadows over the last 80 m.
+	_sun.directional_shadow_mode = (DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if active
+			else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS)
+	_sun.directional_shadow_max_distance = 320.0 if active else 680.0
+	_sun.directional_shadow_split_1 = 0.15 if active else 0.045
+	_sun.directional_shadow_fade_start = 0.75 if active else 0.8
+	# Keep the regular shadow filter and skip PCSS while piloting.
+	_sun.light_angular_distance = 0.0 if active and _forward_plus else 0.54
 
 
 func set_evening(active: bool) -> void:
@@ -228,7 +237,9 @@ func _refresh_lamps() -> void:
 		var boulevard: bool = source.boulevard
 		var light_range := float(source.get("range", (29.0 if boulevard else 20.0) * scale))
 		var intensity := float(source.get("energy", 5.4 if boulevard else 3.8))
-		lamp.look_at_from_position(at, at + offset)
+		# Ceiling fixtures over covered parking shine straight down.
+		var up := Vector3.FORWARD if absf(offset.normalized().y) > .999 else Vector3.UP
+		lamp.look_at_from_position(at, at + offset, up)
 		lamp.spot_range = light_range
 		lamp.spot_angle = float(source.get("angle", 66.0 if boulevard else 61.0))
 		lamp.light_color = source.get("color", Color("#ffd299") if boulevard else Color("#ffbc80"))

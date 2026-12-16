@@ -6,6 +6,11 @@ const FAUCET_USE := Vector3(-33.93,0,-22.05)
 const SPOUT := Vector3(-34.778,1.091,-22.05)
 const BED_OF_TUB := 0.297
 var record: Node3D
+const Foley := preload("res://locations/casa_de_la_garza/scripts/foley.gd")
+const NEEDLE := preload("res://locations/casa_de_la_garza/art/audio/needle.wav")
+const OPEN_TAP := preload("res://locations/casa_de_la_garza/art/audio/tap_open.wav")
+const CLOSE_TAP := preload("res://locations/casa_de_la_garza/art/audio/tap_close.wav")
+
 var record_player: AudioStreamPlayer3D
 var faucet_sound: AudioStreamPlayer3D
 var water := MeshInstance3D.new()
@@ -20,7 +25,7 @@ var record_angle := 0.0
 func _ready() -> void:
 	record = get_parent().get_node("VinylRecord")
 	record_player = _speaker("Tocadiscos",preload("res://locations/casa_de_la_garza/art/audio/orilla.ogg"),RECORD_USE+Vector3(0,1.04,-.85),17,-10)
-	faucet_sound = _speaker("Grifo",preload("res://locations/casa_de_la_garza/art/audio/water.ogg"),SPOUT,7,-17)
+	faucet_sound = _speaker("Grifo",preload("res://locations/casa_de_la_garza/art/audio/kitchen_water.ogg"),SPOUT,7,-14)
 	var surface := CylinderMesh.new()
 	surface.top_radius = .5
 	surface.bottom_radius = .5
@@ -86,12 +91,14 @@ func use(pos: Vector3) -> bool:
 	match _control(pos):
 		0:
 			record_on = not record_on
+			Foley.play(record_player, NEEDLE, -21)
 			if record_on:
 				record_player.play()
 			else:
 				record_player.stop()
 		1:
 			tap_on = not tap_on
+			Foley.play(faucet_sound, OPEN_TAP if tap_on else CLOSE_TAP, -18)
 			if tap_on:
 				faucet_sound.play()
 			else:

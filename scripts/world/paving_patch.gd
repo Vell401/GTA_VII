@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Styles := preload("res://scripts/world/paving_styles.gd")
+const LawnSurface := preload("res://scripts/world/lawn_surface.gd")
 const DEFAULT_Y := .15
 const DEPTH := .20
 const MAX_POINTS := 256
@@ -97,6 +98,10 @@ static func make(style: String, form: String, world: PackedVector3Array, width :
 	for p in controls:
 		if not p.is_finite() or maxf(absf(p.x), maxf(absf(p.y), absf(p.z))) > 13000.0:
 			return {}
+	if style == Styles.TRAIL:
+		if form != "strip" or not is_finite(width) or width < MIN_WIDTH or width > MAX_WIDTH:
+			return {}
+		return _trail(controls, width)
 	var height := controls[0].y
 	var ring := PackedVector3Array()
 	match form:
@@ -144,6 +149,36 @@ static func make(style: String, form: String, world: PackedVector3Array, width :
 			"ring": pose.inverse() * ring, "indices": triangles, "width": width, "bounds": bounds}
 
 
+## A worn path describes a brush stroke on the lawns beneath it. It has no
+## slab or walking collider and can cross another stroke or its own centreline.
+static func _trail(world: PackedVector3Array, width: float) -> Dictionary:
+	var bounds := AABB(world[0], Vector3.ZERO)
+	for i in range(1, world.size()):
+		if xz(world[i]).distance_squared_to(xz(world[i - 1])) <= EPS * EPS: return {}
+		bounds = bounds.expand(world[i])
+	var pose := Transform3D(Basis.IDENTITY, Vector3(bounds.get_center().x, world[0].y, bounds.get_center().z))
+	var axis := pose.inverse() * world
+	var outer_radius := width * .5 * LawnSurface.Wear.MAX_RADIUS_FACTOR
+	var margin := Vector3(outer_radius, .025, outer_radius)
+	bounds.position -= pose.origin + margin
+	bounds.size += margin * 2.0
+	return {"id": Styles.TRAIL, "pose": pose, "form": "strip", "controls": axis,
+			"ring": axis, "indices": PackedInt32Array(), "width": width, "bounds": bounds}
+
+
+static func hits_trail(path: Dictionary, world: Vector3) -> bool:
+	var at: Vector3 = path.pose.affine_inverse() * world
+	if not (path.bounds as AABB).grow(.5).has_point(at): return false
+	var axis: PackedVector3Array = path.controls
+	for i in range(1, axis.size()):
+		var line := xz(axis[i]) - xz(axis[i - 1])
+		var t := clampf((xz(at) - xz(axis[i - 1])).dot(line) / line.length_squared(), 0, 1)
+		var near := axis[i - 1].lerp(axis[i], t)
+		if absf(near.y - at.y) <= .45 and xz(near).distance_to(xz(at)) <= float(path.width) * .5:
+			return true
+	return false
+
+
 static func _rounded(value: float) -> Variant:
 	var units := roundi(value * 10000.0)
 	if units % 10000 == 0: return roundi(value)
@@ -179,6 +214,7 @@ static func encode(row: Dictionary) -> Dictionary:
 
 ## Shared edges and different levels are valid. Overlapping coplanar tops flicker.
 static func overlaps(a: Dictionary, b: Dictionary) -> bool:
+	if a.id == Styles.TRAIL or b.id == Styles.TRAIL: return false
 	var relative: Transform3D = a.pose.affine_inverse() * b.pose
 	var box: AABB = a.bounds
 	var other: AABB = relative * (b.bounds as AABB)
@@ -225,7 +261,7 @@ static func _triangle(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) 
 		surface.add_vertex(vertex)
 
 
-static func build(row: Dictionary) -> MeshInstance3D:
+static func mesh_for(row: Dictionary, depth := DEPTH, close_bottom := false) -> ArrayMesh:
 	var ring: PackedVector3Array = row.ring
 	var indices: PackedInt32Array = row.indices
 	var surface := SurfaceTool.new()
@@ -233,17 +269,30 @@ static func build(row: Dictionary) -> MeshInstance3D:
 	surface.set_material(Styles.material_for(row.id))
 	for i in range(0, indices.size(), 3):
 		_triangle(surface, ring[indices[i]], ring[indices[i + 1]], ring[indices[i + 2]])
+		if close_bottom:
+			var drop := Vector3.DOWN * depth
+			_triangle(surface, ring[indices[i + 2]] + drop, ring[indices[i + 1]] + drop, ring[indices[i]] + drop)
 	for i in ring.size():
 		var a := ring[i]
 		var b := ring[(i + 1) % ring.size()]
-		var down := Vector3.DOWN * DEPTH
+		var down := Vector3.DOWN * depth
 		_triangle(surface, a, b + down, b)
 		_triangle(surface, a, a + down, b + down)
 	surface.index()
-	var instance := MeshInstance3D.new()
-	instance.mesh = surface.commit()
+	return surface.commit()
+
+
+static func build(row: Dictionary, paths: Array[Dictionary] = []) -> MeshInstance3D:
+	if row.id == Styles.TRAIL:
+		var marker := MeshInstance3D.new()
+		marker.set_meta(&"trail_axis", row.controls)
+		return marker
+	var instance := LawnSurface.new()
+	instance.mesh = mesh_for(row)
+	instance.configure(row, paths)
 	var body := StaticBody3D.new()
 	body.name = "WalkableSurface"
+	body.set_meta(&"footing", row.id)
 	body.collision_mask = 0
 	var collider := CollisionShape3D.new()
 	collider.name = "Shape"

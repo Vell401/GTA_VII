@@ -1,25 +1,103 @@
 extends Node3D
 
 const Crowd := preload("res://scripts/life/pedestrians.gd")
+const Plan := preload("res://scripts/mobility/traffic_plan.gd")
+const Actor := Plan.Actor
+
+
+## Marea and Juniper supply their own pavement centrelines. Reuse the
+## route walkers' pace, path smoothing and drift without adding graph links.
+class Promenade extends Crowd:
+	var walkers: Array[Actor] = []
+	var variation: float
+	var offsets := PackedVector3Array()
+
+	func _draw_routes(eye: Vector3, radius: float, step_time: float) -> void:
+		for actor in walkers:
+			var person := _people[actor.number]
+			var pace := 1.0
+			if actor.finished:
+				pace = 1.0 - variation * .28 * person.pause / 25.0
+			elif person.pause < 6.0 * variation:
+				# A few strollers linger, each on a different schedule.
+				var cycle := fposmod(_time + person.phase * 4.0, 25.0 + person.pause)
+				pace -= smoothstep(9.55, 10.0, cycle) * (1.0 - smoothstep(12.0, 12.55, cycle))
+			if step_time > 0.0 and pace > 0.0:
+				actor.advance(step_time * pace, 0, [])
+			if Vector2(actor.at.x - eye.x, actor.at.z - eye.z).length_squared() > radius * radius:
+				continue
+			var heading := actor.forward
+			if actor.finished:
+				heading = heading.rotated(Vector3.UP, PI * (1.0 - smoothstep(0.0, .5, actor.dwell)))
+			draw_walker(actor.number, actor.at, heading, actor.metres, actor.speed * pace,
+					actor.at.distance_squared_to(eye))
+
+	func _make_room(person: Walker, at: Vector3, right: Vector3, player: Vector3,
+			space: PhysicsDirectSpaceState3D, step_time: float) -> Vector3:
+		# Keep the existing floor and obstacle tests on these narrow paths.
+		# A stop or about-turn must not rotate a sidestep around the walker.
+		if person.detour == 0.0:
+			offsets[person.index] = Vector3.ZERO
+		if person.gait == 0.0:
+			return at + offsets[person.index]
+		person.detour = offsets[person.index].dot(right)
+		var adjusted := super._make_room(person, at, right, player, space, step_time * person.gait)
+		offsets[person.index] = adjusted - at
+		return adjusted
+
+
 var _specification: Array = []
-var _crowd: Crowd
+var _seed := Plan.SEED
+var _variation := Plan.VARIATION
+var _crowd: Promenade
 
 
-func refresh(specification: Array, walker: CharacterBody3D, camera: Camera3D) -> void:
-	if _specification == specification:
+func refresh(specification: Array, walker: CharacterBody3D, camera: Camera3D,
+		seed_value := Plan.SEED, variation := Plan.VARIATION) -> void:
+	if _specification == specification and _seed == seed_value and _variation == variation:
+		if is_instance_valid(_crowd):
+			_crowd.explorer = walker
+			_crowd._viewer = camera
 		return
-	_specification = specification
+	_specification = specification.duplicate(true)
+	_seed = seed_value
+	_variation = variation
 	if is_instance_valid(_crowd):
 		_crowd.free()
+		_crowd = null
 	if specification.is_empty():
 		return
+	_crowd = Promenade.new()
+	_crowd.variation = variation
 	var routes: Array[Dictionary] = []
+	var keys := PackedInt64Array()
+	var duplicates := {}
+	var rng := RandomNumberGenerator.new()
 	for item: Dictionary in specification:
-		var line := Curve3D.new()
+		var points := PackedVector3Array()
 		for point: Array in item.points:
-			line.add_point(Vector3(point[0], point[1], point[2]))
-		routes.append({"curve": line, "length": line.get_baked_length(), "count": int(item.count),
-			"lane": float(item.get("lane", .35)), "workwear": item.get("workwear", false)})
-	_crowd = Crowd.new()
+			points.append(Vector3(point[0], point[1], point[2]))
+		var lane := float(item.get("lane", .35))
+		var widths := PackedFloat32Array()
+		widths.resize(points.size())
+		widths.fill(lane)
+		var line := {"mode": "walk", "loop": false, "points": points, "margins": widths,
+				"signals": [], "stops": PackedFloat32Array()}
+		var path := Actor.Course.new(line)
+		var key := Plan.route_key(line)
+		var copy: int = duplicates.get(key, 0)
+		duplicates[key] = copy + 1
+		var count := int(item.count)
+		for i in count:
+			var actor := Actor.new()
+			actor.number = keys.size()
+			actor.variant_key = hash([seed_value, "walkers", key, copy, i])
+			rng.seed = hash([actor.variant_key, "motion"])
+			actor.configure(path, rng, i, count, true, variation)
+			_crowd.walkers.append(actor)
+			keys.append(actor.variant_key)
+		routes.append({"curve": null, "length": path.length, "count": count,
+				"lane": lane, "workwear": item.get("workwear", false)})
+	_crowd.offsets.resize(keys.size())
 	add_child(_crowd)
-	_crowd.setup(routes, walker, Callable(), camera)
+	_crowd.setup(routes, walker, Callable(), camera, seed_value, keys)

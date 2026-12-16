@@ -116,11 +116,18 @@ func _inspect(id: String, plane: Node3D, definition: Dictionary, expected_box: A
 		"marisma_h7", "oriole_h3":
 			required = ["MainRotor", "TailRotor"]
 		"aster_sj90":
-			required = ["EngineFanL", "EngineFanR"]
-			var rows := plane.find_children("CabinRow*", "MeshInstance3D", true, false)
-			_check(rows.size() == 18 and rows.all(func(row: MeshInstance3D) -> bool:
-				return row.visibility_range_end > 50.0 and row.visibility_range_end < 120.0),
-					"Interior rows are visible nearby and culled beyond the cabin windows")
+			required = ["EngineFanL", "EngineFanR", "EntryStairs"]
+			var seats := plane.find_children("CabinSeat*", "MeshInstance3D", true, false)
+			_check(seats.size() == 8 and definition.seats == seats.size() + 2,
+					"Aster seats eight guests and two pilots")
+			_check(seats.all(func(seat: MeshInstance3D) -> bool:
+				return seat.visibility_range_end > box.size.z and seat.visibility_range_end < 4.0 * box.size.z),
+					"Club seats are visible nearby and culled in the distance")
+			var left := plane.find_child("EngineFanL", true, false) as MeshInstance3D
+			var right := plane.find_child("EngineFanR", true, false) as MeshInstance3D
+			_check(left != null and right != null and left.position.x < 0 and right.position.x > 0
+					and minf(left.position.z, right.position.z) > box.get_center().z,
+					"Aster engines flank the rear fuselage")
 		"cinder_m1":
 			required = ["Canopy"]
 			_check(definition.seats == 1, "Exactly one seat in the microjet")
@@ -167,3 +174,13 @@ func _ground_contacts(plane: Node3D) -> void:
 		var hit := space.intersect_ray(ray)
 		_check(hit.get("collider") == body and hit.position.distance_to(point) < .065
 				and hit.normal.dot(Vector3.DOWN) > .9, "Underside of landing gear: %s %s" % [id, local])
+	if id == "aster_sj90":
+		var stairs := plane.find_child("EntryStairs", true, false) as Node3D
+		if not stairs:
+			return
+		# Sample the centre of the deployed stairs after turning and reopening the plan.
+		var top := stairs.global_position - plane.global_basis.x * .8
+		var down := PhysicsRayQueryParameters3D.create(top, top + Vector3.DOWN * 1.2, 1)
+		var ramp := space.intersect_ray(down)
+		_check(ramp.get("collider") == body and ramp.normal.y > cos(deg_to_rad(49.0))
+				and ramp.normal.dot(plane.global_basis.x) < -.2, "Aster boarding ramp rises toward the door")

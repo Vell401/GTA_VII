@@ -25,10 +25,15 @@ var route_info: Label
 var route_profile: OptionButton
 var paving_style: OptionButton
 var paving_form: OptionButton
+var paving_form_label: Label
 var paving_height: SpinBox
 var paving_width: SpinBox
 var paving_info: Label
 var paving_finish: Button
+var paving_start: Button
+var _trail_width := 1.0
+var _strip_width := 2.0
+var _showing_trail := false
 var surface_fields: VBoxContainer
 var selected_style: OptionButton
 var rise: SpinBox
@@ -186,6 +191,8 @@ func _asset_selected() -> void:
 		selected_asset = id
 		var entry: Dictionary = doc.catalog.entry(id)
 		asset_info.text = "%s   ·   ЛКМ на карте — поставить" % entry.get("subcategory", entry.category)
+		if entry.group == "architecture":
+			asset_info.text = "ЛКМ · Поставить    Shift · К улице или въезду"
 		asset_chosen.emit(id)
 
 
@@ -288,7 +295,12 @@ func show_selection() -> void:
 		fields["Масштаб"].set_value_no_signal(got.get("scale_num",1.0))
 		scale_row.visible = s.kind == "object"
 		surface_fields.visible = s.kind == "surface"
-		if surface_fields.visible: _choose(selected_style, got.id)
+		if surface_fields.visible:
+			_choose(selected_style, got.id)
+			selected_style.disabled = got.id == Paving.Styles.TRAIL
+			for i in selected_style.item_count:
+				if selected_style.get_item_metadata(i) == Paving.Styles.TRAIL:
+					selected_style.set_item_disabled(i, not selected_style.disabled)
 		var row := _rows.get("%s/%d" % [s.kind,s.index]) as TreeItem
 		if row:
 			row.select(0)
@@ -323,7 +335,9 @@ func _roads() -> void:
 
 
 func _set_curve_values() -> void:
-	curve_settings.emit(route_profile.get_selected_metadata(), rise.value)
+	var profile: String = route_profile.get_selected_metadata()
+	rise.editable = profile != "canal"
+	curve_settings.emit(profile, rise.value if rise.editable else 0.0)
 
 
 static func _styles(parent: Control) -> OptionButton:
@@ -350,7 +364,7 @@ func _paving() -> void:
 	var box: VBoxContainer = shell.panes.paving
 	_text(box, "Материал", 11, UI.QUIET)
 	paving_style = _styles(box)
-	_text(box, "Форма", 11, UI.QUIET)
+	paving_form_label = _text(box, "Форма", 11, UI.QUIET)
 	paving_form = OptionButton.new()
 	box.add_child(paving_form)
 	var names := {"rect": "Прямоугольник", "points": "Свободный контур", "strip": "Полоса вдоль линии"}
@@ -359,14 +373,16 @@ func _paving() -> void:
 		paving_form.set_item_metadata(paving_form.item_count - 1, id)
 	paving_height = _number_field(box, "Отметка Y, м", -1000, 1000, .01)
 	paving_height.set_value_no_signal(Paving.DEFAULT_Y)
-	paving_width = _number_field(box, "Ширина, м", Paving.MIN_WIDTH, Paving.MAX_WIDTH, .10)
+	paving_width = _number_field(box, "Ширина, м", Paving.MIN_WIDTH, Paving.MAX_WIDTH, .01)
 	paving_width.set_value_no_signal(2.0)
 	paving_width.get_parent().hide()
-	for menu: OptionButton in [paving_style, paving_form]:
-		menu.item_selected.connect(func(_i: int) -> void: _paving_values())
+	paving_style.item_selected.connect(func(_i: int) -> void:
+		_paving_values()
+		if paving_style.get_selected_metadata() == Paving.Styles.TRAIL: action.emit("pave"))
+	paving_form.item_selected.connect(func(_i: int) -> void: _paving_values())
 	for spin: SpinBox in [paving_height, paving_width]:
 		spin.value_changed.connect(func(_v: float) -> void: _paving_values())
-	_action_button(box, "Уложить покрытие     6", "pave")
+	paving_start = _action_button(box, "Уложить покрытие     6", "pave")
 	paving_finish = _action_button(box, "Завершить     Enter", "finish_paving")
 	paving_finish.disabled = true
 	paving_info = _text(box, "Выбери форму и укажи её на карте.", 12, UI.QUIET)
@@ -375,9 +391,20 @@ func _paving() -> void:
 
 
 func _paving_values() -> void:
+	var style: String = paving_style.get_selected_metadata()
+	var trail := style == Paving.Styles.TRAIL
+	if trail != _showing_trail:
+		if trail:
+			_strip_width = paving_width.value
+			paving_width.set_value_no_signal(_trail_width)
+		else:
+			_trail_width = paving_width.value
+			paving_width.set_value_no_signal(_strip_width)
+	_showing_trail = trail
+	if trail: _choose(paving_form, "strip")
 	var form: String = paving_form.get_selected_metadata()
 	paving_width.get_parent().visible = form == "strip"
-	paving_settings.emit(paving_style.get_selected_metadata(), form, paving_height.value, paving_width.value)
+	paving_settings.emit(style, form, paving_height.value, paving_width.value)
 
 
 func show_paving(tool: PavingTool) -> void:
@@ -385,6 +412,12 @@ func show_paving(tool: PavingTool) -> void:
 	_choose(paving_form, tool.form)
 	paving_width.set_value_no_signal(tool.width)
 	paving_height.set_value_no_signal(tool.height)
+	_showing_trail = tool.style == Paving.Styles.TRAIL
+	paving_form.disabled = _showing_trail
+	paving_form.visible = not _showing_trail
+	paving_form_label.visible = not _showing_trail
+	paving_start.text = "Рисовать тропу     6" if _showing_trail else "Уложить покрытие     6"
+	paving_height.get_parent().visible = not _showing_trail
 	paving_width.get_parent().visible = tool.form == "strip"
 	paving_finish.disabled = not tool.visible or tool.points.size() < (3 if tool.form == "points" else 2)
 	paving_info.text = tool.hint() if tool.visible else "Выбери форму и укажи её на карте."

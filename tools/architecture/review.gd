@@ -1,6 +1,7 @@
 extends SceneTree
 
-## Run headless to check the collection or add -- --capture for catalog renders.
+## Run headless for checks. Use -- --capture=id,id for selected thumbnails or
+## -- --capture to rebuild the whole catalog, including its street approaches.
 const BrowserScene := preload("res://scenes/asset_browser.tscn")
 const Catalog := preload("res://tools/asset_browser_catalog.gd")
 const Library := preload("res://scripts/buildings/architecture_library.gd")
@@ -29,6 +30,45 @@ func _require(condition: bool, message: String) -> void:
 		push_error(message)
 
 
+func _capture_selected(browser: Control, list: ItemList, directory: String) -> bool:
+	var requested: Dictionary[String, bool] = {}
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--capture="):
+			for id in arg.trim_prefix("--capture=").split(","):
+				requested[id.strip_edges()] = true
+	if requested.is_empty():
+		return false
+
+	var rows: Dictionary[String, int] = {}
+	for row in list.item_count:
+		var entry: Dictionary = browser._entries[list.get_item_metadata(row)]
+		rows[entry.id] = row
+	for id in requested:
+		_require(rows.has(id), "Unknown capture ID '%s'" % id)
+	if failures.is_empty():
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(directory))
+		for id in requested:
+			list.select(rows[id])
+			list.item_selected.emit(rows[id])
+			await _capture_card(browser, directory, id)
+	print("CATALOG_CAPTURE requested=%d failures=%d" % [requested.size(), failures.size()])
+	quit(0 if failures.is_empty() else 1)
+	return true
+
+
+func _capture_card(browser: Control, directory: String, id: String) -> void:
+	browser.get_node("%GridToggle").button_pressed = false
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	var camera := browser.get_node("%Camera") as Camera3D
+	var photo := camera.get_viewport().get_texture().get_image()
+	var meshes: Array[Node] = browser._model.find_children("*", "MeshInstance3D", true, false)
+	var frame := _screen_rect(camera, meshes, photo.get_size())
+	_require(frame.has_area(), "Asset is outside the viewport: " + id)
+	if frame.has_area():
+		_require(photo.get_region(frame).save_png(directory + "/" + id + ".png") == OK, "Could not save " + id)
+
+
 func _review() -> void:
 	var browser := BrowserScene.instantiate() as Control
 	root.add_child(browser)
@@ -37,7 +77,6 @@ func _review() -> void:
 	var list := browser.get_node("%AssetList") as ItemList
 	var search := browser.get_node("%Search") as LineEdit
 	var types := browser.get_node("%ArchitectureTypes") as OptionButton
-	var preview := browser.get_node("%Camera").get_viewport()
 	var fit := browser.get_node("%Fit") as Button
 	var camera := browser.get_node("%Camera") as Camera3D
 	var source_count := Library.MODELS.size()
@@ -50,6 +89,8 @@ func _review() -> void:
 
 	groups.select(Catalog.Group.ARCHITECTURE)
 	groups.item_selected.emit(Catalog.Group.ARCHITECTURE)
+	if await _capture_selected(browser, list, directory):
+		return
 	_require(source_count > 0 and list.item_count == source_count, "The collection is empty or incomplete")
 	var ids: Array[String] = []
 	for row in list.item_count:
@@ -75,18 +116,10 @@ func _review() -> void:
 			for i in mesh.mesh.get_surface_count():
 				_require(mesh.get_active_material(i) != null, "Missing material on " + model_id)
 		if capture:
-			browser.get_node("%GridToggle").button_pressed = false
-			await RenderingServer.frame_post_draw
-			await RenderingServer.frame_post_draw
+			await _capture_card(browser, directory, model_id)
 			if row == 0:
 				_require(root.get_texture().get_image().save_jpg(directory + "/catalog.jpg", .92) == OK,
 						"Could not save the catalog screen")
-			var photo: Image = preview.get_texture().get_image()
-			var frame := _screen_rect(camera, meshes, photo.get_size())
-			_require(frame.has_area(), "Asset is outside the viewport: " + model_id)
-			if frame.has_area():
-				_require(photo.get_region(frame).save_png(directory + "/" + model_id + ".png") == OK,
-						"Could not save " + model_id)
 			if APPROACHES.has(model_id):
 				await _capture_approach(browser, camera, directory, model_id)
 		await process_frame

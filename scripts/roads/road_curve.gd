@@ -8,7 +8,9 @@ const TEMPLATES := {
 	"avenue": ["Авеню", "avenue_straight_32"], "street": ["Улица", "street_straight_32"],
 	"path": ["Проход квартала", "path_straight_16"], "park": ["Парковая тропа", "park_straight_24"],
 	"viaduct": ["Эстакада", "viaduct_span_32"], "rail": ["Авеню с монорельсом", "avenue_monorail_straight_32"],
-	"tunnel": ["Подземный тоннель", "street_tunnel_straight_32"]}
+	"tunnel": ["Подземный тоннель", "street_tunnel_straight_32"],
+	"alley": ["Узкий переулок", "alley_straight_24"], "mountain": ["Горная дорога", "mountain_32"],
+	"canal": ["Канал с набережными", "canal_32"]}
 const MAX_LENGTH := 800.0
 var profile := ""
 var template_id := ""
@@ -70,6 +72,8 @@ func _init(data: Dictionary) -> void:
 		error = "Длина участка должна быть от %.0f до %.0f м." % [ceilf(maxf(4.0, width * 1.15)), MAX_LENGTH]
 	elif radius < width * 1.35:
 		error = "Тесный изгиб. Минимальный радиус %.1f м." % (width * 1.35)
+	elif profile == "canal" and absf(rise) > .001:
+		error = "Концы канала должны быть на одном уровне."
 	elif absf(rise) * 1.5 / length > (.105 if profile in ["park", "path"] else .14):
 		error = "Уклон слишком крут. Удлини участок или уменьши подъём."
 	elif end.length() < width and length > width * 4.0:
@@ -143,6 +147,10 @@ func bounds() -> AABB:
 				bounds3 = bounds3.expand(frame * Vector3(0, height, side * size_z))
 	if profile == "viaduct":
 		bounds3 = bounds3.expand(Vector3(bounds3.get_center().x, ground_datum - .45, bounds3.get_center().z))
+	elif profile == "mountain":
+		bounds3 = bounds3.expand(Vector3(bounds3.get_center().x, ground_datum - .28, bounds3.get_center().z))
+	elif profile == "mountain":
+		bounds3 = bounds3.expand(Vector3(bounds3.get_center().x, ground_datum - .28, bounds3.get_center().z))
 	return bounds3.grow(.08)
 
 
@@ -167,6 +175,8 @@ func tile_frame(tile: int, x: float) -> Transform3D:
 
 func vertex_at(frame: Transform3D, p: Vector3) -> Vector3:
 	var at := frame * Vector3(0, p.y, p.z)
+	if profile == "mountain" and p.y <= -.279:
+		at.y = minf(at.y, ground_datum + p.y)
 	if profile == "viaduct" and p.y < -2.52:
 		# The original shaft starts below its hammerhead and ends in a 38 cm
 		# foundation. Keep that footing level as the deck gains elevation.
@@ -179,7 +189,7 @@ func vertex_at(frame: Transform3D, p: Vector3) -> Vector3:
 ## The excavation and its retaining walls must sample exactly the same stations.
 func trench_sections() -> Array:
 	var result := []
-	if profile in ["viaduct", "tunnel"] or minf(0, rise) >= ground_datum - .23:
+	if profile in ["viaduct", "tunnel", "canal"] or minf(0, rise) >= ground_datum - .23:
 		return result
 	var sides := Vector2(-float(Parts.PARTS[template_id].routes[0].half_width), float(Parts.PARTS[template_id].routes[0].half_width))
 	if profile == "rail":
@@ -203,7 +213,33 @@ func trench_sections() -> Array:
 	return result
 
 
+func channel_cuts(pose: Transform3D) -> Array:
+	var result := []
+	var count := ceili(length / 2.0)
+	var offset := Vector3.BACK * absf(Parts.PARTS[template_id].cuts[0][0][1])
+	var previous := pose * frame_at(0.0)
+	for i in range(1, count + 1):
+		var current := pose * frame_at(length * i / count)
+		var cut := PackedVector2Array()
+		for p: Vector3 in [previous * -offset, current * -offset, current * offset, previous * offset]:
+			cut.append(Vector2(p.x, p.z))
+		result.append(cut)
+		previous = current
+	return result
+
+
 func routes() -> Array:
+	if profile == "canal":
+		var banks := []
+		var steps := ceili(length / 2.0)
+		for bank: Dictionary in Parts.PARTS[template_id].routes:
+			var line := bank.duplicate()
+			line.points = []
+			for i in range(steps + 1):
+				var at := frame_at(length * i / steps) * Vector3(0, 0, bank.points[0][2])
+				line.points.append([at.x, at.y, at.z])
+			banks.append(line)
+		return banks
 	var source: Dictionary = Parts.PARTS[template_id].routes[0]
 	var route := source.duplicate()
 	var points := []

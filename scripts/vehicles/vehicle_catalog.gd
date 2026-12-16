@@ -51,8 +51,9 @@ static func _assemble(spec: Dictionary, scene: PackedScene) -> Dictionary:
 	var body := _mesh(assembly, "Body")
 	var wheel := _mesh(assembly, "Wheel")
 	var distant := _mesh(assembly, "Distant")
-	assembly.free()
+	var parts := assembly.find_child("Parts", true, false)
 	if body == null or wheel == null or distant == null:
+		assembly.free()
 		push_error("Missing vehicle mesh in " + String(spec.id))
 		return {}
 	var enamel := ShaderMaterial.new()
@@ -65,29 +66,41 @@ static func _assemble(spec: Dictionary, scene: PackedScene) -> Dictionary:
 		glass.shader = preload("res://scripts/vehicles/open_windscreen.gdshader")
 	glass.set_shader_parameter("roof_height", spec.height)
 	# Retain the imported index buffers and the generated mesh LODs.
-	for i in body.get_surface_count():
-		var material := body.surface_get_material(i)
-		match material.resource_name:
-			"Paint":
-				body.surface_set_material(i, enamel)
-			"Trim":
-				body.surface_set_material(i, _trim)
-			"Glass":
-				body.surface_set_material(i, glass)
+	_finish(body, enamel, _trim, glass)
 	wheel.surface_set_material(0, _trim)
 	distant.surface_set_material(0, _trim)
 	var positions := PackedVector3Array()
 	var bounds := body.get_aabb().merge(distant.get_aabb())
+	var model := spec.duplicate()
+	if parts:
+		var trim := ShaderMaterial.new()
+		trim.shader = preload("res://scripts/vehicles/cabin_trim.gdshader")
+		model["parts"] = {}
+		for part: MeshInstance3D in parts.get_children():
+			_finish(part.mesh, enamel, trim, glass)
+			model.parts[part.name] = part.mesh
+			bounds = bounds.merge(part.transform * part.get_aabb())
+	assembly.free()
 	var axles: Vector2 = spec.axles
 	for z: float in [axles.x, axles.y]:
 		for side: int in [-1, 1]:
 			var mount := Vector3(side * float(spec.track) * 0.5, spec.radius, z)
 			positions.append(mount)
 			bounds = bounds.merge(Transform3D(Basis.IDENTITY, mount) * wheel.get_aabb())
-	var model := spec.duplicate()
 	model.merge({"scene": scene, "body": body, "wheel": wheel, "distant": distant,
 		"wheel_positions": positions, "local_bounds": bounds.grow(.05)})
 	return model
+
+
+static func _finish(mesh: ArrayMesh, enamel: Material, trim: Material, glass: Material) -> void:
+	for i in mesh.get_surface_count():
+		match mesh.surface_get_material(i).resource_name:
+			"Paint":
+				mesh.surface_set_material(i, enamel)
+			"Trim":
+				mesh.surface_set_material(i, trim)
+			"Glass":
+				mesh.surface_set_material(i, glass)
 
 
 static func _mesh(scene: Node, title: String) -> ArrayMesh:
@@ -96,6 +109,12 @@ static func _mesh(scene: Node, title: String) -> ArrayMesh:
 
 
 static func instantiate_model(parent: Node3D, model: Dictionary) -> void:
+	if model.has("parts"):
+		# Preserve the hinges, interior lights and anchors of a furnished vehicle.
+		var coach := (model.scene as PackedScene).instantiate()
+		coach.find_child("LevelOfDetail", true, false).free()
+		parent.add_child(coach)
+		return
 	var body := MeshInstance3D.new()
 	body.name = "Body"
 	body.mesh = model.body

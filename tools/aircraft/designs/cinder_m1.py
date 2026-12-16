@@ -1,6 +1,6 @@
 """Cinder M1, a single-seat civil sport jet with twin booms and one dorsal intake."""
 
-from math import cos, pi, sin, sqrt, tau
+from math import acos, cos, pi, radians, sin, sqrt, tau
 
 from architecture.geometry import polygon
 from vehicles.geometry import Profile, add, cross, divisions, dot, lerp, mul, samples, smooth, sub, unit
@@ -16,6 +16,22 @@ DETAIL_VIEW = ((-1.42, 2.27, .32), (.0, 1.025, -.63))
 NOSE_WHEEL = (0, .173, -1.87)
 MAIN_WHEELS = ((-1.068, .224, .66), (1.068, .224, .66))
 GROUND_CONTACTS = [(x, 0, z) for x, _, z in (NOSE_WHEEL, *MAIN_WHEELS)]
+SIDES = ((-1, "Port"), (1, "Starboard"))
+
+NOSE_TRUNNION = (0, .559, -1.775)
+NOSE_BAY_Z = (-2.365, -1.598)
+NOSE_BAY_HALF = .130
+MAIN_TRUNNION = (1.098, .666, .428)
+MAIN_RETRACT_TILT = .035
+MAIN_BAY_SPAN = (.397, 1.284)
+MAIN_BAY_CHORD = (.558, .976)
+MAIN_HATCH_SPAN = (.422, 1.263)
+MAIN_HATCH_CHORD = (.578, .951)
+MAIN_HATCH_SEAM = .946
+NOSE_HINGES = {name: (hand*NOSE_BAY_HALF, .557, -1.978) for hand, name in SIDES}
+MAIN_HINGES = {(name, edge): (hand*span, height, .61) for hand, name in SIDES
+               for edge, span, height in (("Inboard", MAIN_HATCH_SPAN[0], .647),
+                                          ("Outboard", MAIN_HATCH_SPAN[1], .636))}
 
 COLLIDERS = [
     ((0, .80, -2.40), (.36, .44, .54), 0),
@@ -23,18 +39,26 @@ COLLIDERS = [
     ((0, .93, -.34), (.88, .80, 1.87), 0),
     ((0, 1.45, -.40), (.63, .51, 1.06), 0),
     ((0, .93, 1.27), (.56, .60, 1.73), 0),
-    ((0, .28, -1.87), (.19, .56, .33), 0),
+    (NOSE_WHEEL, (.145, .346, .278), 0),
     ((0, 1.45, 2.43), (2.09, .11, .42), 0),
 ]
-for _hand in (-1, 1):
+MAIN_GEAR_COLLIDERS = {}
+for _hand, _side in SIDES:
     COLLIDERS.extend((
         ((_hand*.98, .763, .17), (1.28, .164, 1.21), -_hand*7),
         ((_hand*2.00, .837, .35), (1.15, .108, .90), -_hand*12),
         ((_hand*2.87, .921, .64), (.74, .077, .57), -_hand*15),
         ((_hand*1.065, .861, 1.56), (.255, .225, 1.22), 0),
         ((_hand*1.092, 1.34, 2.327), (.126, .83, .57), 0),
-        ((_hand*1.068, .383, .61), (.18, .766, .435), 0),
+        ((_hand*1.068, .224, .66), (.174, .448, .378), 0),
     ))
+    MAIN_GEAR_COLLIDERS[_side] = len(COLLIDERS)-1
+NOSE_FORK_COLLIDER = len(COLLIDERS)
+COLLIDERS.append(((0, .420, -1.813), (.166, .259, .154), 0))
+MAIN_LEG_COLLIDERS = {}
+for _hand, _side in SIDES:
+    MAIN_LEG_COLLIDERS[_side] = len(COLLIDERS)
+    COLLIDERS.append(((_hand*1.025, .453, .522), (.137, .433, .233), 0))
 
 
 # Stations run along +Z from the radome to the jet pipe, with half breadth,
@@ -57,6 +81,42 @@ CANOPY = Profile([
     (.25, 1.558), (.44, 1.414), (.57, 1.256), (.64, 1.116),
 ])
 CANOPY_HINGE = (.471, 1.018, -.30)
+DOOR_OPENS = True
+
+
+def _turn_step(axis, pivot, angle, start=0, end=1):
+    return dict(axis=axis, pivot=pivot, angle=angle, start=start, end=end)
+
+
+def _main_trunnion(hand):
+    return hand*MAIN_TRUNNION[0], MAIN_TRUNNION[1], MAIN_TRUNNION[2]
+
+
+def _door_motion(name, pivot, parked, open_angle):
+    axis = (0, 0, 1)
+    return dict(parts=[name], steps=[
+        _turn_step(axis, pivot, open_angle-parked, 0, .17),
+        _turn_step(axis, pivot, -open_angle, .80, 1),
+    ])
+
+
+NOSE_DOORS = [(hand, f"GearDoor_Nose{name}", NOSE_HINGES[name], hand*86, hand*108) for hand, name in SIDES]
+MAIN_DOORS = [(hand, edge, f"GearDoor_{name}{edge}", MAIN_HINGES[name, edge], hand*parked, hand*opened)
+              for hand, name in SIDES for edge, parked, opened in (("Inboard", -96, -111), ("Outboard", 94, 109))]
+MOTION_SECONDS = {"door": .9, "gear": 2.2}
+MOTION = {
+    "door": [dict(parts=["Canopy"], boxes=[3], steps=[_turn_step((0, 0, 1), CANOPY_HINGE, -76)])],
+    "gear": [
+        dict(parts=["GearLeg_Nose", "Wheel_Nose"], boxes=[5, NOSE_FORK_COLLIDER],
+             steps=[_turn_step((1, 0, 0), NOSE_TRUNNION, 112, .17, .78)]),
+        *(dict(parts=[f"GearLeg_{name}", f"Wheel_{name}"], boxes=[MAIN_GEAR_COLLIDERS[name], MAIN_LEG_COLLIDERS[name]],
+               steps=[_turn_step((-hand*MAIN_RETRACT_TILT, 0, 1), _main_trunnion(hand), -hand*90, .17, .78)])
+          for hand, name in SIDES),
+        *(_door_motion(name, pivot, parked, opened) for _, name, pivot, parked, opened in NOSE_DOORS),
+        *(_door_motion(name, pivot, parked, opened) for _, _, name, pivot, parked, opened in MAIN_DOORS),
+    ],
+}
+
 BODY_STRIPE = Profile([
     (-2.72, -.36), (-2.12, -.51), (-1.46, -.44), (-.68, -.43),
     (.30, -.28), (.76, -.19), (1.24, -.25), (2.012, -.64),
@@ -204,9 +264,18 @@ def _body_point(z, angle, hand, crown=None):
     return hand*width*cos(angle), rail+radius*sin(angle), z
 
 
+def _body_rows():
+    return divisions((*BODY.z, *NOSE_BAY_Z), .051)
+
+
+def _nose_belly(x, z):
+    width, rail, keel, _ = BODY(z)
+    return x, rail-(rail-keel)*sqrt(max(0, 1-(x/width)**2)), z
+
+
 def _fuselage(m, p):
     front, back = CANOPY.z[0], CANOPY.z[-1]
-    zs = divisions(BODY.z, .051)
+    zs = _body_rows()
     for hand in (-1, 1):
         def body(z, a):
             return _body_point(z, a, hand)
@@ -221,12 +290,18 @@ def _fuselage(m, p):
                     return a
                 return BODY_STRIPE(z)[0]+a
 
-            def skin_angle(z, t):
-                return lerp(bound(z, low), bound(z, high), t)
+            runs = ((zs[0], zs[-1], False),)
+            if color == "navy":
+                fore, aft = NOSE_BAY_Z
+                runs = ((zs[0], fore, False), (fore, aft, True), (aft, zs[-1], False))
+            for first, last, cutout in runs:
+                def skin_angle(z, t):
+                    inner = -acos(NOSE_BAY_HALF/BODY(z)[0]) if cutout else bound(z, low)
+                    return lerp(inner, bound(z, high), t)
 
-            _skin(m, p[color], zs, [i/count for i in range(count+1)], lambda z, t: body(z, skin_angle(z, t)),
-                  lambda z, t: radial(z, skin_angle(z, t)),
-                  lambda z, t: _normal(body, radial, z, skin_angle(z, t)))
+                _skin(m, p[color], [z for z in zs if first <= z <= last], [i/count for i in range(count+1)],
+                      lambda z, t: body(z, skin_angle(z, t)), lambda z, t: radial(z, skin_angle(z, t)),
+                      lambda z, t: _normal(body, radial, z, skin_angle(z, t)))
         for lo, hi in ((BODY.z[0], front), (back, BODY.z[-1])):
             rows = [z for z in zs if lo <= z <= hi]
             _skin(m, p["blue"], rows, samples(0, pi/2, .073), body, radial)
@@ -310,6 +385,7 @@ def _trailing_edge(m, mat, p0, p1, rows, outward):
 
 def _wings(m, p):
     chords = [(1-cos(pi*i/32))*.5 for i in range(33)]
+    bay_chords = sorted((*chords, *MAIN_BAY_CHORD))
     for hand in (-1, 1):
         for upper in (-1, 1):
             def point(s, q):
@@ -319,18 +395,36 @@ def _wings(m, p):
                 # The leading edge is rounded all the way around into the other shell.
                 return 0, upper*smooth(0, .06, q), -1+smooth(0, .06, q)
 
-            bands = ((lambda q: _wing_root(q, upper), lambda q: 2.46+.27*q,
-                      "blue" if upper > 0 else "navy", 24),
-                     (lambda q: 2.46+.27*q, lambda q: 2.60+.27*q, "teal", 3),
-                     (lambda q: 2.60+.27*q, lambda q: 2.65+.27*q, "ivory", 1),
-                     (lambda q: 2.65+.27*q, lambda q: WING.z[-1], "amber", 9))
-            for start, end, color, count in bands:
+            def panel(start, end, color, count, chord_stations):
                 def span(t, q):
                     return lerp(start(q), end(q), t)
 
-                _skin(m, p[color], [i/count for i in range(count+1)], chords,
+                _skin(m, p[color], [i/count for i in range(count+1)], chord_stations,
                       lambda t, q: point(span(t, q), q), lambda t, q: outward(span(t, q), q),
                       lambda t, q: _normal(point, outward, span(t, q), q))
+
+            def root_span(q):
+                return _wing_root(q, upper)
+
+            def stripe_start(q):
+                return 2.46+.27*q
+
+            if upper > 0:
+                panel(root_span, stripe_start, "blue", 24, chords)
+            else:
+                def bay_inner(q):
+                    return MAIN_BAY_SPAN[0]
+
+                def bay_outer(q):
+                    return MAIN_BAY_SPAN[1]
+
+                panel(root_span, bay_inner, "navy", 4, bay_chords)
+                panel(bay_inner, bay_outer, "navy", 12, [q for q in bay_chords if q <= MAIN_BAY_CHORD[0]])
+                panel(bay_inner, bay_outer, "navy", 12, [q for q in bay_chords if q >= MAIN_BAY_CHORD[1]])
+                panel(bay_outer, stripe_start, "navy", 16, bay_chords)
+            panel(stripe_start, lambda q: 2.60+.27*q, "teal", 3, chords)
+            panel(lambda q: 2.60+.27*q, lambda q: 2.65+.27*q, "ivory", 1, chords)
+            panel(lambda q: 2.65+.27*q, lambda q: WING.z[-1], "amber", 9, chords)
         end_rows = divisions((max(_wing_root(1, 1), _wing_root(1, -1)), *WING.z[1:]), .095)
         _trailing_edge(m, p["seam"], lambda s: _wing_point(s, 1, hand, 1),
                        lambda s: _wing_point(s, 1, hand, -1), end_rows, (0, 0, 1))
@@ -363,9 +457,29 @@ def _tail(m, p):
         def outward(z, angle):
             return hand*cos(angle), sin(angle), 0
 
+        def opening_z(angle, chord):
+            z = .56
+            for _ in range(7):
+                span = hand*boom(z, angle)[0]
+                _, lead, trail, _ = WING(span)
+                z = lerp(lead, trail, chord)
+            return z
+
         for a0, a1, color in ((0, pi, "blue"), (pi, 1.13*pi, "teal"),
                               (1.13*pi, 1.87*pi, "navy"), (1.87*pi, tau, "teal")):
-            _skin(m, p[color], divisions(BOOM.z, .062), samples(a0, a1, .115), boom, outward)
+            angles = samples(a0, a1, .115)
+            if a0 == 0:
+                _skin(m, p[color], divisions(BOOM.z, .062), angles, boom, outward)
+            else:
+                for before in (True, False):
+                    def station(t, angle):
+                        if before:
+                            return lerp(BOOM.z[0], opening_z(angle, MAIN_BAY_CHORD[0]), t)
+                        return lerp(opening_z(angle, MAIN_BAY_CHORD[1]), BOOM.z[-1], t)
+
+                    _skin(m, p[color], samples(0, 1, .046 if before else .029), angles,
+                          lambda t, a: boom(station(t, a), a), lambda t, a: outward(station(t, a), a),
+                          lambda t, a: _normal(boom, outward, station(t, a), a))
         for z, direction in ((BOOM.z[0], -1), (BOOM.z[-1], 1)):
             x, y, _, _ = BOOM(z)
             end = (hand*x, y, z)
@@ -920,52 +1034,176 @@ def _wheel(m, p, node, axle, width):
         ellipsoid(wheel, p["amber"], mark, (.0026, .0054, .0054), 10, 5)
 
 
+def _swing_z(point, angle, pivot=(0, 0, 0)):
+    x, y, z = sub(point, pivot)
+    c, s = cos(radians(angle)), sin(radians(angle))
+    return add(pivot, (x*c-y*s, x*s+y*c, z))
+
+
+def _well_cover(m, p, name, pivot, parked, spans, chords, point, hand):
+    cover = m.part(name, pivot)
+
+    def posed(s, q, depth=0):
+        return _swing_z(add(point(s, q), (0, depth, 0)), parked, pivot)
+
+    def inside(s, q):
+        return posed(s, q, .014)
+
+    _skin(cover, p["navy"], spans, chords, posed, lambda s, q: _swing_z((0, -1, 0), parked))
+    _skin(cover, p["liner"], spans, chords, inside, lambda s, q: _swing_z((0, 1, 0), parked))
+    for at, side in ((spans[0], -hand), (spans[-1], hand)):
+        _trailing_edge(cover, p["navy"], lambda q: posed(at, q), lambda q: inside(at, q),
+                       chords, _swing_z((side, 0, 0), parked))
+    for at, side in ((chords[0], -1), (chords[-1], 1)):
+        _trailing_edge(cover, p["navy"], lambda s: posed(s, at), lambda s: inside(s, at),
+                       spans, _swing_z((0, 0, side), parked))
+    for t in (.18, .74):
+        q = lerp(chords[0], chords[-1], t)
+        rib = [posed(lerp(spans[0], spans[-1], i/6), q, .018) for i in range(1, 6)]
+        tube(cover, p["hot"], rib, .0055, 7)
+
+
+def _nose_well(m, p):
+    fore, aft = NOSE_BAY_Z
+    stations = [z for z in _body_rows() if fore <= z <= aft]
+
+    def roof(z):
+        return BODY(z)[3]-.037
+
+    _skin(m, p["liner"], stations, (-NOSE_BAY_HALF, 0, NOSE_BAY_HALF),
+          lambda z, x: (x, roof(z), z), lambda z, x: (0, -1, 0))
+    for hand, name, pivot, parked, _ in NOSE_DOORS:
+        offset = hand*NOSE_BAY_HALF
+        _skin(m, p["cavity"], stations, (0, 1),
+              lambda z, t: (offset, lerp(_nose_belly(offset, z)[1], roof(z), t), z),
+              lambda z, t: (-hand, 0, 0))
+        tube(m, p["seal"], [_nose_belly(offset, z) for z in stations], .0065, 8)
+        _well_cover(m, p, name, pivot, parked, samples(.003, NOSE_BAY_HALF-.003, .028),
+                    samples(fore+.003, aft-.003, .032),
+                    lambda s, z: add(_nose_belly(hand*s, z), (0, -.001, 0)), hand)
+        for z in (-2.264, -1.748):
+            x, y, _ = pivot
+            tube(m, p["steel"], [(x, y, z-.022), (x, y, z+.022)], .012, 12)
+            tube(m, p["navy"], [(x, y, z), _nose_belly(x+.014*hand, z)], .012, 10)
+    for z, orientation in ((fore, 1), (aft, -1)):
+        _skin(m, p["cavity"], samples(-NOSE_BAY_HALF, NOSE_BAY_HALF, .027), (0, 1),
+              lambda x, t: (x, lerp(_nose_belly(x, z)[1], roof(z), t), z), lambda x, t: (0, 0, orientation))
+
+
+def _wing_and_boom(s, q, hand, upper):
+    x, y, z = _wing_point(s, q, hand, upper)
+    boom_x, cy, half, height = BOOM(z)
+    section_x = (s-boom_x)/half
+    if abs(section_x) < 1:
+        boom_y = cy+upper*height*sqrt(1-section_x*section_x)
+        y = max(y, boom_y) if upper > 0 else min(y, boom_y)
+    return x, y, z
+
+
+def _main_hatch(s, q, hand):
+    x, _, z = _wing_point(s, q, hand, -1)
+    span = smooth(*MAIN_HATCH_SPAN, s)
+    fore, aft = MAIN_HATCH_CHORD
+    along = (q-fore)/(aft-fore)
+    return x, .547+.024*(1-sin(pi*span))+.021*(2*along-1)**2, z
+
+
+def _main_well(m, p, hand):
+    s0, s1 = MAIN_BAY_SPAN
+    q0, q1 = MAIN_BAY_CHORD
+    u0, u1 = MAIN_HATCH_SPAN
+    v0, v1 = MAIN_HATCH_CHORD
+
+    def ceiling(s, q):
+        return add(_wing_and_boom(s, q, hand, 1), (0, -.008, 0))
+
+    _skin(m, p["cavity"], samples(s0, s1, .038), samples(q0, q1, .025), ceiling, lambda s, q: (0, -1, 0))
+    for airframe, hatch, outward in (
+            (lambda t: (s0, lerp(q0, q1, t)), lambda t: (u0, lerp(v0, v1, t)), (-hand, -.35, 0)),
+            (lambda t: (s1, lerp(q0, q1, t)), lambda t: (u1, lerp(v0, v1, t)), (hand, -.35, 0)),
+            (lambda t: (lerp(s0, s1, t), q0), lambda t: (lerp(u0, u1, t), v0), (0, -.3, -1)),
+            (lambda t: (lerp(s0, s1, t), q1), lambda t: (lerp(u0, u1, t), v1), (0, -.3, 1))):
+        def surround(t, v):
+            a = _wing_and_boom(*airframe(t), hand, -1)
+            b = _main_hatch(*hatch(t), hand)
+            return add(mul(a, 1-v), mul(b, v))
+
+        def liner(t, v):
+            floor = _main_hatch(*hatch(t), hand)
+            top = ceiling(*airframe(t))
+            return add(mul(floor, 1-v), mul(top, v))
+
+        rows = samples(0, 1, .042)
+        _skin(m, p["navy"], rows, (0, .4, 1), surround, lambda t, v: outward)
+        _skin(m, p["liner"], rows, (0, 1), liner, lambda t, v: mul(outward, -1))
+        tube(m, p["seal"], [_main_hatch(*hatch(t), hand) for t in rows], .006, 8)
+
+    for side, edge, name, pivot, parked, _ in MAIN_DOORS:
+        if side != hand:
+            continue
+        start, stop = (u0, MAIN_HATCH_SEAM) if edge == "Inboard" else (MAIN_HATCH_SEAM, u1)
+        _well_cover(m, p, name, pivot, parked, samples(start+.004, stop-.004, .042),
+                    samples(v0+.0025, v1-.0025, .026), lambda s, q: _main_hatch(s, q, hand), hand)
+        x, y, _ = pivot
+        for z in (.447, .748):
+            tube(m, p["steel"], [(x, y, z-.018), (x, y, z+.018)], .011, 10)
+            _, lead, trail, _ = WING(abs(x))
+            at = _main_hatch(abs(x), (z-lead)/(trail-lead), hand)
+            tube(m, p["navy"], [(x, y, z), at], .012, 10)
+
+
 def _gear(m, p):
-    def rod(mat, a, b, size):
-        tube(m, p[mat], [a, b], size, 14)
+    def rod(target, mat, a, b, size):
+        tube(target, p[mat], [a, b], size, 14)
 
-    def pin(center, size, width, material="steel"):
+    def pin(target, center, size, width, material="steel"):
         x, y, z = center
-        rod(material, (x-width*.5, y, z), (x+width*.5, y, z), size)
+        rod(target, material, (x-width*.5, y, z), (x+width*.5, y, z), size)
 
+    _nose_well(m, p)
+    nose = m.part("GearLeg_Nose", NOSE_TRUNNION)
     _wheel(m, p, "Wheel_Nose", NOSE_WHEEL, .123)
-    rounded_box(m, p["cavity"], (0, .534, -1.834), (.195, .066, .368), .028)
-    rounded_box(m, p["navy"], (-.111, .535, -1.831), (.033, .061, .380), .012)
-    rounded_box(m, p["navy"], (.111, .535, -1.831), (.033, .061, .380), .012)
-    rod("carbon", (0, .559, -1.775), (0, .411, -1.865), .045)
-    rod("chrome", (0, .448, -1.846), (0, .325, -1.885), .025)
-    rounded_box(m, p["steel"], (0, .345, -1.872), (.176, .043, .086), .018)
-    for hand in (-1, 1):
-        tube(m, p["steel"], [(hand*.082, .344, -1.894), (hand*.082, .274, -1.883),
-                             (hand*.081, .173, -1.870)], .019, 12)
-    pin(NOSE_WHEEL, .021, .185, "hot")
-    tube(m, p["hot"], [(0, .532, -1.982), (0, .454, -1.948), (0, .374, -1.888)], .018, 11)
+    pin(m, NOSE_TRUNNION, .026, .208, "hot")
+    rod(nose, "carbon", NOSE_TRUNNION, (0, .411, -1.865), .045)
+    rod(nose, "chrome", (0, .448, -1.846), (0, .325, -1.885), .025)
+    rounded_box(nose, p["steel"], (0, .345, -1.872), (.176, .043, .086), .018)
+    for hand, _ in SIDES:
+        rounded_box(m, p["hot"], (hand*.092, .576, -1.777), (.034, .083, .088), .016)
+        tube(nose, p["steel"], [(hand*.082, .344, -1.894), (hand*.082, .274, -1.883),
+                                (hand*.081, .173, -1.870)], .019, 12)
+    pin(nose, NOSE_WHEEL, .021, .185, "hot")
+    tube(nose, p["hot"], [(0, .496, -1.940), (0, .454, -1.948), (0, .374, -1.888)], .018, 11)
     lamp = (0, .417, 0)
-    _lathe(m, p["carbon"], lamp, (0, 0, 1), [(-1.966, 0), (-1.966, .048), (-1.953, .052),
+    _lathe(nose, p["carbon"], lamp, (0, 0, 1), [(-1.966, 0), (-1.966, .048), (-1.953, .052),
            (-1.925, .046), (-1.909, .030), (-1.902, 0)], 28)
-    _lathe(m, p["white"], lamp, (0, 0, 1), [(-1.975, 0), (-1.975, .037), (-1.968, .043),
+    _lathe(nose, p["white"], lamp, (0, 0, 1), [(-1.975, 0), (-1.975, .037), (-1.968, .043),
            (-1.965, .040)], 28)
 
-    for hand, name, axle in zip((-1, 1), ("Wheel_Port", "Wheel_Starboard"), MAIN_WHEELS):
-        _wheel(m, p, name, axle, .168)
+    for (hand, name), axle in zip(SIDES, MAIN_WHEELS):
+        _main_well(m, p, hand)
+        pivot = _main_trunnion(hand)
+        leg = m.part(f"GearLeg_{name}", pivot)
+        _wheel(m, p, f"Wheel_{name}", axle, .168)
         x, y, z = axle
-        upper = (x-hand*.107, .679, .428)
-        slide = (x-hand*.078, .495, .489)
-        elbow = (x-hand*.119, .337, .512)
-        link = (x-hand*.126, y, z)
-        rounded_box(m, p["cavity"], (hand*.988, .644, .457), (.254, .049, .397), .024)
-        rounded_box(m, p["navy"], (hand*.822, .605, .458), (.102, .048, .376), .020, -hand*14)
-        rod("hot", upper, slide, .048)
-        rod("chrome", add(slide, (0, .032, -.012)), elbow, .027)
-        rod("steel", elbow, link, .038)
-        rod("carbon", (x-hand*.338, .707, .354), (x-hand*.095, .492, .477), .024)
-        rod("steel", (x-hand*.328, .683, .351), (x-hand*.117, .516, .477), .015)
-        for center, size, width in ((upper, .031, .134), (slide, .036, .107), (elbow, .040, .114),
-                                    (link, .033, .107), (axle, .019, .218)):
-            pin(center, size, width, "hot" if center == slide else "steel")
-        tube(m, p["seal"], [(x-hand*.058, .676, .550), (x-hand*.031, .555, .528),
-                             (x-hand*.064, .431, .546), (x-hand*.163, .337, .611),
-                             (x-hand*.123, .251, .647)], .006, 8)
+        upper = (x-hand*.075, .679, .428)
+        slide = (x-hand*.061, .495, .489)
+        elbow = (x-hand*.032, .337, .512)
+        link = (x-hand*.071, y, z)
+        axis = unit((-hand*MAIN_RETRACT_TILT, 0, 1))
+        rod(m, "hot", add(pivot, mul(axis, -.076)), add(pivot, mul(axis, .070)), .026)
+        for offset in (-.061, .055):
+            rounded_box(m, p["hot"], add(add(pivot, mul(axis, offset)), (0, .043, 0)), (.084, .108, .031), .014)
+        rod(leg, "steel", pivot, upper, .039)
+        rod(leg, "hot", upper, slide, .044)
+        rod(leg, "chrome", add(slide, (0, .032, -.012)), elbow, .026)
+        rod(leg, "steel", elbow, link, .031)
+        rod(leg, "carbon", add(pivot, (0, .027, -.035)), add(slide, (0, 0, -.004)), .018)
+        for center, size, width in ((upper, .030, .092), (slide, .032, .074), (elbow, .034, .080),
+                                    (link, .032, .056), (axle, .018, .208)):
+            pin(leg, center, size, width, "hot" if center == slide else "steel")
+        tube(leg, p["seal"], [(x-hand*.036, .676, .532), (x-hand*.025, .555, .528),
+                               (x-hand*.041, .431, .546), (x-hand*.074, .337, .611),
+                               (x-hand*.070, .251, .647)], .006, 8)
 
 
 def build(m):

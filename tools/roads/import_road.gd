@@ -1,9 +1,10 @@
 @tool
 extends EditorScenePostImport
 
-const SOLID_MATERIALS := ["Fine charcoal road aggregate", "Broom finished pedestrian concrete",
+const SOLID_MATERIALS := ["Fine charcoal road aggregate", "Paved asphalt shoulder", "Broom finished pedestrian concrete",
 		"Pale precast edge", "Salt washed pier concrete", "Sea green box girder steel", "Galvanized rail caps",
 		"Harbor clay pavers", "Compacted park gravel"]
+const TIDAL_WATER := preload("res://locations/juniper_quay/harbor_water.gdshader")
 
 
 func _post_import(scene: Node) -> Object:
@@ -36,6 +37,13 @@ func _post_import(scene: Node) -> Object:
 		var faces := PackedVector3Array()
 		for i in instance.mesh.get_surface_count():
 			var material := instance.mesh.surface_get_material(i) as Material
+			if material and material.resource_name == "Northspan tidal water":
+				var water := ShaderMaterial.new()
+				water.shader = TIDAL_WATER
+				water.resource_name = material.resource_name
+				water.set_shader_parameter("shore_water", true)
+				instance.set_surface_override_material(i, water)
+				continue
 			if not material or material.resource_name not in SOLID_MATERIALS:
 				continue
 			var arrays := instance.mesh.surface_get_arrays(i)

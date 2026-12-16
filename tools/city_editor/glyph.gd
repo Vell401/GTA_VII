@@ -38,10 +38,31 @@ func _draw() -> void:
 		"curve":
 			draw_arc(Vector2(5,5), 14, 0, PI/2, 20, tint, 1.8, true)
 			draw_rect(Rect2(3.2,17,3.6,3.6),tint); draw_rect(Rect2(17.2,3.2,3.6,3.6),tint)
-		"pave":
+		"pave", "paving":
 			_line([2,14,10,5,22,9,14,19,2,14])
 			_line([6,10,18,14])
 			_line([8,16,12,12,16,7])
+		"terrain":
+			_line([2,19,9,5,14,14,17,9,22,19,2,19])
+			_line([6.5,10,9,11.5,11.5,10])
+		"plantings":
+			_line([12,21,12,4,5,14,8,14,4,18,20,18,16,14,19,14,12,4])
+		"routes":
+			for point: Vector2 in [Vector2(5,18), Vector2(19,6)]:
+				draw_circle(point, 2.5, tint, false, 1.8, true)
+			_line([7.5,18,17,18,20,15,17,12,7,12,4,9,7,6,16.5,6])
+		"inspector":
+			for i in 3:
+				var y := 6 + i * 6
+				var x := 15 if i == 1 else 9
+				_line([3,y,x-2,y]); _line([x+2,y,21,y])
+				draw_circle(Vector2(x,y), 2, tint, false, 1.65, true)
+		"road":
+			_line([3,21,8,3]); _line([21,21,16,3])
+			_line([12,4,12,10]); _line([12,14,12,20])
+		"view":
+			_line([2,12,7,7,12,6,17,7,22,12,17,17,12,18,7,17,2,12])
+			draw_circle(Vector2(12,12), 2.8, tint, false, 1.65, true)
 		"sun":
 			draw_circle(Vector2(12,12), 4, tint, false, 1.5, true)
 			for i in 8:

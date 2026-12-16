@@ -1,0 +1,338 @@
+extends Node3D
+
+## The plan stores brush strokes in map coordinates. Replaying a stroke uses
+## the same catalogue meshes, road profiles and height field in all three modes.
+const Street := preload("res://scripts/streetscape/streetscape_builder.gd")
+const Terrain := preload("res://scripts/terrain/terrain.gd")
+const Catalog := preload("res://tools/city_editor/catalog.gd")
+const Paving := preload("res://scripts/world/paving_patch.gd")
+const Ground := preload("res://tools/city_editor/ground.gd")
+const TILE := 160.0
+const MAX_SAMPLES := 8192
+const MIN_STEP := .5
+const MAX_RADIUS := 64
+const RESTRICT_VARIANTS := {"live_oak": [0, 2], "jacaranda": [1, 3], "fan_palm": [2], "tall_palm": [1]}
+
+var _tiles := {}
+var _templates := {}
+var count := 0
+
+
+func _init() -> void:
+	name = "Plantings"
+
+
+static func validate(row: Dictionary) -> bool:
+	if not row.get("erase", false) is bool or not row.get("points") is Array \
+			or row.points.is_empty() or row.points.size() > Terrain.MAX_POINTS \
+			or not Terrain._number(row.get("radius"), .5, MAX_RADIUS):
+		return false
+	var length := 0.0
+	for i in row.points.size():
+		if not Terrain._pair(row.points[i], -Terrain.LIMIT, Terrain.LIMIT): return false
+		if i: length += Terrain._xz(row.points[i]).distance_to(Terrain._xz(row.points[i - 1]))
+	if row.get("erase", false): return true
+	if not row.get("species") is Array or row.species.is_empty() or row.species.size() > Catalog.PLANTS.size() \
+			or row.get("pattern", "scatter") not in ["scatter", "row"] \
+			or not Terrain._number(row.get("spacing"), MIN_STEP, 48) \
+			or not Terrain._number(row.get("scale", 1), .25, 2) \
+			or not Terrain._number(row.get("variation", .18), 0, .5) \
+			or not Terrain._number(row.get("seed", 1), 0, 2147483647) or row.get("seed", 1) != int(row.get("seed", 1)):
+		return false
+	for id: Variant in row.species:
+		if not id is String or Site.kind_for(id) not in Street.PLANTS:
+			return false
+	var radius: float = row.radius
+	var spacing: float = row.spacing
+	if row.get("pattern") == "row": return length / spacing + 1 <= MAX_SAMPLES
+	return (PI * radius * radius + 2 * radius * length) / (spacing * spacing) <= MAX_SAMPLES
+
+
+class Site:
+	# Trunk neighbours and terrain profiles have different useful cell sizes.
+	const CELL := 8.0
+	const SPACE := {"italian_cypress": .62, "shrub": .4, "agave": .35, "dune_grass": .16}
+	var _terrain: Terrain
+	var _roads := Terrain.RoadGrade.new(Terrain.TILE, {})
+	var _areas: Array[Dictionary] = []
+	var _nearby := {}
+	var _planted := {}
+	var _rng := RandomNumberGenerator.new()
+
+	static func kind_for(id: String) -> String:
+		return Catalog.PLANTS[id][0] if Catalog.PLANTS.has(id) else id
+
+	func _init(doc: Variant) -> void:
+		_terrain = Terrain.new(doc.layout, doc.terrain, doc.harbor_poses())
+		# Even when terrain grading is switched off, keep all streets, paths,
+		# flared junctions, canals and their sidewalks free of planting.
+		_roads.build(doc.layout, [], true, 1)
+		for ring: PackedVector2Array in doc.layout.ground_openings():
+			_area(ring, .35)
+		for row: Dictionary in doc.surfaces:
+			_patch(row)
+		for i in doc.objects.size():
+			var obj: Dictionary = doc.objects[i]
+			var pose: Transform3D = obj.pose.scaled_local(Vector3.ONE * float(obj.get("scale", 1)))
+			if obj.id == Catalog.LAWN_ID:
+				_patch(Catalog.lawn_row(pose))
+			elif obj.id == Catalog.WATER_ID:
+				var ring := PackedVector2Array()
+				for v in Catalog.HarborProfile.ring():
+					ring.append(Paving.xz(pose * Vector3(v.x, 0, v.y)))
+				_area(ring, .6)
+			else:
+				var box: AABB = doc.local_bounds("object", i)
+				var a := box.position
+				var b := box.end
+				var building: bool = doc.catalog.entry(obj.id).group == "architecture"
+				_area(Paving._project(pose * PackedVector3Array([a, Vector3(b.x, 0, a.z), b, Vector3(a.x, 0, b.z)])),
+						1.8 if building else .35)
+		for walk: Dictionary in doc.presentation.get("walkers", []):
+			var path := PackedVector2Array()
+			for point: Array in walk.points: path.append(Vector2(point[0], point[2]))
+			_area(path, .65 + float(walk.get("lane", .35)), false)
+		for edge: Dictionary in _terrain.edges:
+			var path := PackedVector2Array()
+			for point: Array in edge.row.points: path.append(Terrain._xz(point))
+			_area(path, 1.6, false)
+		for row: Dictionary in doc.plantings:
+			paint(row)
+
+	func _area(line: PackedVector2Array, margin: float, closed := true, lawn := {}) -> void:
+		var bounds := Rect2(line[0], Vector2.ZERO)
+		for p in line: bounds = bounds.expand(p)
+		_areas.append({"box": bounds.grow(margin + 1.5), "line": line, "margin": margin, "closed": closed, "lawn": lawn})
+
+	func _patch(row: Dictionary) -> void:
+		var vertices: PackedVector3Array = row.pose * row.ring
+		var line := Paving._project(vertices)
+		if row.id == Paving.Styles.TRAIL:
+			_area(line, row.width * .5, false)
+		elif Paving.Styles.is_lawn(row.id):
+			_area(line, 0, true, {"vertices": vertices, "indices": row.indices})
+		else:
+			_area(line, .2)
+
+	# Interpolate the actual paving triangles, including tilted polygon lawns.
+	func _lawn_height(p: Vector2, area: Dictionary) -> float:
+		var indices: PackedInt32Array = area.lawn.indices
+		var vertices: PackedVector3Array = area.lawn.vertices
+		var line: PackedVector2Array = area.line
+		for i in range(0, indices.size(), 3):
+			var a := indices[i]
+			var b := indices[i + 1]
+			var c := indices[i + 2]
+			var ab := line[b] - line[a]
+			var ac := line[c] - line[a]
+			var d := ab.cross(ac)
+			if is_zero_approx(d): continue
+			var u := (p - line[a]).cross(ac) / d
+			var v := ab.cross(p - line[a]) / d
+			if minf(u, v) >= -.00001 and u + v <= 1.00001:
+				return vertices[a].y * (1 - u - v) + vertices[b].y * u + vertices[c].y * v
+		return -INF
+
+	func _touches(p: Vector2, line: PackedVector2Array, radius: float, closed := false) -> bool:
+		if line.size() == 1: return p.distance_squared_to(line[0]) <= radius * radius
+		if closed and Geometry2D.is_point_in_polygon(p, line): return true
+		for i in range(0 if closed else 1, line.size()):
+			var a := line[i - 1]
+			var b := line[i]
+			var near := a if a == b else Geometry2D.get_closest_point_to_segment(p, a, b)
+			if p.distance_squared_to(near) <= radius * radius: return true
+		return false
+
+	func height(p: Vector2, clearance := .0) -> float:
+		if maxf(absf(p.x), absf(p.y)) > Terrain.LIMIT: return -INF
+		var key := Vector2i((p / Terrain.TILE).floor())
+		# RoadGrade stores the local endpoints followed by the elevation pair
+		# and the two pairs of left/right half-widths at those endpoints.
+		for seg: Array in _roads.by_tile.get(key, []):
+			var offset: Vector2 = p - seg[0]
+			var axis: Vector2 = seg[1] - seg[0]
+			var t := clampf(offset.dot(axis) / maxf(.000001, axis.length_squared()), 0, 1)
+			var side := 1 if axis.cross(offset) > 0 else 0
+			var width := lerpf(seg[3][side], seg[4][side], t)
+			if (offset - axis * t).length() <= width + clearance: return -INF
+		if not _nearby.has(key):
+			var tile := Rect2(Vector2(key) * Terrain.TILE, Vector2.ONE * Terrain.TILE)
+			_nearby[key] = _areas.filter(func(a: Dictionary) -> bool: return tile.intersects(a.box))
+		var y := _terrain.height_at(p.x, p.y) + Ground.LEVEL
+		for area: Dictionary in _nearby[key]:
+			if not area.box.has_point(p): continue
+			if not area.lawn.is_empty():
+				y = maxf(y, _lawn_height(p, area))
+			elif _touches(p, area.line, area.margin + clearance, area.closed):
+				return -INF
+		return y
+
+	func paint(row: Dictionary, commit := true) -> Array[Dictionary]:
+		var result: Array[Dictionary] = []
+		if row.get("erase", false):
+			var line := PackedVector2Array()
+			for pair: Array in row.points: line.append(Terrain._xz(pair))
+			for key: Vector2i in _planted.keys():
+				var cell: Array = _planted[key]
+				for i in range(cell.size() - 1, -1, -1):
+					if _touches(Paving.xz(cell[i].position), line, row.radius):
+						result.append(cell[i])
+						if commit: cell.remove_at(i)
+				if cell.is_empty(): _planted.erase(key)
+			return result
+		var staged := {}
+		for p in _samples(row):
+			# Hash a location independently of its neighbours. Blocking a tree
+			# with a new building never rerolls the rest of the grove.
+			_rng.seed = hash([int(row.get("seed", 1)), p])
+			var id: String = row.species[_rng.randi_range(0, row.species.size() - 1)]
+			var kind := kind_for(id)
+			var variant := _rng.randi_range(0, Street.PLANT_VARIANT_COUNT - 1)
+			if RESTRICT_VARIANTS.has(id):
+				var choices: Array = RESTRICT_VARIANTS[id]
+				variant = choices[variant % choices.size()]
+			var variation: float = row.get("variation", .18)
+			var scale := float(row.get("scale", 1)) * (1 + _rng.randf_range(-variation, variation))
+			var space := float(SPACE.get(kind, 1.25)) * scale
+			var key := Vector2i((p / CELL).floor())
+			if _crowded(key, p, space, staged): continue
+			var y := height(p, clampf(space * .67, .22, 1.5))
+			if not is_finite(y): continue
+			# Sink the foot into the slope without tilting trunks with the hill.
+			var reach := minf(.32, space * .4)
+			var low := y
+			for axis: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+				low = minf(low, height(p + axis * reach))
+			if y - low > reach: continue
+			if kind in ["agave", "shrub"]: low -= .04 * scale
+			var plant := {"kind": kind, "variant": variant, "rotation": _rng.randf_range(0, TAU),
+					"position": Vector3(p.x, low, p.y), "scale": scale, "space": space}
+			if not staged.has(key): staged[key] = []
+			staged[key].append(plant)
+			result.append(plant)
+		if commit:
+			for key: Vector2i in staged:
+				if not _planted.has(key): _planted[key] = []
+				_planted[key].append_array(staged[key])
+		return result
+
+	func _crowded(key: Vector2i, p: Vector2, space: float, staged: Dictionary) -> bool:
+		for z in range(key.y - 1, key.y + 2):
+			for x in range(key.x - 1, key.x + 2):
+				var cell := Vector2i(x, z)
+				for index: Dictionary in [staged, _planted]:
+					for tree: Dictionary in index.get(cell, []):
+						if p.distance_to(Paving.xz(tree.position)) < space + tree.space: return true
+		return false
+
+	# Sample a jittered lattice in the swept disk, or march at equal intervals
+	# along the polyline. A click always has a candidate exactly at its centre.
+	func _samples(row: Dictionary) -> PackedVector2Array:
+		var origin := Terrain._xz(row.points[0])
+		var out := PackedVector2Array([origin])
+		var step: float = row.spacing
+		if row.get("pattern") == "row":
+			var distance := step
+			for i in range(1, row.points.size()):
+				var a := Terrain._xz(row.points[i - 1])
+				var b := Terrain._xz(row.points[i])
+				var length := a.distance_to(b)
+				while distance <= length:
+					out.append(a.move_toward(b, distance))
+					distance += step
+				distance -= length
+			return out
+		var seed_value := int(row.get("seed", 1))
+		_rng.seed = hash([seed_value, origin])
+		var yaw := _rng.randf_range(-PI, PI)
+		var radius := float(row.radius) / step
+		var margin := Vector2.ONE * (radius + .4)
+		var seen := {Vector2i.ZERO: true}
+		var a := Vector2.ZERO
+		for pair: Array in row.points:
+			var b := (Terrain._xz(pair) - origin).rotated(-yaw) / step
+			# Short segments bound work on long diagonal drags.
+			var n := maxi(1, ceili(a.distance_to(b) / maxf(4, radius * 2)))
+			for j in n:
+				var start := a.lerp(b, float(j) / n)
+				var end := a.lerp(b, float(j + 1) / n)
+				var lo := Vector2i((start.min(end) - margin).ceil())
+				var hi := Vector2i((start.max(end) + margin).floor())
+				for z in range(lo.y, hi.y + 1):
+					for x in range(lo.x, hi.x + 1):
+						var key := Vector2i(x, z)
+						if seen.has(key): continue
+						_rng.seed = hash(Vector3i(x, z, seed_value))
+						var p := Vector2(key) + Vector2(_rng.randf_range(-.34, .34), _rng.randf_range(-.34, .34))
+						var near := a if a == b else Geometry2D.get_closest_point_to_segment(p, a, b)
+						if p.distance_to(near) > radius: continue
+						seen[key] = true
+						out.append(origin + p.rotated(yaw) * step)
+			a = b
+		return out
+
+	func tiles() -> Dictionary:
+		var grouped := {}
+		for cell: Array in _planted.values():
+			for tree: Dictionary in cell:
+				var key := Vector2i((Paving.xz(tree.position) / TILE).floor())
+				if not grouped.has(key): grouped[key] = []
+				grouped[key].append(tree)
+		return grouped
+
+
+func refresh(doc: Variant) -> void:
+	var groups := Site.new(doc).tiles()
+	count = 0
+	for key: Vector2i in _tiles.keys():
+		if groups.get(key) != _tiles[key].rows:
+			_tiles[key].node.free()
+			_tiles.erase(key)
+	for key: Vector2i in groups:
+		var rows: Array = groups[key]
+		count += rows.size()
+		if _tiles.has(key): continue
+		var tile := Node3D.new()
+		tile.name = "Grove_%d_%d" % [key.x, key.y]
+		Street.build_game(tile, rows, _templates)
+		_trunks(tile, rows)
+		add_child(tile)
+		_tiles[key] = {"node": tile, "rows": rows}
+
+
+func _trunks(tile: Node3D, rows: Array) -> void:
+	var body: StaticBody3D
+	for tree: Dictionary in rows:
+		if not Street.is_canopy(tree.kind): continue
+		if not body:
+			body = StaticBody3D.new()
+			body.name = "Trunks"
+			body.set_meta(&"planting_trunks", true)
+			body.collision_mask = 0
+			tile.add_child(body)
+		var model: Dictionary = _templates["%s_%d" % [tree.kind, tree.variant]]
+		if not model.has("trunk"):
+			var trunk := CylinderShape3D.new()
+			trunk.height = model.mesh.get_aabb().size.y * .64
+			trunk.radius = Street.trunk_radius(tree.kind)
+			model.trunk = trunk
+		var collider := CollisionShape3D.new()
+		collider.name = "Trunk_%d" % body.get_child_count()
+		collider.shape = model.trunk
+		collider.scale = Vector3.ONE * tree.scale
+		collider.position = tree.position + Vector3.UP * model.trunk.height * tree.scale * .5
+		body.add_child(collider)
+
+
+static func export_plantings(root: Node3D, doc: Variant) -> void:
+	var generated := new()
+	generated.refresh(doc)
+	var baked := Node3D.new()
+	baked.name = "Plantings"
+	root.add_child(baked)
+	baked.owner = root
+	for tile in generated.get_children():
+		generated.remove_child(tile)
+		baked.add_child(tile)
+	generated.free()
+	Catalog.assign_owners(baked, root)

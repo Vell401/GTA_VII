@@ -16,6 +16,10 @@ var _angle := 0.14
 
 func _ready() -> void:
 	name = "PalomaObservationWheel"
+	var drive := preload("res://scripts/audio/sounds.gd").source(self, "wheel", 36.0, 7.0)
+	drive.position.y = 3.0
+	drive.volume_db = -16
+	drive.play()
 	var deck := 0.0
 	var pier := Pieces.new(self, "WheelDeckAndGate")
 	pier.box(Vector3(0.0, deck - 0.34, 0.0), Vector3(56.0, 0.68, 34.0), Color("#a38967"), true)

@@ -47,7 +47,7 @@ const AVENUE_TREES := [
 const CARS := [
 	["caprietta", 28.5, 5.94, -90], ["pacifica_wagon", 62.2, 5.93, -90],
 	["sunline_taxi", 46.5, -5.93, 90], ["juniper", -23.2, -5.93, 90],
-	["harbor_van", -48.4, 5.88, -90], ["agave_lx", 5.94, -42, 0],
+	["harbor_van", 76.6, 5.88, -90], ["agave_lx", 5.94, -42, 0],
 ]
 
 

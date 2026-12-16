@@ -1,0 +1,212 @@
+extends RefCounted
+
+const Catalogue := preload("res://scripts/vehicles/vehicle_catalog.gd")
+const Trim := preload("res://scripts/vehicles/coachwork.gdshader")
+const Driving := preload("res://scripts/game/cars/driving.gdshader")
+const Motion := preload("res://scripts/game/vehicle_motion.gd")
+
+var camera: Dictionary
+var entries: Array[Vector3] = []
+var aisle: Array[Vector3] = []
+var wheels: Array[MeshInstance3D] = []
+var hub: Vector3
+var _hull := CollisionShape3D.new()
+var _parked: Array[CollisionShape3D] = []
+var door: Motion
+var _ramp: CollisionShape3D
+var _body: MeshInstance3D
+var _trim := -1
+var _glass := -1
+var _paint := -1
+var _moving := ShaderMaterial.new()
+var _lining := ShaderMaterial.new()
+static var _hubs: Dictionary[String, Vector3] = {}
+static var _clear: StandardMaterial3D
+
+
+func _init(car: RigidBody3D, model: Dictionary) -> void:
+	Catalogue.instantiate_model(car, model)
+	for mesh: MeshInstance3D in car.find_children("*", "MeshInstance3D", true, false):
+		if mesh.mesh == model.body:
+			_body = mesh
+		elif mesh.mesh == model.wheel:
+			if mesh.get_parent() != car:
+				mesh.owner = null
+				mesh.reparent(car, false)
+			mesh.position = model.wheel_positions[wheels.size()]
+			wheels.append(mesh)
+	for i in _body.mesh.get_surface_count():
+		var material := _body.mesh.surface_get_material(i) as ShaderMaterial
+		if material.shader == Trim:
+			_trim = i
+		if material.shader == preload("res://scripts/vehicles/enamel.gdshader"):
+			_paint = i
+		if material.shader == preload("res://scripts/vehicles/cabin_glass.gdshader") or \
+				material.shader == preload("res://scripts/vehicles/open_windscreen.gdshader"):
+			_glass = i
+	hub = _wheel_hub(model)
+	_moving.shader = Driving
+	_moving.set_shader_parameter("hub", hub)
+	_moving.set_shader_parameter("paint", model.paint.srgb_to_linear())
+	_lining.shader = preload("res://scripts/game/cars/lining.gdshader")
+	_lining.set_shader_parameter("paint", model.paint.srgb_to_linear())
+	var height: float = model.height
+	var length: float = model.length
+	var side := .5 * float(model.width) + .76
+	var eye := hub + Vector3(0, .30, .35)
+	if model.id == "salt_flat":
+		eye.y -= .044
+	elif model.id in ["arcflash", "corona", "meridian_gt"]:
+		eye.y -= .022
+	match model.id:
+		"mesa_suntrail":
+			_bind_coach(car)
+			eye = car.find_child("DriverSeat", true, false).position + Vector3(0, .68, 0)
+		"baylink_shuttle":
+			eye.y = 1.59
+			entries.append(Vector3(side, 0, -2.96))
+			entries.append(Vector3(side, 0, .93))
+		_:
+			entries.append(Vector3(-side, 0, eye.z))
+			entries.append(Vector3(side, 0, eye.z))
+	camera = {
+		"eye": eye,
+		"target": Vector3(0, height * .60, -.08 * length),
+		"distance": 3.65 + length * .63,
+		"height": 1.22 + height * .96,
+	}
+	if door:
+		# Include the long rear overhang and keep the bumper above the HUD.
+		camera.distance += 1.7
+		camera.target.z = 0.0
+	_add_hull(car, model)
+
+
+func _bind_coach(car: RigidBody3D) -> void:
+	door = Motion.new(car.find_child("AnimationPlayer", true, false), &"OpenDoor")
+	entries.append(car.find_child("EntryOutside", true, false).position)
+	var inside: Vector3 = car.find_child("EntryInside", true, false).position
+	var seat: Vector3 = car.find_child("DriverSeat", true, false).position
+	aisle.append(inside)
+	aisle.append(Vector3(0, inside.y, seat.z))
+	# The imported static bodies include a ramp, tyres, a furnished floor and
+	# a separate door box in hinge space. Transfer all of them to the frozen
+	# vehicle in its local frame, before it is placed or rotated in the district.
+	for body: StaticBody3D in car.find_children("*", "StaticBody3D", true, false):
+		var relative := body.transform
+		var parent := body.get_parent_node_3d()
+		var leaf := parent.name == &"EntryDoor"
+		while parent != car:
+			relative = parent.transform * relative
+			parent = parent.get_parent_node_3d()
+		for shape: CollisionShape3D in body.get_children():
+			shape.owner = null
+			shape.transform = relative * shape.transform
+			shape.reparent(car, false)
+			if leaf:
+				door.bind(shape, &"EntryDoor")
+			elif not is_zero_approx(shape.rotation.z):
+				_ramp = shape
+			else:
+				_parked.append(shape)
+		body.free()
+	_hull.disabled = true
+	door.reset(1.0)
+
+
+func occupy(active: bool) -> void:
+	_body.set_surface_override_material(_trim, _moving if active else null)
+	if door:
+		door.target = 0. if active else 1.
+		_hull.disabled = not active
+		for shape in _parked:
+			shape.disabled = active
+		_update_ramp()
+
+
+func move_door(delta: float) -> void:
+	door.advance(delta)
+	_update_ramp()
+
+
+func reset_door(occupied: bool) -> void:
+	door.reset(0. if occupied else 1.)
+	_update_ramp()
+
+
+func _update_ramp() -> void:
+	# The walkable slope must never carry weight during suspension travel.
+	_ramp.disabled = not _hull.disabled or door.amount < .99
+
+
+func cockpit(enabled: bool) -> void:
+	if not _clear:
+		_clear = StandardMaterial3D.new()
+		_clear.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_clear.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_clear.albedo_color = Color(.46, .71, .78, .032)
+		_clear.roughness = .24
+	_body.set_surface_override_material(_glass, _clear if enabled else null)
+	_body.set_surface_override_material(_paint, _lining if enabled else null)
+	_moving.set_shader_parameter("cockpit", enabled)
+
+
+func instruments(steering: float, braking: bool, reverse: bool) -> void:
+	_moving.set_shader_parameter("turn", -steering * 1.65)
+	_moving.set_shader_parameter("braking", braking)
+	_moving.set_shader_parameter("reversing", reverse)
+
+
+func _wheel_hub(spec: Dictionary) -> Vector3:
+	# fittings.py places the driver's two hands on the rim. Trim palette
+	# column 14 is skin, and its foremost vertices are the two knuckles.
+	# Read these once per GLB so bespoke seat rows follow future rebakes.
+	if spec.id == "mesa_suntrail":
+		return Vector3(-.76, 1.535, -3.166)
+	if _hubs.has(spec.id):
+		return _hubs[spec.id]
+	var arrays := _body.mesh.surface_get_arrays(_trim)
+	var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+	var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var skin := PackedVector3Array()
+	var front := INF
+	for i in uv.size():
+		if floori(uv[i].x * 32) == 14:
+			skin.append(positions[i])
+			front = minf(front, positions[i].z)
+	if skin.is_empty():
+		return Vector3(-spec.width * .22, spec.height * .63, -.65)
+	var hands := AABB()
+	hands.position = Vector3(INF, INF, INF)
+	for point in skin:
+		if point.z < front + .007:
+			hands = hands.expand(point) if hands.position.is_finite() else AABB(point, Vector3.ZERO)
+	var center := hands.get_center()
+	var pivot := Vector3(center.x, center.y - .059, front + .042)
+	_hubs[spec.id] = pivot
+	return pivot
+
+
+func _add_hull(car: RigidBody3D, model: Dictionary) -> void:
+	# Bevel the lower front and rear lips so road joins hit the suspension
+	# before the bumper. The single convex body can also land on its roof.
+	var shape := ConvexPolygonShape3D.new()
+	var w := .49 * float(model.width)
+	var h := float(model.height)
+	var l := .494 * float(model.length)
+	var floor_y := clampf(model.radius * .57, .15, .26)
+	var tall := h > 2.0
+	var deck := h * (.64 if tall else .57)
+	var points := PackedVector3Array()
+	for x in [-1.0, 1.0]:
+		for z in [-1.0, 1.0]:
+			points.append(Vector3(x * w * .95, floor_y, z * l * .84))
+			points.append(Vector3(x * w * .89, floor_y + .10, z * l))
+			points.append(Vector3(x * w, deck * .70, z * l * .92))
+			points.append(Vector3(x * w * .90, deck, z * l))
+			var end := (l - .18) if tall else l * .47
+			points.append(Vector3(x * w * (.90 if tall else .77), h * .97, z * end))
+	shape.points = points
+	_hull.shape = shape
+	_hull.name = "Hull"
+	car.add_child(_hull)

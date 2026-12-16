@@ -138,17 +138,27 @@ func _surfaces() -> void:
 				continue
 			_check(marker.transform.is_equal_approx(pose), id + " oriented marker %d" % i)
 			var profile: String = data.ports[i].profile
-			var foot := profile in ["park", "path"]
+			var foot := profile in ["park", "path", "quay_start", "quay_end"]
 			var width := 7.23 if profile.begins_with("avenue") else 3.70
 			var walk := 9.0 if width > 4 else 5.2
+			if profile == "alley":
+				width = Parts.PROFILES.alley.x
+				walk = Parts.PROFILES.alley.y - .12
 			if foot:
-				width = 2.4 if profile == "path" else 1.8
+				width = 1.8 if profile == "park" else 2.4
 				walk = width - .06
+			if profile == "canal":
+				width = 7.0
+				walk = 9.4
 			for offset: float in [0.0, -width * .5, width * .5, -walk, walk]:
 				var sample := pose * Vector3(-.25, 0, offset)
-				var query := PhysicsRayQueryParameters3D.create(sample + Vector3.UP, sample + Vector3.DOWN)
+				var query := PhysicsRayQueryParameters3D.create(sample + Vector3.UP, sample + Vector3.DOWN * 5)
 				var hit := part.get_world_3d().direct_space_state.intersect_ray(query)
 				var expected := sample.y + (.15 if foot or absf(offset) > width else .055 * (1.0 - absf(offset) / width))
+				if data.get("shoulder", false) and profile != "alley" and absf(offset) > width:
+					expected = sample.y
+				if profile == "canal" and absf(offset) < width:
+					expected = sample.y - 4.25
 				_check(not hit.is_empty() and absf(hit.position.y - expected) < .04, "%s port %d surface %.2f" % [id, i, offset])
 				samples += 1
 		part.free()

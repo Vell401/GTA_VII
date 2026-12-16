@@ -72,22 +72,13 @@ func _draw() -> void:
 		draw_circle(size * .5, 1.4, Color.WHITE, true, -1, true)
 	if not show_selection or not camera or not is_instance_valid(selected) or not selected.is_inside_tree():
 		return
-	var points := PackedVector3Array()
-	for i in 8:
-		points.append(selected.global_transform * bounds.get_endpoint(i))
-	for edge: Array in EDGES:
-		var a := points[edge[0]]
-		var b := points[edge[1]]
-		# Clip edges crossing the near plane before projecting them into the overlay.
-		var da := -camera.to_local(a).z - camera.near * 1.01
-		var db := -camera.to_local(b).z - camera.near * 1.01
-		if maxf(da,db) <= 0:
-			continue
-		if minf(da,db) <= 0:
-			var hit := a.lerp(b, da / (da - db))
-			if da <= 0: a = hit
-			else: b = hit
-		draw_line(screen(a),screen(b),Color(GOLD,.79),1.25,true)
+	if selected.has_meta(&"trail_axis"):
+		var axis: PackedVector3Array = selected.global_transform * selected.get_meta(&"trail_axis")
+		for i in range(1, axis.size()): _selection_line(axis[i - 1], axis[i], 2.4)
+	else:
+		var points := PackedVector3Array()
+		for i in 8: points.append(selected.global_transform * bounds.get_endpoint(i))
+		for edge: Array in EDGES: _selection_line(points[edge[0]], points[edge[1]], 1.25)
 	if mode not in ["move","rotate"]:
 		return
 	var origin := gizmo_origin()
@@ -112,3 +103,15 @@ func _draw() -> void:
 			ring.append(screen(at))
 		draw_polyline(ring,GOLD,2.1,true)
 	draw_circle(anchor,3.8,Color("#faf1d9"),true,-1,true)
+
+
+func _selection_line(a: Vector3, b: Vector3, thickness: float) -> void:
+	# Clip at the near plane when the camera is inside a bounds box or above a trail.
+	var da := -camera.to_local(a).z - camera.near * 1.01
+	var db := -camera.to_local(b).z - camera.near * 1.01
+	if maxf(da, db) <= 0: return
+	if minf(da, db) <= 0:
+		var hit := a.lerp(b, da / (da - db))
+		if da <= 0: a = hit
+		else: b = hit
+	draw_line(screen(a), screen(b), Color(GOLD,.79), thickness, true)

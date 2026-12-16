@@ -132,8 +132,15 @@ func _families() -> void:
 		await physics_frame
 		for fraction: float in [0.003, .18, .49, .51, .82, .997]:
 			var frame := curve.frame_at(curve.length * fraction)
+			if profile == "canal":
+				for offset: float in [-9.4, 0, 9.4]:
+					var sample: Vector3 = instance.transform * frame * Vector3(0, 0, offset)
+					_probe(instance, sample, -4.25 if offset == 0 else .15, "Canal bed and both promenades")
+				continue
 			var foot := profile in ["park", "path"]
 			var width := 7.23 if profile in ["rail", "avenue"] else 3.70
+			if profile == "alley":
+				width = RoadCurve.Parts.PROFILES.alley.x
 			for offset: float in [-.75, 0, .75]:
 				var transverse := offset * (1.7 if foot else width)
 				var at: Vector3 = instance.transform * frame * Vector3(0, 0, transverse)

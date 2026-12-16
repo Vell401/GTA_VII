@@ -6,6 +6,19 @@ const MIN_FACE_AREA := .09 # Square metres.
 
 
 func _post_import(scene: Node) -> Object:
+	# Match the falloff of the district's street lamps. Only nearby workshops
+	# need to cast moving shadows under the equipment.
+	for light: Light3D in scene.find_children("*", "Light3D", true, false):
+		light.distance_fade_enabled = true
+		light.distance_fade_begin = 55.0
+		light.distance_fade_shadow = 19.0
+		light.distance_fade_length = 25.0
+		if light is SpotLight3D:
+			light.spot_attenuation = .88
+			light.spot_angle_attenuation = .70
+			light.light_specular = .62
+			light.shadow_enabled = true
+			light.shadow_bias = .055
 	var meshes: Array[Node] = scene.find_children("*", "MeshInstance3D", true, false)
 	if scene is MeshInstance3D:
 		meshes.append(scene)
