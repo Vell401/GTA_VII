@@ -20,6 +20,8 @@ var _title := ""
 var _scale_mode := Window.CONTENT_SCALE_MODE_DISABLED
 var _aspect := Window.CONTENT_SCALE_ASPECT_IGNORE
 var _taa := false
+var _preview_size: Vector2i
+var _canvas_size: Vector2
 var _road_snapshot: Array = []
 var _road_confirm: ConfirmationDialog
 var _pending_quit := false
@@ -55,11 +57,16 @@ func open(id: String) -> void:
 	_scale_mode = window.content_scale_mode
 	_aspect = window.content_scale_aspect
 	_taa = window.use_taa
+	_preview_size = editor.viewport.size
+	_canvas_size = editor.canvas.size
 	editor.placement.finish_drag(false)
 	editor.navigation.set_enabled(false)
 	editor.hide()
 	editor.process_mode = Node.PROCESS_MODE_DISABLED
 	editor.viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	# Release the hidden colour, depth and history buffers while keeping
+	# the live world, camera and ViewportTexture attached to the editor.
+	editor.viewport.size = Vector2i(2, 2)
 	window.title = "Luma Bay"
 	if game:
 		current.connect("return_requested", _leave)
@@ -176,6 +183,10 @@ func _restore(quit := false) -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	editor.process_mode = Node.PROCESS_MODE_INHERIT
 	editor.lighting.set_time_minutes(editor.time_minutes)
+	if editor.canvas.size == _canvas_size:
+		editor.viewport.size = _preview_size
+	else:
+		editor._resize_preview()
 	editor.viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	editor.show()
 	editor.navigation.set_enabled(true)

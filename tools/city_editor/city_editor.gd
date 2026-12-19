@@ -110,6 +110,9 @@ func _ready() -> void:
 
 
 func _resize_preview() -> void:
+	# ModeHost applies the final canvas size before the first resumed frame.
+	if modes.current:
+		return
 	viewport.size = Vector2i(canvas.size.round()).max(Vector2i.ONE)
 	_view_dirty = true
 
