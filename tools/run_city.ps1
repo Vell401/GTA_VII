@@ -163,6 +163,7 @@ if ($Check) {
         'tools/game/session/check_job_book.gd' = 'JOB_BOOK_CHECK'
         'tools/game/session/check_jobs.gd' = 'JOBS_CHECK'
         'tools/game/session/check_patrol.gd' = 'PATROL_CHECK'
+        'tools/game/session/check_contacts.gd' = 'CONTACTS_CHECK'
         'tools/game/session/check_outing.gd' = 'OUTING_CHECK'
         'tools/game/session/check_time_map.gd' = 'TIME_MAP_CHECK'
         'tools/game/session/check_flight_ui.gd' = 'FLIGHT_UI_CHECK'

@@ -23,6 +23,8 @@
 
 Архитектурные модели из `assets/architecture/` созданы для Luma Bay. Исходная геометрия описана в `tools/architecture/designs/`. Команда `python tools/architecture/bake.py` собирает переносимые GLB с материалами и вывесками. Для отделки использованы перечисленные выше CC0-карты штукатурки, бетона, дерева и кирпича. Надписи на вывесках растеризуются шрифтом Aileron из поставки Pillow.
 
+Для первого выезда в Мареа созданы [кейс с концертной катушкой](../tools/streetscape/designs/concert_reel_case.py) и [коробка афиш Solstice](../tools/streetscape/designs/solstice_posters.py). [Лея и Нико](../scripts/game/jobs/contacts.gd) и [свидетель](../scripts/game/jobs/patrol_witness.gd) используют персонажей Boardwalk. [Патруль](../scripts/game/jobs/patrol_car.gd) использует кузов и колёса Juniper. Звук сирены и [музыка Side B Records](../scripts/game/jobs/record_music.gd) синтезируются в игре.
+
 Уличные предметы из `assets/streetscape/` смоделированы для Luma Bay. Исходники находятся в `tools/streetscape/designs/`. Команда `python tools/streetscape/bake.py` собирает отдельный GLB для каждого предмета. Материалы используют собственные цвета и перечисленные выше CC0-карты отделки. Файлы содержат геометрию в метрах, надписи и описания упрощённых коллизий. Импортёр Godot собирает из них физические формы, а у модульных секций сохраняет метаданные `snap_x`.
 
 Бесшовная мелкая хвоя для изгороди Cypress собирается из собственной карты ветвей `landscape/shore_pine_spray.png`. Диффузную карту и карту нормалей встраивает в GLB `tools/streetscape/foliage.py`.

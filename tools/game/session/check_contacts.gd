@@ -1,0 +1,97 @@
+extends SceneTree
+
+const Contacts := preload("res://scripts/game/jobs/contacts.gd")
+const Jobs := preload("res://scripts/game/jobs/jobs.gd")
+const Marea := preload("res://scripts/game/session/marea.gd")
+
+var checks := 0
+var errors: Array[String] = []
+var player := CharacterBody3D.new()
+var contacts := Contacts.new()
+var space: PhysicsDirectSpaceState3D
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _check(ok: bool, label: String) -> void:
+	checks += 1
+	if not ok:
+		errors.append(label)
+		push_error(label)
+
+
+func _run() -> void:
+	var jobs := Jobs.new()
+	var shop := jobs.place("records")
+	var clock := jobs.place("clock")
+	# Instantiate the actual aprons, buildings and adjacent sidewalks only.
+	var doc := Marea.Document.new()
+	Marea.build(doc)
+	for kind: String in ["road", "object", "surface"]:
+		var rows := doc._rows(kind)
+		for i in rows.size():
+			var box := doc.bounds_for(kind, i).grow(4.0)
+			if box.has_point(shop) or box.has_point(clock):
+				root.add_child(doc._instantiate(kind, i, rows[i]))
+	root.add_child(player)
+	root.add_child(contacts)
+	contacts.configure(player, shop, clock)
+	space = player.get_world_3d().direct_space_state
+	await physics_frame
+	await physics_frame
+	_check(not contacts._lea.visible and not contacts._niko.visible, "No contacts before accepting a job")
+	_check(contacts._lea._people[0].look != contacts._niko._people[0].look and
+			contacts._lea._people[0].haircut != contacts._niko._people[0].haircut, "Different Boardwalk silhouettes")
+	await _meet(contacts._lea, shop, Vector3(10.32, .15, shop.z), true)
+	await _meet(contacts._niko, clock, Vector3(-170.10, .15, clock.z), false)
+	print("CONTACTS_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))
+	quit(0 if errors.is_empty() else 1)
+
+
+func _meet(actor: Contacts.Contact, mark: Vector3, curb: Vector3, lea: bool) -> void:
+	var title := str(actor.name)
+	player.position = mark
+	contacts.show_contacts(lea, not lea)
+	await physics_frame
+	await physics_frame
+	_check(actor.visible and actor.near_count() == 1, title + " is present")
+	var face := (mark - actor.position).normalized()
+	_check(face.dot(-actor.basis.z) > .85, title + " faces the customer")
+	var radius := mark.distance_to(actor.position)
+	_check(radius > .8 and radius < 1.7, title + " leaves room to talk")
+	var omit: Array[RID] = [actor._body.get_rid()]
+	var capsule := CapsuleShape3D.new()
+	capsule.height = 1.80
+	capsule.radius = .36
+	var test := PhysicsShapeQueryParameters3D.new()
+	test.shape = capsule
+	test.collision_mask = 3
+	test.transform = Transform3D(Basis.IDENTITY, actor.position + Vector3.UP * .93)
+	test.exclude = omit
+	_check(space.intersect_shape(test, 1).is_empty(), title + " stands clear of glass and pillars")
+	test.exclude = []
+	_check(not space.intersect_shape(test, 1).is_empty(), title + " has a physical body")
+	for i in 12:
+		test.transform = Transform3D(Basis.IDENTITY, curb.lerp(mark, i / 11.0) + Vector3.UP * .94)
+		_check(space.intersect_shape(test, 1).is_empty(), title + " leaves the approach open")
+	for i in 2:
+		var shoe := actor.get_node("SoleContacts").multimesh.get_instance_transform(i) as Transform3D
+		var sole := actor.to_global(shoe.origin)
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(sole + Vector3.UP * .3,
+				sole - Vector3.UP * .4, 1, omit))
+		_check(not hit.is_empty() and absf(sole.y - hit.position.y - .006) < .008, title + " planted sole")
+	var idle := actor._batches._poses.get_pixel(12, 0)
+	contacts.greet()
+	contacts.show_contacts(false, false)
+	actor._physics_process(.55)
+	var greeting := actor._batches._poses.get_pixel(12, 0)
+	_check(actor.visible and idle != greeting, title + " responds after the task advances")
+	actor._physics_process(2.0)
+	_check(actor.visible and actor._gesture == actor.GREETING, title + " settles without vanishing")
+	player.position = mark + Vector3.BACK * 40
+	await physics_frame
+	await physics_frame
+	_check(not actor.visible and not actor.is_physics_processing() and actor._body.collision_layer == 0,
+			title + " leaves and releases the pavement")

@@ -81,7 +81,31 @@ func _visit(place: String) -> void:
 	await _settle()
 	_check(game.player.is_on_floor() and game.player.global_position.distance_to(feet) < .35,
 			"Walkable interaction at " + place)
+	if game.outing.state.place == place:
+		match place:
+			"records", "clock":
+				var id := "Lea" if place == "records" else "Niko"
+				var contact := game.district.get_node_or_null("JobContacts/" + id) as Node3D
+				_check(contact and contact.is_visible_in_tree() and contact.position.distance_to(feet) < 2,
+						"Meet " + id + " at the assigned entrance")
+			"hall": _pickup("CoastlightCase")
+			"cinema": _pickup("PosterBox")
 	_key(KEY_Q)
+
+
+func _pickup(id: String) -> void:
+	var prop := game.district.get_node_or_null(id) as Node3D
+	if not _check(prop and prop.is_visible_in_tree(), "The player can see " + id):
+		return
+	var body := prop.get_node("StreetCollision") as StaticBody3D
+	var center := prop.global_position
+	var ray := PhysicsRayQueryParameters3D.create(center + Vector3.UP * .1,
+			center - Vector3.UP * .1, 1, [body.get_rid()])
+	var ground := prop.get_world_3d().direct_space_state.intersect_ray(ray)
+	_check(not ground.is_empty() and ground.position.distance_to(center) < .01,
+			"Prop rests at the real paving level " + id)
+	if id == "CoastlightCase":
+		_check(prop.get_node("concert_reel_case/Extension").is_visible_in_tree(), "Tape in the case before pickup")
 
 
 func _run() -> void:
@@ -144,6 +168,8 @@ func _departure() -> void:
 	await _visit("hall")
 	if not _check(run.state.stage == "pursuit" and run.patrol and not nav.mission, "Pick up the tape"):
 		return
+	_check(not game.district.get_node("CoastlightCase/concert_reel_case/Extension").visible
+			and not run.hud._flash.visible, "The empty case stays behind and the call replaces the previous prompt")
 	var before := run.patrol.status()
 	_key(KEY_M)
 	await process_frame
@@ -215,6 +241,7 @@ func _return_and_finish() -> void:
 	_check(map.navigation.objective == run.jobs.place("clock"), "Take posters to the clock tower")
 	await _visit("clock")
 	_key(KEY_Q)
+	_check(not game.district.has_node("PosterBox"), "Remove the box and its collision after pickup")
 	_check(run.state.stage == "done" and not map.navigation.mission and run.store.balance() == 400
 			and run.store.history().size() == 2, "Two rewards, no duplicate on extra Q")
 	_key(KEY_R)

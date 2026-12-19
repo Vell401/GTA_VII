@@ -10,6 +10,9 @@ const Book := preload("res://scripts/game/jobs/job_book.gd")
 const HUD := preload("res://scripts/game/jobs/job_hud.gd")
 const Patrol := preload("res://scripts/game/jobs/patrol.gd")
 const Record := preload("res://scripts/game/jobs/record_music.gd")
+const Contacts := preload("res://scripts/game/jobs/contacts.gd")
+const Case := preload("res://assets/streetscape/concert_reel_case.glb")
+const Posters := preload("res://assets/streetscape/solstice_posters.glb")
 const District := preload("res://scripts/game/session/district.gd")
 const Overlay := preload("res://scripts/game/session/overlay.gd")
 const Player := District.Player
@@ -24,6 +27,10 @@ var _district: District
 var _ui: Overlay
 var _player: Player
 var _base: Node3D
+var _door: Vector3
+var _contacts: Contacts
+var _case: Node3D
+var _posters: Node3D
 var _unavailable := ""
 var _tracking_offer := false
 var _hud_elapsed := 0.0
@@ -34,6 +41,8 @@ func start(district: District, ui: Overlay, player: Player, folder: String) -> v
 	_ui = ui
 	_player = player
 	_base = district.find_car("mesa_suntrail")
+	if _base:
+		_door = _base.to_local(district.home.origin)
 	ui._root.add_child(hud)
 	hud.bind(player.camera)
 	ui._root.add_child(book)
@@ -105,6 +114,8 @@ func _command(id: String) -> void:
 
 func interact() -> void:
 	if _unavailable.is_empty() and _can_use():
+		if _contacts and state.place in ["records", "clock"]:
+			_contacts.greet()
 		_commit(jobs.interact(_player.global_position))
 
 
@@ -149,6 +160,7 @@ func _commit(event: Dictionary) -> void:
 func _sync() -> void:
 	state = jobs.state()
 	state.tracked = _tracking_offer or state.stage == "task"
+	_props()
 	if state.tracked:
 		_ui.minimap.set_objective(state.at, state.caption)
 	else:
@@ -158,7 +170,7 @@ func _sync() -> void:
 		var record := Record.new()
 		record.position = jobs.place("records") + Vector3(1.45, 1.51, .7)
 		_district.add_child(record)
-	var at_pickup: bool = state.stage == "task" and state.at == jobs.place("hall")
+	var at_pickup: bool = state.stage == "task" and state.place == "hall"
 	if at_pickup or state.stage == "pursuit":
 		if not patrol:
 			patrol = Patrol.new()
@@ -178,12 +190,44 @@ func _sync() -> void:
 	_refresh()
 
 
+## Physical props belong to the play copy only. The reel is the removable
+## mesh, so collecting it leaves the empty case and its collision intact.
+func _props() -> void:
+	if not _contacts and state.place in ["records", "clock"]:
+		_contacts = Contacts.new()
+		_district.add_child(_contacts)
+		_contacts.configure(_player, jobs.place("records"), jobs.place("clock"))
+	if _contacts:
+		_contacts.show_contacts(state.place == "records", state.place == "clock")
+	if state.place == "hall":
+		if not _case:
+			_case = Case.instantiate()
+			_case.name = "CoastlightCase"
+			_case.position = state.at + Vector3(-.89, 0, -.46)
+			_case.rotation.y = PI + .12
+			_district.add_child(_case)
+		_case.get_node("concert_reel_case/Extension").visible = state.stage == "task"
+	elif _case:
+		_case.queue_free()
+		_case = null
+	if state.place == "cinema":
+		if not _posters:
+			_posters = Posters.instantiate()
+			_posters.name = "PosterBox"
+			_posters.position = state.at + Vector3(1.61, .17, -1.10)
+			_posters.rotation.y = PI - .34
+			_district.add_child(_posters)
+	elif _posters:
+		_posters.queue_free()
+		_posters = null
+
+
 func resume(in_city: bool) -> void:
 	book.hide()
 	hud.visible = in_city
 	if in_city and not state.is_empty():
 		if patrol and state.stage == "task":
-			patrol.standby(state.at == jobs.place("hall"))
+			patrol.standby(state.place == "hall")
 		_refresh()
 
 
@@ -202,6 +246,14 @@ func advance(delta: float) -> void:
 
 func _refresh() -> void:
 	_hud_elapsed = 0.0
+	# A player can park the camper elsewhere before taking or retrying a job.
+	if state.place == "home" and is_instance_valid(_base) and _base.is_inside_tree():
+		var door := _base.to_global(_door)
+		if door.is_finite() and door.distance_to(state.at) > .5:
+			jobs.move_home(door)
+			state.at = door
+			if state.tracked:
+				_ui.minimap.set_objective(door, state.caption)
 	var status := {}
 	if state.stage == "pursuit":
 		status = patrol.status()

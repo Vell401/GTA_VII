@@ -133,6 +133,11 @@ func place(id: String) -> Vector3:
 	return _places.get(id, Vector3.INF)
 
 
+func move_home(at: Vector3) -> void:
+	if at.is_finite():
+		_places.home = at
+
+
 ## Accept JSON numbers on restore. A player always respawns by the camper,
 ## so a chase must start at its pickup again, never end at the spawn point.
 func setup(home: Vector3, completed: Array = [], saved: Dictionary = {}) -> String:
@@ -188,7 +193,8 @@ func state() -> Dictionary:
 			break
 	return {"id": job.get("id", ""), "title": job.get("title", "Эпизод завершён"), "stage": stage,
 			"caption": target.get("caption", ""), "text": target.get("text", ""), "action": target.get("action", ""),
-			"at": place(target.get("place", "")), "radius": float(target.get("radius", RADIUS)),
+			"place": target.get("place", ""), "at": place(target.get("place", "")),
+			"radius": float(target.get("radius", RADIUS)),
 			"reward": 0 if repeat else int(job.get("reward", 0)), "contact": contact.get("contact", ""),
 			"contact_name": contact.get("contact_name", ""), "step": _step + 1,
 			"steps": job.get("steps", []).size(), "replay": repeat}
