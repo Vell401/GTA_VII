@@ -33,15 +33,23 @@ func _run() -> void:
 	var prepared := Warmup.new(district)
 	var ids := prepared._pending.keys()
 	for id in ["step_concrete0", "step_stone3", "step_lawn1", "step_path2", "step_wood0",
-			"step_sandal2", "step_business3", "motor_rail", "track", "load_bus", "passby"]:
+			"step_sandal2", "step_business3", "motor_rail", "track", "load_bus", "exhaust_freight", "passby"]:
 		_check(id in ids, "Missing " + id)
 	for id in ["step_gravel0", "step_brick2", "step_clover0", "step_asphalt0", "pull_bus",
-			"motor_sport", "rubber", "surf"]:
+			"motor_sport", "intake_freight", "ev_approach", "rubber", "surf"]:
 		_check(id not in ids, "Unneeded " + id)
 	prepared.finish()
 	_check(prepared._pending.is_empty() and prepared._clips.size() == ids.size(), "Complete load")
 	_check(prepared._clips.has(Sounds.clip("motor_bus")), "Playback reused the prepared stream")
 	_check(not Sounds._cache.has("step_wood0"), "Unplayed clips stay out of the shared cache")
+	prepared = Warmup.new(district)
+	for model in ["arcflash", "corona", "alta_rally"]:
+		prepared._vehicle(model, true)
+	for id in ["ev_approach", "intake_twelve", "coast_sport", "super_key", "exhaust_boxer",
+			"intake_boxer", "coast_light", "rally_key", "vent"]:
+		_check(prepared._pending.has(id), "Driver sound ready for loading " + id)
+	prepared.finish()
+	_check(prepared._pending.is_empty(), "Finish vehicle requests")
 	prepared = null
 	district.free()
 	_check(not ResourceLoader.has_cached(Sounds.clip_path("step_wood0")), "Release unused clips")
@@ -77,7 +85,8 @@ func _play(plan: Session.Document) -> void:
 			_check(marks.multimesh and marks.multimesh.visible_instance_count == 0,
 					"Tyre strips are allocated before driving without marking the pavement")
 		_check(session.district.parked.size() == 2, "Playable cars")
-		for id in ["district", "step_concrete1", "road", "rubber", "motor_sedan", "pull_sedan", "shift", "motor_compact"]:
+		for id in ["district", "step_concrete1", "road", "rubber", "motor_sedan", "pull_sedan",
+				"shift", "motor_compact", "intake_four", "exhaust_four", "compact_key"]:
 			_check(ResourceLoader.has_cached(Sounds.clip_path(id)), "Ready at resume " + id)
 		if session.district.parked.size() == 2:
 			var cars := session.district.parked.duplicate()

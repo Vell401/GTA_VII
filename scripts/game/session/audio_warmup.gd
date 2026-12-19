@@ -64,33 +64,26 @@ func _vehicle(model: String, driver: bool) -> void:
 	if profile in ["bus", "diesel"]:
 		_request("release")
 	if profile in ["arc", "kelp"]:
+		_request("ev_approach")
 		return
+	if not Sounds.Profiles.ENGINES.has(profile):
+		return
+	var engine: Dictionary = Sounds.Profiles.ENGINES[profile]
 	_request("load_" + profile)
+	_request("exhaust_" + engine.pipe)
 	if not driver:
 		return
 	_request("pull_" + profile)
+	_request("intake_" + engine.pipe)
+	_request("coast_" + engine.coast)
 	_request("shift")
-	var heavy := profile in ["bus", "diesel", "van", "mesa", "sweeper"]
-	var sport := profile in ["sport", "rally", "super", "heritage"]
-	_request("coast_" + ("heavy" if heavy else ("deep" if sport or profile == "ute" else "light")))
-	if heavy:
-		_request("truck_key" if profile in ["diesel", "mesa"] else "heavy_key")
-	elif sport:
-		_request("old_key" if profile == "heritage" else "sport_key")
-		if profile in ["rally", "sport"]:
-			_request("spill")
-			if ResourceLoader.exists(Sounds.clip_path("vent")):
-				_request("vent")
-		else:
-			_request("lift0")
-			_request("lift1")
-	else:
-		_request("key")
-	# Some recording libraries include a separate pipe shared by several profiles.
-	var library: Script = Sounds.Profiles
-	var pipes: Dictionary = library.get_script_constant_map().get("EXHAUST", {})
-	if pipes.has(profile):
-		_request("exhaust_" + pipes[profile][0])
+	_request(Sounds.Profiles.STARTERS.get(profile, "key"))
+	if profile in ["rally", "sport"]:
+		_request("spill")
+		_request("vent")
+	elif profile in ["super", "heritage"]:
+		_request("lift0")
+		_request("lift1")
 
 
 func _request(id: String) -> void:

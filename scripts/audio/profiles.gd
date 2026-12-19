@@ -1,5 +1,37 @@
 extends RefCounted
 
+## Windshields without a sealed cabin.
+const OPEN_SEATS := ["caprietta", "nacre_barchetta", "vela_spider", "brisa_runabout",
+	"palisade_rib", "serein_sloop"]
+
+const STARTERS := {
+	"rally": "rally_key", "super": "super_key", "sport": "sport_key",
+	"compact": "compact_key", "heritage": "old_key", "mesa": "truck_key",
+	"diesel": "truck_key", "bus": "heavy_key", "van": "heavy_key", "sweeper": "heavy_key",
+}
+
+## Firing orders measured in Hz at 54% of redline. The corresponding
+## intake tapes were recorded at 1.25 times the exhaust reference speed
+## and the closed-throttle tapes at 1.21 times their own reference.
+const EXHAUST_HZ := {"four": 102, "boxer": 116, "six": 151, "twelve": 200,
+	"eight": 140, "work": 81, "freight": 65}
+const COAST_HZ := {"light": 104, "deep": 142, "sport": 194, "heavy": 75}
+const ENGINES := {
+	"compact": {"pipe": "four", "coast": "light", "hz": 104},
+	"sedan": {"pipe": "four", "coast": "light", "hz": 96},
+	"rally": {"pipe": "boxer", "coast": "light", "hz": 116},
+	"sport": {"pipe": "six", "coast": "deep", "hz": 151},
+	"super": {"pipe": "twelve", "coast": "sport", "hz": 200},
+	"heritage": {"pipe": "eight", "coast": "deep", "hz": 149},
+	"ute": {"pipe": "eight", "coast": "deep", "hz": 117},
+	"van": {"pipe": "work", "coast": "heavy", "hz": 93},
+	"mesa": {"pipe": "work", "coast": "heavy", "hz": 87},
+	"bus": {"pipe": "freight", "coast": "heavy", "hz": 67},
+	"diesel": {"pipe": "freight", "coast": "heavy", "hz": 65},
+	"sweeper": {"pipe": "work", "coast": "heavy", "hz": 81},
+}
+
+
 ## Fleet IDs, grouped by the recording used for the power unit.
 static func for_model(id: String) -> String:
 	match id:

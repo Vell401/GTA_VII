@@ -141,8 +141,11 @@ func drive(controls: Dictionary, delta: float) -> void:
 		lock = 1.
 	_handbrake = move_toward(_handbrake, lock, delta * (9.5 if lock > 0 else 3.8))
 	if _audio:
+		# Wheel torque falls with speed and rear lock. An open intake remains
+		# audible through both, but braking to change direction is not throttle.
+		var request := absf(_pedal) if not _service and signf(_pedal) == _direction else 0.0
 		_audio.update(delta, self, absf(_local_speed.z) / handling.top_speed,
-			absf(_thrust) / handling.acceleration, _handbrake, _direction < 0)
+			request, absf(_thrust) / handling.acceleration, _handbrake, _direction < 0)
 
 
 func speed_kmh() -> float:

@@ -37,11 +37,15 @@ func _run() -> void:
 		elif profile not in ["arc", "kelp"]:
 			_loop("load_" + profile)
 			_loop("pull_" + profile)
+			var engine: Dictionary = Sounds.Profiles.ENGINES[profile]
+			_loop("exhaust_" + engine.pipe)
+			_loop("intake_" + engine.pipe)
+			_loop("coast_" + engine.coast)
 	for key in ["road", "rubber", "wake", "track", "wind", "passby", "reverse",
-			"fountain", "wheel", "waterline", "loose", "scrub", "air_car", "coast_light",
-			"coast_deep", "coast_heavy", "hydraulic"]:
+			"fountain", "wheel", "waterline", "loose", "scrub", "air_car", "ev_approach", "hydraulic"]:
 		_loop(key)
-	for one in ["bite", "shift", "spill", "lift0", "lift1", "sport_key", "truck_key", "gear_lock", "latch"]:
+	for one in ["bite", "shift", "spill", "vent", "lift0", "lift1", "sport_key", "truck_key",
+			"old_key", "rally_key", "compact_key", "super_key", "gear_lock", "latch", "joint"]:
 		var transient := Sounds.clip(one) as AudioStreamWAV
 		_check(transient.loop_mode == AudioStreamWAV.LOOP_DISABLED, one + " stops")
 	_check(Sounds.clip("rubber").get_length() >= 7.0, "Sustained tyre slip has no short repeat")
@@ -76,6 +80,14 @@ func _run() -> void:
 	root.add_child(scene)
 	scene.configure(preload("res://tools/city_editor/document.gd").new())
 	_check(scene._reverb != null and scene._filter != null, "Acoustic buses")
+	scene._cabin_filter(true, .5)
+	var halfway := scene._filter.cutoff_hz
+	scene._cabin_filter(true, 1.0)
+	_check(scene._filter.cutoff_hz < halfway and halfway < 20000, "Cabin transition")
+	scene._cabin_filter(false, .5)
+	_check(is_equal_approx(scene._filter.cutoff_hz, halfway), "Camera returns over the same octave range")
+	scene._cabin_filter(true, 1.0, true)
+	_check(scene._filter.cutoff_hz > halfway, "Open windshields retain air and water")
 	var patch := Paving.make("gravel", "rect", PackedVector3Array([Vector3(-3,0,-3), Vector3(3,0,3)]))
 	var surface := Paving.build(patch)
 	scene.add_child(surface)
@@ -94,6 +106,19 @@ func _run() -> void:
 	scene._select_traffic(motion, Vector3.ZERO)
 	scene._move_traffic(.1, false, Vector3.ZERO)
 	_check(scene._traffic.size() == 1, "Nearby traffic")
+	var car_sound := scene._traffic[actor]
+	_check(car_sound._gear == 1 and car_sound._tail.position.dot(actor.forward) < 0
+			and car_sound._load.position.dot(actor.forward) > 0, "Traffic upshift and separated exhaust")
+	scene._move_traffic(.25, false, actor.forward * 6.0)
+	var approaching := car_sound._tail.volume_linear
+	scene._move_traffic(.25, false, -actor.forward * 6.0)
+	_check(car_sound._tail.volume_linear > approaching, "Rear of traffic carries more exhaust")
+	actor.speed = 7.3
+	scene._move_traffic(.1, false, Vector3.ZERO)
+	_check(car_sound._gear == 1, "Traffic holds gear near shift point")
+	actor.speed = 2.5
+	scene._move_traffic(.1, false, Vector3.ZERO)
+	_check(car_sound._gear == 0, "Traffic downshift")
 	scene._select_traffic(motion, Vector3.RIGHT * 120)
 	_check(scene._traffic.is_empty(), "Distant traffic released")
 	scene.free()
@@ -172,24 +197,55 @@ func _check_driving(fleet: Fleet) -> void:
 	tyres.update(.1, car.wheels, 15, 0, false)
 	_check(tyres._offset != offset, "New turn starts elsewhere in the recording")
 	var motor := car._audio
+	for i in 42:
+		car.drive({"throttle": 1.0, "brake": true}, 1.0 / 60)
+	_check(motor._rpm > .36 and motor._exhaust.playing, "Powered slide still opens the throttle")
+	_check(not is_instance_valid(motor._starter), "Driving fades the starter")
+	_check(car._thrust == 0.0, "Sound does not alter wheel torque")
 	for i in 90:
-		motor.update(1.0 / 60, car, .22, .97, 0, false)
+		motor.update(1.0 / 60, car, .22, .97, .97, 0, false)
+	_check(motor._intake.playing, "Intake audible under load")
 	var before := motor._rpm
 	for i in 15:
-		motor.update(1.0 / 60, car, .27, .97, 0, false)
+		motor.update(1.0 / 60, car, .27, .97, .97, 0, false)
 	_check(motor._gear == 1 and motor._rpm < before, "Upshift drops RPM")
 	for i in 40:
-		motor.update(1.0 / 60, car, .27, 0, 0, false)
-	_check(motor._coast.volume_linear > .12, "Lift-off reveals overrun")
+		motor.update(1.0 / 60, car, .27, 0, 0, 0, false)
+	_check(motor._coast.volume_linear > .12 and not motor._intake.playing,
+			"Lift-off closes intake and reveals overrun")
+	var external := motor._exhaust.volume_linear
+	car.set_first_person(true)
+	for i in 30:
+		motor.update(1.0 / 60, car, .27, 0, 0, 0, false)
+	_check(motor._exhaust.volume_linear < .7 * external, "Cabin dampens exhaust")
+	# Residual torque after lifting must not shift up. A fresh full pedal
+	# must use its own shift point immediately, before torque catches up.
+	motor.update(1.0 / 60, car, .39, 0.0, .95, 0, false)
+	_check(motor._gear == 1, "No upshift on residual wheel torque")
+	motor.update(1.0 / 60, car, .39, 1.0, 0.0, 0, false)
+	_check(motor._gear == 1, "No immediate upshift on throttle reapplication")
+	var burst := motor._intake.volume_linear
+	for i in 45:
+		motor.update(1.0 / 60, car, .39, 1.0, .9, 0, false)
+		burst = maxf(burst, motor._intake.volume_linear)
+	_check(burst > motor._intake.volume_linear * 1.12, "Intake settles under constant throttle")
 	car.set_driver(false)
-	_check(not tyres._loose.playing and not tyres._squeal.playing and not motor._coast.playing,
+	_check(not tyres._loose.playing and not tyres._squeal.playing and not tyres._right.playing
+			and not motor._coast.playing and not motor._exhaust.playing and not motor._intake.playing,
 			"Driver layers stop on exit")
 	car.free()
 	var ev := fleet.create("arcflash", Transform3D.IDENTITY) as Fleet.Car
 	root.add_child(ev)
 	ev.set_driver(true)
-	ev._audio.update(.1, ev, .58, .92, 0, false)
-	_check(ev._audio._gear == 0 and not ev._audio._pull, "Electric traction never changes gear")
+	ev.linear_velocity = Vector3.FORWARD * 3.5
+	ev._audio.update(.1, ev, .08, .92, .92, 0, false)
+	_check(ev._audio._approach.playing, "Quiet EV warning at low speed")
+	ev.linear_velocity = Vector3.FORWARD * 22
+	for i in 100:
+		ev._audio.update(1.0 / 60, ev, .58, .92, .92, 0, false)
+	_check(not ev._audio._approach.playing and ev._audio._motor.playing, "EV warning fades on the road")
+	_check(ev._audio._gear == 0 and not ev._audio._pull and not ev._audio._exhaust,
+			"Electric traction never changes gear or plays exhaust")
 	ev.set_driver(false)
 	ev.free()
 

@@ -4,9 +4,14 @@ extends Node3D
 ## listener's radial speed too, so passing a car going the same way stays calm.
 const Sounds := preload("res://scripts/audio/sounds.gd")
 const Actor := preload("res://scripts/mobility/motion_actor.gd")
+# Shift points in m/s for traffic following the city routes.
+const SHIFT_AT := [7.6, 13.4, 20.5, 29.0]
+var _gear := 0
 var _engine: AudioStreamPlayer3D
 var _roll: AudioStreamPlayer3D
 var _load: AudioStreamPlayer3D
+var _tail: AudioStreamPlayer3D
+var _pipe_rate := 1.0
 var _last_range := -1.0
 var _last_speed := 0.0
 var _acceleration := 0.0
@@ -22,8 +27,13 @@ func configure(actor: Actor, profile: String, rng: RandomNumberGenerator) -> voi
 	position = actor.at + Vector3.UP * .68
 	_engine = _start("motor_" + profile, rng)
 	_roll = _start("track" if _rail else "passby", rng)
-	if not _rail and not _electric:
+	if _electric:
+		_load = _start("ev_approach", rng)
+	elif not _rail:
+		var engine: Dictionary = Sounds.Profiles.ENGINES[profile]
 		_load = _start("load_" + profile, rng)
+		_tail = _start("exhaust_" + engine.pipe, rng)
+		_pipe_rate = float(engine.hz) / Sounds.Profiles.EXHAUST_HZ[engine.pipe]
 
 
 func _start(id: String, rng: RandomNumberGenerator) -> AudioStreamPlayer3D:
@@ -52,11 +62,27 @@ func follow(actor: Actor, eye: Vector3, dt: float, inside: bool) -> void:
 	if _rail or _electric:
 		engine = rolling * (.19 if _rail else .109)
 		pitch = .49 + .95 * smoothstep(.0, 23, speed)
-	if _load:
-		var throttle := smoothstep(-1.7, 2.1, _acceleration)
-		var rpm := .61 + .45 * rolling + .19 * throttle
-		var amount := (.072 + .125 * throttle) * smoothstep(.18, 6, speed)
-		_apply(_load, gain * amount, rpm * doppler, blend)
+	if _electric:
+		var alert := smoothstep(.12, 1.6, speed) * (1.0 - smoothstep(4, 9, speed))
+		_apply(_load, gain * .067 * alert, (.8 + .026 * speed) * doppler, blend)
+	if _tail:
+		# The power unit approaches first. Let the exhaust carry the low
+		# firing order as the rear of the car turns towards the listener.
+		var axle := actor.forward * actor.half_length * .61
+		_engine.position = -axle if actor.mode == "bus" else axle
+		_load.position = _engine.position
+		_tail.position = -axle
+		var throttle := smoothstep(-.75, 2.25, _acceleration)
+		while _gear < SHIFT_AT.size() - 1 and speed > SHIFT_AT[_gear]:
+			_gear += 1
+		while _gear > 0 and speed < .72 * SHIFT_AT[_gear - 1]:
+			_gear -= 1
+		var ratio := minf(1.13, speed / float(SHIFT_AT[_gear]))
+		var rpm := .38 + .68 * ratio + .21 * throttle
+		var rear := .5 + .5 * actor.forward.dot(eye.direction_to(position))
+		var amount := (.058 + .117 * throttle) * smoothstep(.18, 5, speed)
+		_apply(_load, gain * amount * (1.0 - .34 * rear), rpm * doppler, blend)
+		_apply(_tail, gain * amount * (.52 + .74 * rear), rpm * _pipe_rate * doppler, blend)
 	_apply(_engine, gain * engine, pitch * doppler, blend)
 	_apply(_roll, gain * .156 * rolling, (.75 + .34 * rolling) * doppler, blend)
 	if actor.mode == "bus":
@@ -64,7 +90,7 @@ func follow(actor: Actor, eye: Vector3, dt: float, inside: bool) -> void:
 			_moving = true
 		elif speed < .6 and _moving:
 			_moving = false
-			Sounds.nearby(self, Vector3.ZERO, "release", -17, 23)
+			Sounds.nearby(self, Vector3.ZERO, "release", -22 if not inside else -29, 23)
 
 
 static func _apply(layer: AudioStreamPlayer3D, gain: float, pitch: float, blend: float) -> void:

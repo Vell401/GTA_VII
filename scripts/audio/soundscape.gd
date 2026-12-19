@@ -59,6 +59,8 @@ func mix(delta: float, player, district, port: String, evening: bool) -> void:
 	var at: Vector3 = player.global_position
 	var in_seat := is_instance_valid(player.vehicle)
 	var inside: bool = in_seat and player.first_person
+	var open_seat: bool = inside and player.vehicle.get_meta(&"model_id", "") in Sounds.Profiles.OPEN_SEATS
+	var enclosed := inside and not open_seat
 	var airport := port == "aircraft"
 	var blend := 1.0 - exp(-3.9 * delta)
 	_sample_at -= delta
@@ -69,9 +71,8 @@ func mix(delta: float, player, district, port: String, evening: bool) -> void:
 		_roof = port.is_empty() and not get_world_3d().direct_space_state.intersect_ray(
 				PhysicsRayQueryParameters3D.create(start, start + Vector3.UP * 8, 1)).is_empty()
 		_select_traffic(district.motion if port.is_empty() else null, player.camera.global_position)
-	var outside := (.32 if inside else (.64 if in_seat else 1.0)) * (.34 if _roof else 1.0)
-	if _filter:
-		_filter.cutoff_hz = lerpf(_filter.cutoff_hz, 2450.0 if inside else 20000.0, blend)
+	var outside := (.32 if enclosed else (.64 if in_seat else 1.0)) * (.34 if _roof else 1.0)
+	_cabin_filter(inside, blend, open_seat)
 	if _reverb:
 		_reverb.wet = lerpf(_reverb.wet, .28 if _roof else 0.0, blend)
 	var city := 0.0 if airport else outside * (1.0 - .66 * _shore)
@@ -97,7 +98,14 @@ func mix(delta: float, player, district, port: String, evening: bool) -> void:
 			jet.finished.connect(jet.queue_free)
 			jet.play()
 			jet.create_tween().tween_property(jet, "position", at + Vector3(138, 47, -38), jet.stream.get_length())
-	_move_traffic(delta, inside, player.camera.global_position)
+	_move_traffic(delta, enclosed, player.camera.global_position)
+
+
+func _cabin_filter(inside: bool, blend: float, open_seat := false) -> void:
+	if _filter:
+		# Travel the same number of octaves in either camera direction.
+		var target := (10500.0 if open_seat else 2800.0) if inside else 20000.0
+		_filter.cutoff_hz = exp(lerpf(log(_filter.cutoff_hz), log(target), blend))
 
 
 func _coast(at: Vector3) -> float:
