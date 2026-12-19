@@ -11,8 +11,8 @@ const COLORS := {"walk": Color("#98e5bd"), "car": Color("#93c8ff"),
 		"bus": Color("#ffc675"), "rail": Color("#dabaed")}
 const WARNING := Color("#ff9082")
 const OUTLINE := Color("#121D25")
-const CELL := 24.0
-const RADIUS := 15.0
+const RouteLines := preload("res://tools/city_editor/route_lines.gd")
+const RoutePicker := preload("res://tools/city_editor/route_picker.gd")
 
 var _editor: Variant
 var _panel: VBoxContainer
@@ -31,9 +31,10 @@ var _last_pixel := Vector2.INF
 var _handle := -1
 var _original: Array = []
 var _map := Control.new()
-var _cells := {}
-var _spans: Array[PackedVector2Array] = []
-var _dirty := true
+var _picker := RoutePicker.new()
+var _lanes := RouteLines.new()
+var _paths: Array[RouteLines] = []
+var _redraw_paths := true
 var _buttons := {}
 var _traffic := CheckBox.new()
 var _variation := HSlider.new()
@@ -67,6 +68,7 @@ func setup(editor: Variant, panel: VBoxContainer) -> void:
 	_map.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_map.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_map.show_behind_parent = true
+	_map.add_child(_lanes)
 	_map.draw.connect(_draw_network)
 	resized.connect(_camera_changed)
 	_editor.navigation.camera_moved.connect(_camera_changed.unbind(1))
@@ -228,7 +230,8 @@ func set_active(on: bool) -> void:
 	else:
 		_handle = -1
 		_cursor.clear()
-		_cells.clear()
+		_clear_network()
+		_clear_paths()
 		_choose(-1, false)
 
 
@@ -249,11 +252,13 @@ func _sync() -> void:
 	if rebuild:
 		_revision = doc.road_revision
 		_posts = posts
+		_clear_network()
 		_net.build(doc.layout, doc.objects)
 		_camera_changed()
 	var changed: bool = _saved != doc.routes
 	if not rebuild and not changed and _list.item_count > 0:
 		return
+	_redraw_paths = true
 	_saved = doc.routes.duplicate(true)
 	_resolved.clear()
 	_list.clear()
@@ -281,6 +286,8 @@ func _sync() -> void:
 func _choose(index: int, activate := true) -> void:
 	if activate and not visible:
 		_editor.command("routes")
+	if _edit != index:
+		_redraw_paths = true
 	_edit = index
 	_list.select(index + 1)
 	_handle = -1
@@ -296,6 +303,8 @@ func _choose(index: int, activate := true) -> void:
 func _set_mode(mode: String, activate := true) -> void:
 	if activate and not visible:
 		_editor.command("routes")
+	if mode != _mode:
+		_clear_network()
 	_mode = mode
 	for key: String in _buttons:
 		_buttons[key].set_pressed_no_signal(key == mode)
@@ -425,7 +434,7 @@ func leave() -> void:
 
 
 func _camera_changed() -> void:
-	_dirty = true
+	_picker.invalidate()
 	_last_pixel = Vector2.INF
 	if visible:
 		_map.queue_redraw()
@@ -446,33 +455,7 @@ func _position(at: Array) -> Vector3:
 
 
 func _pick(pixel: Vector2) -> Dictionary:
-	if _dirty:
-		_project()
-	var cell := Vector2i((pixel / CELL).floor())
-	var best := RADIUS * RADIUS
-	var point := Vector3.INF
-	var lines := _net.lines(_mode)
-	for x in range(-1, 2):
-		for y in range(-1, 2):
-			for candidate: Vector4 in _cells.get(cell + Vector2i(x, y), []):
-				var current := Vector2(candidate.x, candidate.y)
-				var distance := pixel.distance_squared_to(current)
-				if distance * .001 >= best: continue
-				var line := lines[int(candidate.z)]
-				var index := int(candidate.w)
-				# At an intersection a turn can have much denser samples than the
-				# through lane. Pick the closest projected line, then its nearest node.
-				var cost := distance
-				for adjacent: int in [index - 1, index + 1]:
-					if adjacent < 0 or adjacent >= line.size(): continue
-					var other := _screen(line[adjacent])
-					if not other.is_finite(): continue
-					var nearest := Geometry2D.get_closest_point_to_segment(pixel, current, other)
-					cost = minf(cost, pixel.distance_squared_to(nearest))
-				cost += distance * .001
-				if cost < best:
-					best = cost
-					point = line[index]
+	var point := _picker.pick(_net.lines(_mode), _editor.camera, size, pixel)
 	if point.is_finite():
 		return _net.snap(_mode, point, .1)
 	# At street scale adjacent samples can be several dozen pixels apart.
@@ -525,33 +508,24 @@ func click(pixel: Vector2, pressed: bool, twice: bool) -> void:
 		_update_preview()
 
 
-func _project() -> void:
-	# Index visible samples in screen space only when the view changes. The
-	# picker checks nine bins, even on a large plan with several elevations.
-	_dirty = false
-	_cells.clear()
-	_spans.clear()
-	var canvas := Rect2(Vector2.ZERO, size).grow(CELL)
-	var lines := _net.lines(_mode)
-	for line_id in lines.size():
-		var line := lines[line_id]
-		var span := PackedVector2Array()
-		for i in line.size():
-			var pixel := _screen(line[i])
-			if not pixel.is_finite():
-				if span.size() > 1:
-					_spans.append(span)
-				span = PackedVector2Array()
-				continue
-			span.append(pixel)
-			if not canvas.has_point(pixel):
-				continue
-			var key := Vector2i((pixel / CELL).floor())
-			if not _cells.has(key):
-				_cells[key] = PackedVector4Array()
-			_cells[key].append(Vector4(pixel.x, pixel.y, line_id, i))
-		if span.size() > 1:
-			_spans.append(span)
+func _clear_network() -> void:
+	_picker.clear()
+	_lanes.clear()
+
+
+func _clear_paths() -> void:
+	for path in _paths:
+		path.free()
+	_paths.clear()
+	_redraw_paths = true
+
+
+func _add_path(points: PackedVector3Array, color: Color) -> void:
+	var path := RouteLines.new()
+	path.show_behind_parent = false
+	path.prepare([points], Color(color, .77), false, 2.0)
+	_paths.append(path)
+	_map.add_child(path)
 
 
 static func _arrow(layer: Control, a: Vector2, b: Vector2, color: Color, scale: float) -> void:
@@ -564,28 +538,30 @@ static func _arrow(layer: Control, a: Vector2, b: Vector2, color: Color, scale: 
 func _draw_network() -> void:
 	if not visible:
 		return
-	if _dirty:
-		_project()
-	if _show_network.button_pressed:
+	_lanes.visible = _show_network.button_pressed
+	if _lanes.visible:
 		var color: Color = COLORS[_mode]
-		for span in _spans:
-			_map.draw_polyline(span, Color(color, .46), 1.45, true)
-			if _mode != "walk" and span[0].distance_to(span[-1]) > 50:
-				var i := span.size() / 2
-				_arrow(_map, span[i - 1], span[i], Color(color, .85), 5.0)
+		if not _lanes.multimesh:
+			_lanes.prepare(_net.lines(_mode), Color(color, .46), _mode != "walk")
+		_lanes.project(_editor.camera, size)
 		for stop in _net.stations(_mode):
 			var p := _screen(stop)
 			if p.is_finite():
 				_map.draw_circle(p, 5, OUTLINE, true, -1, true)
 				_map.draw_circle(p, 3.5, color, false, 1.8, true)
+	if _redraw_paths:
+		_clear_paths()
 	for i in _resolved.size():
 		if i == _edit:
 			continue
 		var route := _resolved[i]
-		if route.ok:
-			_path(_map, route.points, Color(COLORS[route.mode], .77), false)
-		else:
+		if not route.ok:
 			_broken(_map, _saved[i].points, route.error_index)
+		elif _redraw_paths:
+			_add_path(route.points, COLORS[route.mode])
+	_redraw_paths = false
+	for path in _paths:
+		path.project(_editor.camera, size)
 
 
 func _path(layer: Control, path: PackedVector3Array, color: Color, active: bool) -> void:

@@ -135,6 +135,7 @@ if ($Check) {
         'tools/streetscape/check_plant_lod.gd' = 'PLANT_LOD_CHECK'
         'tools/city_editor/check_route_network.gd' = 'ROUTE_NETWORK'
         'tools/city_editor/check_route_network_editor.gd' = 'ROUTE_EDITOR'
+        'tools/city_editor/check_route_picker.gd' = 'ROUTE_PICKER_CHECK'
         'tools/city_editor/check_signals.gd' = 'CITY_TRAFFIC_SIGNALS_CHECK'
         'tools/city_editor/check_city_motion.gd' = 'CITY_MOTION'
         'tools/city_editor/check_natural_motion.gd' = 'NATURAL_MOTION'
