@@ -55,7 +55,7 @@ func _ready() -> void:
 	sky_material.shader = preload("res://shaders/coastal_sky.gdshader")
 	sky_material.set_shader_parameter("panorama", Surfaces.SKY)
 	sky_material.set_shader_parameter("yaw", Surfaces.SKY_OFFSET)
-	var sky := Sky.new()
+	var sky := preload("res://scripts/world/sky_resource.gd").create()
 	sky.sky_material = sky_material
 	sky.radiance_size = Sky.RADIANCE_SIZE_256
 	_environment.background_mode = Environment.BG_SKY

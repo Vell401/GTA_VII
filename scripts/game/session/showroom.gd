@@ -33,7 +33,7 @@ func _ready() -> void:
 	atmosphere.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	var sky := PanoramaSkyMaterial.new()
 	sky.panorama = Surfaces.SKY
-	atmosphere.sky = Sky.new()
+	atmosphere.sky = preload("res://scripts/world/sky_resource.gd").create()
 	atmosphere.sky.sky_material = sky
 	atmosphere.tonemap_mode = Environment.TONE_MAPPER_ACES
 	_camera.environment = atmosphere
