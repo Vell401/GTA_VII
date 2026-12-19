@@ -23,6 +23,34 @@ var _windows: Array[Dictionary] = []
 var _shown := -1
 
 
+## Every fixed approach belongs to one of two phases. Animate six shared
+## materials per network instead of polling and rebinding every mast.
+class PhaseClock extends Node3D:
+	var lenses: Array[ShaderMaterial] = []
+	var _read: Callable
+	var _shown := Vector2i(-1, -1)
+
+	func _init(read: Callable, lens: Callable) -> void:
+		_read = read
+		for axis in 2:
+			for color in LENSES.size():
+				lenses.append(lens.call(color, false).duplicate())
+		advance(Time.get_ticks_msec())
+
+	func _process(_delta: float) -> void:
+		advance(Time.get_ticks_msec())
+
+	func advance(now: int) -> void:
+		for axis in 2:
+			var current: int = _read.call(axis, now)
+			if current == _shown[axis]:
+				continue
+			_shown[axis] = current
+			for color in LENSES.size():
+				var lens := lenses[axis * LENSES.size() + color]
+				lens.set_shader_parameter("lit", color == current)
+
+
 static func aspect(phase: int, msec: int = -1) -> Aspect:
 	if phase < 0:
 		return Aspect.GREEN
@@ -51,7 +79,8 @@ static func rebuild(parent: Node3D, pieces: Array, scene_owner: Node = null) -> 
 			continue
 		if not fixtures:
 			source = load(MODEL)
-			fixtures = Node3D.new()
+			# Packed scenes and manually placed signals retain standalone clocks.
+			fixtures = Node3D.new() if scene_owner else PhaseClock.new(aspect, _lens)
 			fixtures.name = "TrafficSignals"
 			parent.add_child(fixtures)
 			fixtures.owner = scene_owner
@@ -102,7 +131,13 @@ func _ready() -> void:
 			var color := LENSES.find(mesh.mesh.surface_get_material(i).resource_name)
 			if color >= 0:
 				_windows.append({"mesh": mesh, "slot": i, "color": color})
-	_process(0.0)
+	var clock := get_parent() as PhaseClock
+	if clock and phase in [0, 1]:
+		for window in _windows:
+			window.mesh.set_surface_override_material(window.slot, clock.lenses[phase * LENSES.size() + window.color])
+		set_process(false)
+	else:
+		_process(0.0)
 
 
 func _process(_delta: float) -> void:

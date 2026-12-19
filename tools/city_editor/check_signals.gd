@@ -41,6 +41,8 @@ func _run() -> void:
 	for i in 2:
 		restored.rebuild_fixtures(stage)
 		_check(stage.get_node("TrafficSignals").get_child_count() == 17, "Stable rebuild, no Y signals")
+	root.add_child(stage)
+	_shared_clock(stage.get_node("TrafficSignals"))
 	restored.pieces.clear()
 	restored.rebuild_fixtures(stage)
 	_check(not stage.has_node("TrafficSignals"), "No orphan signals after clearing the roads")
@@ -59,6 +61,21 @@ func _run() -> void:
 		_check(false, "Reload exported junctions")
 	print("CITY_TRAFFIC_SIGNALS_CHECK ", JSON.stringify({"car_gap": car_gap, "walk_gap": walk_gap, "errors": errors}))
 	quit(0 if errors.is_empty() else 1)
+
+
+func _shared_clock(clock: Signals.PhaseClock) -> void:
+	var materials := {}
+	for time in [0, 12000, 15000, 16000, 28000, 31000, 32000]:
+		clock.advance(time)
+		for mast: Signals in clock.get_children():
+			_check(not mast.is_processing(), "Installed mast uses the network clock")
+			for window in mast._windows:
+				var lens: ShaderMaterial = window.mesh.get_active_material(window.slot)
+				var key := Vector2i(mast.phase, window.color)
+				_check(materials.get_or_add(key, lens) == lens and
+						lens.get_shader_parameter("lit") == (window.color == Signals.aspect(mast.phase, time)),
+						"Shared light matches traffic permission at %d" % time)
+	_check(materials.size() == 6, "Exactly three lenses per phase")
 
 
 func _clock(mast: Signals) -> void:
