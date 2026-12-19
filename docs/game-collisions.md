@@ -6,6 +6,14 @@
 
 Слабый толчок заставляет прохожего качнуться или сделать шаг. При изменении горизонтальной скорости на 4 м/с и больше персонаж падает и затем встаёт. Стена ограничивает размах падения. Маршрутный транспорт после удара возвращается на маршрут.
 
+## Руль и занос
+
+Короткое нажатие **A** или **D** слегка меняет курс. Удержание клавиши доводит колёса до предельного для текущей скорости угла. Для перестроения отпустите руль между двумя короткими поворотами в разные стороны.
+
+На свободной широкой дуге попробуйте **Tamarack**, **Redtail** или **Corona**. Разгонитесь до 50–60 км/ч и примерно секунду удерживайте **W** и **D**. Заднюю ось начнёт сносить влево. Чтобы продолжить дугу с меньшим скольжением, отпустите **W**. Чтобы выровнять машину под газом, смените **D** на **A** примерно на 0,15–0,2 секунды и отпустите руль. Для левого поворота поменяйте **A** и **D** местами. У переднеприводного **Mistral** снос под газом заметно меньше.
+
+Для более резкого разворота в начале поворота ненадолго зажмите **Пробел**. Ручник блокирует задние колёса. Отпустите его перед обратным движением руля. После удара приоритет у бокового сцепления шин. Помощь при выравнивании зависит от нагрузки на колёса и пропадает в воздухе.
+
 ## Дополнительный расчёт позы
 
 Все столкновения работают без установки SDK. При наличии [Open Delirium++ 0.9.3](https://github.com/lucsss86/Open-Delirium-PlusPlus/tree/2ff3653bf97b6edf44e1572fbdea45a8fd4b871c) первые 0,72 секунды падения вблизи камеры используют физическую модель из 21 части. [Обработчик позы](../scripts/life/native_fall.gd) выделяет до двух мест в радиусе 18 м. Если оба заняты, используется обычная реакция. Перемещение по улице и упор в стены по-прежнему рассчитывает игра.
@@ -35,6 +43,9 @@ powershell -ExecutionPolicy Bypass -File tools/physics/build_delirium.ps1
 
 ```powershell
 godot --headless --path . --fixed-fps 60 --script res://tools/game/cars/check_contacts.gd
+godot --headless --path . --fixed-fps 60 --script res://tools/game/cars/check_impact_recovery.gd
+godot --headless --path . --fixed-fps 60 --script res://tools/game/cars/check_tyre_grip.gd
+godot --headless --path . --fixed-fps 60 --script res://tools/game/cars/check_sport_steering.gd
 godot --headless --path . --fixed-fps 60 --script res://tools/game/player/check_pedestrian_contacts.gd
 godot --headless --path . --fixed-fps 60 --script res://tools/game/check_traffic_contacts.gd
 godot --headless --path . --fixed-fps 60 --script res://tools/game/player/check_native_contacts.gd -- --require-delirium

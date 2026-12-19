@@ -133,12 +133,17 @@ func _drive(car: Car, frame: Basis, info: Dictionary, first_person: bool, delta:
 	var slip := angle_difference(course, atan2(-motion.x, -motion.y))
 	# Build up the preview on sustained corners so a short lane correction
 	# does not swing the view past the driver's new line.
-	var turn_side := clampf(car.angular_velocity.y * 8.0, -1.0, 1.0)
+	# Don't pan into a short impact spin or a locked rear axle. Rebuild
+	# the corner preview only once the tyres can carry the turn again.
+	var grip := 1.0 - maxf(car.tyre_slip, car.impact_recovery)
+	var turn_side := clampf(car.angular_velocity.y * 8.0, -1.0, 1.0) * grip
 	_bend = lerpf(_bend, turn_side, 1.0 - exp(-2.5 * delta)) if delta > 0.0 else 0.0
 	var preview := 0.04 + (0.13 + 0.15 * _pace) * smoothstep(0.62, 0.90, absf(_bend))
-	var bend := clampf(car.angular_velocity.y * preview, -0.15, 0.15)
-	var drift := smoothstep(0.08, 0.34, absf(slip))
-	var aim := course + forward * lerpf(bend, clampf(0.72 * slip, -0.56, 0.56), drift)
+	var bend := clampf(car.angular_velocity.y * preview, -0.15, 0.15) * grip
+	# Track the excess sideslip continuously. Blending between opposing
+	# look angles can swing the camera backwards as the driver catches it.
+	var drift := slip - clampf(slip, -0.06, 0.06)
+	var aim := course + forward * (bend + clampf(0.85 * drift, -0.56, 0.56))
 	if delta > 0.0:
 		var rate := lerpf(38.0, 11.0, smoothstep(2.0, 22.0, speed))
 		var blend := 1.0 - exp(-rate * delta)

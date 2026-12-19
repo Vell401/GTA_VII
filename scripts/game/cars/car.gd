@@ -6,6 +6,7 @@ const Catalogue := preload("res://scripts/vehicles/vehicle_catalog.gd")
 const Handling := preload("res://scripts/game/cars/handling.gd")
 const Rig := preload("res://scripts/game/cars/rig.gd")
 const Wheel := preload("res://scripts/game/cars/wheel.gd")
+const HullContact := preload("res://scripts/game/cars/hull_contact.gd")
 const MotorAudio := preload("res://scripts/game/cars/motor_audio.gd")
 const Sounds := preload("res://scripts/audio/sounds.gd")
 const PARKING_THRESHOLD := .35 # m/s of velocity change at the parked car
@@ -16,6 +17,9 @@ var wheels: Array[Wheel] = []
 var contacts := 0
 var steering := 0.0
 var tyre_slip := 0.0
+var impact_recovery: float:
+	get:
+		return _impact.recovery
 var _rig: Rig
 var _audio: MotorAudio
 var _model_id: String
@@ -30,8 +34,7 @@ var _thrust := 0.0
 var _steer_input := 0.0
 var _local_speed := Vector3.ZERO
 var _still_time := 0.0
-var _incoming := Vector3.ZERO
-var _incoming_yaw := 0.
+var _impact := HullContact.new()
 var _sweep := PhysicsShapeQueryParameters3D.new()
 
 
@@ -59,7 +62,7 @@ func configure(model_id: String) -> void:
 	physics_material_override = PhysicsMaterial.new()
 	# The hull slides on paint and metal. Tyre grip belongs to the individual
 	# patches below, and a hard stop must not spring the car back into traffic.
-	physics_material_override.friction = .045
+	physics_material_override.friction = .040
 	physics_material_override.bounce = 0.
 	_rig = Rig.new(self, model)
 	_sweep.shape = _rig._hull.shape
@@ -69,7 +72,7 @@ func configure(model_id: String) -> void:
 		var front := node.position.z < 0
 		var weight := handling.front_weight if front else 1.0 - handling.front_weight
 		var drive_weight := handling.front_drive if front else 1.0 - handling.front_drive
-		wheels.append(Wheel.new(node, get_rid(), .5 * weight, .5 * drive_weight))
+		wheels.append(Wheel.new(node, get_rid(), .5 * weight, .5 * drive_weight, model.tire))
 
 
 func _ready() -> void:
@@ -183,7 +186,7 @@ func reset_at(pose: Transform3D) -> void:
 
 func _clear_controls() -> void:
 	contacts = 0
-	_incoming = Vector3.ZERO
+	_impact.reset()
 	steering = 0.0
 	tyre_slip = 0.0
 	_pedal = 0.0
@@ -210,6 +213,8 @@ func receive_traffic_impulse(impulse: Vector3, point: Vector3) -> void:
 	var offset := point - global_position
 	offset.y = (global_basis * center_of_mass).y
 	apply_impulse(impulse, offset)
+	var arm := offset - global_basis * center_of_mass
+	_impact.traffic(impulse / mass, arm.cross(impulse).y / inertia.y)
 
 
 func _release_parking(impulse: float) -> void:
@@ -233,22 +238,27 @@ func _wake_ahead(state: PhysicsDirectBodyState3D) -> void:
 		var other := hit.collider as RigidBody3D
 		if not other or not other.has_method(&"_release_parking"):
 			continue
-		var relative := velocity - other.linear_velocity
+		# A second active car may not yet have received its node transform
+		# this tick. Use the same solver instant for both sides of the pair.
+		var peer := PhysicsServer3D.body_get_direct_state(other.get_rid()) if not other.freeze else null
+		# A previous pair in this sweep may already have absorbed momentum.
+		var relative := state.linear_velocity - (peer.linear_velocity if peer else other.linear_velocity)
 		if not other.freeze and relative.length() * state.step < MAX_OVERLAP:
 			continue
-		_vehicle_contact(state, other, relative)
+		_vehicle_contact(state, other, relative, peer.transform if peer else other.global_transform)
 
 
-func _vehicle_contact(state: PhysicsDirectBodyState3D, other: RigidBody3D, relative: Vector3) -> void:
+func _vehicle_contact(state: PhysicsDirectBodyState3D, other: RigidBody3D, relative: Vector3, pose: Transform3D) -> void:
 	# Project both footprints onto their four face normals. Only closing speed
 	# on the nearest face releases a parked car, never a fast parallel pass.
 	var a := state.transform.basis
-	var b := other.global_basis
+	var b := pose.basis
 	var other_size: Vector3 = other._rig.half_size
-	var next := other.global_position - state.transform.origin - relative * state.step
+	var next := pose.origin - state.transform.origin - relative * state.step
 	var depth := INF
 	var normal := Vector3.ZERO
-	for axis: Vector3 in [a.x, a.z, b.x, b.z]:
+	for face: Vector3 in [a.x, a.z, b.x, b.z]:
+		var axis := face.slide(Vector3.UP).normalized()
 		var reach := _rig.half_size.dot((axis * a).abs()) + other_size.dot((axis * b).abs())
 		var gap := next.dot(axis)
 		if reach - absf(gap) < depth:
@@ -272,59 +282,35 @@ func _vehicle_contact(state: PhysicsDirectBodyState3D, other: RigidBody3D, relat
 func _park_if_still() -> void:
 	if not _occupied and _still_time >= .4:
 		freeze = true
-		_incoming = Vector3.ZERO
+		_impact.reset()
 		linear_velocity = Vector3.ZERO
 		angular_velocity = Vector3.ZERO
 
 
-func _panel_seam(state: PhysicsDirectBodyState3D) -> void:
-	# Two flush wall panels may report both a face and the hidden end of
-	# the next panel. Verify the same plane continues beyond their join.
-	var count := state.get_contact_count()
-	if count < 2 or _incoming.length_squared() < 4.:
-		return
-	for i in count:
-		if not state.get_contact_collider_object(i) is StaticBody3D:
-			return
-	for i in count:
-		var normal := state.get_contact_local_normal(i)
-		if absf(normal.y) > .1 or _incoming.dot(normal) >= 0.:
-			continue
-		normal = normal.slide(Vector3.UP).normalized()
-		var point := state.get_contact_collider_position(i)
-		var tangent := _incoming.slide(normal).normalized()
-		var retained := _incoming.dot(tangent) + _incoming.dot(normal) * physics_material_override.friction
-		if retained - state.linear_velocity.dot(tangent) < .5:
-			continue
-		for j in count:
-			var edge := state.get_contact_local_normal(j)
-			if edge.dot(normal) < .7 or edge.dot(tangent) > -.1:
-				continue
-			var delta := state.get_contact_collider_position(j) - point
-			if absf(delta.dot(normal)) > .01 or delta.length() > .5:
-				continue
-			var ahead := point + tangent * .55
-			var ray := PhysicsRayQueryParameters3D.create(ahead + normal * .15, ahead - normal * .15, 1)
-			var face := state.get_space_state().intersect_ray(ray)
-			if face.is_empty() or normal.dot(face.normal) < .999 or ahead.distance_to(face.position) > .015:
-				continue
-			# Recompute the single inelastic planar impact on the continuous
-			# face. Its effective mass includes the lever arm for yaw.
-			var arm := point - state.transform.origin - state.center_of_mass
-			var lever := arm.cross(normal).y
-			var closing := -_incoming.dot(normal) - _incoming_yaw * lever
-			var change := normal * maxf(0., closing) / (1. + lever * lever * mass / inertia.y)
-			var target := _incoming + change
-			var yaw := _incoming_yaw + arm.cross(change).y * mass / inertia.y
-			state.apply_central_impulse((target - state.linear_velocity).slide(Vector3.UP) * mass)
-			state.apply_torque_impulse(Vector3.UP * ((yaw - state.angular_velocity.y) * inertia.y))
-			return
+func _catch_spin(state: PhysicsDirectBodyState3D, support: float) -> void:
+	# Dampen the burst of impact yaw while the tyres regain grip. Don't
+	# resist the initial rotation that aligns a bumper with a sliding wall.
+	var up := state.transform.basis.y
+	var spin := state.angular_velocity.dot(up)
+	# Preserve yaw the driver requests, up to what grip can sustain.
+	var cornering := handling.grip * 9.81 / maxf(6., absf(_local_speed.z))
+	var request := clampf(_local_speed.z * tan(steering) / handling.wheelbase, -cornering, cornering)
+	spin -= clampf(request, minf(spin, 0.), maxf(spin, 0.))
+	var gain := impact_recovery * minf(1., support) * (1. - .75 * _handbrake)
+	if spin * _local_speed.x * _local_speed.z > 0.:
+		# Ease up when yaw already reduces the slip. At a standstill tiny
+		# changes in forward speed must not switch that assistance on and off.
+		var correcting := smoothstep(.25, 2., absf(_local_speed.z)) * smoothstep(.05, .6, absf(_local_speed.x))
+		gain *= lerpf(1., .45 * smoothstep(.3, 1.2, absf(spin)), correcting)
+	var loss := spin * (1. - exp(-19. * gain * state.step))
+	var limit := 30. * state.step * gain
+	state.apply_torque_impulse(-up * inertia.y * clampf(loss, -limit, limit))
 
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	if freeze:
 		return
-	_panel_seam(state)
+	var against_wall := _impact.resolve(self, state, _steer_input)
 	var dt := state.step
 	var pose := state.transform
 	var v := state.linear_velocity
@@ -341,23 +327,31 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		if wheel.grounded:
 			contacts += 1
 	var com := pose.basis * center_of_mass
+	# A ray can still touch the road when its spring has fully unloaded.
+	var support := 0.
 	for i in wheels.size():
 		var wheel := wheels[i]
 		if wheel.grounded:
 			var speed := v + w.cross(wheel.offset - com)
-			var force := _contact_force(wheel, wheels[i ^ 1], speed, pose.basis, dt)
+			wheel.prepare(handling, wheels[i ^ 1], speed, dt)
+			support += wheel.static_share * wheel.normal_load
+	for i in wheels.size():
+		var wheel := wheels[i]
+		if wheel.grounded:
+			var force := _contact_force(wheel, wheels[i ^ 1], wheel.velocity, pose.basis, dt)
 			state.apply_impulse(force * dt, wheel.offset)
 		wheel.animate(dt, 0.0 if wheel.front else _handbrake)
 	if contacts >= 2 and _occupied:
-		_stabilise(state, pose.basis.y, forward, w, dt)
+		_stabilise(state, pose.basis.y, forward, w, dt, support)
+	if contacts >= 2 and impact_recovery > 0. and not against_wall:
+		_catch_spin(state, support)
 	# Aerodynamic drag remains in the air. Downforce only acts close to the road.
 	var drag := -v * v.length() * .00048
 	if contacts >= 2:
 		drag -= pose.basis.y * minf(3.2, .00084 * forward * forward)
 	state.apply_central_impulse(drag * mass * dt)
 	_wake_ahead(state)
-	_incoming = state.linear_velocity.slide(Vector3.UP)
-	_incoming_yaw = state.angular_velocity.y
+	_impact.remember(state)
 	if not _occupied:
 		if v.slide(Vector3.UP).length_squared() < .01 and absf(v.y) < .3 and w.length_squared() < .01:
 			_still_time += dt
@@ -369,29 +363,27 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 
 
 func _steer(forward: float, dt: float) -> void:
-	var speed := absf(forward)
-	var fast := smoothstep(5.5, 24.0, speed)
-	var slip := atan2(absf(_local_speed.x), maxf(speed, 4.0))
-	var sliding := smoothstep(.065, .22, slip)
-	var rate := lerpf(handling.steering_rate, 3.4, fast * .42)
+	var speed := Vector2(forward, _local_speed.x).length()
+	var fast := smoothstep(3.0, 17.0, speed)
+	var slip := atan2(absf(_local_speed.x), maxf(absf(forward), 4.0))
+	var sliding := smoothstep(.045, .18, slip) * smoothstep(5.0, 12.0, speed)
+	var rate := lerpf(handling.steering_rate, 3.8, fast * .40) * 1.10
 	if _requested_steer * _steer_input < 0.0:
-		rate *= 2.32
+		rate *= 2.7
 	elif absf(_requested_steer) < absf(_steer_input):
-		rate *= 1.45
-	rate *= 1.0 + .42 * sliding
+		rate *= 1.6
+	rate *= 1.0 + .38 * sliding
 	_steer_input = move_toward(_steer_input, _requested_steer, rate * dt)
-	# Keep some immediate response near centre, then ease into full lock on
-	# held input. The same curve softens the last part of the return to zero.
-	var x := absf(_steer_input)
-	var curve := x * x * (4.0 - 3.0 * x)
-	var command := _steer_input * lerpf(1.0, curve, .68 * fast * (1.0 - sliding))
-	# Limit full-lock curvature as speed builds, leaving some angle for tyre
-	# slip and for countersteering when the rear axle is sliding.
-	var limit := atan(handling.wheelbase * 11.6 * handling.grip / (speed * speed + 1.0))
-	limit += .077 / (1.0 + .026 * speed) + .11 * _handbrake
-	if _steer_input * _local_speed.x > 0.0:
-		limit += sliding * minf(absf(_local_speed.x) * .046, .36)
+	# Small taps trim the line. In a slide the front wheels need to reach
+	# the direction of travel promptly, even before full opposite lock.
+	var curve := smoothstep(.10, .94, absf(_steer_input))
+	var command := _steer_input * lerpf(1.0, curve, .82 * fast * (1.0 - sliding))
+	var limit := atan(handling.wheelbase * 11.2 * handling.grip / (speed * speed + 1.0))
+	limit += .072 / (1.0 + .026 * speed) + .06 * _handbrake
 	steering = command * minf(limit, handling.steering_lock)
+	if _steer_input * _local_speed.x > 0.0:
+		var opposite := clampf(command * 1.65, -1.0, 1.0)
+		steering = lerpf(steering, opposite * minf(slip + .04, handling.steering_lock), sliding)
 
 
 func _transmission(forward: float, dt: float) -> void:
@@ -400,78 +392,114 @@ func _transmission(forward: float, dt: float) -> void:
 	_service = request * forward < -.28
 	if request != 0.0 and request != _direction:
 		_service = true
-		if speed < .54:
+		if speed < .35:
 			_shift_wait += dt
 			if _shift_wait >= .16:
 				_direction = int(request)
 				_shift_wait = 0.0
 				_service = false
+		else:
+			_shift_wait = 0.0
 	else:
 		_shift_wait = 0.0
+	if _service:
+		_thrust = 0.0
+		return
 	var cap := handling.top_speed if _direction > 0 else minf(11.0, handling.top_speed * .26)
 	var engine := handling.acceleration if _direction > 0 else minf(4.0, .72 * handling.acceleration)
 	var demand := 0.0
-	if not _service and request == _direction:
+	if request == _direction:
 		# Torque plateau, then a power-limited region and a soft speed limiter.
 		var fraction := speed / cap
 		demand = engine * _pedal / (1.0 + 1.7 * fraction * fraction)
 		demand *= 1.0 - smoothstep(.91, 1.02, fraction)
 		demand *= 1.0 - _handbrake * (1.0 - .38 * smoothstep(2.0, 9.0, speed))
-	_thrust = move_toward(_thrust, demand, dt * (80.0 if _service else 35.0))
+	var rise := .10 if handling.electric else .17
+	var response := rise if absf(demand) > absf(_thrust) else .075
+	_thrust = move_toward(_thrust, demand, dt * handling.acceleration / response)
 
 
 func _contact_force(wheel: Wheel, opposite: Wheel, speed: Vector3, axes: Basis, dt: float) -> Vector3:
 	var n := wheel.normal
 	var load := mass * wheel.static_share
-	var spring := handling.spring * wheel.stroke
-	if opposite.grounded:
-		spring += .25 * handling.spring * (wheel.stroke - opposite.stroke)
-	# Preload supports static corner weight at the exact GLB ride height.
-	var support := load * clampf(9.81 + spring - handling.damper * speed.dot(n), 0.0, 59.0)
+	var support := load * 9.81 * wheel.normal_load
 	var ahead := (axes.x * sin(wheel.angle) - axes.z * cos(wheel.angle)).slide(n).normalized()
 	var across := ahead.cross(n)
 	var longitudinal := speed.dot(ahead)
 	var side := speed.dot(across)
 	wheel.rolling_speed = longitudinal
 	wheel.lateral_speed = side
-	wheel.normal_load = support / (load * 9.81)
+	if wheel.normal_load <= 0.0:
+		return Vector3.ZERO
 	var lock := 0.0 if wheel.front else _handbrake
-	var coast := .13 + (.52 if absf(_pedal) < .01 else 0.0)
-	var stopping := 10.5 if _service else coast
+	var hold := 0.0
+	if _service or _handbrake > .5 or absf(_pedal) < .01:
+		hold = 1.0 - smoothstep(.08, .9, Vector2(longitudinal, side).length())
+	var stopping := handling.coast if absf(_pedal) < .01 else .13
+	# Brake pressure follows the instantaneous wheel load, including pitch.
+	if _service:
+		stopping = absf(_pedal) * handling.grip * 9.81 * wheel.normal_load
 	if not _occupied:
 		stopping = 5.8
-	stopping += (9.0 if speed.length_squared() < 4.0 else 7.6) * lock
-	if _handbrake > .5 and absf(longitudinal) < 1.5:
-		stopping += 7.0
-	var decel := clampf(longitudinal / (2.0 * dt), -stopping, stopping)
-	var drive_force := mass * wheel.drive_share * _thrust * (1.0 - lock) - load * decel
-	# A friction ellipse shares each contact's finite grip between acceleration,
-	# service braking and cornering. The rear loses lateral authority under lock.
-	var budget := support * handling.grip
-	var along := clampf(drive_force, -.96 * budget, .94 * budget)
-	var ratio := along / maxf(1.0, budget)
-	var lateral_budget := budget * sqrt(maxf(0.0, 1.0 - ratio * ratio))
-	lateral_budget *= (1.0 if wheel.front else 1.07) * (1.0 - .72 * lock)
+	stopping += 7.6 * lock + 3.2 * hold
+	var decel := clampf(longitudinal * .45 / dt - 9.81 * ahead.y * hold, -stopping, stopping)
+	# Bias torque towards the loaded wheel in a turn, but unload the
+	# differential over a kerb to avoid steering on a single driven tyre.
+	var split := 2.0 * wheel.normal_load / maxf(.01, wheel.normal_load + opposite.normal_load)
+	var bump := maxf(wheel.bump, opposite.bump) if opposite.grounded else 1.0
+	var bias := lerpf(lerpf(1.0, split, .65), minf(1.0, 1.4 * opposite.normal_load), bump)
+	var drive := mass * wheel.drive_share * _thrust * (1.0 - lock) * bias
+	var pressure := clampf(1.0 + .06 * (1.0 - wheel.normal_load), .85, 1.05)
+	var budget := support * handling.grip * pressure * (.79 if wheel.loose_surface else 1.0)
 	var slip := side / maxf(3.5, absf(longitudinal))
-	var stiffness := 10.4 if wheel.front else 11.8
-	var lateral := -lateral_budget * tanh(stiffness * slip)
+	var corner := (12.1 if wheel.front else 13.3) * slip
+	# Keep room in the friction ellipse for steering and recovery. Strong
+	# rear drive can consume this reserve under power in a sustained bend.
+	var reserve := .78 if wheel.front else .88
+	if not wheel.front and not _service:
+		var power := handling.power_oversteer(-_local_speed.z, _pedal, _steer_input, _local_speed.x)
+		reserve = lerpf(reserve, .38, power * (1.0 - impact_recovery))
+	reserve = lerpf(reserve, .94, maxf(impact_recovery, bump)) * absf(tanh(corner)) * (1.0 - lock)
+	var limit := budget * minf(.96, sqrt(1.0 - reserve * reserve))
+	var along := clampf(drive - load * decel, -limit, limit)
+	# Keep small-angle stiffness as torque rises. A tyre near its drive
+	# limit reaches saturation earlier but still corrects small deviations.
+	var ratio := along / maxf(1.0, budget)
+	var remaining := sqrt(1.0 - ratio * ratio)
+	var lateral_budget := budget * remaining
+	lateral_budget *= (1.0 if wheel.front else 1.06) * (1.0 - .72 * lock)
+	var lateral := -lateral_budget * tanh(corner / remaining)
+	if hold > 0.0:
+		var static_force := load * (9.81 * across.y - side * .45 / dt)
+		lateral = lerpf(lateral, clampf(static_force, -lateral_budget, lateral_budget), hold)
 	var skid := maxf(absf(slip), .42 * lock) * smoothstep(2.0, 7.0, speed.length())
 	tyre_slip = maxf(tyre_slip, smoothstep(.115, .45, skid))
 	return n * support + ahead * along + across * lateral
 
 
-func _stabilise(state: PhysicsDirectBodyState3D, up: Vector3, forward: float, spin: Vector3, dt: float) -> void:
-	# A bounded yaw moment helps catch an oversteering rear. The driver still
-	# needs tyre grip: this never snaps the velocity to the direction of travel.
-	var speed := absf(forward)
-	var yaw := up.dot(spin)
-	var slip := atan2(_local_speed.x, maxf(3.0, speed))
+func _stabilise(state: PhysicsDirectBodyState3D, up: Vector3, forward: float, spin: Vector3, dt: float, support: float) -> void:
+	# Limit sustained yaw by the lateral acceleration the road can supply.
+	# A locked rear or a deliberate power slide may turn past that rate
+	# briefly. On lift or opposite lock the full restoring moment returns.
+	var speed := Vector2(forward, _local_speed.x).length()
+	var slip := atan2(_local_speed.x, maxf(3.0, absf(forward)))
+	var power := handling.power_oversteer(forward, _pedal, _requested_steer, _local_speed.x)
+	power *= 1.0 - impact_recovery
 	var target := -forward * tan(steering) / handling.wheelbase
-	var cap := 11.3 * handling.grip / maxf(6.5, speed) + .12 + .72 * _handbrake
+	var cap := 10.6 * handling.grip / maxf(6.5, speed)
+	var lift := smoothstep(.08, .20, absf(slip)) * (1.0 - maxf(absf(_pedal), _handbrake))
+	cap *= 1.0 + .18 * power - .28 * _handbrake - .45 * lift
 	target = clampf(target, -cap, cap)
-	var recovery := smoothstep(.06, .33, absf(slip))
-	var gain := lerpf(1.4, 4.7, recovery) * (1.0 - .44 * _handbrake)
-	var assist := (target - yaw) * gain
-	assist -= signf(forward) * slip * recovery * (5.0 - 3.3 * _handbrake)
-	assist *= minf(1.0, contacts * .30) * smoothstep(1.0, 5.0, speed)
-	state.apply_torque_impulse(up * inertia.y * clampf(assist, -4.8, 4.8) * dt)
+	var recovery := smoothstep(.05, .20, absf(slip) - .11 * power)
+	# Opposite lock first catches the rear. It commands a new turn as the
+	# tyres line up with the chassis, avoiding a second flick on recovery.
+	if steering * slip > 0.0:
+		target *= 1.0 - recovery
+	var gain := lerpf(1.9, 5.8, maxf(recovery, _handbrake))
+	var assist := (target - up.dot(spin)) * gain
+	# A broadside shove has no clear direction of travel. Dampen yaw,
+	# but don't pick a direction to turn from a tiny forward velocity.
+	var direction := signf(forward) * smoothstep(1.0, 5.0, absf(forward))
+	assist -= direction * slip * recovery * (6.0 + 5.0 * _handbrake)
+	var authority := minf(1.0, support) * smoothstep(1.0, 5.0, speed)
+	state.apply_torque_impulse(up * inertia.y * clampf(assist, -5.2, 5.2) * authority * dt)
