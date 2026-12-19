@@ -3,7 +3,9 @@ extends SceneTree
 const Document := preload("res://tools/city_editor/document.gd")
 const RoadLod := preload("res://scripts/game/session/road_lod.gd")
 const Lighting := preload("res://scripts/roads/kit_lighting.gd")
-const Finish := preload("res://scripts/roads/road_finish.gd")
+const ASPHALT := "Fine charcoal road aggregate"
+const WHITE := "White road paint"
+const YELLOW := "Ochre centre line"
 
 var errors: Array[String] = []
 var plan := Document.new()
@@ -139,7 +141,7 @@ func _check_pair(i: int, lod: RoadLod) -> void:
 	# must match the imported or bent near section to the millimetre.
 	for surface in near.mesh.get_surface_count():
 		var mat := near.get_active_material(surface)
-		if mat.resource_name not in [Finish.ASPHALT, Finish.WHITE, Finish.YELLOW,
+		if mat.resource_name not in [ASPHALT, WHITE, YELLOW,
 				"Sea green box girder steel", "Salt washed pier concrete"]:
 			continue
 		var uv: Vector2 = lod._swatches[mat.resource_name]
@@ -177,10 +179,10 @@ func _check_paint(i: int, arrays: Array, lod: RoadLod) -> void:
 		if normals[a].y < .8:
 			continue
 		var color := colors[a]
-		if color == lod._swatches[Finish.ASPHALT]:
+		if color == lod._swatches[ASPHALT]:
 			for k in 3:
 				asphalt.append(points[indices[j + k]])
-		elif color == lod._swatches[Finish.YELLOW] or color == lod._swatches[Finish.WHITE]:
+		elif color == lod._swatches[YELLOW] or color == lod._swatches[WHITE]:
 			var center := (points[a] + points[indices[j + 1]] + points[indices[j + 2]]) / 3.0
 			paint.append(center)
 			for k in 3:

@@ -243,7 +243,7 @@ func attach(plan: Document) -> void:
 			continue
 		if piece.id == "drawn":
 			var curve := Document.Layout.alignment(piece)
-			var tile := _tile(curve, source)
+			var tile := _tile(curve, piece.curve, source)
 			if tile:
 				bends.append(Bend.new(curve, tile))
 				decks.append(original)
@@ -345,13 +345,20 @@ func _fixed_mesh(source: ArrayMesh) -> ArrayMesh:
 	return batch.commit(_material, source.get_aabb())
 
 
-func _tile(curve: RoadCurve, source: ArrayMesh) -> Batch:
+func _tile(curve: RoadCurve, course: Dictionary, source: ArrayMesh) -> Batch:
 	# Leave canal water, bespoke tunnels and unsupported surfaces alone.
 	if curve.profile not in ["avenue", "street", "alley", "rail", "highway", "avenue_viaduct",
 			"viaduct", "mountain", "avenue_mountain"]:
 		return null
-	var key := Drawn._key(curve)
-	var surfaces: Array = Drawn._template(curve).surfaces
+	# Only reuse a template already prepared for the full-detail deck.
+	# A standalone beam has a different cross-section from a rail avenue,
+	# even though both originate in the same Northspan asset.
+	var key := curve.template_id
+	if course.has("piers"):
+		key = "span" if course.piers.is_empty() else "span_with_pier"
+	if not Drawn._templates.has(key):
+		return null
+	var surfaces: Array = Drawn._templates[key].surfaces
 	if source.get_surface_count() != surfaces.size():
 		# A trench has extra non-repeating retaining walls.
 		return null
