@@ -1,8 +1,10 @@
 extends SceneTree
 
 const Lod := preload("res://scripts/game/session/building_lod.gd")
+const WINDOWS := "res://scripts/world/window_lighting.gd"
 const Bookshop := preload("res://assets/architecture/paper_nautilus.glb")
 const Courtyard := preload("res://assets/architecture/corte_mirto.glb")
+const Cinema := preload("res://assets/architecture/solstice_cinema.glb")
 const Lamp := preload("res://assets/streetscape/marina_streetlamp.glb")
 const Grate := preload("res://assets/streetscape/paloma_tree_grate.glb")
 
@@ -10,10 +12,21 @@ var checks := 0
 var errors: Array[String] = []
 
 
+class Lighting extends Node3D:
+	var evening := false
+
+
 func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
 	var lod := Lod.new(true)
 	_building(lod, Bookshop)
 	_building(lod, Courtyard)
+	_building(lod, Cinema)
+	if ResourceLoader.exists(WINDOWS):
+		_windows(lod)
 	_street_furniture(lod)
 	_fallbacks(lod)
 	print("BUILDING_LOD_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))
@@ -74,13 +87,19 @@ func _building(lod: Lod, scene: PackedScene) -> void:
 				var sides := 2 if mat.cull_mode == BaseMaterial3D.CULL_DISABLED else 1
 				opaque_indices += source.surface_get_array_index_len(i) * sides
 				continue
-			_check(_retained(street.mesh, source, i) and _retained(caster.mesh, source, i),
-					"Keep transparent material and UVs for " + mat.resource_name)
+			_check(_retained(caster.mesh, source, i), "Keep near shadow UVs for " + mat.resource_name)
 			if mat.resource_name.begins_with("Sign "):
 				signs += 1
-			elif mat.albedo_texture:
-				masks += 1
-				_check(_retained(distant.mesh, source, i), "Keep the foliage mask in the skyline")
+				_check(_lettering(street.mesh, source, i), "Keep lettering, UVs and paint for " + mat.resource_name)
+			else:
+				_check(_retained(street.mesh, source, i), "Keep transparent material for " + mat.resource_name)
+				if mat.albedo_texture:
+					masks += 1
+					_check(_retained(distant.mesh, source, i), "Keep the foliage mask in the skyline")
+		_check(_batches(street.mesh) == ceili(float(signs) / Lod.SIGN_SLOTS)
+				and _batches(distant.mesh) == 0 and _batches(source) == 0,
+				"Only the intermediate level groups lettering")
+		_check(scene != Cinema or signs > Lod.SIGN_SLOTS, "Exercise the second set of sign textures")
 		_check(signs > 0 and (scene != Courtyard or masks > 0), "Exercise sign and leaf cutouts")
 		var shadow := caster.mesh as ArrayMesh
 		_check(shadow.surface_get_array_index_len(shadow.get_surface_count() - 1) == opaque_indices,
@@ -106,6 +125,75 @@ func _retained(mesh: Mesh, source: Mesh, index: int) -> bool:
 			var after := mesh.surface_get_arrays(i)
 			return before[Mesh.ARRAY_TEX_UV] == after[Mesh.ARRAY_TEX_UV] and before[Mesh.ARRAY_INDEX] == after[Mesh.ARRAY_INDEX]
 	return false
+
+
+func _batches(mesh: Mesh) -> int:
+	var count := 0
+	for i in mesh.get_surface_count():
+		var mat := mesh.surface_get_material(i) as ShaderMaterial
+		if mat and mat.shader == Lod.SIGN_SHADER:
+			count += 1
+	return count
+
+
+func _lettering(mesh: Mesh, source: Mesh, index: int) -> bool:
+	var mat := source.surface_get_material(index) as StandardMaterial3D
+	var src := source.surface_get_arrays(index)
+	var tint := mat.albedo_color
+	var glow := mat.emission
+	if RenderingServer.get_current_rendering_method() != "gl_compatibility":
+		tint = tint.srgb_to_linear()
+		glow = glow.srgb_to_linear()
+	glow *= mat.emission_energy_multiplier
+	for i in mesh.get_surface_count():
+		var batch := mesh.surface_get_material(i) as ShaderMaterial
+		if not batch or batch.shader != Lod.SIGN_SHADER:
+			continue
+		var arrays := mesh.surface_get_arrays(i)
+		var paint: PackedFloat32Array = arrays[Mesh.ARRAY_CUSTOM0]
+		var light: PackedFloat32Array = arrays[Mesh.ARRAY_CUSTOM1]
+		var cursor := 0
+		for vertex: int in arrays[Mesh.ARRAY_INDEX]:
+			var fields: Vector2 = arrays[Mesh.ARRAY_TEX_UV2][vertex]
+			if batch.get_shader_parameter("label%d" % int(fields.x)) != mat.albedo_texture:
+				continue
+			if cursor >= src[Mesh.ARRAY_INDEX].size():
+				return false
+			var original: int = src[Mesh.ARRAY_INDEX][cursor]
+			var j := vertex * 4
+			var color := Color(paint[j], paint[j + 1], paint[j + 2], paint[j + 3])
+			var emission := Color(light[j], light[j + 1], light[j + 2], light[j + 3])
+			if arrays[Mesh.ARRAY_VERTEX][vertex] != src[Mesh.ARRAY_VERTEX][original] \
+					or arrays[Mesh.ARRAY_TEX_UV][vertex] != src[Mesh.ARRAY_TEX_UV][original] \
+					or not is_equal_approx(fields.y, mat.albedo_color.a) \
+					or not color.is_equal_approx(Color(tint, mat.roughness)) \
+					or not emission.is_equal_approx(Color(glow, mat.metallic)):
+				return false
+			cursor += 1
+		if cursor == src[Mesh.ARRAY_INDEX].size():
+			return true
+	return false
+
+
+func _windows(lod: Lod) -> void:
+	var host := Lighting.new()
+	root.add_child(host)
+	var building := Bookshop.instantiate() as Node3D
+	host.add_child(building)
+	lod.attach(building)
+	var windows = (load(WINDOWS) as Script).new()
+	windows.display(building, host)
+	_check(not building.has_node("OccupiedWindows"), "No window pass before evening")
+	host.evening = true
+	windows.display(building, host)
+	var lit := building.get_node_or_null("OccupiedWindows") as Node3D
+	_check(lit and lit.visible and lit.get_child_count() == 1, "The original bookshop lights exactly once")
+	host.evening = false
+	windows.display(building, host)
+	var street := building.find_child("StreetBuilding", true, false) as MeshInstance3D
+	_check(lit and not lit.visible and street and _batches(street.mesh) == 1,
+			"Evening windows switch off without changing the sign batch")
+	host.free()
 
 
 func _street_furniture(lod: Lod) -> void:
@@ -155,6 +243,32 @@ func _fallbacks(lod: Lod) -> void:
 	lod.attach(special)
 	_check(mesh.visibility_parent.is_empty(), "Respect per-instance material overrides")
 	special.free()
+	var single := preload("res://assets/architecture/suncrest_exchange.glb").instantiate()
+	lod.attach(single)
+	var middle := single.find_child("StreetBuilding", true, false) as MeshInstance3D
+	var source := _original(single).mesh
+	var untouched := false
+	for i in source.get_surface_count():
+		if source.surface_get_material(i).resource_name.begins_with("Sign "):
+			untouched = middle and _retained(middle.mesh, source, i)
+	_check(untouched and _batches(middle.mesh) == 0, "A single sign keeps its authored material")
+	single.free()
+	var altered := Bookshop.instantiate()
+	var custom := _original(altered)
+	custom.mesh = custom.mesh.duplicate()
+	for i in custom.mesh.get_surface_count():
+		var sign := custom.mesh.surface_get_material(i) as StandardMaterial3D
+		if not sign.resource_name.begins_with("Sign "):
+			continue
+		var changed := sign.duplicate() as StandardMaterial3D
+		changed.uv1_offset = Vector3(0.125, 0, 0)
+		custom.mesh.surface_set_material(i, changed)
+		lod.attach(altered)
+		var street := altered.find_child("StreetBuilding", true, false) as MeshInstance3D
+		_check(street and _retained(street.mesh, custom.mesh, i) and _batches(street.mesh) == 1,
+				"Keep a material with a custom UV transform while grouping its compatible neighbours")
+		break
+	altered.free()
 	var port := Bookshop.instantiate()
 	Lod.new().attach(port)
 	var distant := port.find_child("DistantBuilding", true, false)

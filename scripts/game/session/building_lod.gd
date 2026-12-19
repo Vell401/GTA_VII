@@ -3,6 +3,8 @@ extends RefCounted
 ## One cache per playable district. Only the game copy gains LOD siblings.
 ## The original GLB still supplies collision, signs and occupied window data.
 const FACADE := preload("res://scripts/game/session/facade_lod.gdshader")
+const SIGN_SHADER := preload("res://scripts/game/session/facade_signs.gdshader")
+const SIGN_SLOTS := 8
 const STREET_DISTANCE := 60.0
 const DISTANT_DISTANCE := 200.0
 const PROP_DISTANCE := 24.0
@@ -16,6 +18,7 @@ var _cache: Dictionary[ArrayMesh, Levels] = {}
 var _opaque := ShaderMaterial.new()
 var _glass := StandardMaterial3D.new()
 var _street_detail: bool
+var _sign_defaults := {}
 
 
 class Batch:
@@ -232,6 +235,75 @@ static func _link(near: MeshInstance3D, mesh: ArrayMesh, label: String, distance
 	return far
 
 
+func _can_batch_sign(mat: BaseMaterial3D, source: ArrayMesh, index: int, surface: Dictionary) -> bool:
+	if not mat is StandardMaterial3D or not mat.resource_name.begins_with("Sign ") or not mat.albedo_texture:
+		return false
+	const REQUIRED := Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_INDEX
+	if source.surface_get_format(index) & REQUIRED != REQUIRED or not surface.get("lods", []).is_empty():
+		return false
+	# Only batch the architectural baker's single-pass lettering. Check the
+	# remaining stored settings against its template so custom masks, altered
+	# UVs, extra passes and any newly enabled features keep their own material.
+	if _sign_defaults.is_empty():
+		var reference := StandardMaterial3D.new()
+		reference.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+		reference.emission_enabled = true
+		for field in reference.get_property_list():
+			if field.usage & PROPERTY_USAGE_STORAGE and field.name not in [
+					"resource_name", "albedo_color", "albedo_texture", "emission",
+					"emission_energy_multiplier", "roughness", "metallic"]:
+				_sign_defaults[field.name] = reference.get(field.name)
+	for key in _sign_defaults:
+		if mat.get(key) != _sign_defaults[key]:
+			return false
+	return true
+
+
+static func _add_signs(mesh: ArrayMesh, source: ArrayMesh, signs: PackedInt32Array) -> void:
+	const FLAGS := (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) \
+			| (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT)
+	var linear := RenderingServer.get_current_rendering_method() != "gl_compatibility"
+	for first in range(0, signs.size(), SIGN_SLOTS):
+		var material := ShaderMaterial.new()
+		material.shader = SIGN_SHADER
+		var points := PackedVector3Array()
+		var normals := PackedVector3Array()
+		var uv := PackedVector2Array()
+		var slots := PackedVector2Array()
+		var paint := PackedColorArray()
+		var glow := PackedColorArray()
+		var indices := PackedInt32Array()
+		for slot in mini(signs.size() - first, SIGN_SLOTS):
+			var index := signs[first + slot]
+			var mat := source.surface_get_material(index) as StandardMaterial3D
+			material.set_shader_parameter("label%d" % slot, mat.albedo_texture)
+			var arrays := source.surface_get_arrays(index)
+			var start := points.size()
+			points.append_array(arrays[Mesh.ARRAY_VERTEX])
+			normals.append_array(arrays[Mesh.ARRAY_NORMAL])
+			uv.append_array(arrays[Mesh.ARRAY_TEX_UV])
+			for j: int in arrays[Mesh.ARRAY_INDEX]:
+				indices.append(start + j)
+			var tint := mat.albedo_color.srgb_to_linear() if linear else mat.albedo_color
+			var light := mat.emission.srgb_to_linear() if linear else mat.emission
+			light *= mat.emission_energy_multiplier
+			for j in points.size() - start:
+				slots.append(Vector2(slot, tint.a))
+				paint.append(Color(tint, mat.roughness))
+				glow.append(Color(light, mat.metallic))
+		var batch := []
+		batch.resize(Mesh.ARRAY_MAX)
+		batch[Mesh.ARRAY_VERTEX] = points
+		batch[Mesh.ARRAY_NORMAL] = normals
+		batch[Mesh.ARRAY_TEX_UV] = uv
+		batch[Mesh.ARRAY_TEX_UV2] = slots
+		batch[Mesh.ARRAY_CUSTOM0] = paint.to_byte_array().to_float32_array()
+		batch[Mesh.ARRAY_CUSTOM1] = glow.to_byte_array().to_float32_array()
+		batch[Mesh.ARRAY_INDEX] = indices
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, batch, [], {}, FLAGS)
+		mesh.surface_set_material(mesh.get_surface_count() - 1, material)
+
+
 func _merge(source: ArrayMesh, prop: bool) -> Levels:
 	var surfaces = source.get("_surfaces")
 	if not surfaces is Array or surfaces.size() != source.get_surface_count():
@@ -240,15 +312,21 @@ func _merge(source: ArrayMesh, prop: bool) -> Levels:
 	var distant := Batch.new()
 	var glass := Batch.new()
 	var transparent := []
+	var separate := []
+	var signs := PackedInt32Array()
 	var masked := []
 	for i in source.get_surface_count():
 		var mat := source.surface_get_material(i) as BaseMaterial3D
 		if not mat or source.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES:
 			return null
 		if mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
-			# Keep lettering, alpha masks and transparent shop windows on the
-			# authored UVs, materials and imported index LODs across the street.
+			# Retain the source set for near shadows. Only StreetBuilding
+			# combines groups of compatible signs, never glazing or foliage.
 			transparent.append(surfaces[i])
+			if _street_detail and not prop and _can_batch_sign(mat, source, i, surfaces[i]):
+				signs.append(i)
+			else:
+				separate.append(surfaces[i])
 			if prop or mat.resource_name.begins_with("Sign "):
 				continue
 			if mat.albedo_texture:
@@ -277,8 +355,11 @@ func _merge(source: ArrayMesh, prop: bool) -> Levels:
 	var result := Levels.new()
 	if not street.indices.is_empty():
 		result.street = ArrayMesh.new()
-		if not transparent.is_empty():
-			result.street.set("_surfaces", transparent)
+		var authored := separate if signs.size() >= 2 else transparent
+		if not authored.is_empty():
+			result.street.set("_surfaces", authored)
+		if signs.size() >= 2:
+			_add_signs(result.street, source, signs)
 		street.commit(result.street, _opaque, 0.11 if prop else 0.18)
 		result.street.custom_aabb = source.get_aabb()
 		result.shadow = street.near_shadow(transparent, source.get_aabb())
