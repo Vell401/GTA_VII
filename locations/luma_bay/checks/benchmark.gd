@@ -253,20 +253,27 @@ func _travel(game: Session, driving: bool, braking := false) -> bool:
 	brake.keycode = KEY_SPACE
 	brake.physical_keycode = KEY_SPACE
 	var began := _ticks
+	var restores := [0]
 	# Apply the handbrake inside the measured interval, independent of
 	# whether traffic happens to block this particular trip.
 	var manoeuvre := func():
 		var elapsed := _ticks - began
-		if elapsed == 180 or elapsed == 225:
+		if braking and (elapsed == 180 or elapsed == 225):
 			brake.pressed = elapsed == 180
 			key.pressed = not brake.pressed
 			Input.parse_input_event(key)
 			Input.parse_input_event(brake)
-	if braking:
-		physics_frame.connect(manoeuvre)
+		else:
+			# This automated session bypasses the normal focus-loss pause.
+			# The OS may still release the synthetic key when a window opens.
+			var held := key if key.pressed else brake
+			if not Input.is_physical_key_pressed(held.physical_keycode):
+				Input.parse_input_event(held)
+				restores[0] += 1
+	physics_frame.connect(manoeuvre)
 	await _measure("brake" if braking else ("drive" if driving else "walk"), root, launch_at)
+	physics_frame.disconnect(manoeuvre)
 	if braking:
-		physics_frame.disconnect(manoeuvre)
 		brake.pressed = false
 		Input.parse_input_event(brake)
 	key.pressed = false
@@ -276,7 +283,7 @@ func _travel(game: Session, driving: bool, braking := false) -> bool:
 		return false
 	var distance := start.distance_to(subject.global_position)
 	var result := {"start": str(start), "end": str(subject.global_position),
-			"distance_m": distance, "background_redraws": redraws[0]}
+			"distance_m": distance, "input_restores": restores[0], "background_redraws": redraws[0]}
 	if driving:
 		if game.player.vehicle != subject:
 			return false
