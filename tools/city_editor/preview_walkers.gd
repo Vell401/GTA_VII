@@ -29,21 +29,23 @@ class Promenade extends Crowd:
 
 	func _draw_routes(eye: Vector3, radius: float, step_time: float) -> void:
 		var radius_sq := radius * radius
+		var distant := _batches.distant
 		for actor in walkers:
 			var pace := 1.0
 			if not _controlled:
-				pace = pace_for(actor)
+				pace = pace_at(actor, _time)
 				if prepared_frame != _frame and step_time > 0.0 and pace > 0.0:
 					actor.advance(step_time * pace, 0, NO_NEIGHBOURS)
-			if Vector2(actor.at.x - eye.x, actor.at.z - eye.z).length_squared() > radius_sq:
+			var at := actor.at
+			if Vector2(at.x - eye.x, at.z - eye.z).length_squared() > radius_sq:
 				continue
 			if _controlled:
-				pace = pace_for(actor)
+				pace = pace_at(actor, _time)
 			var heading := actor.walk_heading() if _controlled else actor.forward
 			if actor.finished:
 				heading = heading.rotated(Vector3.UP, PI * (1.0 - smoothstep(0.0, .5, actor.dwell)))
-			draw_walker(actor.number, actor.at, heading, actor.metres, actor.speed * pace,
-					actor.at.distance_squared_to(eye), actor.reaction)
+			_people[actor.number].submit(at, heading, actor.metres, actor.speed * pace,
+					at.distance_squared_to(eye), _nearby, distant, actor.reaction)
 
 	func _make_room(person: Walker, at: Vector3, right: Vector3, player: Vector3,
 			space: PhysicsDirectSpaceState3D, step_time: float) -> Vector3:

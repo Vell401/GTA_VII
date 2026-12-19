@@ -90,12 +90,82 @@ func _run() -> void:
 		if node is MultiMeshInstance3D:
 			_expect(node.multimesh.visible_instance_count == 0, "Offsite crowd geometry must be culled")
 	_check_batch_bounds(stage, player)
+	_check_wardrobe(stage)
+	await _check_foot_support(stage)
 	for problem in problems:
 		push_error(problem)
 	print("PEDESTRIAN_MODEL_CHECK ", JSON.stringify({"passed": problems.is_empty(), "walkers": crowd._people.size(),
 		"routes": report.routes, "body_triangles": [count_near, count_far],
 		"thigh_rotation_degrees": rad_to_deg(first_pose.angle_to(second_pose)), "nearby_on_three_paths": counts}))
 	quit(0 if problems.is_empty() else 1)
+
+
+## Two rigs can use the same appearance. A new haircut or satchel must
+## reach the current rig without leaving an instance on the previous one.
+func _check_wardrobe(stage: Node3D) -> void:
+	var person := Crowd.Walker.new()
+	var other := Crowd.Walker.new()
+	other.look = 1
+	other.haircut = 1
+	var owners: Array[Node3D] = []
+	var rigs: Array[Crowd.Cast] = []
+	for i in 2:
+		var owner := Node3D.new()
+		stage.add_child(owner)
+		var rig := Crowd.Cast.new()
+		rig.setup(owner, [person, other])
+		owners.append(owner)
+		rigs.append(rig)
+	for i in 4:
+		var target := i % 2
+		person.look = target
+		person.haircut = 1 - target
+		person.bag = 1 + target
+		person.workwear = i == 2
+		for rig in rigs:
+			rig.begin()
+		rigs[target].draw(person, Transform3D.IDENTITY, .8, 1.0, false, i != 3)
+		for index in rigs.size():
+			rigs[index].finish()
+			for batch: MultiMeshInstance3D in owners[index].get_children():
+				var shown := batch.name == "FarLook%d" % person.look or batch.name == "FarHair%d" % person.haircut
+				if i < 2 and batch.name == "FarCarry%d" % person.bag:
+					shown = true
+				_expect(batch.multimesh.visible_instance_count == int(index == target and shown),
+						"Current wardrobe in rig %d, batch %s" % [index, batch.name])
+	for owner in owners:
+		owner.free()
+
+
+func _check_foot_support(stage: Node3D) -> void:
+	var explorer := CharacterBody3D.new()
+	var shape := CollisionShape3D.new()
+	shape.shape = BoxShape3D.new()
+	shape.shape.size = Vector3(1, .2, 1)
+	explorer.add_child(shape)
+	explorer.position = Vector3(12, .18, 0)
+	stage.add_child(explorer)
+	var crowd := Crowd.new()
+	stage.add_child(crowd)
+	crowd.setup_controlled(1, explorer)
+	await physics_frame
+	var space := stage.get_world_3d().direct_space_state
+	var sole := Vector3(12, 0, 0)
+	for player in [explorer, null, explorer]:
+		crowd.explorer = player
+		crowd.begin_walkers(.016)
+		crowd.draw_walker(0, sole, Vector3.FORWARD, .3, 1.0, 2.0)
+		crowd.finish_walkers(sole, .016)
+		var fresh := PhysicsRayQueryParameters3D.create(sole + Vector3.UP * .44, sole + Vector3.DOWN * .52)
+		if player:
+			fresh.exclude = [explorer.get_rid()]
+		var original := space.intersect_ray(fresh)
+		var support := crowd._support(space, sole)
+		_expect(not original.is_empty() and not support.is_empty() and support.position == original.position
+				and support.normal == original.normal and (support.collider == explorer) == (player == null),
+				"Foot support follows the current explorer exclusion after a change of player")
+	crowd.free()
+	explorer.free()
 
 
 func _check_batch_bounds(stage: Node3D, player: CharacterBody3D) -> void:

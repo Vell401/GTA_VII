@@ -42,6 +42,32 @@ class Walker extends Cast.Appearance:
 	var hair_style: int
 	var reaction: Reaction
 
+	# Route walkers supply speed in metres per second. Free walks have
+	# already blended the pause into the gait value.
+	func submit(point: Vector3, along_route: Vector3, distance: float, pace: float, dist_sq: float,
+			nearby: Array[Walker], distant: Cast.Distant, incident: Reaction = null, on_route := true) -> void:
+		reaction = incident if incident and incident.active else null
+		if reaction and reaction.locked:
+			pace = 0.0
+		var cycle := phase + distance * TAU / (STRIDE * scale)
+		var motion := smoothstep(0.0, .85, pace) if on_route else pace
+		var limit := CLOSE_EXIT if detailed else CLOSE_ENTER
+		detailed = (dist_sq < limit * limit or reaction != null) and nearby.size() < Cast.POSE_CAPACITY
+		if detailed:
+			at = point
+			heading = along_route
+			stride_phase = cycle
+			gait = motion
+			eye_distance_sq = dist_sq
+			nearby.append(self)
+		else:
+			detour = 0.0
+			draw_distant(distant, transform_at(point, along_route), cycle, motion, dist_sq < 65.0 * 65.0)
+
+	func transform_at(point: Vector3, along_route: Vector3) -> Transform3D:
+		var yaw := Basis(Vector3.UP, atan2(-along_route.x, -along_route.z))
+		return Transform3D(yaw.scaled_local(Vector3(width, 1.0, 1.0) * scale), point)
+
 
 var explorer: CharacterBody3D
 var _viewer: Node3D
@@ -51,6 +77,8 @@ var _nearby: Array[Walker] = []
 var _batches := Cast.new()
 var _time := 0.0
 var _frame := 0
+var _foot_ray := PhysicsRayQueryParameters3D.new()
+var _ignored := RID()
 
 
 var surface_height: Callable
@@ -180,11 +208,10 @@ func _draw_routes(eye: Vector3, radius: float, _step_time: float) -> void:
 		if mirror:
 			along = -along
 		var dist_sq := p.distance_squared_to(eye)
-		var phase := person.phase + travel * person.speed * TAU / (STRIDE * person.scale)
 		var gait := 0.0 if person.idle else 1.0
 		if has_pause:
 			gait *= 1.0 - smoothstep(9.55, 10.0, cycle) * (1.0 - smoothstep(12.0, 12.55, cycle))
-		_place(person, p, along, phase, gait, dist_sq)
+		person.submit(p, along, travel * person.speed, gait, dist_sq, _nearby, _batches.distant, null, false)
 
 
 func begin_walkers(delta: float) -> void:
@@ -195,38 +222,23 @@ func begin_walkers(delta: float) -> void:
 
 func draw_walker(index: int, at: Vector3, heading: Vector3, metres: float, speed: float,
 		dist_sq: float, reaction: Reaction = null) -> void:
-	var person := _people[index]
-	person.reaction = reaction if reaction and reaction.active else null
-	if person.reaction and reaction.locked:
-		speed = 0.0
-	var phase := person.phase + metres * TAU / (STRIDE * person.scale)
-	_place(person, at, heading, phase, smoothstep(0.0, .85, speed), dist_sq)
-
-
-func _place(person: Walker, at: Vector3, along: Vector3, phase: float, gait: float, dist_sq: float) -> void:
-	var limit := CLOSE_EXIT if person.detailed else CLOSE_ENTER
-	person.detailed = (dist_sq < limit * limit or person.reaction != null) and _nearby.size() < Cast.POSE_CAPACITY
-	if person.detailed:
-		person.at = at
-		person.heading = along
-		person.stride_phase = phase
-		person.gait = gait
-		person.eye_distance_sq = dist_sq
-		_nearby.append(person)
-	else:
-		person.detour = 0.0
-		_batches.draw(person, _transform(person, at, along), phase, gait, false, dist_sq < 65.0 * 65.0)
+	_people[index].submit(at, heading, metres, speed, dist_sq, _nearby, _batches.distant, reaction)
 
 
 func finish_walkers(eye: Vector3, step_time: float) -> void:
 	var space := get_world_3d().direct_space_state
+	# Each pair of soles queries the same space with the same exclusion.
+	var ignored := explorer.get_rid() if is_instance_valid(explorer) else RID()
+	if ignored != _ignored:
+		_ignored = ignored
+		_foot_ray.exclude = [ignored] if ignored.is_valid() else []
 	var audible := is_instance_valid(explorer) and explorer.has_method(&"board") and explorer.get("vehicle") == null
 	var budget := 3
 	for person in _nearby:
 		var at := person.at
 		if not _controlled and not person.idle and (person.eye_distance_sq < 225.0 or person.detour != 0.0):
 			at = _make_room(person, at, person.heading.cross(Vector3.UP), eye, space, step_time)
-		var pose := _transform(person, at, person.heading)
+		var pose := person.transform_at(at, person.heading)
 		var contact := floori(person.stride_phase / PI)
 		if person.reaction and person.reaction.take_landing() and budget > 0 and person.eye_distance_sq < 144.0 \
 				and is_instance_valid(explorer) and explorer.has_method(&"board"):
@@ -250,11 +262,6 @@ func finish_walkers(eye: Vector3, step_time: float) -> void:
 	_batches.finish()
 
 
-static func _transform(person: Walker, at: Vector3, heading: Vector3) -> Transform3D:
-	var yaw := Basis(Vector3.UP, atan2(-heading.x, -heading.z))
-	return Transform3D(yaw.scaled_local(Vector3(person.width, 1.0, 1.0) * person.scale), at)
-
-
 func near_count() -> int:
 	return _batches.near_count
 
@@ -262,7 +269,8 @@ func near_count() -> int:
 func _pose_walker(person: Walker, pose: Transform3D, phase: float, gait: float,
 		space: PhysicsDirectSpaceState3D, check_floor: bool) -> void:
 	var row := _batches.near_count
-	var ankle_positions := PackedVector3Array()
+	var left_ankle: Vector3
+	var right_ankle: Vector3
 	var shoe_pitch := Vector2.ZERO
 	var weight_shift := 0.017 * sin(phase + 0.16) * gait + 0.015 * sin(person.phase) * (1.0 - gait)
 	var hip_y := 0.906 - 0.014 * cos(phase * 2.0) * gait
@@ -285,7 +293,10 @@ func _pose_walker(person: Walker, pose: Transform3D, phase: float, gait: float,
 			if not floor_hit.is_empty():
 				at.y += clampf((floor_hit.position.y - sole.y) / person.scale, -0.33, 0.26)
 				_batches.shoe_contact(floor_hit.position, floor_hit.normal, pose.basis.z, person.scale, step.y)
-		ankle_positions.append(at)
+		if i == 0:
+			left_ankle = at
+		else:
+			right_ankle = at
 		# Keep the hip within reach of both planted soles, including the heel roll.
 		var horizontal := Vector2(weight_shift + side * 0.09 - at.x, 0.006 - at.z)
 		hip_y = minf(hip_y, at.y + sqrt(maxf(0.0, 0.803 * 0.803 - horizontal.length_squared())))
@@ -315,7 +326,7 @@ func _pose_walker(person: Walker, pose: Transform3D, phase: float, gait: float,
 		var knee_rest := Vector3(side * 0.095, 0.50, -0.022)
 		var ankle_rest := Vector3(side * 0.09, 0.105, 0.018)
 		var hip := pelvis + hip_rotation * (hip_rest - HIP_REST)
-		var ankle := ankle_positions[i]
+		var ankle := left_ankle if i == 0 else right_ankle
 		var knee := Cast.bend(hip, ankle, Vector3(side * 0.065, 0, -1), 0.407, 0.397)
 		var leg := 7 + i * 3
 		_bone_segment(row, leg, hip_rest, knee_rest, hip, knee)
@@ -444,10 +455,9 @@ func _passing_offset(person: Walker, right: Vector3) -> float:
 
 
 func _support(space: PhysicsDirectSpaceState3D, sole: Vector3) -> Dictionary:
-	var query := PhysicsRayQueryParameters3D.create(sole + Vector3.UP * 0.44, sole + Vector3.DOWN * 0.52)
-	if is_instance_valid(explorer):
-		query.exclude = [explorer.get_rid()]
-	var ground := space.intersect_ray(query)
+	_foot_ray.from = sole + Vector3.UP * 0.44
+	_foot_ray.to = sole + Vector3.DOWN * 0.52
+	var ground := space.intersect_ray(_foot_ray)
 	if ground.is_empty() or ground.normal.y < 0.70:
 		return {}
 	return ground

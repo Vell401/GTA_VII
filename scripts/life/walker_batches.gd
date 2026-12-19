@@ -31,6 +31,26 @@ class Appearance:
 	var activity: int
 	var seated: bool
 
+	func instance_data(row: int, phase: float, gait: float) -> Color:
+		if idle:
+			gait = -float(activity) - (8.0 if seated else 0.0)
+		return Color(index, row, fposmod(phase, TAU), gait)
+
+	func draw_distant(groups: Distant, pose: Transform3D, phase: float, gait: float, show_bag: bool) -> void:
+		var data := instance_data(0, phase, gait)
+		groups.body[look].put(pose, data)
+		groups.hair[haircut].put(pose, data)
+		if show_bag and bag > 0 and not workwear:
+			groups.bags[bag - 1].put(pose, data)
+
+
+## Each crowd owns its meshes. Select the current outfit and bag on
+## every draw, even when the same appearance is used by another rig.
+class Distant:
+	var body: Array[Batch] = []
+	var hair: Array[Batch] = []
+	var bags: Array[Batch] = []
+
 
 class Batch:
 	var mesh: MultiMesh
@@ -59,10 +79,8 @@ var near_count := 0
 var _all: Array[Batch] = []
 var _close_body: Array[Batch] = []
 var _close_hair: Array[Batch] = []
-var _far_body: Array[Batch] = []
-var _far_hair: Array[Batch] = []
+var distant := Distant.new()
 var _bags: Array[Batch] = []
-var _far_bags: Array[Batch] = []
 var _handheld: Array[Batch] = []
 var _contact: Batch
 var _wardrobe: ImageTexture
@@ -93,19 +111,19 @@ func setup(parent: Node3D, people: Array, fixed_bounds := AABB()) -> void:
 			var body := catalog.get_node(prefix + "Look" + str(design)) as MeshInstance3D
 			var group := _batch(parent, body, looks[design], far, CLOTHING, design)
 			if far:
-				_far_body.append(group)
+				distant.body.append(group)
 			else:
 				_close_body.append(group)
 		for design in haircuts.size():
 			var hair := catalog.get_node(prefix + "Hair" + str(design)) as MeshInstance3D
 			var group := _batch(parent, hair, haircuts[design], far, HAIR, design)
 			if far:
-				_far_hair.append(group)
+				distant.hair.append(group)
 			else:
 				_close_hair.append(group)
 	for asset: String in ["Carry1", "Carry2"]:
 		_bags.append(_batch(parent, catalog.get_node(asset), POSE_CAPACITY, false, CLOTHING, 0))
-		_far_bags.append(_batch(parent, catalog.get_node(asset), people.size(), true, CLOTHING, 0))
+		distant.bags.append(_batch(parent, catalog.get_node(asset), people.size(), true, CLOTHING, 0))
 	for asset: String in ["Coffee", "Camera", "Phone"]:
 		_handheld.append(_batch(parent, catalog.get_node(asset), POSE_CAPACITY, false, CLOTHING, 0))
 	var card := PlaneMesh.new()
@@ -226,23 +244,17 @@ func shoe_contact(at: Vector3, normal: Vector3, heel: Vector3, scale_y: float, l
 
 
 func draw(person: Appearance, at: Transform3D, phase: float, gait: float, close: bool, show_bag: bool) -> void:
-	var motion := gait
-	if person.idle:
-		motion = -float(person.activity) - (8.0 if person.seated else 0.0)
-	var data := Color(person.index, near_count if close else 0, fposmod(phase, TAU), motion)
-	if close:
-		_close_body[person.look].put(at, data)
-		_close_hair[person.haircut].put(at, data)
-		if person.bag > 0 and not person.workwear:
-			_bags[person.bag - 1].put(at, data)
-		if person.prop >= 0:
-			_handheld[person.prop].put(at, data)
-		near_count += 1
-	else:
-		_far_body[person.look].put(at, data)
-		_far_hair[person.haircut].put(at, data)
-		if show_bag and person.bag > 0 and not person.workwear:
-			_far_bags[person.bag - 1].put(at, data)
+	if not close:
+		person.draw_distant(distant, at, phase, gait, show_bag)
+		return
+	var data := person.instance_data(near_count, phase, gait)
+	_close_body[person.look].put(at, data)
+	_close_hair[person.haircut].put(at, data)
+	if person.bag > 0 and not person.workwear:
+		_bags[person.bag - 1].put(at, data)
+	if person.prop >= 0:
+		_handheld[person.prop].put(at, data)
+	near_count += 1
 
 
 func finish() -> void:
