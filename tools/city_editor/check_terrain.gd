@@ -2,6 +2,7 @@ extends SceneTree
 
 const Ground := preload("res://tools/city_editor/ground.gd")
 const Terrain := preload("res://scripts/terrain/terrain.gd")
+const TerrainMesh := preload("res://scripts/terrain/terrain_mesh.gd")
 const Layout := preload("res://scripts/roads/kit_layout.gd")
 var checks := 0
 var errors: Array[String] = []
@@ -72,6 +73,7 @@ func _run() -> void:
 				and field.height_at(8, 20) == 0, "One-sided terrace and runout for %s" % kind)
 	await _road_cases(layout, ground, fit)
 	await _blocks(layout, ground)
+	_distant_terrain()
 	await _bake(layout, ground, [lift, lower, blur, pad])
 	ground.free()
 	print("CITY_TERRAIN_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))
@@ -148,6 +150,65 @@ func _blocks(layout: Layout, ground: Ground) -> void:
 	_check(not is_instance_valid(far) and absf(_hit(-28, 35).position.y - Ground.LEVEL) < .003 and
 			absf(_hit(96, 55).position.y - Ground.LEVEL - 2.0) < .003, "Release grouped bodies on shrinking the plan")
 	ground.refresh(layout)
+
+
+func _distant_terrain() -> void:
+	const SIDE := Terrain.TILE
+	const ROW := SIDE + 1
+	var indices := TerrainMesh._distant[0]
+	var border := {}
+	var valid := true
+	var area := 0.0
+	for i in range(0, indices.size(), 3):
+		var tri := PackedVector2Array()
+		for j in 3:
+			var a := indices[i + j]
+			var b := indices[i + (j + 1) % 3]
+			tri.append(Vector2(a % ROW, a / ROW))
+			if not border.erase(Vector2i(b, a)):
+				valid = valid and not border.has(Vector2i(a, b))
+				border[Vector2i(a, b)] = true
+		var cross := (tri[1] - tri[0]).cross(tri[2] - tri[0])
+		valid = valid and cross > 0
+		area += cross * .5
+	_check(valid and area == SIDE * SIDE and indices.size() < TerrainMesh._patterns[0].size() / 3,
+			"Distant triangles cover the tile once with consistent winding")
+	for edge: Vector2i in border:
+		var a := Vector2i(edge.x % ROW, edge.x / ROW)
+		var b := Vector2i(edge.y % ROW, edge.y / ROW)
+		valid = valid and a.distance_squared_to(b) == 1 and (
+				(a.x == b.x and a.x in [0, SIDE]) or (a.y == b.y and a.y in [0, SIDE]))
+	_check(valid and border.size() == 4 * SIDE, "All metre edges remain on the perimeter, none inside")
+
+	# Four adjacent tiles. Only the first overlaps a road, the third has
+	# a sharp crest at the midpoint of a diagonal in the reduced grid.
+	var layout := Layout.new()
+	layout.add_piece("avenue_straight_32", Transform3D(Basis.IDENTITY, Vector3(-29, 4, 12)))
+	var field := Terrain.new(layout, [
+		{"op": "flatten", "center": [48, 12], "size": [96, 24], "height": 4, "feather": 0},
+		{"op": "raise", "points": [[59, 11]], "radius": 1, "strength": 4},
+		{"op": "roads", "enabled": true, "feather": 48}])
+	var block := TerrainMesh.Block.new(Vector2i.ZERO)
+	for x in 4:
+		block.keys.append(Vector2i(x, 0))
+	TerrainMesh._fill(block, field, field.roads, {})
+	var expected := PackedInt32Array()
+	for i in 4:
+		expected.append_array(TerrainMesh._patterns[i] if i in [0, 2] else TerrainMesh._distant[i])
+	_check(block.distant == expected, "Keep road grades and steep crests in a mixed terrain block")
+	var node := TerrainMesh._build(block, StandardMaterial3D.new())
+	var lods: Array = node.mesh.get("_surfaces")[0].get("lods", [])
+	_check(lods.size() == 2 and lods[0] == TerrainMesh.LOD_ERROR and lods[1].size() == 2 * expected.size(),
+			"One native LOD index buffer uses the original vertices")
+	var shape := node.get_node("GroundCollision/Surface").shape as ConcavePolygonShape3D
+	_check(node.mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX] == block.indices and shape.get_faces() == block.faces,
+			"Full detail indices and original collision faces survive LOD creation")
+	node.free()
+	var opening := PackedVector2Array([Vector2(29, 2), Vector2(32, 2), Vector2(32, 6), Vector2(29, 6)])
+	var cut := TerrainMesh.Block.new(Vector2i.ZERO)
+	cut.keys = block.keys
+	TerrainMesh._fill(cut, field, field.roads, TerrainMesh.local_cuts(field.active, [opening]))
+	_check(cut.distant.is_empty() and cut.indices != block.indices, "Keep clipped terrain intact at all ranges")
 
 
 func _bake(layout: Layout, ground: Ground, rows: Array) -> void:

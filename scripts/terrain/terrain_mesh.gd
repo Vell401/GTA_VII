@@ -8,7 +8,12 @@ const GROUP_SIDE := 4
 const GROUP_THRESHOLD := 256
 const WORKERS := 6
 const VERTICES_PER_TILE := (SIDE + 1) * (SIDE + 1)
+# At the widest in-game FOV (76°) and 800 px tall, 2 m projects
+# to one pixel just beyond 1 km. Higher resolutions retain more detail.
+const LOD_ERROR := 2.0
+const MAX_SAG := .9
 static var _patterns := _grid_patterns()
+static var _distant := _distant_patterns()
 
 # Keep a tile key per occupied footprint even when several share one body.
 var tiles := {}
@@ -22,6 +27,7 @@ class Block:
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var indices := PackedInt32Array()
+	var distant := PackedInt32Array()
 	var faces := PackedVector3Array()
 
 	func _init(key: Vector2i) -> void:
@@ -103,7 +109,10 @@ func rebuild(parent: Node3D, field: Terrain, dirty: Dictionary, clips: Dictionar
 
 static func _fill(block: Block, field: Terrain, grade: Terrain.RoadGrade, clips: Dictionary) -> void:
 	var indices := PackedInt32Array()
+	var distant := PackedInt32Array()
+	var clipped := false
 	for key in block.keys:
+		clipped = clipped or clips.has(key)
 		var arrays := _tile(field, grade, key, clips.get(key, []))
 		if arrays.is_empty():
 			continue
@@ -113,12 +122,19 @@ static func _fill(block: Block, field: Terrain, grade: Terrain.RoadGrade, clips:
 		var start := block.vertices.size()
 		block.vertices.append_array(pose * (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array))
 		block.normals.append_array(arrays[Mesh.ARRAY_NORMAL])
-		if not clips.has(key) and start == (block.filled.size() - 1) * VERTICES_PER_TILE:
-			indices.append_array(_patterns[block.filled.size() - 1])
+		var slot := block.filled.size() - 1
+		if not clips.has(key) and start == slot * VERTICES_PER_TILE:
+			indices.append_array(_patterns[slot])
+			if not clipped:
+				var full := _keep_detail(field, key, arrays[Mesh.ARRAY_VERTEX])
+				distant.append_array(_patterns[slot] if full else _distant[slot])
 		else:
 			for index: int in arrays[Mesh.ARRAY_INDEX]:
 				indices.append(start + index)
 	block.indices = indices
+	# Any portal or shoreline cut can change the layout of subsequent tiles.
+	if not clipped and distant.size() < indices.size():
+		block.distant = distant
 	# Feeding the physics shape directly avoids keeping an additional mesh
 	# triangle acceleration structure for the full terrain.
 	var faces := PackedVector3Array()
@@ -139,6 +155,59 @@ static func _grid_patterns() -> Array[PackedInt32Array]:
 				indices.append_array(PackedInt32Array([a, a + 1, a + SIDE + 2, a, a + SIDE + 2, a + SIDE + 1]))
 		result.append(indices)
 	return result
+
+
+## Fan each 2 m square from an interior corner. Subdivide only edges on
+## the tile boundary so adjacent blocks can pick different levels freely.
+static func _distant_patterns() -> Array[PackedInt32Array]:
+	const ROW := SIDE + 1
+	var pattern := PackedInt32Array()
+	for z in range(0, SIDE, 2):
+		for x in range(0, SIDE, 2):
+			var a := z * ROW + x
+			var corners := [a, a + 2, a + 2 * ROW + 2, a + 2 * ROW]
+			var pole := 1 if x == 0 else 0
+			if z == 0:
+				pole = 3 - pole
+			for side in [1, 2]:
+				var b: int = corners[(pole + side) % 4]
+				var c: int = corners[(pole + side + 1) % 4]
+				var mid := (b + c) / 2
+				if mid % ROW in [0, SIDE] or mid / ROW in [0, SIDE]:
+					pattern.append_array(PackedInt32Array([corners[pole], b, mid, corners[pole], mid, c]))
+				else:
+					pattern.append_array(PackedInt32Array([corners[pole], b, c]))
+	var result: Array[PackedInt32Array] = []
+	for slot in GROUP_SIDE * GROUP_SIDE:
+		var indices := PackedInt32Array()
+		for index in pattern:
+			indices.append(slot * VERTICES_PER_TILE + index)
+		result.append(indices)
+	return result
+
+
+static func _keep_detail(field: Terrain, key: Vector2i, vertices: PackedVector3Array) -> bool:
+	# Protect the entire graded width, including asymmetric shoulders.
+	# The road index also covers the feather, which can extend up to 128 m.
+	var center := (Vector2(key) + Vector2.ONE * .5) * SIDE
+	for segment: Array in field.roads.by_tile.get(key, []):
+		var widths: Vector2 = segment[3].max(segment[4])
+		var closest := Geometry2D.get_closest_point_to_segment(center, segment[0], segment[1])
+		if center.distance_to(closest) <= SIDE * .708 + Terrain.RoadGrade.MARGIN + maxf(widths.x, widths.y):
+			return true
+	# Every omitted sample is the midpoint of a retained edge. The first
+	# row and column of fans flip the diagonal except at their shared corner.
+	for z in range(1, SIDE):
+		for x in range(1, SIDE, 1 if z % 2 else 2):
+			var i := z * (SIDE + 1) + x
+			var offset := 1
+			if z % 2:
+				offset = SIDE + 1
+				if x % 2:
+					offset += -1 if (x == 1) != (z == 1) else 1
+			if absf(vertices[i - offset].y + vertices[i + offset].y - 2 * vertices[i].y) > 2 * MAX_SAG:
+				return true
+	return false
 
 
 static func _tile(field: Terrain, grade: Terrain.RoadGrade, key: Vector2i, cuts: Array) -> Array:
@@ -185,7 +254,10 @@ static func _build(block: Block, material: Material) -> MeshInstance3D:
 	arrays[Mesh.ARRAY_NORMAL] = block.normals
 	arrays[Mesh.ARRAY_INDEX] = block.indices
 	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var lods := {}
+	if not block.distant.is_empty():
+		lods[LOD_ERROR] = block.distant
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], lods)
 	mesh.surface_set_material(0, material)
 	var instance := MeshInstance3D.new()
 	instance.mesh = mesh
