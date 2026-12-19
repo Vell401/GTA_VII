@@ -4,9 +4,129 @@ const Terrain := preload("res://scripts/terrain/terrain.gd")
 const Cut := preload("res://scripts/roads/portal_ground.gd")
 const SIDE := Terrain.TILE
 const STRIDE := SIDE + 3
+const GROUP_SIDE := 4
+const GROUP_THRESHOLD := 256
+const WORKERS := 6
+const VERTICES_PER_TILE := (SIDE + 1) * (SIDE + 1)
+static var _patterns := _grid_patterns()
+
+# Keep a tile key per occupied footprint even when several share one body.
+var tiles := {}
+var _span := 1
 
 
-static func tile(field: Terrain, key: Vector2i, cuts: Array, material: Material) -> MeshInstance3D:
+class Block:
+	var origin: Vector2i
+	var keys: Array[Vector2i] = []
+	var filled: Array[Vector2i] = []
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var indices := PackedInt32Array()
+	var faces := PackedVector3Array()
+
+	func _init(key: Vector2i) -> void:
+		origin = key
+
+
+func _origin(key: Vector2i) -> Vector2i:
+	return Vector2i((Vector2(key) / _span).floor()) * _span
+
+
+func rebuild(parent: Node3D, field: Terrain, dirty: Dictionary, clips: Dictionary, material: Material) -> bool:
+	if dirty.is_empty():
+		return false
+	var span := GROUP_SIDE if field.active.size() >= GROUP_THRESHOLD else 1
+	var changed := {}
+	if span != _span:
+		_span = span
+		dirty = field.active.duplicate()
+		dirty.merge(tiles)
+	for key: Vector2i in dirty:
+		var origin := _origin(key)
+		if not changed.has(origin):
+			changed[origin] = Block.new(origin)
+	for key: Vector2i in field.active:
+		var block: Block = changed.get(_origin(key))
+		if block:
+			block.keys.append(key)
+
+	var blocks := changed.values()
+	# Only numeric arrays are written by workers. Blur strokes share a
+	# recursive history cache and stay on the serial path for brush edits.
+	if blocks.size() >= 16 and field._smooth_areas.is_empty():
+		var work := func(i: int) -> void:
+			var grade := Terrain.RoadGrade.new(SIDE, field.active)
+			grade.feather = field.roads.feather
+			_fill(blocks[i], field, grade, clips)
+		var group := WorkerThreadPool.add_group_task(work, blocks.size(), WORKERS)
+		WorkerThreadPool.wait_for_group_task_completion(group)
+	else:
+		for block: Block in blocks:
+			_fill(block, field, field.roads, clips)
+
+	var removed := {}
+	var old := {}
+	for key: Vector2i in tiles.keys():
+		if changed.has(_origin(key)):
+			old[tiles[key]] = true
+			removed[key] = true
+			tiles.erase(key)
+	for node: MeshInstance3D in old:
+		node.free()
+	var added := false
+	for block: Block in blocks:
+		if block.filled.is_empty():
+			continue
+		var node := _build(block, material)
+		parent.add_child(node)
+		for key in block.filled:
+			tiles[key] = node
+			if not removed.erase(key):
+				added = true
+	return added or not removed.is_empty()
+
+
+static func _fill(block: Block, field: Terrain, grade: Terrain.RoadGrade, clips: Dictionary) -> void:
+	var indices := PackedInt32Array()
+	for key in block.keys:
+		var arrays := _tile(field, grade, key, clips.get(key, []))
+		if arrays.is_empty():
+			continue
+		block.filled.append(key)
+		var offset := (key - block.origin) * SIDE
+		var pose := Transform3D(Basis.IDENTITY, Vector3(offset.x, 0, offset.y))
+		var start := block.vertices.size()
+		block.vertices.append_array(pose * (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array))
+		block.normals.append_array(arrays[Mesh.ARRAY_NORMAL])
+		if not clips.has(key) and start == (block.filled.size() - 1) * VERTICES_PER_TILE:
+			indices.append_array(_patterns[block.filled.size() - 1])
+		else:
+			for index: int in arrays[Mesh.ARRAY_INDEX]:
+				indices.append(start + index)
+	block.indices = indices
+	# Feeding the physics shape directly avoids keeping an additional mesh
+	# triangle acceleration structure for the full terrain.
+	var faces := PackedVector3Array()
+	var vertices := block.vertices
+	faces.resize(indices.size())
+	for i in indices.size():
+		faces[i] = vertices[indices[i]]
+	block.faces = faces
+
+
+static func _grid_patterns() -> Array[PackedInt32Array]:
+	var result: Array[PackedInt32Array] = []
+	for slot in GROUP_SIDE * GROUP_SIDE:
+		var indices := PackedInt32Array()
+		for z in SIDE:
+			for x in SIDE:
+				var a := slot * VERTICES_PER_TILE + z * (SIDE + 1) + x
+				indices.append_array(PackedInt32Array([a, a + 1, a + SIDE + 2, a, a + SIDE + 2, a + SIDE + 1]))
+		result.append(indices)
+	return result
+
+
+static func _tile(field: Terrain, grade: Terrain.RoadGrade, key: Vector2i, cuts: Array) -> Array:
 	var origin := Vector2(key * SIDE)
 	# One halo sample in each direction keeps normals continuous across seams.
 	var grid := PackedFloat32Array()
@@ -14,15 +134,14 @@ static func tile(field: Terrain, key: Vector2i, cuts: Array, material: Material)
 	var flat := true
 	for z in STRIDE:
 		for x in STRIDE:
-			var y := field.sample(origin + Vector2(x - 1, z - 1))
+			var y := field.sample(origin + Vector2(x - 1, z - 1), -1, grade)
 			grid[z * STRIDE + x] = y
 			if y != 0 and x > 0 and x <= SIDE + 1 and z > 0 and z <= SIDE + 1:
 				flat = false
 	if flat:
-		return null
+		return []
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
-	var indices := PackedInt32Array()
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	for z in SIDE + 1:
@@ -30,17 +149,9 @@ static func tile(field: Terrain, key: Vector2i, cuts: Array, material: Material)
 			var i := (z + 1) * STRIDE + x + 1
 			vertices.append(Vector3(x, grid[i], z))
 			normals.append(Vector3(grid[i - 1] - grid[i + 1], 2.0, grid[i - STRIDE] - grid[i + STRIDE]).normalized())
-			if x < SIDE and z < SIDE:
-				var a := z * (SIDE + 1) + x
-				indices.append(a)
-				indices.append(a + 1)
-				indices.append(a + SIDE + 2)
-				indices.append(a)
-				indices.append(a + SIDE + 2)
-				indices.append(a + SIDE + 1)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_INDEX] = indices
+	arrays[Mesh.ARRAY_INDEX] = _patterns[0]
 	if not cuts.is_empty():
 		var colors := PackedColorArray()
 		colors.resize(vertices.size())
@@ -48,12 +159,23 @@ static func tile(field: Terrain, key: Vector2i, cuts: Array, material: Material)
 		Cut.cut_terrain(arrays, origin, cuts)
 		arrays[Mesh.ARRAY_COLOR] = null
 		if arrays[Mesh.ARRAY_INDEX].is_empty():
-			return null
+			return []
+	return arrays
+
+
+static func _build(block: Block, material: Material) -> MeshInstance3D:
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = block.vertices
+	arrays[Mesh.ARRAY_NORMAL] = block.normals
+	arrays[Mesh.ARRAY_INDEX] = block.indices
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	mesh.surface_set_material(0, material)
 	var instance := MeshInstance3D.new()
 	instance.mesh = mesh
+	var key := block.origin
+	var origin := Vector2(key * SIDE)
 	instance.name = "Tile_%d_%d" % [key.x, key.y]
 	instance.position = Vector3(origin.x, 0, origin.y)
 	var body := StaticBody3D.new()
@@ -61,7 +183,9 @@ static func tile(field: Terrain, key: Vector2i, cuts: Array, material: Material)
 	body.set_meta(&"editor_ground", true)
 	var collider := CollisionShape3D.new()
 	collider.name = "Surface"
-	collider.shape = mesh.create_trimesh_shape()
+	var shape := ConcavePolygonShape3D.new()
+	shape.set_faces(block.faces)
+	collider.shape = shape
 	body.add_child(collider)
 	instance.add_child(body)
 	return instance

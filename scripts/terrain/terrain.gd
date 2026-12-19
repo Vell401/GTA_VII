@@ -220,12 +220,12 @@ func height_at(x: float, z: float, before: int = -1) -> float:
 			+ sample(a + Vector2.ONE, before) * minf(f.x, f.y)
 
 
-func sample(point: Vector2, before := -1) -> float:
+func sample(point: Vector2, before := -1, grade: RoadGrade = roads) -> float:
 	var key := _key(point)
 	if not active.has(key): return 0.0
 	var y := _sculpt(point, key, before)
 	if roads.by_tile.has(key):
-		return roads.fit(point, y, roads.by_tile[key])
+		return grade.fit(point, y, roads.by_tile[key])
 	return y
 
 

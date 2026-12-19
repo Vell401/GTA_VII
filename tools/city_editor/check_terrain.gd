@@ -71,6 +71,7 @@ func _run() -> void:
 		_check(Terrain.validate(edge) and field.height_at(8, -2) == 0 and field.height_at(8, 6) == 4
 				and field.height_at(8, 20) == 0, "One-sided terrace and runout for %s" % kind)
 	await _road_cases(layout, ground, fit)
+	await _blocks(layout, ground)
 	await _bake(layout, ground, [lift, lower, blur, pad])
 	ground.free()
 	print("CITY_TERRAIN_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))
@@ -118,6 +119,35 @@ func _road_cases(layout: Layout, ground: Ground, fit: Dictionary) -> void:
 	ground.refresh(layout)
 	await _settle()
 	_check(ground._tiles.is_empty() and _hit(3, 5).collider == ground._body, "Empty plans restore the original flat ground")
+
+
+func _blocks(layout: Layout, ground: Ground) -> void:
+	# Cross zero and both sides of the grouping threshold. Include a cut in
+	# a multi-tile block so the following tiles need nonstandard index bases.
+	var plateau := {"op": "flatten", "center": [0, 0], "size": [400, 400], "height": 3, "feather": 8}
+	layout.add_piece("street_tunnel_portal", Transform3D.IDENTITY)
+	ground.refresh(layout, [], [plateau])
+	await _settle()
+	var tiles := ground._tiles
+	_check(tiles[Vector2i(-1, -1)] == tiles[Vector2i(-2, -1)] and
+			tiles[Vector2i(-1, -1)] != tiles[Vector2i(0, -1)], "Group negative tile coordinates by floor")
+	_check(_hit(24, 0).is_empty(), "Keep the tunnel opening in grouped terrain")
+	for x in [-96.1, -95.9, -.1, .1, 23.8, 24.2, 95.9, 96.1]:
+		_check(absf(_hit(x, 35).get("position", Vector3.INF).y - Ground.LEVEL - 3.0) < .003,
+				"Grouped terrain collision at %s" % x)
+	var far: Node3D = tiles[Vector2i(-1, -1)]
+	var lift := {"op": "raise", "points": [[96, 55]], "radius": 4, "strength": 2}
+	ground.refresh(layout, [], [plateau, lift])
+	await _settle()
+	_check(is_instance_valid(far) and tiles[Vector2i(-1, -1)] == far and
+			absf(_hit(96, 55).position.y - Ground.LEVEL - 5.0) < .003, "Refresh only affected blocks")
+	layout.pieces.clear()
+	layout.rebuild_ports()
+	ground.refresh(layout, [], [lift])
+	await _settle()
+	_check(not is_instance_valid(far) and absf(_hit(-28, 35).position.y - Ground.LEVEL) < .003 and
+			absf(_hit(96, 55).position.y - Ground.LEVEL - 2.0) < .003, "Release grouped bodies on shrinking the plan")
+	ground.refresh(layout)
 
 
 func _bake(layout: Layout, ground: Ground, rows: Array) -> void:

@@ -13,7 +13,8 @@ var _body := StaticBody3D.new()
 var _collider := CollisionShape3D.new()
 var _holes: Array = []
 var _banks: Array = []
-var _tiles := {}
+var _terrain_mesh := TerrainMesh.new()
+var _tiles := _terrain_mesh.tiles
 var _cuts := {}
 var _walls: Array[Node3D] = []
 var _field: Terrain
@@ -58,17 +59,8 @@ func refresh(layout: Variant, basins: Array[Transform3D] = [], terrain: Array = 
 	_cuts = clips
 	material.set_shader_parameter("sculpted_ground", not terrain.is_empty())
 	var rebuild := _holes != openings or _banks != banks
-	for key: Vector2i in dirty:
-		var had_tile := _tiles.has(key)
-		if had_tile:
-			_tiles[key].free()
-			_tiles.erase(key)
-		if field.active.has(key):
-			var tile := TerrainMesh.tile(field, key, clips.get(key, []), material)
-			if tile:
-				_tiles[key] = tile
-				add_child(tile)
-		rebuild = rebuild or had_tile != _tiles.has(key)
+	if _terrain_mesh.rebuild(self, field, dirty, clips, material):
+		rebuild = true
 	_refresh_edges(field, dirty)
 	_field = field
 	if not rebuild:
