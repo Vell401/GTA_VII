@@ -38,7 +38,9 @@ func update(doc, resolved: Array[Dictionary] = []) -> bool:
 	var seen := {}
 	var index := 0
 	for row: Dictionary in doc.objects + doc.layout.roadside_objects():
-		if row.id == "juniper_stop_post":
+		# Built-in stops already belong to the section tracks. Like
+		# Network.build(), include only independently placed stop posts here.
+		if row.id == "juniper_stop_post" and index < doc.objects.size():
 			stops.append(row.pose.origin)
 		if _vehicle_ids.has(row.id) and not seen.has(row.pose):
 			seen[row.pose] = true

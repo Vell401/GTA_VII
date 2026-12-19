@@ -114,6 +114,7 @@ func _run() -> void:
 	tool.set_active(false)
 	_expect(not tool.visible and not tool.dragging(), "Tool closes cleanly")
 	_variants(world, saved)
+	_check_bus_bay()
 	canvas.free()
 	world.free()
 	print("ROUTE_EDITOR checks=%d failed=%d" % [checks, failed])
@@ -175,6 +176,18 @@ func _check_shared_network(motion: Document.CityMotion, car_graph: Object) -> vo
 			"Editing before motion refresh does not invalidate the simulation graph")
 	tool.set_active(false)
 	doc.preview_motion = null
+
+
+func _check_bus_bay() -> void:
+	var bay := Document.new()
+	bay.add_road("street_bus_bay", Vector3.ZERO)
+	bay.set_traffic(true)
+	var plan := Routes.Plan.new()
+	plan.update(bay)
+	var copy := plan.preview_network(bay, PackedVector3Array())
+	_expect(copy and not copy.stations("bus").is_empty()
+			and copy.stations("bus") == plan.network.stations("bus"),
+			"A built-in stop is part of the road, not a separately placed post")
 
 
 static func _cast(motion: Document.CityMotion) -> Dictionary:
