@@ -3,6 +3,7 @@ extends RefCounted
 ## One contact clock for both the playable walker and route walkers.
 ## CityMotion can advance it even while the figure is outside the camera.
 const Cast := preload("res://scripts/life/walker_batches.gd")
+const NativeFall := preload("res://scripts/life/native_fall.gd")
 const FALL_SPEED := 4.0
 const IMPACT := .46
 const GET_UP := 1.80
@@ -17,6 +18,8 @@ var _fall := false
 var _landed := false
 var _back := 0.0
 var _lead := 0.0
+var _speed := 0.0
+var _native: NativeFall
 
 
 func hit(delta_v: Vector3) -> void:
@@ -29,6 +32,7 @@ func hit(delta_v: Vector3) -> void:
 	active = true
 	age = 0.0
 	_direction = kick / speed
+	_speed = speed
 	_strength = smoothstep(.4, 5.2, speed)
 	_fall = speed >= FALL_SPEED
 	_landed = false
@@ -42,6 +46,14 @@ func advance(delta: float) -> void:
 	age += delta
 	locked = _fall and age < GET_UP
 	active = age < (END if _fall else .61)
+	if _native and age >= NativeFall.FINISH:
+		release_native()
+
+
+func release_native() -> void:
+	if _native:
+		_native.close()
+		_native = null
 
 
 func take_landing() -> bool:
@@ -68,14 +80,20 @@ func eye_drop() -> float:
 
 ## The regular gait has already supplied this row. Only a reacting person
 ## needs a second pose, and the same 13 joints drive clothes, hair and bags.
-func pose(rig: Cast, world: Transform3D, space: PhysicsDirectSpaceState3D, batch_pose := Transform3D.IDENTITY) -> void:
+func pose(rig: Cast, world: Transform3D, space: PhysicsDirectSpaceState3D,
+		batch_pose := Transform3D.IDENTITY, distance_sq := 0.0) -> void:
 	var local := world.basis.orthonormalized().transposed()
 	var direction := local * _direction
 	if _back == 0.0:
 		_back = 1.0 if direction.z >= 0.0 else -1.0
 		_lead = 1.0 if direction.x >= 0.0 else -1.0
+		if _fall and age < .065 and distance_sq < NativeFall.NEAR * NativeFall.NEAR:
+			var slot := NativeFall.new()
+			if slot.start(direction * _speed):
+				_native = slot
 	var frame := Quaternion.IDENTITY
 	var weight := smoothstep(0.0, .135, age)
+	var room := 1.0
 	var reach := 1.0
 	var pelvis := Cast.HIP_REST
 	var hips := Quaternion.IDENTITY
@@ -101,7 +119,7 @@ func pose(rig: Cast, world: Transform3D, space: PhysicsDirectSpaceState3D, batch
 			var slope := Quaternion(Vector3.UP, (local * Vector3(floor_hit.normal)).normalized())
 			frame = Quaternion.IDENTITY.slerp(slope, drop) * frame
 		var origin := feet + Vector3.UP * .32
-		var room := _clearance(space, origin, _direction, world.basis.y.length())
+		room = _clearance(space, origin, _direction, world.basis.y.length())
 		reach = _clearance(space, origin, -_direction, world.basis.y.length())
 		var limit := asin(clampf((room - .14) / .84, 0.0, 1.0))
 		pitch = clampf(pitch, -limit, limit)
@@ -129,6 +147,13 @@ func pose(rig: Cast, world: Transform3D, space: PhysicsDirectSpaceState3D, batch
 		var shoulder := chest + torso * (Vector3(side * .193, 1.372, .001) - Cast.CHEST_REST)
 		_leg(rig, frame, weight, i, hip, direction, reach)
 		_arm(rig, frame, weight, i, shoulder, torso)
+	if _native:
+		if distance_sq >= NativeFall.FAR * NativeFall.FAR:
+			release_native()
+		else:
+			_native.apply(rig, age, room, reach, Quaternion(Vector3.UP, frame * Vector3.UP), distance_sq)
+	for i in 2:
+		var side := float(i * 2 - 1)
 		# Reuse the two sole shadows beneath the back or chest while down.
 		var down := _fall and age > .39 and age < 1.27
 		var point := rig.posed_point(i, Cast.HIP_REST if i == 0 else Cast.CHEST_REST + Vector3.UP * .12) if down else \

@@ -153,9 +153,8 @@ func joint(row: int, id: int, rest: Vector3, at: Vector3, rotation: Quaternion) 
 ## arc around the character's origin when a reaction takes over the gait.
 func blend_joint(id: int, rest: Vector3, at: Vector3, rotation: Quaternion, weight: float) -> void:
 	if weight < 1.0:
-		var q := _poses.get_pixel(id * 2, near_count)
 		var shift := _poses.get_pixel(id * 2 + 1, near_count)
-		var previous := Quaternion(q.r, q.g, q.b, q.a)
+		var previous := joint_rotation(id)
 		var pivot := previous * rest + Vector3(shift.r, shift.g, shift.b)
 		at = pivot.lerp(at, weight)
 		rotation = previous.slerp(rotation, weight).normalized()
@@ -171,10 +170,14 @@ static func bend(start: Vector3, end: Vector3, hint: Vector3, upper: float, lowe
 	return start + axis * projected + (hint - axis * hint.dot(axis)).normalized() * offset
 
 
-func posed_point(id: int, point: Vector3) -> Vector3:
+func joint_rotation(id: int) -> Quaternion:
 	var q := _poses.get_pixel(id * 2, near_count)
+	return Quaternion(q.r, q.g, q.b, q.a)
+
+
+func posed_point(id: int, point: Vector3) -> Vector3:
 	var shift := _poses.get_pixel(id * 2 + 1, near_count)
-	return Quaternion(q.r, q.g, q.b, q.a) * point + Vector3(shift.r, shift.g, shift.b)
+	return joint_rotation(id) * point + Vector3(shift.r, shift.g, shift.b)
 
 
 func shoe_contact(at: Vector3, normal: Vector3, heel: Vector3, scale_y: float, lift: float) -> void:

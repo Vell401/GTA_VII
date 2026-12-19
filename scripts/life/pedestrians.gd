@@ -155,6 +155,12 @@ func _physics_process(delta: float) -> void:
 		_draw_people(delta * 2.0)
 
 
+func _exit_tree() -> void:
+	for person in _people:
+		if person.reaction:
+			person.reaction.release_native()
+
+
 func _draw_people(step_time: float) -> void:
 	var eye := _viewer.global_position if is_instance_valid(_viewer) else explorer.global_position
 	var radius := clampf(218.0 + (eye.y - 18.0) * 1.75, 218.0, 395.0)
@@ -236,7 +242,8 @@ func finish_walkers(eye: Vector3, step_time: float) -> void:
 			at = _make_room(person, at, person.heading.cross(Vector3.UP), eye, space, step_time)
 		var pose := _transform(person, at, person.heading)
 		var contact := floori(person.stride_phase / PI)
-		if person.reaction and person.reaction.take_landing() and budget > 0 and person.eye_distance_sq < 144.0:
+		if person.reaction and person.reaction.take_landing() and budget > 0 and person.eye_distance_sq < 144.0 \
+				and is_instance_valid(explorer) and explorer.has_method(&"board"):
 			var host := get_parent_node_3d()
 			if host:
 				Sounds.nearby(host, host.to_local(to_global(at)), "land" + str(person.index % 3), Steps.LAND_DB, 12.0)
@@ -252,7 +259,7 @@ func finish_walkers(eye: Vector3, step_time: float) -> void:
 		person.last_contact = contact
 		_pose_walker(person, pose, person.stride_phase, person.gait, space, not person.reaction and person.eye_distance_sq < 625.0)
 		if person.reaction:
-			person.reaction.pose(_batches, global_transform * pose, space, pose)
+			person.reaction.pose(_batches, global_transform * pose, space, pose, person.eye_distance_sq)
 		_batches.draw(person, pose, person.stride_phase, person.gait, true, true)
 	_batches.finish()
 

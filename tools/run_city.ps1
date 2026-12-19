@@ -135,6 +135,7 @@ if ($Check) {
         'tools/game/cars/check_cars.gd' = 'CAR_DRIVING_CHECK'
         'tools/game/cars/check_contacts.gd' = 'CAR_CONTACT_CHECK'
         'tools/game/player/check_pedestrian_contacts.gd' = 'PEDESTRIAN_CONTACT_CHECK'
+        'tools/game/player/check_native_contacts.gd' = 'NATIVE_CONTACT_CHECK'
         'tools/game/check_traffic_contacts.gd' = 'TRAFFIC_CONTACTS'
         'tools/game/player/check_player.gd' = 'GAME_PLAYER_CHECK'
         'tools/game/player/check_pilot.gd' = 'PILOT_INPUT_CHECK'

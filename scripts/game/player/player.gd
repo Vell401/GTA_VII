@@ -41,6 +41,7 @@ var _pilot_keys: Dictionary[Key, bool] = {}
 
 
 func _ready() -> void:
+	Reaction.NativeFall.prepare()
 	collision_layer = 4
 	collision_mask = 1 | 2
 	floor_max_angle = deg_to_rad(48)
@@ -117,8 +118,13 @@ func _leave_seat() -> void:
 	vehicle = null
 
 
+func _exit_tree() -> void:
+	_reaction.release_native()
+
+
 func _clear_motion() -> void:
 	velocity = Vector3.ZERO
+	_reaction.release_native()
 	_reaction = Reaction.new()
 	_pushing_body = 0
 	_grounded = false
