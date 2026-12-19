@@ -1,6 +1,6 @@
 extends RefCounted
 
-## The editor can prepare one tick while the current poses are rendered.
+## Prepare one tick while the current poses are rendered.
 ## The worker owns its actors and grid. Only immutable courses are shared.
 const Actor := preload("res://scripts/mobility/motion_actor.gd")
 const Lamps := Actor.Course.Lamps
@@ -14,6 +14,7 @@ class Grid:
 	const CELL := 30.0
 	var cells: Dictionary[Vector2i, Array] = {}
 	var near: Array[Actor] = []
+	var readers: Dictionary[Vector2i, Array] = {}
 
 	static func cell(at: Vector3) -> Vector2i:
 		return Vector2i(floori(at.x / CELL), floori(at.z / CELL))
@@ -25,11 +26,14 @@ class Grid:
 		else:
 			cells[key] = [actor]
 
-	func nearby(actor: Actor) -> void:
-		near.clear()
-		var radius := 110.0 if actor.mode == "rail" else 29.0
+	static func reach(actor: Actor) -> float:
 		if actor.mode == "walk" and actor.approach.is_empty() and actor.crossing.is_empty():
-			radius = 7.0
+			return 7.0
+		return 110.0 if actor.mode == "rail" else 29.0
+
+	func nearby(actor: Actor, record := false) -> void:
+		near.clear()
+		var radius := reach(actor)
 		var center := actor.at
 		var low := cell(center - Vector3.ONE * radius)
 		var high := cell(center + Vector3.ONE * radius)
@@ -37,6 +41,12 @@ class Grid:
 		for x in range(low.x, high.x + 1):
 			for z in range(low.y, high.y + 1):
 				var key := Vector2i(x, z)
+				# Even an empty cell can contain the player at the live tick.
+				if record:
+					if readers.has(key):
+						readers[key].append(actor.number)
+					else:
+						readers[key] = [actor.number]
 				if not cells.has(key):
 					continue
 				for other: Actor in cells[key]:
@@ -51,11 +61,18 @@ var _walkers: Array[Actor] = []
 var _steps := PackedFloat64Array()
 var _crowd_id := 0
 var _walk_frame := 0
+var _walk_time := 0.0
 var _delta := 0.0
 var _clock := 0
 var _task := -1
 var _synced := false
 var _complete := false
+var _live := false
+var _replay := PackedByteArray()
+var _origins := PackedVector3Array()
+var _route_ids := PackedInt64Array()
+var _walker_ids := PackedInt64Array()
+var _trains: Array[Actor] = []
 
 
 ## Copy the route configuration once, without the model, physical contacts
@@ -83,51 +100,22 @@ static func _clone(a: Actor) -> Actor:
 	b._wander_seed = a._wander_seed
 	b._casual_walk = a._casual_walk
 	b._span = a._span
-	_transfer(a, b)
+	a.copy_motion_to(b)
 	return b
 
 
-## Publish into the original objects: headlight mounts, trains and the
-## editor can hold references to an actor for the life of the route.
-static func _transfer(a: Actor, b: Actor) -> void:
-	b.active = a.active
-	b.at = a.at
-	b.forward = a.forward
-	b.along = a.along
-	b.metres = a.metres
-	b.direction = a.direction
-	b.speed = a.speed
-	b.dwell = a.dwell
-	b.braking = a.braking
-	b.finished = a.finished
-	b._lane = a._lane
-	b._axis = a._axis
-	b._blocked_time = a._blocked_time
-	if a.mode == "walk":
-		b._shoulders = a._shoulders
-		b._waiting = a._waiting
-		b._last_turn = a._last_turn
-		b._kerb = a._kerb
-		b._zebra = a._zebra
-		b.crossing = a.crossing
-		b.approach = a.approach
-		b._wander_interval = a._wander_interval
-		b._wander_from = a._wander_from
-		b._wander_to = a._wander_to
-	else:
-		# A catch-up tick may run the live solver while a missed preview
-		# is still finishing. Its mutable merge cache must never alias.
-		if not a._forecast.is_empty():
-			b._forecast = a._forecast.duplicate()
-		elif not b._forecast.is_empty():
-			b._forecast.clear()
-
-
-func _init(routes: Array[Actor], parked: Array[Actor]) -> void:
+func _init(routes: Array[Actor], parked: Array[Actor], live := false) -> void:
+	_live = live
+	_replay.resize(routes.size())
+	_origins.resize(routes.size())
 	for actor in routes:
 		_routes.append(_clone(actor))
-	for actor in parked:
-		_parked.append(_clone(actor))
+		_route_ids.append(actor.get_instance_id())
+		if live and actor.mode == "rail":
+			_trains.append(_clone(actor))
+	if not live:
+		for actor in parked:
+			_parked.append(_clone(actor))
 	_synced = true
 
 
@@ -142,35 +130,51 @@ func close() -> void:
 	invalidate()
 
 
-func schedule(routes: Array[Actor], crowd: Promenade, delta: float, msec: int) -> void:
+func schedule(routes: Array[Actor], crowd: Promenade, delta: float, msec: int, frame := -1) -> void:
 	if _task != -1:
 		if not WorkerThreadPool.is_task_completed(_task):
 			return
 		close()
+	if routes.size() != _routes.size():
+		return
 	for i in routes.size():
 		var actor := routes[i]
 		# Admission and retirement need the live camera frustum.
-		if not actor.active or actor.physical or (actor.finished and actor.mode != "walk"):
+		if not actor.active or (actor.physical and not _live) or (actor.finished and actor.mode != "walk") \
+				or actor.get_instance_id() != _route_ids[i]:
 			invalidate()
 			return
-		if not _synced:
-			_transfer(actor, _routes[i])
+		if not _synced or _replay[i] or actor.physical:
+			actor.copy_motion_to(_routes[i])
+		_routes[i].physical = actor.physical
+		_origins[i] = actor.at
+	for train in _trains:
+		routes[train.number].copy_motion_to(train)
 	var id := crowd.get_instance_id() if crowd else 0
-	if id != _crowd_id:
+	if id != _crowd_id or (crowd and crowd.walkers.size() != _walkers.size()):
 		_crowd_id = id
 		_walkers.clear()
+		_walker_ids.clear()
 		if crowd:
 			for actor in crowd.walkers:
 				_walkers.append(_clone(actor))
-	elif crowd and not _synced:
-		for i in _walkers.size():
-			_transfer(crowd.walkers[i], _walkers[i])
-	_walk_frame = crowd._frame + 1 if crowd else 0
+				_walker_ids.append(actor.get_instance_id())
 	_steps.clear()
-	if crowd and _walk_frame % 2 == 0:
-		_steps.resize(_walkers.size())
-		for i in _walkers.size():
-			_steps[i] = 2.0 * delta * crowd.pace_at(crowd.walkers[i], crowd._time + delta)
+	if crowd:
+		_walk_time = crowd._time
+		_walk_frame = (frame if _live else crowd._frame) + 1
+		var step := _walk_frame % 2 == 0
+		if step:
+			_steps.resize(_walkers.size())
+		if _live or step or not _synced:
+			for i in _walkers.size():
+				var actor := crowd.walkers[i]
+				var copy := _walkers[i]
+				if not _synced or actor.physical or copy.physical:
+					actor.copy_motion_to(copy)
+				copy.physical = actor.physical
+				if step:
+					_steps[i] = 0.0 if actor.physical else 2.0 * delta * crowd.pace_at(actor, crowd._time + delta)
 	_delta = delta
 	_clock = msec
 	_complete = false
@@ -182,12 +186,17 @@ func schedule(routes: Array[Actor], crowd: Promenade, delta: float, msec: int) -
 ## clock reads or mutations of the published actors are allowed here.
 func _run() -> void:
 	_grid.cells.clear()
+	_grid.readers.clear()
+	_replay.fill(0)
 	for obstacle in _parked:
 		_grid.insert(obstacle)
 	for actor in _routes:
 		_grid.insert(actor)
 	for actor in _routes:
-		_grid.nearby(actor)
+		if actor.physical:
+			# Their cells and all readers will be simulated live.
+			continue
+		_grid.nearby(actor, _live)
 		actor.advance(_delta, _clock, _grid.near)
 	for i in _steps.size():
 		if _steps[i] > 0.0:
@@ -195,7 +204,7 @@ func _run() -> void:
 	_complete = true
 
 
-func publish(routes: Array[Actor], crowd: Promenade, delta: float, msec: int) -> bool:
+func accept(routes: Array[Actor], crowd: Promenade, delta: float, msec: int, frame := -1) -> bool:
 	# Never wait for a late result on a catch-up tick. The caller advances
 	# synchronously and the next submission resynchronises the private copy.
 	if _task == -1 or not _synced or not WorkerThreadPool.is_task_completed(_task):
@@ -204,18 +213,94 @@ func publish(routes: Array[Actor], crowd: Promenade, delta: float, msec: int) ->
 	_task = -1
 	if not _complete or delta != _delta or _crowd_id != (crowd.get_instance_id() if crowd else 0):
 		return false
-	if crowd and crowd._frame + 1 != _walk_frame:
-		return false
+	if crowd:
+		if (frame if _live else crowd._frame) + 1 != _walk_frame or crowd._time != _walk_time \
+				or crowd.walkers.size() != _walkers.size():
+			return false
+		for i in _walkers.size():
+			if crowd.walkers[i].get_instance_id() != _walker_ids[i]:
+				_crowd_id = -1
+				return false
 	if Lamps.allows(0, _clock) != Lamps.allows(0, msec) or Lamps.allows(1, _clock) != Lamps.allows(1, msec):
 		return false
 	# Taking control of a train, for example, removes a live actor.
-	for actor in routes:
-		if not actor.active or actor.physical:
+	if routes.size() != _routes.size():
+		return false
+	for i in routes.size():
+		var actor := routes[i]
+		if not actor.active or (actor.physical and not _live) or actor.get_instance_id() != _route_ids[i] \
+				or actor.at != _origins[i]:
 			return false
+	for train in _trains:
+		var actor := routes[train.number]
+		if actor.along != train.along or actor.direction != train.direction or actor.speed != train.speed \
+				or actor.finished != train.finished or actor.dwell != train.dwell:
+			return false
+	return true
+
+
+func publish(routes: Array[Actor], crowd: Promenade, delta: float, msec: int) -> bool:
+	if not accept(routes, crowd, delta, msec):
+		return false
 	for i in _routes.size():
-		_transfer(_routes[i], routes[i])
+		_routes[i].copy_motion_to(routes[i])
 	if not _steps.is_empty():
 		for i in _walkers.size():
-			_transfer(_walkers[i], crowd.walkers[i])
+			_walkers[i].copy_motion_to(crowd.walkers[i])
 		crowd.prepared_frame = _walk_frame
+	return true
+
+
+## Parked and occupied vehicles, a loan car, the observer and local
+## strollers are inserted before any route. None move during the route pass.
+func check_obstacles(grid: Grid, routes: Array[Actor]) -> void:
+	for key in grid.cells:
+		if not _grid.readers.has(key):
+			continue
+		for i: int in _grid.readers[key]:
+			var actor := routes[i]
+			var radius := Grid.reach(actor)
+			for obstacle: Actor in grid.cells[key]:
+				if actor.at.distance_squared_to(obstacle.at) <= radius * radius:
+					_replay[i] = 1
+					break
+
+
+## On leaving contact range the solver can remove a deflection before
+## indexing. Invalidate queries of both the old and the new occupied cell.
+func check_contacts(routes: Array[Actor]) -> void:
+	for i in routes.size():
+		var actor := routes[i]
+		if actor.physical or _routes[i].physical:
+			_replay[i] = 1
+			_block(Grid.cell(_origins[i]))
+			_block(Grid.cell(actor.at))
+
+
+func _block(key: Vector2i, after := -1) -> void:
+	if _grid.readers.has(key):
+		for index: int in _grid.readers[key]:
+			if index > after:
+				_replay[index] = 1
+		_grid.readers.erase(key)
+
+
+## The live grid retains the pre-step cell, but a later reader sees the
+## new position. Replay any such readers as well, in original route order.
+func publish_route(actor: Actor) -> bool:
+	var index := actor.number
+	if _replay[index]:
+		_block(Grid.cell(actor.at), index)
+		return false
+	_routes[index].copy_motion_to(actor)
+	return true
+
+
+## The current contact test already excluded nearby walkers. A
+## pedestrian just leaving the local group still needs a fresh step.
+func publish_walker(actor: Actor) -> bool:
+	var copy := _walkers[actor.number]
+	if copy.physical:
+		return false
+	copy.copy_motion_to(actor)
 	return true

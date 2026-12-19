@@ -19,6 +19,30 @@ class TestCar extends Car:
 		super(push, point)
 
 
+## Keep the real game callbacks, but choose the exact camera cuts,
+## contact changes and catch-up ticks between submission and use.
+class LiveProbe extends Motion:
+	var clock := 0
+	var prepared_tick := false
+
+	func _physics_process(_dt: float) -> void:
+		pass
+
+	func _process(_dt: float) -> void:
+		pass
+
+	func _advance(dt: float, msec: int, prepared: MotionStep = null) -> void:
+		clock = msec
+		prepared_tick = prepared != null
+		super._advance(dt, msec, prepared)
+
+	func tick(dt: float) -> void:
+		super._physics_process(dt)
+
+	func submit() -> void:
+		super._process(1.0 / 165.0)
+
+
 var player := Player.new()
 var motion: Motion
 var checks := 0
@@ -48,6 +72,7 @@ func _run() -> void:
 	_traffic()
 	_passing()
 	await _drive()
+	await _prepared_traffic()
 	if "--bench" in OS.get_cmdline_user_args():
 		_benchmark()
 	motion.free()
@@ -206,6 +231,90 @@ func _background_walks() -> void:
 		trial.free()
 	for preview in previews:
 		preview.free()
+	player.spawn_at(Vector3(0, 0, -7), Vector3.ZERO)
+
+
+func _prepared_traffic() -> void:
+	var casts: Array[Preview] = []
+	var trials: Array[LiveProbe] = []
+	# The first loop contains a chain of cars spaced 21 m apart. The
+	# second loop is independent until a parked car appears on it.
+	var routes: Array[Dictionary] = []
+	for line in 2:
+		var origin := Vector3(-30.0 + line * 410, 0, 0)
+		var wide := Vector3.RIGHT * (180.0 + line * 180)
+		var deep := Vector3.BACK * (72.0 + line * 72)
+		routes.append({"mode": "car", "loop": true, "count": 24 if line == 0 else 56,
+				"signals": [], "stops": PackedFloat32Array(), "points": PackedVector3Array([
+					origin, origin + wide, origin + wide + deep, origin + deep, origin])})
+	player.spawn_at(Vector3(0, 0, -12), Vector3.ZERO)
+	for version in 2:
+		var preview := Preview.new()
+		root.add_child(preview)
+		preview.refresh([{"points": [[-180, 0, -5], [180, 0, -5]], "count": 72}], player, player.camera)
+		casts.append(preview)
+		var trial := LiveProbe.new()
+		root.add_child(trial)
+		trial.enable_contacts(preview._crowd)
+		trial._contacts._parallel = version == 1
+		trial.refresh(Document.new(), player.camera, player, routes)
+		for i in 24:
+			trial.actors[i].place(55.0 + i * 21.0)
+		trials.append(trial)
+	var serial := trials[0]
+	var live := trials[1]
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	var same := true
+	var propagated := false
+	var obstacle := false
+	var full_ticks := 0
+	var a := serial.actors + casts[0]._crowd.walkers
+	var b := live.actors + casts[1]._crowd.walkers
+	for tick in 32:
+		if tick == 8:
+			for trial in trials:
+				var parked := Actor.new()
+				parked.vehicle_size("mistral")
+				parked.at = trial.actors[24].at + trial.actors[24].forward * 7.0
+				parked.forward = trial.actors[24].forward
+				trial._parked.append(parked)
+		if tick == 15:
+			live._camera = camera
+		if tick > 12:
+			player.position.x = sin(.4 * tick) * 90
+		var dt := DT * .5 if tick == 19 else DT
+		live.tick(dt)
+		serial._step(dt, live.clock)
+		if live.prepared_tick:
+			full_ticks += 1
+			var replay := live._prediction._replay
+			if tick < 8:
+				propagated = propagated or (replay[0] and replay[1] and replay[2] and replay[3] and not replay[24])
+			if tick >= 8:
+				obstacle = obstacle or replay[24]
+		if tick in [15, 19, 20, 25]:
+			_check(not live.prepared_tick, "A camera cut, changed step or missing submission forces a live tick")
+		for i in a.size():
+			var left := a[i]
+			var right := b[i]
+			same = same and left.physical == right.physical and left.active == right.active \
+					and left.braking == right.braking and left.direction == right.direction \
+					and left.at.distance_squared_to(right.at) < 1e-10 and left.forward == right.forward \
+					and absf(left.speed - right.speed) < .00001 and absf(left.metres - right.metres) < .00001
+		if tick != 24:
+			live.submit()
+			var job := live._prediction
+			while job and job._task >= 0 and not WorkerThreadPool.is_task_completed(job._task):
+				await process_frame
+	_check(full_ticks > 12 and propagated, "A live contact invalidates later readers across consecutive grid cells")
+	_check(obstacle, "A newly occupied cell invalidates an otherwise independent route")
+	_check(same, "Prepared game traffic and crowd match every serial tick while crossing the contact radius")
+	for trial in trials:
+		trial.free()
+	for preview in casts:
+		preview.free()
+	camera.free()
 	player.spawn_at(Vector3(0, 0, -7), Vector3.ZERO)
 
 

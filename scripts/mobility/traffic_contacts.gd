@@ -3,6 +3,7 @@ extends RefCounted
 ## Session-only contact pass. The route controller supplies intended travel,
 ## the existing spatial grid supplies neighbours. No per-actor physics nodes.
 const Actor := preload("res://scripts/mobility/motion_actor.gd")
+const MotionStep := preload("res://scripts/mobility/motion_step.gd")
 const Contact := preload("res://scripts/mobility/traffic_contact.gd")
 const Handling := preload("res://scripts/game/cars/handling.gd")
 const Promenade := preload("res://tools/city_editor/preview_walkers.gd").Promenade
@@ -111,7 +112,7 @@ func near(actor: Actor) -> bool:
 			or (_bodies.has(actor) and absf(_bodies[actor].yaw) > .01)
 
 
-func index(city, occupied: Node3D, delta := 0.0) -> void:
+func index(city, occupied: Node3D, delta := 0.0, prepared: MotionStep = null) -> void:
 	_world = city.global_transform
 	_space = city.get_world_3d().direct_space_state
 	_center = city._observer.at
@@ -148,7 +149,7 @@ func index(city, occupied: Node3D, delta := 0.0) -> void:
 			if actor.physical:
 				city._insert(actor)
 				_local_walkers.append(actor)
-			elif background:
+			elif background and (not prepared or not prepared.publish_walker(actor)):
 				var pace := promenade.pace_for(actor)
 				if pace > 0.0:
 					_free_walk.steps[_free_walk.actors.size()] = 2.0 * delta * pace

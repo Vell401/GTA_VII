@@ -41,6 +41,7 @@ var _contacts: Contacts
 var _editor_walkers: PreviewWalkers
 var _prediction: MotionStep
 var _prepare_delta := 0.0
+var _prepare_camera := 0
 
 
 func enable_editor_preview(walkers: PreviewWalkers) -> void:
@@ -53,6 +54,9 @@ func enable_editor_preview(walkers: PreviewWalkers) -> void:
 
 
 func _can_prepare() -> bool:
+	if _contacts:
+		# A dense local crowd still needs the real physics space.
+		return _contacts._parallel and actors.size() - _contacts._local.size() >= PREVIEW_MIN_ACTORS
 	return is_instance_valid(_editor_walkers) and _editor_walkers.is_inside_tree() \
 			and actors.size() >= PREVIEW_MIN_ACTORS \
 			and is_instance_valid(_capsule) and _capsule.disabled \
@@ -232,7 +236,7 @@ func _view() -> void:
 	_radius = clampf(245.0 + (_eye.y - 20.0) * 1.65, 245.0, 480.0)
 
 
-func _index(delta := 0.0) -> void:
+func _index(delta := 0.0, prepared: MotionStep = null) -> void:
 	_grid.cells.clear()
 	for actor in _drivers:
 		var target := _drivers[actor]
@@ -261,7 +265,9 @@ func _index(delta := 0.0) -> void:
 			_observer.at = to_local(_player.global_position)
 			_insert(_observer)
 	if _contacts:
-		_contacts.index(self, occupied, delta)
+		_contacts.index(self, occupied, delta, prepared)
+		if prepared:
+			prepared.check_obstacles(_grid, actors)
 	for actor in actors:
 		if actor.active:
 			if _contacts:
@@ -317,12 +323,16 @@ func _in_view(actor: Actor) -> bool:
 
 func _physics_process(delta: float) -> void:
 	var now := Time.get_ticks_msec()
-	if _prediction and _can_prepare() and _prediction.publish(actors, _editor_walkers._crowd, delta, now):
+	var candidate := _prediction and _can_prepare() and is_instance_valid(_camera) \
+			and _camera.is_inside_tree() and _camera.get_instance_id() == _prepare_camera
+	if candidate and _contacts and _prediction.accept(actors, _contacts.promenade, delta, now, _contacts._frame):
+		_advance(delta, now, _prediction)
+	elif candidate and not _contacts and _prediction.publish(actors, _editor_walkers._crowd, delta, now):
 		_view()
 	else:
 		_step(delta, now)
 	_draw(delta)
-	if is_instance_valid(_editor_walkers):
+	if _contacts or is_instance_valid(_editor_walkers):
 		_prepare_delta = delta
 
 
@@ -332,12 +342,15 @@ func _process(_delta: float) -> void:
 	if not is_physics_processing() or not is_instance_valid(_camera) or not _camera.is_inside_tree():
 		return
 	if _prepare_delta > 0.0:
-		# Both controllers have completed the current tick. The worker
-		# can use the time until the next one without delaying rendering.
+		# The complete tick, including physical contacts, has settled.
+		# Use the interval until the next one without delaying rendering.
 		if _can_prepare():
 			if not _prediction:
-				_prediction = MotionStep.new(actors, _parked)
-			_prediction.schedule(actors, _editor_walkers._crowd, _prepare_delta, Time.get_ticks_msec())
+				_prediction = MotionStep.new(actors, _parked, _contacts != null)
+			_prepare_camera = _camera.get_instance_id()
+			var crowd := _contacts.promenade if _contacts else _editor_walkers._crowd
+			var frame := _contacts._frame if _contacts else -1
+			_prediction.schedule(actors, crowd, _prepare_delta, Time.get_ticks_msec(), frame)
 		_prepare_delta = 0.0
 	if _eye.distance_squared_to(to_local(_camera.global_position)) < .25:
 		return
@@ -366,12 +379,20 @@ func _present_vehicle(actor: Actor, dist_sq: float, delta: float) -> bool:
 func _step(delta: float, msec: int) -> void:
 	if _prediction:
 		_prediction.invalidate()
+	_advance(delta, msec)
+
+
+func _advance(delta: float, msec: int, prepared: MotionStep = null) -> void:
 	_view()
-	_index(delta)
+	_index(delta, prepared)
+	if prepared:
+		prepared.check_contacts(actors)
 	for actor in actors:
 		if not actor.active:
 			if not _in_view(actor):
 				_admit(actor)
+			continue
+		if prepared and prepared.publish_route(actor):
 			continue
 		var local := actor.physical
 		if not local and actor.finished and actor.mode in ["car", "bus"] and actor.dwell <= 0.0:

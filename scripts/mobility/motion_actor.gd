@@ -71,6 +71,42 @@ var _span := 1.35
 var _forecast := PackedVector3Array()
 
 
+## Transfer numerical movement only. Physical impulses and render state
+## stay on the live actor, whose identity is stable for the whole route.
+func copy_motion_to(target) -> void:
+	target.active = active
+	target.at = at
+	target.forward = forward
+	target.along = along
+	target.metres = metres
+	target.direction = direction
+	target.speed = speed
+	target.dwell = dwell
+	target.braking = braking
+	target.finished = finished
+	target._lane = _lane
+	target._axis = _axis
+	target._blocked_time = _blocked_time
+	if mode == "walk":
+		target._shoulders = _shoulders
+		target._waiting = _waiting
+		target._last_turn = _last_turn
+		target._kerb = _kerb
+		target._zebra = _zebra
+		target.crossing = crossing
+		target.approach = approach
+		target._wander_interval = _wander_interval
+		target._wander_from = _wander_from
+		target._wander_to = _wander_to
+	else:
+		# A catch-up tick may run the live solver while a missed preview
+		# is still finishing. Its mutable merge cache must never alias.
+		if not _forecast.is_empty():
+			target._forecast = _forecast.duplicate()
+		elif not target._forecast.is_empty():
+			target._forecast.clear()
+
+
 func vehicle_size(vehicle_id: String, factor := 1.0) -> bool:
 	id = vehicle_id
 	if id == TRAIN:
