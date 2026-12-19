@@ -6,6 +6,7 @@ uniform sampler2D panorama : source_color, repeat_enable, filter_linear_mipmap;
 uniform float yaw = 0.21;
 uniform vec3 sun_vector;
 uniform float twilight = 0.0;
+uniform float night = 0.0;
 
 void sky() {
 	vec2 at = vec2(SKY_COORDS.x + yaw, clamp(SKY_COORDS.y, 0.003, 0.997));
@@ -39,7 +40,10 @@ void sky() {
 		sky_color += vec3(7.0, 5.2, 3.2) * visibility * disc;
 	}
 	if (twilight > 0.0) {
-		sky_color = mix(sky_color, twilight_sky(EYEDIR, sun, cloud, luma), twilight);
+		vec3 dusk = twilight_sky(EYEDIR, sun, cloud, luma);
+		vec3 dark = mix(vec3(0.026, 0.038, 0.075), vec3(0.002, 0.005, 0.021), height);
+		dark += vec3(0.014, 0.018, 0.032) * cloud * luma;
+		sky_color = mix(sky_color, mix(dusk, dark, night), twilight);
 	}
 	COLOR = coastal_output(sky_color);
 }

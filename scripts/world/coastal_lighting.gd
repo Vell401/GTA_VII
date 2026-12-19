@@ -1,5 +1,6 @@
 extends Node3D
 
+const Clock := preload("res://scripts/world/time_of_day.gd")
 const Surfaces := preload("res://scripts/world/surface_materials.gd")
 const ShopfrontLighting := preload("res://scripts/world/shopfront_lighting.gd")
 const MAX_LAMPS := 14
@@ -16,6 +17,7 @@ const KIT_FIXTURES := {
 }
 
 var evening := false
+var time_minutes := Clock.DAY_MINUTES
 var road_lamps_only := false
 var _environment: Environment
 var _sun: DirectionalLight3D
@@ -50,7 +52,6 @@ func _ready() -> void:
 	sky_material.shader = preload("res://shaders/coastal_sky.gdshader")
 	sky_material.set_shader_parameter("panorama", Surfaces.SKY)
 	sky_material.set_shader_parameter("yaw", Surfaces.SKY_OFFSET)
-	sky_material.set_shader_parameter("sun_vector", Surfaces.SUN)
 	var sky := Sky.new()
 	sky.sky_material = sky_material
 	sky.radiance_size = Sky.RADIANCE_SIZE_256
@@ -59,6 +60,8 @@ func _ready() -> void:
 	_environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	_environment.tonemap_mode = Environment.TONE_MAPPER_ACES
 	_environment.adjustment_enabled = true
+	_environment.adjustment_contrast = 1.035
+	_environment.adjustment_saturation = 1.045
 	_environment.fog_enabled = true
 	_environment.ssao_enabled = _forward_plus
 	_environment.ssao_radius = 1.45
@@ -79,7 +82,7 @@ func _ready() -> void:
 	_sun.directional_shadow_blend_splits = true
 	set_flight_shadows(false)
 	add_child(_sun)
-	_sun.look_at_from_position(Surfaces.SUN * 120.0, Vector3.ZERO)
+	set_process(DisplayServer.get_name() != "headless")
 	set_evening("--evening" in OS.get_cmdline_user_args())
 
 
@@ -120,31 +123,30 @@ func set_flight_shadows(active: bool) -> void:
 
 
 func set_evening(active: bool) -> void:
+	set_time_minutes(Clock.EVENING_MINUTES if active else Clock.DAY_MINUTES)
+
+
+func set_time_minutes(minutes: int) -> void:
+	time_minutes = clampi(minutes, 0, Clock.MINUTES_PER_DAY - 1)
+	var active := Clock.is_evening(time_minutes)
+	if not road_lamps_only:
+		Clock.apply(time_minutes, _environment, _sun, _forward_plus)
+		_environment.fog_light_color = Color("#5b6981") if active else Color("#b0c9df")
+		_environment.fog_light_energy = 1.0 if active else 0.79
+		_environment.fog_density = 0.00024 if active else 0.00019
+		_environment.fog_sun_scatter = 0.0 if active else 0.12
+		_environment.fog_sky_affect = 0.025
+		_environment.glow_enabled = active and _forward_plus
+	# Windows, road lightmaps and the selection of local lights only change
+	# when crossing dusk or dawn, even while scrubbing through the whole day.
+	if evening == active:
+		return
 	evening = active
 	_until_update = 0.0
 	if road_lamps_only:
 		_refresh_lamps()
 		return
 	_notify_road_networks()
-	RenderingServer.global_shader_parameter_set("city_twilight", 1.0 if evening else 0.0)
-	_environment.sky.sky_material.set_shader_parameter("twilight", 1.0 if evening else 0.0)
-	_environment.ambient_light_color = Color("#99afd8") if evening else Color("#c1cee4")
-	_environment.ambient_light_sky_contribution = 0.16 if evening else 0.29
-	_environment.ambient_light_energy = 0.24 if evening else (0.47 if _forward_plus else 0.43)
-	_environment.tonemap_exposure = 0.90 if evening else 0.86
-	_environment.adjustment_contrast = 1.035
-	_environment.adjustment_saturation = 1.045
-	_environment.fog_light_color = Color("#5b6981") if evening else Color("#b0c9df")
-	_environment.fog_light_energy = 1.0 if evening else 0.79
-	_environment.fog_density = 0.00024 if evening else 0.00019
-	_environment.fog_sun_scatter = 0.0 if evening else 0.12
-	_environment.fog_sky_affect = 0.025
-	_environment.glow_enabled = evening and _forward_plus
-	_sun.light_color = Color("#849cdf") if evening else Color("#ffdfb8")
-	_sun.light_energy = (0.13 if _forward_plus else 0.105) if evening else (1.83 if _forward_plus else 1.10)
-	_sun.light_specular = 0.10 if evening else (0.46 if _forward_plus else 0.35)
-	_sun.shadow_enabled = not evening
-	set_process(DisplayServer.get_name() != "headless")
 	if not evening:
 		_shops.reset_lights()
 		for lamp in _lamps:
@@ -154,6 +156,9 @@ func set_evening(active: bool) -> void:
 		_headlight_cars.clear()
 	if is_processing():
 		_refresh_lamps()
+		if evening and get_tree().paused and is_instance_valid(_camera):
+			_shops.advance(ShopfrontLighting.FADE_SECONDS)
+			_update_headlights()
 
 
 func _process(delta: float) -> void:

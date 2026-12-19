@@ -1,0 +1,94 @@
+extends SceneTree
+
+const Editor := preload("res://tools/city_editor/city_editor.gd")
+const Clock := preload("res://scripts/world/time_of_day.gd")
+
+var errors: Array[String] = []
+var checks := 0
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _check(condition: bool, message: String) -> void:
+	checks += 1
+	if not condition:
+		errors.append(message)
+		push_error(message)
+
+
+func _key(code: Key) -> void:
+	var key := InputEventKey.new()
+	key.keycode = code
+	key.pressed = true
+	root.push_input(key, true)
+	key.pressed = false
+	root.push_input(key, true)
+
+
+func _run() -> void:
+	root.size = Vector2i(1280, 720)
+	var app: Editor = preload("res://scenes/city_editor.tscn").instantiate()
+	app.remember_panels = false
+	root.add_child(app)
+	var menu: PopupMenu = app.shell.menu.settings
+	for index in menu.item_count:
+		if menu.get_item_metadata(index) == "time_of_day":
+			menu.index_pressed.emit(index)
+	await process_frame
+	await process_frame
+	var control := app.panels.time_slider
+	var slider := control.slider
+	_check(slider.is_visible_in_tree() and slider.has_focus(), "Settings opens the focused time slider")
+	slider.value = 0
+	_check(app.time_minutes == 0 and control.readout.text == "00:00" and app.evening, "Midnight")
+	var night_energy := app.lighting._sun.light_energy
+	slider.value = 1440
+	_check(app.time_minutes == 1439 and control.readout.text == "23:59", "Last minute of the day")
+	_key(KEY_LEFT)
+	_check(app.time_minutes == 1438 and control.readout.text == "23:58", "Arrow keys step one minute")
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.position = slider.get_global_rect().get_center()
+	click.global_position = click.position
+	click.pressed = true
+	root.push_input(click, true)
+	click.pressed = false
+	root.push_input(click, true)
+	_check(absi(app.time_minutes - 720) <= 1 and not app.evening, "Click the middle for noon")
+	var sun := app.lighting._sun
+	var noon_height := sun.global_basis.z.y
+	_check(sun.shadow_enabled and sun.light_energy > night_energy, "Brighter daylight and shadows")
+	slider.value = 8 * 60
+	var morning := sun.global_basis.z
+	slider.value = 17 * 60
+	_check(morning.x > 0 and sun.global_basis.z.x < 0 and noon_height > morning.y, "Sun crosses the sky")
+	_key(KEY_L)
+	_check(app.time_minutes == Clock.EVENING_MINUTES and app.shell.mode_buttons.sun.button_pressed
+			and app.panels.controls.evening.button_pressed and not sun.shadow_enabled, "Evening preset")
+	app.shell.mode_buttons.sun.pressed.emit()
+	_check(app.time_minutes == Clock.DAY_MINUTES and sun.global_basis.z.is_equal_approx(Clock.AFTERNOON.normalized()),
+			"Sun button restores the original daylight direction")
+	slider.value = 18 * 60 + 47
+	var dusk := Clock.twilight(app.time_minutes)
+	_check(dusk > 0 and dusk < 1 and not app.doc.dirty and not app.doc.can_undo(), "Twilight without an edit")
+	app.command("new")
+	app.doc.add_object("palisade_bench", Vector3.ZERO)
+	app.doc.undo()
+	_check(app.time_minutes == 1127 and control.readout.text == "18:47" and app.doc.can_redo(),
+			"Time survives a new plan, edits and undo")
+	app.set_time_minutes(720)
+	var lights: Array[Dictionary] = [{"at": app.camera.global_position + Vector3.UP,
+			"beam": Vector3.DOWN, "scale": 1.0, "boulevard": false}]
+	app.lighting.follow(app.camera, lights, null)
+	app.lighting.set_process(true)
+	paused = true
+	app.set_time_minutes(10)
+	_check(not app.lighting._lamps.is_empty() and app.lighting._lamps[0].visible, "Lights switch on while paused")
+	app.set_time_minutes(720)
+	_check(app.lighting._lamps.is_empty() or not app.lighting._lamps[0].visible, "Daylight while paused")
+	paused = false
+	app.free()
+	print("TIME_OF_DAY_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))
+	quit(0 if errors.is_empty() else 1)

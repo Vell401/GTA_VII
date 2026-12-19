@@ -41,7 +41,10 @@ var walkers := Walkers.new()
 var motion := CityMotion.new()
 var files := FileDialog.new()
 var confirm := ConfirmationDialog.new()
-var evening := false
+var evening: bool:
+	get: return lighting.evening
+var time_minutes: int:
+	get: return lighting.time_minutes
 var _file_action := ""
 var _pending := ""
 var _road_revision := -1
@@ -95,7 +98,6 @@ func _ready() -> void:
 	_make_dialogs()
 	add_child(modes)
 	_connect_editor()
-	evening = OS.get_cmdline_user_args().has("--evening")
 	_replace_plan("starter")
 	shell.set_tool("select")
 	_update_history()
@@ -122,6 +124,7 @@ func _connect_editor() -> void:
 		_view_dirty = true
 		_show_hint())
 	panels.display_setting.connect(_display_setting)
+	panels.time_slider.time_changed.connect(set_time_minutes)
 	roads.commit_road.connect(func(id: String, pose: Transform3D, course: Dictionary) -> void:
 		if doc.add_road_pose(id, pose, course) < 0: notice("Не удалось добавить участок дороги."))
 	roads.hint_changed.connect(func(message: String) -> void:
@@ -260,10 +263,14 @@ func _display_setting(key: String, value: Variant) -> void:
 
 
 func _set_evening(on: bool) -> void:
-	evening = on
-	lighting.set_evening(on)
-	shell.mode_buttons.sun.set_pressed_no_signal(on)
-	panels.controls.evening.set_pressed_no_signal(on)
+	set_time_minutes(Lighting.Clock.EVENING_MINUTES if on else Lighting.Clock.DAY_MINUTES)
+
+
+func set_time_minutes(minutes: int) -> void:
+	lighting.set_time_minutes(minutes)
+	panels.time_slider.set_time_minutes(time_minutes)
+	shell.mode_buttons.sun.set_pressed_no_signal(evening)
+	panels.controls.evening.set_pressed_no_signal(evening)
 
 
 func _replace_plan(id: String) -> void:
@@ -277,7 +284,7 @@ func _replace_plan(id: String) -> void:
 		navigation.frame_from(START_EYE, START_FOCUS)
 	else:
 		navigation.frame(Vector3.ZERO, 85)
-	_set_evening(evening)
+	set_time_minutes(time_minutes)
 	_tool_changed()
 
 
@@ -463,6 +470,9 @@ func command(id: String) -> void:
 			else:
 				shell.set_focus_view(not shell.focus_view)
 		"evening": _set_evening(not evening)
+		"time_of_day":
+			shell.set_panel("view", true)
+			panels.time_slider.slider.grab_focus.call_deferred()
 		"show_fps": shell.fps_counter.set_enabled(not shell.fps_counter.visible)
 		"back":
 			if placement.planner:

@@ -109,7 +109,7 @@ func _header() -> void:
 	_menu(row, "Game", "game", [["Играть", "play"], ["Играть на плане", "play_plan"]])
 	menu.game.set_item_tooltip(0, "Начать в квартале Мареа у автодома")
 	menu.game.set_item_tooltip(1, "Проверить открытый план со всеми несохранёнными правками")
-	_menu(row, "Настройки", "settings", [[FpsCounter.CAPTION, "show_fps"]])
+	_menu(row, "Настройки", "settings", [[FpsCounter.CAPTION, "show_fps"], ["Время суток", "time_of_day"]])
 	menu.settings.set_item_as_checkable(0, true)
 	menu.settings.set_item_checked(0, fps_counter.visible)
 	fps_counter.toggled.connect(func(on: bool) -> void: menu.settings.set_item_checked(0, on))

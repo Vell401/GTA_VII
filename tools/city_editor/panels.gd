@@ -2,6 +2,7 @@ extends RefCounted
 
 const UI := preload("res://tools/city_editor/ui_style.gd")
 const Shell := preload("res://tools/city_editor/shell.gd")
+const TimeSlider := preload("res://scripts/world/time_slider.gd")
 const RoadCurve := preload("res://scripts/roads/road_curve.gd")
 const Paving := preload("res://scripts/world/paving_patch.gd")
 const PavingTool := preload("res://tools/city_editor/paving_tool.gd")
@@ -43,6 +44,7 @@ var item_title: Label
 var item_id: Label
 var scale_row: Control
 var controls := {}
+var time_slider := TimeSlider.new(UI.GOLD, UI.QUIET)
 var _sync := false
 var _groups := {}
 var _rows := {}
@@ -425,7 +427,8 @@ func show_paving(tool: PavingTool) -> void:
 
 func _view() -> void:
 	var box: VBoxContainer = shell.panes.view
-	for key: String in ["grid","snap","evening"]:
+	box.add_child(time_slider)
+	for key: String in ["evening","grid","snap"]:
 		var b := CheckButton.new()
 		b.text = {"grid":"Сетка площадки","snap":"Привязка к сетке","evening":"Вечерний свет"}[key]
 		b.focus_mode = Control.FOCUS_NONE
@@ -433,6 +436,8 @@ func _view() -> void:
 		b.toggled.connect(func(on: bool) -> void: display_setting.emit(key,on))
 		box.add_child(b)
 		controls[key] = b
+		if key == "evening":
+			box.add_child(UI.rule())
 	var step := _number_field(box, "Шаг сетки, м", .25, 16, .25)
 	step.set_value_no_signal(1.0)
 	step.value_changed.connect(func(v: float) -> void: display_setting.emit("step",v))
