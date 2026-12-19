@@ -5,6 +5,7 @@ extends RefCounted
 const Document := preload("res://tools/city_editor/document.gd")
 const Drawn := preload("res://scripts/roads/drawn_road.gd")
 const RoadCurve := preload("res://scripts/roads/road_curve.gd")
+const STATION_LENS := preload("res://shaders/street_lamp_lens.gdshader")
 const RANGE := 210.0
 const MARGIN := 16.0
 const PALETTE_SIZE := 256
@@ -48,13 +49,15 @@ class Shadow:
 			for i in range(faces.size() - 1, -1, -1):
 				indices.append(start + faces[i])
 
-	func commit(bounds: AABB) -> ArrayMesh:
+	func commit(bounds: AABB, masks: Array = []) -> ArrayMesh:
 		var arrays := []
 		arrays.resize(Mesh.ARRAY_MAX)
 		arrays[Mesh.ARRAY_VERTEX] = points
 		arrays[Mesh.ARRAY_NORMAL] = normals
 		arrays[Mesh.ARRAY_INDEX] = indices
 		var mesh := ArrayMesh.new()
+		if not masks.is_empty():
+			mesh.set("_surfaces", masks)
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		mesh.custom_aabb = bounds
 		return mesh
@@ -297,7 +300,7 @@ func attach(plan: Document, preview: Document = null) -> void:
 		var original := road.get_node_or_null(path) as MeshInstance3D
 		if not original or not original.visible or not original.visibility_parent.is_empty():
 			continue
-		if original.visibility_range_begin > 0 or original.visibility_range_end > 0:
+		if original.has_node("NearRoadShadows") or original.visibility_range_begin > 0 or original.visibility_range_end > 0:
 			continue
 		var source := original.mesh as ArrayMesh
 		if not source or source.get_surface_count() < 4 or _has_overrides(original):
@@ -308,10 +311,14 @@ func attach(plan: Document, preview: Document = null) -> void:
 			var other := preview.node_for("road", i)
 			var near := other.get_node_or_null(path) as MeshInstance3D if other else null
 			var far := other.get_node_or_null("DistantRoad") as MeshInstance3D if other else null
-			if near and near.mesh == source and far and far.has_meta(&"road_lod"):
+			if near and near.mesh == source:
 				var caster := near.get_node_or_null("NearRoadShadows") as MeshInstance3D
-				_attach_pair(original, far.mesh, caster.mesh if caster else null)
-				continue
+				if far and far.has_meta(&"road_lod"):
+					_attach_pair(original, far.mesh, caster.mesh if caster else null)
+					continue
+				if caster and caster.has_meta(&"road_lod"):
+					_attach_shadow(original, caster.mesh)
+					continue
 		if piece.id == "drawn":
 			var curve := Document.Layout.alignment(piece)
 			var tile := _tile(curve, piece.curve, source)
@@ -323,6 +330,8 @@ func attach(plan: Document, preview: Document = null) -> void:
 				_fixed[source] = _fixed_mesh(source)
 			if _fixed[source]:
 				_attach_pair(original, _fixed[source], _shadows.get(source))
+			elif _shadows.has(source):
+				_attach_shadow(original, _shadows[source])
 	# Upload the previous batch on the main thread while workers bend
 	# the next one. Release scratch buffers as we go.
 	var ready: Array[Batch] = []
@@ -377,6 +386,10 @@ func _attach_pair(original: MeshInstance3D, mesh: ArrayMesh, shadow: ArrayMesh =
 	original.get_parent().add_child(distant)
 	original.visibility_parent = original.get_path_to(distant)
 	original.visibility_changed.connect(_mirror_visibility.bind(original, distant))
+	_attach_shadow(original, shadow, distant)
+
+
+func _attach_shadow(original: MeshInstance3D, shadow: ArrayMesh, distant: MeshInstance3D = null) -> void:
 	if shadow and original.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON:
 		var caster := MeshInstance3D.new()
 		caster.name = "NearRoadShadows"
@@ -386,7 +399,8 @@ func _attach_pair(original: MeshInstance3D, mesh: ArrayMesh, shadow: ArrayMesh =
 		caster.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		caster.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 		original.add_child(caster)
-		caster.visibility_parent = caster.get_path_to(distant)
+		if distant:
+			caster.visibility_parent = caster.get_path_to(distant)
 		_switch_shadows(original, caster, _merge_shadows)
 
 
@@ -431,22 +445,40 @@ func _swatch(material: Material) -> Vector2:
 func _fixed_mesh(source: ArrayMesh) -> ArrayMesh:
 	var batch := Batch.new()
 	var shadow := Shadow.new()
+	var masks := []
+	var raw: Array = []
 	for i in source.get_surface_count():
 		var mat := source.surface_get_material(i)
 		if not mat or source.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES:
 			return null
-		var uv := _swatch(mat)
-		if not uv.is_finite():
+		# Glass and signs need their original alpha, UVs and culling. Keep
+		# the visible deck at full detail and merge only opaque shadows.
+		if mat is BaseMaterial3D and mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS:
+			if raw.is_empty():
+				raw = source.get("_surfaces")
+				for surface: Dictionary in raw:
+					if not surface.get("lods", []).is_empty():
+						return null
+			masks.append(raw[i])
+			continue
+		var uv := Vector2.ZERO
+		if masks.is_empty():
+			uv = _swatch(mat)
+			if not uv.is_finite():
+				return null
+		elif not (mat is BaseMaterial3D and mat.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED
+				or mat is ShaderMaterial and (mat.has_meta(&"road_palette") or mat.shader == STATION_LENS)):
 			return null
 		var arrays := source.surface_get_arrays(i)
 		if arrays.is_empty() or arrays[Mesh.ARRAY_NORMAL] == null or arrays[Mesh.ARRAY_INDEX] == null:
 			return null
 		shadow.append(arrays, mat)
-		if mat.resource_name == "Sealed sidewalk joint":
+		if not masks.is_empty() or mat.resource_name == "Sealed sidewalk joint":
 			continue
 		batch.append(arrays, mat.resource_name, uv, arrays[Mesh.ARRAY_INDEX])
-	_shadows[source] = shadow.commit(source.get_aabb())
-	return batch.commit(_material, source.get_aabb())
+	if source.get_surface_count() > masks.size() + 1:
+		_shadows[source] = shadow.commit(source.get_aabb(), masks)
+	return batch.commit(_material, source.get_aabb()) if masks.is_empty() else null
 
 
 func _tile(curve: RoadCurve, course: Dictionary, source: ArrayMesh) -> Batch:

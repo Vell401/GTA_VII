@@ -78,6 +78,7 @@ func _run() -> void:
 		var hit := stage.get_world_3d().direct_space_state.intersect_ray(query)
 		_check(not hit.is_empty() and hit.normal.y > .99, "Continuous driving surface")
 	_check_reentry()
+	_check_masks()
 	stage.free()
 	print("ROAD_LOD ", JSON.stringify({"sections": count, "surfaces": surfaces, "far_surfaces": count,
 			"triangles": triangles, "far_triangles": far_triangles, "errors": errors}))
@@ -86,6 +87,50 @@ func _run() -> void:
 
 func _far(i: int) -> MeshInstance3D:
 	return plan.node_for("road", i).get_node_or_null("DistantRoad") as MeshInstance3D
+
+
+func _check_masks() -> void:
+	# Use an existing deck with one masked material. Both documents share
+	# the mesh, just like a play session entered from the editor.
+	var source := original[0].mesh.duplicate() as ArrayMesh
+	var glass := StandardMaterial3D.new()
+	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+	glass.cull_mode = BaseMaterial3D.CULL_DISABLED
+	source.surface_set_material(1, glass)
+	var lens := ShaderMaterial.new()
+	lens.shader = RoadLod.STATION_LENS
+	source.surface_set_material(2, lens)
+	var stages := Node3D.new()
+	var preview: Document
+	var shared: Mesh
+	for doc: Document in [Document.new(), Document.new()]:
+		doc.add_road("avenue_straight_32", Vector3.ZERO)
+		var stage := Node3D.new()
+		stages.add_child(stage)
+		_check(doc.bind_stage(stage) == OK, "Bind masked deck")
+		var road := doc.node_for("road", 0)
+		var deck := road.get_node("avenue_straight_32") as MeshInstance3D
+		deck.mesh = source
+		var lod := RoadLod.new()
+		lod.attach(doc, preview)
+		lod.attach(doc, preview)
+		var caster := deck.get_node_or_null("NearRoadShadows") as MeshInstance3D
+		_check(not road.has_node("DistantRoad") and deck.mesh == source and deck.visibility_parent.is_empty(),
+				"Masked deck keeps its full-detail visible mesh")
+		_check(caster and caster.visibility_parent.is_empty() and caster.mesh.get_surface_count() == 2
+				and caster.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+				and deck.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				and caster.mesh.surface_get_material(0) == glass
+				and caster.mesh.surface_get_arrays(0) == source.surface_get_arrays(1)
+				and caster.mesh.get_aabb() == source.get_aabb() and (not shared or shared == caster.mesh),
+				"Share one opaque pass and preserve the original alpha mask")
+		if caster:
+			shared = caster.mesh
+			RoadLod.set_merged_shadows(doc, false)
+			_check(not caster.visible and deck.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
+					"Restore native masked shadows")
+		preview = doc
+	stages.free()
 
 
 func _check_reentry() -> void:
