@@ -237,5 +237,12 @@ func _music(player: Music) -> void:
 		peak = maxi(peak, absi(pcm.decode_s16(i)))
 	_check(peak > 4000 and peak < 32767 and absi(pcm.decode_s16(0) - pcm.decode_s16(pcm.size() - 2)) < 300,
 			"Audible recording without a click or clipping")
+	player.stop()
+	other.stop()
 	player.free()
 	other.free()
+	# The dummy mixer drains queued playback references on a wall clock,
+	# independently of Godot's accelerated --fixed-fps test ticks.
+	for block in 8:
+		OS.delay_msec(12)
+		await process_frame

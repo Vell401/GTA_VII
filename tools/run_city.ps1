@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [switch] $Check,
+    [string] $ValidateJobs,
     [switch] $Editor,
     [switch] $DevTool,
     [switch] $Compatibility,
@@ -21,8 +22,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $project = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
-if (@($Check, $Editor, $DevTool, $Villa, $Vehicles, $Aircraft, $Architecture, $ArchitectureTour, $Streetscape, $RoadKit, $ValidatePlan).Where({ $_ }).Count -gt 1) {
-    throw 'Choose one of -DevTool, -Check, -ValidatePlan, -Editor, -Villa, -Vehicles, -Aircraft, -Architecture, -ArchitectureTour, -Streetscape or -RoadKit.'
+if (@($Check, $ValidateJobs, $Editor, $DevTool, $Villa, $Vehicles, $Aircraft, $Architecture, $ArchitectureTour, $Streetscape, $RoadKit, $ValidatePlan).Where({ $_ }).Count -gt 1) {
+    throw 'Choose one of -DevTool, -Check, -ValidateJobs, -ValidatePlan, -Editor, -Villa, -Vehicles, -Aircraft, -Architecture, -ArchitectureTour, -Streetscape or -RoadKit.'
 }
 
 if (-not $GodotPath) {
@@ -113,6 +114,11 @@ if ($Compatibility) { $engineArgs += @('--rendering-method', 'gl_compatibility')
 if ($ValidatePlan) {
     $planPath = (Resolve-Path -LiteralPath $ValidatePlan).Path
     & $GodotPath @engineArgs --headless --log-file (Join-Path $logDir "validate-plan-$PID.log") --script res://tools/city_editor/validate_plan.gd -- $planPath
+    exit $LASTEXITCODE
+}
+if ($ValidateJobs) {
+    $jobs = (Resolve-Path -LiteralPath $ValidateJobs).Path
+    & $GodotPath @engineArgs --headless --log-file (Join-Path $logDir "validate-jobs-$PID.log") --script res://tools/game/session/check_jobs.gd -- $jobs
     exit $LASTEXITCODE
 }
 if ($Check) {
