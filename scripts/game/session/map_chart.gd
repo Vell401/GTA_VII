@@ -18,6 +18,13 @@ var _unit := 1.0
 var _project := Transform2D.IDENTITY
 
 
+func _init() -> void:
+	# The HUD oversamples text, but this layer has only vector geometry.
+	# Inheriting that setting invalidates the whole chart on each change
+	# in driving speed, even when present() only scales the cached canvas.
+	oversampling_with_scale = CanvasItem.OVERSAMPLING_WITH_SCALE_DISABLED
+
+
 func present(data: Data, center: Vector2, frame: Vector2, zoom: float) -> void:
 	var view := Rect2(center - frame * .5 / zoom, frame / zoom)
 	if _data != data or not _area.encloses(view) or absf(zoom / _unit - 1.0) > .25:

@@ -8,6 +8,7 @@ const START := Vector3(1530, 5, -840)
 
 var checks := 0
 var errors: Array[String] = []
+var chart_draws := 0
 
 
 class Jet extends Map.Ports.Air:
@@ -36,6 +37,7 @@ func _run() -> void:
 	screen.add_child(overlay)
 	overlay.size = Vector2(1280, 720)
 	overlay.scale = Vector2.ONE * 2
+	overlay.oversampling_with_scale = CanvasItem.OVERSAMPLING_WITH_SCALE_ENABLED
 	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var map := Map.new()
 	overlay.add_child(map)
@@ -76,6 +78,7 @@ func _run() -> void:
 	var bank: Vector2 = Data.Catalog.HarborProfile.SHORE[0]
 	var basin := plan.harbor_poses()[0]
 	_check(shore.points[0].is_equal_approx(Data.xz(basin * Vector3(bank.x, 0, bank.y))), "Rotated basin")
+	await _accelerate(map)
 	_view(map, screen)
 	plan.terrain.clear()
 	plan.title = "Квартал у западной набережной ".repeat(9)
@@ -98,6 +101,24 @@ func _run() -> void:
 	_sections()
 	print("MINIMAP_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))
 	quit(0 if errors.is_empty() else 1)
+
+
+func _accelerate(map: Map) -> void:
+	var chart := map._chart
+	chart.draw.connect(func(): chart_draws += 1)
+	await process_frame
+	await process_frame
+	var before := chart_draws
+	var original := chart._area
+	for step in range(1, 6):
+		var center := map.location + Vector2.RIGHT * step
+		chart.present(map.data, center, map._clip.size, map._zoom * (1.0 - .02 * step))
+		await process_frame
+		_check((chart.transform * (chart._project * center)).distance_to(map._clip.size * .5) < .01,
+				"Chart tracks the driver during smooth zoom")
+	_check(chart._area == original and chart_draws == before,
+			"Zooming inside the cached area must not redraw the city")
+	map._present()
 
 
 func _view(map: Map, screen: SubViewport) -> void:
