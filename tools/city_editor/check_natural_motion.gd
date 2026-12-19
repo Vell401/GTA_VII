@@ -401,10 +401,14 @@ func _vehicle_forecast() -> void:
 	for circuit in [false, true]:
 		row.loop = circuit
 		var car := _new_actor(Course.new(row), 12)
+		var worker := _new_actor(car.path, 12)
 		var inside := true
 		for i in 401:
 			car.place(lerpf(car.first, car.last, i / 400.0))
 			var bounds := car.path.forecast_bounds(car.along)
+			car.copy_motion_to(worker)
+			inside = inside and car._forecast_box() == bounds.expand(car.at) \
+					and worker._forecast_box() == car._forecast_box()
 			for point in car._predict():
 				inside = inside and bounds.has_point(point)
 		_expect(inside, "Forecast stays inside its bounds over bends, a slope and a loop join")
@@ -416,6 +420,19 @@ func _vehicle_forecast() -> void:
 	side.place(10)
 	_expect(main._yield_distance(side) == INF and side._yield_distance(main) < INF,
 			"Keep right of way when two trajectories cross within the forecast")
+	var bus := _new_actor(Course.new(_line("bus")), 3)
+	var consistent := true
+	for angle in 12:
+		bus.forward = Vector3.RIGHT.rotated(Vector3.UP, angle * PI / 12.)
+		for offset in range(-48, 49):
+			bus.at = main.at + Vector3(offset * .25, 0, 1.1)
+			consistent = consistent and (main._blocked([bus], true) != null) == main.overlaps(bus, .05)
+	_expect(consistent, "Broad phase preserves contact with a turning bus")
+	var walker := _new_actor(Course.new(_line()), 4)
+	walker.at = main.at + Vector3.RIGHT * 12.
+	walker.crossing = {"mode": "walk", "at": main.at, "forward": Vector3.RIGHT,
+			"height": 1.8, "half_width": 2., "half_length": 3.}
+	_expect(main._blocked([walker], false) == walker, "A reserved crossing can extend beyond its walker")
 
 
 func _transport() -> void:

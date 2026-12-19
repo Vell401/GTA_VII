@@ -69,11 +69,14 @@ var _axis := Vector3.FORWARD
 var _shoulders := 0.0
 var _span := 1.35
 var _forecast := PackedVector3Array()
+var _forecast_extent := AABB()
+var _extent_ready := false
 
 
 ## Transfer numerical movement only. Physical impulses and render state
 ## stay on the live actor, whose identity is stable for the whole route.
 func copy_motion_to(target) -> void:
+	target._extent_ready = false
 	target.active = active
 	target.at = at
 	target.forward = forward
@@ -254,6 +257,7 @@ func _face_walk(delta: float) -> void:
 
 
 func _pose(s: float, lane: float) -> void:
+	_extent_ready = false
 	if not _forecast.is_empty():
 		_forecast.clear()
 	along = fposmod(s, path.length) if path.loop else clampf(s, first, last)
@@ -325,8 +329,12 @@ func _predict() -> PackedVector3Array:
 
 
 func _forecast_box() -> AABB:
-	# The first sample is the actual vehicle position, even off its lane.
-	return path.forecast_bounds(along).expand(at if _forecast.is_empty() else _forecast[0])
+	# All neighbours of this car query the same road interval this tick.
+	# Include the current position separately, since a contact can move it.
+	if not _extent_ready:
+		_forecast_extent = path.forecast_bounds(along)
+		_extent_ready = true
+	return _forecast_extent.expand(at if _forecast.is_empty() else _forecast[0])
 
 
 ## Anticipate a merge or a turn across another lane before both bumpers
@@ -337,10 +345,11 @@ func _yield_distance(other) -> float:
 		return INF
 	var mine := _predict()
 	var theirs: PackedVector3Array = other._predict()
+	var squared := clearance * clearance
 	for i in mine.size():
 		for j in range(i + 1):
-			var they_arrive := mine[i].distance_squared_to(theirs[j]) < clearance * clearance
-			var we_arrive := mine[j].distance_squared_to(theirs[i]) < clearance * clearance
+			var they_arrive := mine[i].distance_squared_to(theirs[j]) < squared
+			var we_arrive := mine[j].distance_squared_to(theirs[i]) < squared
 			if they_arrive or we_arrive:
 				if not they_arrive or (we_arrive and number < other.number):
 					return INF
@@ -544,7 +553,14 @@ func _clearance(neighbours: Array) -> float:
 
 
 func _blocked(neighbours: Array, entering: bool):
+	var vehicle := mode in ROAD_VEHICLES and crossing.is_empty()
 	for other in neighbours:
+		# The clearance search looks 29 metres ahead. Most participants in
+		# that range cannot overlap the new pose even on its first axis.
+		if vehicle and other.crossing.is_empty():
+			var delta: Vector3 = other.at - at
+			if absf(delta.dot(forward)) > half_length + other.half_length + other.half_width + .06:
+				continue
 		var pedestrian: bool = mode == "walk" and other.mode in PEDESTRIANS
 		var occupied: bool = not pedestrian and entering and not crossing.is_empty() and other.overlaps(crossing, .1)
 		var solid: bool = not physical or other.id == TRAIN or (other.active and not other.physical)
