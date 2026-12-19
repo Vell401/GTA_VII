@@ -37,7 +37,7 @@ func _run() -> void:
 		elif profile not in ["arc", "kelp"]:
 			_loop("load_" + profile)
 			_loop("pull_" + profile)
-	for key in ["road", "rubber", "wake", "track", "wind", "passby", "reverse", "pant",
+	for key in ["road", "rubber", "wake", "track", "wind", "passby", "reverse",
 			"fountain", "wheel", "waterline", "loose", "scrub", "air_car", "coast_light",
 			"coast_deep", "coast_heavy", "hydraulic"]:
 		_loop(key)
@@ -62,6 +62,7 @@ func _run() -> void:
 		var clip := Sounds.clip("ui_" + id)
 		_check(clip.get_length() < .25 and Menu.LEVELS[id] <= -16, id)
 	_check(Menu.LEVELS.browse < Menu.LEVELS.accept, "Quiet selection")
+	_check_sprint()
 	var ui := Menu.new()
 	root.add_child(ui)
 	paused = true
@@ -100,6 +101,24 @@ func _run() -> void:
 	print("SOUNDSCAPE_CHECK ", JSON.stringify({"checks": _checks, "errors": _errors,
 			"models": fleet.entries.size(), "profiles": profiles.size()}))
 	quit(0 if _errors.is_empty() else 1)
+
+
+func _check_sprint() -> void:
+	var runner := preload("res://scripts/game/player/avatar.gd").new()
+	root.add_child(runner)
+	# Exercise the sustained run and the transition back to rest. A footfall
+	# uses the main player. The only secondary sound allowed here is clothing.
+	for frame in 540:
+		var speed := 6.0 if frame < 390 else 0.0
+		runner.animate(Vector3.FORWARD * speed, true, 1.0 / 60)
+	var feet := runner._steps
+	_check(feet.stream != null and feet.stream.resource_path.get_file().begins_with("step_run"),
+			"Sprint retains running footsteps")
+	var quiet := true
+	for child: AudioStreamPlayer in feet.get_children():
+		quiet = quiet and child.stream == Sounds.clip("cloth")
+	_check(quiet, "No extra voice during sprint or recovery")
+	runner.free()
 
 
 func _check_driving(fleet: Fleet) -> void:

@@ -8,8 +8,6 @@ const LAND_DB := -20.0
 const PASSER_DB := -31.0
 var _rng := RandomNumberGenerator.new()
 var _last := 0
-var _effort := 0.0
-var _pant: AudioStreamPlayer
 var _airtime := 0.0
 var _stride := 0.0
 
@@ -29,11 +27,9 @@ func reset() -> void:
 	stop()
 	_stride = 0.0
 	_airtime = 0.0
-	_effort = 0.0
 	for child: AudioStreamPlayer in get_children():
 		child.stop()
-		if child != _pant:
-			child.queue_free()
+		child.queue_free()
 
 
 static func surface(body: Node3D, feet: Vector3) -> String:
@@ -74,21 +70,6 @@ func contact(run: float, landing: bool) -> void:
 func takeoff() -> void:
 	stop()
 	Sounds.one(self, "jump", -28.0)
-
-
-func effort(run: float, delta: float) -> void:
-	_effort = move_toward(_effort, 5.0 if run > .74 else 0.0, delta * (1.0 if run > .74 else 2.4))
-	if _effort > 2.0 and run > .74:
-		if not _pant:
-			_pant = Sounds.voice(self, "pant")
-		if not _pant.playing:
-			_pant.play()
-	if _pant and _pant.playing:
-		Sounds.blend(_pant, .095 * smoothstep(2.0, 5.0, _effort), 1.0, 1.0 - exp(-6.0 * delta))
-		if _effort <= 2.0:
-			_pant.stop()
-			_pant.volume_db = -70
-			Sounds.one(self, "breath", -23.0)
 
 
 ## Walkthrough cameras have no animated avatar. Use distance instead of input.

@@ -70,7 +70,6 @@ func animate(motion: Vector3, grounded: bool, delta: float, reaction: Reaction =
 		rotation.y = rotate_toward(rotation.y, yaw, 12.0 * delta)
 	_gait = move_toward(_gait, smoothstep(0.08, 1.1, speed), delta * 7.5)
 	_run = move_toward(_run, smoothstep(1.95, 5.85, speed), delta * 4.5)
-	_steps.effort(_run, delta)
 	if falling and grounded and reaction.take_landing():
 		Footsteps.Sounds.one(_steps, "land1", Footsteps.LAND_DB, .93)
 	if not falling and grounded and _air > 0.8:
