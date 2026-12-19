@@ -215,9 +215,20 @@ func _obstacles() -> void:
 
 
 func _transit() -> void:
+	var original := camera.transform
+	camera.position = Vector3(-650, 360, -2450)
 	doc.add_road("street_bus_bay", Vector3.ZERO)
 	_apply([{"mode": "bus", "points": [[0, 1.8], [56, 1.8]]}])
 	var bus := motion.actors[0]
+	var reserved := motion._fleet._models.get(bus.id) as Motion.Fleet.Model
+	_expect(reserved and reserved.body.mesh.visible_instance_count == 0
+			and reserved.distant.mesh.visible_instance_count == 0 and reserved.wheels.mesh.visible_instance_count == 0,
+			"Prepare the scheduled bus during loading without showing it offsite")
+	camera.transform = original
+	motion._view()
+	motion._draw(0.0)
+	_expect(reserved and motion._fleet._models[bus.id] == reserved and bus.presented,
+			"The first approach reuses the bus batches")
 	var visited := false
 	for i in 480:
 		motion._step(1.0 / 30.0, 0)
@@ -229,9 +240,16 @@ func _transit() -> void:
 	for id: String in ["avenue_monorail_straight_32", "avenue_monorail_exit"]:
 		var port := doc.layout.port_at(doc.layout.pieces.size() - 1, 1)
 		doc.layout.add_piece(id, Layout.snap(id, 0, port))
+	camera.position = Vector3(-650, 360, -2450)
 	_apply([{"mode": "rail", "points": [[12, 11.5, 13.2], [48, 11.5, 13.2], [84, 11.5, 13.2]]}])
 	var train := motion.actors[0]
+	var ready := motion._trains.get(train) as Motion.Train
+	_expect(ready and not ready.visible and ready.model != null, "Prepare a hidden train before its first approach")
+	camera.transform = original
+	motion._view()
+	motion._draw(0.0)
 	var model := motion._trains[train]
+	_expect(ready == model and model.visible, "The same train becomes visible in range")
 	_expect(train.id == "ocean_line_train" and is_equal_approx(model.position.y, 11.427)
 			and model.find_child("LeadShell", true, false) != null, "Ocean Line on Northspan guideway")
 	var served := false

@@ -95,6 +95,14 @@ func reserve(actor: Actor) -> void:
 	_paint[actor] = paint.srgb_to_linear()
 
 
+## Reserve all slots before allocating the shared meshes. Their visible
+## counts stay at zero until the camera approaches an active vehicle.
+func prepare() -> void:
+	for id: String in _capacity:
+		if not _models.has(id):
+			_models[id] = Model.new(self, id, _capacity[id], _distant_finish)
+
+
 func retire(actor: Actor) -> void:
 	var group := _models[actor.id]
 	if group.body:
@@ -105,7 +113,7 @@ func retire(actor: Actor) -> void:
 
 func draw(actor: Actor, dist_sq: float, delta: float) -> void:
 	if not _models.has(actor.id):
-		_models[actor.id] = Model.new(self, actor.id, _capacity[actor.id], _distant_finish)
+		prepare()
 	var group := _models[actor.id]
 	if not group.body:
 		return

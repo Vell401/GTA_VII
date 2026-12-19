@@ -195,18 +195,22 @@ func _start(doc = null) -> void:
 					_fleet.name = "Traffic"
 					add_child(_fleet)
 				_fleet.reserve(actor)
+			elif actor.mode == "rail":
+				# Prepare the carriages and destination panel off camera.
+				# The first approach must not load a train in the physics tick.
+				var train := Train.new()
+				train.name = "OceanLine%d" % _trains.size()
+				train.hide()
+				add_child(train)
+				train.follow(actor)
+				_trains[actor] = train
+	if _fleet:
+		_fleet.prepare()
 	if not walker_keys.is_empty():
 		_crowd = Crowd.new()
 		_crowd.name = "RouteWalkers"
 		add_child(_crowd)
 		_crowd.setup_controlled(walker_keys.size(), _player, traffic_seed, walker_keys)
-		var bounds := AABB()
-		for actor in actors:
-			if actor.mode == "walk":
-				for p in actor.path.points:
-					bounds = bounds.expand(p)
-		for batch: MultiMeshInstance3D in _crowd.get_children():
-			batch.multimesh.custom_aabb = bounds.grow(3.0)
 	_view()
 	_index()
 	var placement := RandomNumberGenerator.new()
@@ -438,11 +442,6 @@ func _draw(delta: float) -> void:
 					heading = heading.rotated(Vector3.UP, PI * (1.0 - smoothstep(0.0, .5, actor.dwell)))
 				_crowd.draw_walker(index, actor.at, heading, actor.metres, actor.speed, dist_sq, actor.reaction)
 			"rail":
-				if not _trains.has(actor):
-					var train := Train.new()
-					train.name = "OceanLine%d" % _trains.size()
-					add_child(train)
-					_trains[actor] = train
 				_trains[actor].show()
 				_trains[actor].follow(actor)
 		actor.presented = true
