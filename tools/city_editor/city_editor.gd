@@ -84,6 +84,7 @@ func _ready() -> void:
 	add_child(navigation)
 	navigation.setup(stage, camera, canvas)
 	stage.add_child(walkers)
+	motion.enable_editor_preview(walkers)
 	add_child(roads)
 	roads.setup(stage, camera, canvas, doc, ground)
 	canvas.add_child(outline)

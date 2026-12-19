@@ -12,14 +12,18 @@ class Promenade extends Crowd:
 	var walkers: Array[Actor] = []
 	var variation: float
 	var offsets := PackedVector3Array()
+	var prepared_frame := -1
 
 	func pace_for(actor: Actor) -> float:
+		return pace_at(actor, _time)
+
+	func pace_at(actor: Actor, clock: float) -> float:
 		var person := _people[actor.number]
 		if actor.finished:
 			return 1.0 - variation * .28 * person.pause / 25.0
 		if person.pause < 6.0 * variation:
 			# A few strollers linger, each on a different schedule.
-			var cycle := fposmod(_time + person.phase * 4.0, 25.0 + person.pause)
+			var cycle := fposmod(clock + person.phase * 4.0, 25.0 + person.pause)
 			return 1.0 - smoothstep(9.55, 10.0, cycle) * (1.0 - smoothstep(12.0, 12.55, cycle))
 		return 1.0
 
@@ -29,7 +33,7 @@ class Promenade extends Crowd:
 			var pace := 1.0
 			if not _controlled:
 				pace = pace_for(actor)
-				if step_time > 0.0 and pace > 0.0:
+				if prepared_frame != _frame and step_time > 0.0 and pace > 0.0:
 					actor.advance(step_time * pace, 0, NO_NEIGHBOURS)
 			if Vector2(actor.at.x - eye.x, actor.at.z - eye.z).length_squared() > radius_sq:
 				continue

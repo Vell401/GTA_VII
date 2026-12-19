@@ -7,10 +7,12 @@ const Actor := preload("res://scripts/mobility/motion_actor.gd")
 const Course := preload("res://scripts/mobility/motion_path.gd")
 const Crowd := preload("res://scripts/life/pedestrians.gd")
 const Contacts := preload("res://scripts/mobility/traffic_contacts.gd")
+const PreviewWalkers := preload("res://tools/city_editor/preview_walkers.gd")
+const MotionStep := preload("res://scripts/mobility/motion_step.gd")
 const Fleet := preload("res://scripts/mobility/traffic_fleet.gd")
 const Train := preload("res://scripts/mobility/line_train.gd")
 const CAPACITY := {"walk": 224, "car": 96, "bus": 64, "rail": 8}
-const CELL := 30.0
+const PREVIEW_MIN_ACTORS := 48
 const RANGE_MARGIN := 12.0
 
 ## Scene exports contain resolved paths, never AStar ids, transient agents,
@@ -31,15 +33,50 @@ var _trains: Dictionary[Actor, Train] = {}
 var _parked: Array[Actor] = []
 var _drivers: Dictionary[Actor, Node3D] = {}
 var _observer := Actor.new()
-var _cells: Dictionary[Vector2i, Array] = {}
-var _near: Array[Actor] = []
+var _grid := MotionStep.Grid.new()
+var _near := _grid.near
 var _eye := Vector3.ZERO
 var _radius := 0.0
 var _contacts: Contacts
+var _editor_walkers: PreviewWalkers
+var _prediction: MotionStep
+var _prepare_delta := 0.0
+
+
+func enable_editor_preview(walkers: PreviewWalkers) -> void:
+	_stop_preview()
+	if OS.get_processor_count() < 4:
+		return
+	_editor_walkers = walkers
+	# Publish the next walk before Promenade draws this physics frame.
+	process_physics_priority = -1
+
+
+func _can_prepare() -> bool:
+	return is_instance_valid(_editor_walkers) and _editor_walkers.is_inside_tree() \
+			and actors.size() >= PREVIEW_MIN_ACTORS \
+			and is_instance_valid(_capsule) and _capsule.disabled \
+			and not _contacts and _drivers.is_empty()
+
+
+func _stop_preview() -> void:
+	_prepare_delta = 0.0
+	if _prediction:
+		_prediction.close()
+		_prediction = null
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_EXIT_TREE:
+		_stop_preview()
+	elif _prediction and (what == NOTIFICATION_DISABLED or what == NOTIFICATION_PAUSED):
+		_prepare_delta = 0.0
+		_prediction.close()
 
 
 ## The editor and exported previews have no live chassis or player.
 func enable_contacts(promenade: Contacts.Promenade = null) -> void:
+	_stop_preview()
 	_contacts = Contacts.new(promenade)
 
 
@@ -87,13 +124,14 @@ func _read_plan(doc, resolved: Array[Dictionary] = []) -> bool:
 
 
 func _clear() -> void:
+	_stop_preview()
 	set_process(false)
 	set_physics_process(false)
 	for actor in actors:
 		actor.active = false
 	actors.clear()
 	_trains.clear()
-	_cells.clear()
+	_grid.cells.clear()
 	_near.clear()
 	_parked.clear()
 	_drivers.clear()
@@ -195,7 +233,7 @@ func _view() -> void:
 
 
 func _index(delta := 0.0) -> void:
-	_cells.clear()
+	_grid.cells.clear()
 	for actor in _drivers:
 		var target := _drivers[actor]
 		if is_instance_valid(target) and target.is_inside_tree():
@@ -231,35 +269,12 @@ func _index(delta := 0.0) -> void:
 			_insert(actor)
 
 
-static func _cell(at: Vector3) -> Vector2i:
-	return Vector2i(floori(at.x / CELL), floori(at.z / CELL))
-
-
 func _insert(actor: Actor) -> void:
-	var cell := _cell(actor.at)
-	if _cells.has(cell):
-		_cells[cell].append(actor)
-	else:
-		_cells[cell] = [actor]
+	_grid.insert(actor)
 
 
 func _nearby(actor: Actor) -> void:
-	_near.clear()
-	var radius := 110.0 if actor.mode == "rail" else 29.0
-	if actor.mode == "walk" and actor.approach.is_empty() and actor.crossing.is_empty():
-		radius = 7.0
-	var center := actor.at
-	var low := _cell(center - Vector3.ONE * radius)
-	var high := _cell(center + Vector3.ONE * radius)
-	var radius_sq := radius * radius
-	for x in range(low.x, high.x + 1):
-		for z in range(low.y, high.y + 1):
-			var cell := Vector2i(x, z)
-			if not _cells.has(cell):
-				continue
-			for other: Actor in _cells[cell]:
-				if other != actor and other.at.distance_squared_to(center) <= radius_sq:
-					_near.append(other)
+	_grid.nearby(actor)
 
 
 func _admit(actor: Actor) -> bool:
@@ -301,8 +316,14 @@ func _in_view(actor: Actor) -> bool:
 
 
 func _physics_process(delta: float) -> void:
-	_step(delta, Time.get_ticks_msec())
+	var now := Time.get_ticks_msec()
+	if _prediction and _can_prepare() and _prediction.publish(actors, _editor_walkers._crowd, delta, now):
+		_view()
+	else:
+		_step(delta, now)
 	_draw(delta)
+	if is_instance_valid(_editor_walkers):
+		_prepare_delta = delta
 
 
 func _process(_delta: float) -> void:
@@ -310,6 +331,14 @@ func _process(_delta: float) -> void:
 	# physics ticks. Reclassify only the cars, without another movement step.
 	if not is_physics_processing() or not is_instance_valid(_camera) or not _camera.is_inside_tree():
 		return
+	if _prepare_delta > 0.0:
+		# Both controllers have completed the current tick. The worker
+		# can use the time until the next one without delaying rendering.
+		if _can_prepare():
+			if not _prediction:
+				_prediction = MotionStep.new(actors, _parked)
+			_prediction.schedule(actors, _editor_walkers._crowd, _prepare_delta, Time.get_ticks_msec())
+		_prepare_delta = 0.0
 	if _eye.distance_squared_to(to_local(_camera.global_position)) < .25:
 		return
 	_view()
@@ -335,6 +364,8 @@ func _present_vehicle(actor: Actor, dist_sq: float, delta: float) -> bool:
 
 
 func _step(delta: float, msec: int) -> void:
+	if _prediction:
+		_prediction.invalidate()
 	_view()
 	_index(delta)
 	for actor in actors:

@@ -16,6 +16,29 @@ class PassingProbe extends Preview.Crowd:
 		return at + Vector3.RIGHT
 
 
+## Drive the real editor callbacks manually so the next submission can be
+## interrupted by a camera change, a document edit or a second physics tick.
+class EditorProbe extends Motion:
+	var synchronous := 0
+
+	func _physics_process(_dt: float) -> void:
+		pass
+
+	func _process(_dt: float) -> void:
+		pass
+
+	func _step(delta: float, msec: int) -> void:
+		synchronous += 1
+		super._step(delta, msec)
+
+	func tick(delta: float) -> void:
+		super._physics_process(delta)
+		_editor_walkers._crowd._physics_process(delta)
+
+	func submit() -> void:
+		super._process(1.0 / 165.0)
+
+
 var doc := Document.new()
 var motion := Motion.new()
 var camera := Camera3D.new()
@@ -53,6 +76,7 @@ func _run() -> void:
 	_paints()
 	_fleet_visibility()
 	_empty()
+	await _editor_preview()
 	print("CITY_MOTION checks=%d failed=%d" % [checks, failed])
 	quit(1 if failed else 0)
 
@@ -435,3 +459,67 @@ func _fleet_visibility() -> void:
 	_expect(not camera.is_position_in_frustum(edge + Vector3.RIGHT * .3) and city._in_view(b),
 			"A visible flank keeps a completed trip in the scene until the whole vehicle leaves the frame")
 	city.free()
+
+
+func _editor_preview() -> void:
+	const DT := 1.0 / 60.0
+	var preview := Preview.new()
+	root.add_child(preview)
+	var rows := [{"points": [[-90, 0, 0], [90, 0, 0]], "count": 12}]
+	preview.refresh(rows, player, camera)
+	preview._crowd.set_physics_process(false)
+	var capsule := CollisionShape3D.new()
+	capsule.shape = CapsuleShape3D.new()
+	capsule.disabled = true
+	player.add_child(capsule)
+	var city := EditorProbe.new()
+	root.add_child(city)
+	city.enable_editor_preview(preview)
+	var ring := PackedVector3Array([Vector3(-100, 0, -80), Vector3(100, 0, -80),
+			Vector3(100, 0, 80), Vector3(-100, 0, 80), Vector3(-100, 0, -80)])
+	city.refresh(Document.new(), camera, player, [{"mode": "car", "loop": true, "points": ring,
+			"signals": [], "stops": PackedFloat32Array(), "count": Motion.PREVIEW_MIN_ACTORS}])
+	if not city._editor_walkers:
+		_expect(not city._can_prepare(), "Low-core hosts keep the synchronous path")
+		city.free()
+		capsule.free()
+		preview.free()
+		return
+	var witness := city.actors[0]
+	city.tick(DT)
+	city.submit()
+	var job := city._prediction
+	_expect(job != null and job._task >= 0, "A large orbit view prepares its next tick")
+	if job and job._task >= 0:
+		while not WorkerThreadPool.is_task_completed(job._task):
+			await process_frame
+		var expected := job._routes[0].at
+		var distance := job._walkers[0].metres
+		camera.position += Vector3(36, 20, -35)
+		city.tick(DT)
+		_expect(witness == city.actors[0] and witness.at == expected and city._eye == camera.position
+				and preview._crowd.walkers[0].metres == distance, "Publish one step and draw from the latest camera")
+		city.submit()
+		capsule.disabled = false
+		var previous := city.synchronous
+		city.tick(DT)
+		_expect(city.synchronous == previous + 1 and city._observer.mode == "player",
+				"Walking immediately restores live contacts")
+		capsule.disabled = true
+		city.submit()
+		city.process_mode = Node.PROCESS_MODE_DISABLED
+		_expect(job._task == -1, "Opening a play session drains outstanding editor work")
+		city.process_mode = Node.PROCESS_MODE_INHERIT
+		city.tick(DT)
+		city.submit()
+		preview.refresh(rows, player, camera, 81)
+		preview._crowd.set_physics_process(false)
+		previous = city.synchronous
+		city.tick(DT)
+		_expect(city.synchronous == previous + 1, "A replacement promenade cannot receive the old cast's poses")
+		city.submit()
+		city._clear()
+		_expect(job._task == -1 and city.actors.is_empty(), "Deleting routes joins the worker before clearing actors")
+	city.free()
+	capsule.free()
+	preview.free()
