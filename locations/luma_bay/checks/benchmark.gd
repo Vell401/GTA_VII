@@ -1,7 +1,8 @@
 extends SceneTree
 
 ## Compare the same island on the same machine. Headless measures the
-## editor → play → editor path. A display measures a standalone session.
+## editor → play → editor path. With a display, --from-editor measures
+## that same path and the default measures a standalone session.
 const Document := preload("res://tools/city_editor/document.gd")
 const Session := preload("res://scripts/game/session.gd")
 const PLAN := "res://locations/luma_bay/island.json"
@@ -31,7 +32,8 @@ func _run() -> void:
 		"gpu": RenderingServer.get_video_adapter_name(), "size": str(root.size),
 		"vsync": DisplayServer.window_get_vsync_mode(), "max_fps": Engine.max_fps,
 	}))
-	var ok: bool = await _editor() if headless else await _game()
+	var from_editor := headless or "--from-editor" in OS.get_cmdline_user_args()
+	var ok: bool = await _editor() if from_editor else await _game()
 	if not ok:
 		push_error("Island benchmark could not finish the scenario")
 	quit(0 if ok else 1)
@@ -57,6 +59,8 @@ func _editor() -> bool:
 		return false
 	for i in 20:
 		await process_frame
+	if DisplayServer.get_name() != "headless":
+		await _measure("editor", app.viewport)
 	start = Time.get_ticks_msec()
 	app.modes.open("play_plan")
 	_stage("play", start)
@@ -64,6 +68,9 @@ func _editor() -> bool:
 	if not game:
 		app.free()
 		return false
+	var completed := true
+	if DisplayServer.get_name() != "headless":
+		completed = await _views(game)
 	for i in 12:
 		await process_frame
 	var ok: bool = (game.district.plan.title == app.doc.title and game.district.motion != null
@@ -74,7 +81,7 @@ func _editor() -> bool:
 	ok = ok and app.visible and not app.modes.current
 	app.free()
 	print("ISLAND_RETURN ", ok)
-	return ok
+	return ok and completed
 
 
 func _game() -> bool:
@@ -91,13 +98,18 @@ func _game() -> bool:
 		game.free()
 		return false
 	_stage("build", start)
+	var ok := await _views(game)
+	game.free()
+	return ok
+
+
+func _views(game: Session) -> bool:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	root.focus_exited.disconnect(game._focus_lost)
 	game.set_process_input(false)
 	game.player.set_process_unhandled_input(false)
 	game.player.set_physics_process(false)
 	var camera := game.player.camera
-	RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(), true)
 	await _measure("start")
 	for view in VIEWS:
 		camera.global_position = view[1]
@@ -106,12 +118,60 @@ func _game() -> bool:
 	game._spawn_home()
 	game.toggle_evening()
 	await _measure("evening")
-	var ok := camera.is_current() and game.lighting.evening and not paused
-	game.free()
-	return ok
+	if not camera.is_current() or not game.lighting.evening or paused:
+		return false
+	var options := OS.get_cmdline_user_args()
+	if "--drive" in options or "--walk" in options:
+		game.toggle_evening()
+		game.player.set_physics_process(true)
+		if "--drive" in options and not await _travel(game, true):
+			return false
+		if "--walk" in options:
+			game.return_home()
+			return await _travel(game, false)
+	return true
 
 
-func _measure(label: String) -> void:
+## Use the real input, player controller, chase camera and speed-dependent
+## chart zoom. Count chart rebuilds over the entire trip including warmup.
+func _travel(game: Session, driving: bool) -> bool:
+	if driving and not game.select_vehicle("juniper"):
+		return false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	for tick in 45:
+		await physics_frame
+	var subject: Node3D = game.player.vehicle if driving else game.player
+	var start := subject.global_position
+	var redraws := [0]
+	var count_draw := func(): redraws[0] += 1
+	game.ui.minimap._chart.draw.connect(count_draw)
+	var key := InputEventKey.new()
+	key.keycode = KEY_W
+	key.physical_keycode = KEY_W
+	key.pressed = true
+	Input.parse_input_event(key)
+	await _measure("drive" if driving else "walk")
+	key.pressed = false
+	Input.parse_input_event(key)
+	game.ui.minimap._chart.draw.disconnect(count_draw)
+	if paused or not is_instance_valid(subject):
+		return false
+	var distance := start.distance_to(subject.global_position)
+	var result := {"start": str(start), "end": str(subject.global_position),
+			"distance_m": distance, "chart_redraws": redraws[0]}
+	if driving:
+		if game.player.vehicle != subject:
+			return false
+		result.speed_kmh = game.player.vehicle.speed_kmh()
+		print("ISLAND_DRIVE ", JSON.stringify(result))
+		return distance > 10.0
+	print("ISLAND_WALK ", JSON.stringify(result))
+	return distance > 1.0 and not game.player.vehicle
+
+
+func _measure(label: String, target: Viewport = root) -> void:
+	var viewport := target.get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(viewport, true)
 	var warmup := Time.get_ticks_usec()
 	var frames := 0
 	while Time.get_ticks_usec() - warmup < WARMUP_US or frames < 20:
@@ -121,7 +181,6 @@ func _measure(label: String) -> void:
 	var times := PackedFloat64Array()
 	var cpu := PackedFloat64Array()
 	var gpu := PackedFloat64Array()
-	var viewport := root.get_viewport_rid()
 	await process_frame
 	var start := Time.get_ticks_usec()
 	var last := start
@@ -140,9 +199,12 @@ func _measure(label: String) -> void:
 		"view": label, "warm_ms": warm_ms, "frames": times.size(),
 		"fps": snappedf(times.size() * 1.0e6 / (last - start), .1),
 		"median_ms": times[ceili(.5 * times.size()) - 1], "p95_ms": times[ceili(.95 * times.size()) - 1],
+		"p99_ms": times[ceili(.99 * times.size()) - 1], "max_ms": times[-1],
 		"viewport_cpu_ms": cpu[ceili(.5 * cpu.size()) - 1], "viewport_gpu_ms": gpu[ceili(.5 * gpu.size()) - 1],
-		"draws": root.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME),
-		"primitives": root.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME),
+		"draws": target.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME),
+		"primitives": target.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME),
+		"shadow_draws": target.get_render_info(Viewport.RENDER_INFO_TYPE_SHADOW, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME),
+		"shadow_primitives": target.get_render_info(Viewport.RENDER_INFO_TYPE_SHADOW, Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME),
 	}))
 	if "--capture" in OS.get_cmdline_user_args():
 		# A walker crosses the start camera at the end of the sample.
