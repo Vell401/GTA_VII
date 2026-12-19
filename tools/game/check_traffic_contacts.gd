@@ -44,6 +44,7 @@ func _run() -> void:
 	_walls()
 	_player_on_foot()
 	_promenade()
+	_background_walks()
 	_traffic()
 	_passing()
 	await _drive()
@@ -155,6 +156,57 @@ func _promenade() -> void:
 			and preview._crowd._controlled, "Promenade-only scene uses one simulation, including impacts")
 	player.spawn_at(Vector3(0, 0, -7), Vector3.ZERO)
 	preview.free()
+
+
+func _background_walks() -> void:
+	# Change the set in contact range on both halves of a 30 Hz walk.
+	# The serial and parallel paths must expose the same completed step.
+	var rows := []
+	for i in 12:
+		var z := 5.0 + 4.0 * i
+		rows.append({"points": [[-110, 0, z], [110, 0, z]], "count": 10})
+	var previews: Array[Preview] = []
+	var trials: Array[Motion] = []
+	for parallel: bool in [false, true]:
+		var preview := Preview.new()
+		root.add_child(preview)
+		preview.refresh(rows, player, player.camera)
+		previews.append(preview)
+		_start([], preview._crowd)
+		motion._contacts._parallel = parallel
+		trials.append(motion)
+		motion = null
+	var matched := true
+	var transitions := 0
+	var remote := 0
+	var a := previews[0]._crowd.walkers
+	var b := previews[1]._crowd.walkers
+	var last_physical := PackedByteArray()
+	last_physical.resize(a.size())
+	for tick in 240:
+		player.position = Vector3(75 * sin(.047 * tick), 0, -6)
+		var dt := DT if tick < 180 else DT * 1.5
+		trials[0]._step(dt, 0)
+		trials[1]._step(dt, 0)
+		var contacts := trials[1]._contacts
+		remote = maxi(remote, contacts._free_walk.actors.size())
+		matched = matched and contacts._walk_task == -1
+		for i in a.size():
+			var left := a[i]
+			var right := b[i]
+			if tick > 0 and last_physical[i] != int(left.physical):
+				transitions += 1
+			last_physical[i] = int(left.physical)
+			matched = matched and left.physical == right.physical and left.direction == right.direction \
+					and left.at.distance_squared_to(right.at) < 1e-10 and absf(left.speed - right.speed) < .00001 \
+					and absf(left.metres - right.metres) < .00001 and absf(left._lane - right._lane) < .00001
+	_check(remote >= Motion.Contacts.MIN_BACKGROUND_WALKERS and transitions > 0, "Exercise both distance bands in a crowd")
+	_check(matched, "No missing, delayed or repeated free steps when entering and leaving contact range")
+	for trial in trials:
+		trial.free()
+	for preview in previews:
+		preview.free()
+	player.spawn_at(Vector3(0, 0, -7), Vector3.ZERO)
 
 
 func _traffic() -> void:

@@ -12,6 +12,26 @@ const HIP_REST := Vector3(0, 0.906, 0.006)
 const CHEST_REST := Vector3(0, 1.13, 0.0)
 const HEAD_REST := Vector3(0, 1.471, -0.013)
 
+
+## Shared appearance of a route walker and the player. Keep the hot draw
+## path typed without making the renderer depend on either controller.
+class Appearance:
+	var index: int
+	var look: int
+	var haircut: int
+	var prop := -1
+	var top: Color
+	var lower: Color
+	var skin: Color
+	var hair: Color
+	var bag: int
+	var idle: bool
+	var workwear: bool
+	var outfit: int
+	var activity: int
+	var seated: bool
+
+
 class Batch:
 	var mesh: MultiMesh
 	var used := 0
@@ -45,7 +65,7 @@ func setup(parent: Node3D, people: Array) -> void:
 	var looks := PackedInt32Array([0, 0, 0, 0])
 	var haircuts := PackedInt32Array([0, 0, 0, 0, 0])
 	for i in people.size():
-		var person = people[i]
+		var person: Appearance = people[i]
 		looks[person.look] += 1
 		haircuts[person.haircut] += 1
 		var colors := _palette(person)
@@ -116,7 +136,7 @@ func _add_batch(parent: Node3D, title: String, mesh: Mesh, material: ShaderMater
 	return group
 
 
-static func _palette(person) -> Array:
+static func _palette(person: Appearance) -> Array:
 	var skin: Color = person.skin
 	var hair: Color = person.hair
 	var top: Color = person.top
@@ -189,7 +209,7 @@ func shoe_contact(at: Vector3, normal: Vector3, heel: Vector3, scale_y: float, l
 	_contact.put(contact, Color(1.0 - smoothstep(0.0, 0.13, lift) * 0.72, 0, 0, 1))
 
 
-func draw(person, at: Transform3D, phase: float, gait: float, close: bool, show_bag: bool) -> void:
+func draw(person: Appearance, at: Transform3D, phase: float, gait: float, close: bool, show_bag: bool) -> void:
 	var motion := gait
 	if person.idle:
 		motion = -float(person.activity) - (8.0 if person.seated else 0.0)
@@ -213,4 +233,5 @@ func finish() -> void:
 	if near_count > 0:
 		_pose_texture.update(_poses)
 	for group in _all:
-		group.mesh.visible_instance_count = group.used
+		if group.mesh.visible_instance_count != group.used:
+			group.mesh.visible_instance_count = group.used

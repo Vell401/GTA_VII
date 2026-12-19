@@ -194,7 +194,7 @@ func _view() -> void:
 	_radius = clampf(245.0 + (_eye.y - 20.0) * 1.65, 245.0, 480.0)
 
 
-func _index() -> void:
+func _index(delta := 0.0) -> void:
 	_cells.clear()
 	for actor in _drivers:
 		var target := _drivers[actor]
@@ -223,7 +223,7 @@ func _index() -> void:
 			_observer.at = to_local(_player.global_position)
 			_insert(_observer)
 	if _contacts:
-		_contacts.index(self, occupied)
+		_contacts.index(self, occupied, delta)
 	for actor in actors:
 		if actor.active:
 			if _contacts:
@@ -336,7 +336,7 @@ func _present_vehicle(actor: Actor, dist_sq: float, delta: float) -> bool:
 
 func _step(delta: float, msec: int) -> void:
 	_view()
-	_index()
+	_index(delta)
 	for actor in actors:
 		if not actor.active:
 			if not _in_view(actor):

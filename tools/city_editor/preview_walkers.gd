@@ -24,12 +24,17 @@ class Promenade extends Crowd:
 		return 1.0
 
 	func _draw_routes(eye: Vector3, radius: float, step_time: float) -> void:
+		var radius_sq := radius * radius
 		for actor in walkers:
-			var pace := pace_for(actor)
-			if not _controlled and step_time > 0.0 and pace > 0.0:
-				actor.advance(step_time * pace, 0, NO_NEIGHBOURS)
-			if Vector2(actor.at.x - eye.x, actor.at.z - eye.z).length_squared() > radius * radius:
+			var pace := 1.0
+			if not _controlled:
+				pace = pace_for(actor)
+				if step_time > 0.0 and pace > 0.0:
+					actor.advance(step_time * pace, 0, NO_NEIGHBOURS)
+			if Vector2(actor.at.x - eye.x, actor.at.z - eye.z).length_squared() > radius_sq:
 				continue
+			if _controlled:
+				pace = pace_for(actor)
 			var heading := actor.walk_heading() if _controlled else actor.forward
 			if actor.finished:
 				heading = heading.rotated(Vector3.UP, PI * (1.0 - smoothstep(0.0, .5, actor.dwell)))

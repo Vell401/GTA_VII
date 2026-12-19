@@ -20,11 +20,7 @@ const CHEST_REST := Cast.CHEST_REST
 const HEAD_REST := Cast.HEAD_REST
 
 
-class Walker:
-	var index: int
-	var look: int
-	var haircut: int
-	var prop := -1
+class Walker extends Cast.Appearance:
 	var detailed := false
 	var available_lane: float
 	var at: Vector3
@@ -39,21 +35,11 @@ class Walker:
 	var speed: float
 	var scale: float
 	var phase: float
-	var top: Color
-	var lower: Color
-	var skin: Color
-	var hair: Color
-	var bag: int
-	var idle: bool
 	var width: float
 	var lane: float
 	var detour := 0.0
 	var pause: float
 	var hair_style: int
-	var workwear: bool
-	var outfit: int
-	var activity: int
-	var seated: bool
 	var reaction: Reaction
 
 

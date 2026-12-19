@@ -419,10 +419,13 @@ func _clearance(neighbours: Array) -> float:
 	var two_way := false
 	for participant in neighbours:
 		var other = participant
-		if mode == "walk" and not approach.is_empty() and other.mode in ROAD_VEHICLES:
+		if mode == "walk" and other.mode in ROAD_VEHICLES:
 			# Wait on the kerb if a vehicle already occupies the zebra.
-			if other.overlaps(approach, .2):
+			# Once crossing, the walker has priority. The final box test
+			# still prevents stepping through the side of a vehicle.
+			if not approach.is_empty() and other.overlaps(approach, .2):
 				room = minf(room, maxf(0.0, _kerb - .9))
+			continue
 		elif mode != "walk" and not other.crossing.is_empty():
 			# Once someone steps out, reserve the crossing until they reach
 			# the far kerb, including if the signal changes in the meantime.
@@ -457,10 +460,6 @@ func _clearance(neighbours: Array) -> float:
 				# Do not overtake in a single-file section or squeeze a
 				# second column into the queue at a crossing.
 				queue = minf(queue, maxf(0.0, ahead - .96) + other.speed * other.speed / (2 * _brake))
-			continue
-		# A walker already on the crossing has priority. The final box
-		# test still disallows a step through the side of a vehicle.
-		if mode == "walk" and other.mode in ROAD_VEHICLES:
 			continue
 		if mode == "walk" and absf(alignment) > .7:
 			# A tangent to a curved kerb can point through the far end of
@@ -672,13 +671,16 @@ func advance(delta: float, msec: int, neighbours: Array) -> void:
 	var route_limit := limit
 	if not neighbours.is_empty():
 		limit = minf(limit, _clearance(neighbours))
-	var target := _pace()
-	if mode in ROAD_VEHICLES:
-		var turn := forward.dot(path.heading(along + 5.0, _span))
-		target = lerpf(4.0, target, smoothstep(.72, .99, turn))
 	var previous := speed
-	speed = move_toward(speed, target, delta * (_power if target > speed else _brake))
-	speed = minf(speed, sqrt(2.0 * _brake * limit)) if limit > .00001 else 0.0
+	if limit > .00001:
+		var target := _pace()
+		if mode in ROAD_VEHICLES:
+			var turn := forward.dot(path.heading(along + 5.0, _span))
+			target = lerpf(4.0, target, smoothstep(.72, .99, turn))
+		speed = move_toward(speed, target, delta * (_power if target > speed else _brake))
+		speed = minf(speed, sqrt(2.0 * _brake * limit))
+	else:
+		speed = 0.0
 	# Preserve scheduled stops and red lights. A sudden cut-in still
 	# requires a finite braking distance before the impact solver takes over.
 	if physical and mode != "walk" and limit < route_limit and speed < previous - delta * 8.5:

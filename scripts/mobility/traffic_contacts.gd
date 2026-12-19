@@ -10,6 +10,18 @@ const UP := Vector3.UP
 const RADIUS := 32.0
 const PERSON_MASS := 78.0
 const NO_NEIGHBOURS := []
+const MIN_BACKGROUND_WALKERS := 64
+
+
+## Only independent pedestrians outside the spatial grid enter this list.
+## The worker sees route data and step lengths, never a scene or physics node.
+class FreeWalk:
+	var actors: Array[Actor] = []
+	var steps := PackedFloat64Array()
+
+	func run() -> void:
+		for i in actors.size():
+			actors[i].advance(steps[i], 0, NO_NEIGHBOURS)
 
 
 class Body:
@@ -67,6 +79,10 @@ var _floor := PhysicsRayQueryParameters3D.new()
 var _shapes: Dictionary[String, Shape3D] = {}
 var _loan: Actor
 var _loan_car: RigidBody3D
+var _local_walkers: Array[Actor] = []
+var _free_walk := FreeWalk.new()
+var _walk_task := -1
+var _parallel := OS.get_processor_count() >= 4
 
 
 func _init(crowd: Promenade = null) -> void:
@@ -95,7 +111,7 @@ func near(actor: Actor) -> bool:
 			or (_bodies.has(actor) and absf(_bodies[actor].yaw) > .01)
 
 
-func index(city, occupied: Node3D) -> void:
+func index(city, occupied: Node3D, delta := 0.0) -> void:
 	_world = city.global_transform
 	_space = city.get_world_3d().direct_space_state
 	_center = city._observer.at
@@ -121,10 +137,27 @@ func index(city, occupied: Node3D) -> void:
 		_loan.forward = -_loan_car.global_basis.z
 		city._insert(_loan)
 	if promenade:
+		promenade._time += delta
+		_local_walkers.clear()
+		var background := delta > 0.0 and _frame % 2 == 0
+		if background:
+			_free_walk.actors.clear()
+			_free_walk.steps.resize(promenade.walkers.size())
 		for actor in promenade.walkers:
 			actor.physical = near(actor)
 			if actor.physical:
 				city._insert(actor)
+				_local_walkers.append(actor)
+			elif background:
+				var pace := promenade.pace_for(actor)
+				if pace > 0.0:
+					_free_walk.steps[_free_walk.actors.size()] = 2.0 * delta * pace
+					_free_walk.actors.append(actor)
+		if background and not _free_walk.actors.is_empty():
+			if _parallel and _free_walk.actors.size() >= MIN_BACKGROUND_WALKERS:
+				_walk_task = WorkerThreadPool.add_task(_free_walk.run)
+			else:
+				_free_walk.run()
 
 
 func advance(actor: Actor, delta: float, msec: int, neighbours: Array[Actor], pace := 1.0) -> void:
@@ -203,15 +236,13 @@ func _obstacle(city, actor: Actor, delta: float) -> Body:
 func solve(city, delta: float) -> void:
 	_time += delta
 	if promenade:
-		promenade._time += delta
-		for actor in promenade.walkers:
-			if actor.physical:
-				city._nearby(actor)
-				advance(actor, delta, 0, city._near, promenade.pace_for(actor))
-			elif _frame % 2 == 0:
-				var pace := promenade.pace_for(actor)
-				if pace > 0.0:
-					actor.advance(2.0 * delta * pace, 0, NO_NEIGHBOURS)
+		for actor in _local_walkers:
+			city._nearby(actor)
+			advance(actor, delta, 0, city._near, promenade.pace_for(actor))
+		# Join in the same tick, before impact callbacks or pose uploads.
+		if _walk_task != -1:
+			WorkerThreadPool.wait_for_task_completion(_walk_task)
+			_walk_task = -1
 	var collisions := 0
 	for i in range(0, _pairs.size(), 2):
 		var a := _bodies[_pairs[i]]
