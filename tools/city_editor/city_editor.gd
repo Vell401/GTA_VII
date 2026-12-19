@@ -17,6 +17,8 @@ const Panels := preload("res://tools/city_editor/panels.gd")
 const Lighting := preload("res://scripts/world/coastal_lighting.gd")
 const Walkers := preload("res://tools/city_editor/preview_walkers.gd")
 const StorefrontPreview := preload("res://tools/city_editor/storefront_preview.gd")
+const RoadLod := preload("res://scripts/game/session/road_lod.gd")
+const PreviewGeometry := preload("res://tools/city_editor/preview_geometry.gd")
 const START_EYE := Vector3(54, 52, 68)
 const START_FOCUS := Vector3(-16, .5, 9.6)
 const PAVING_EXAMPLE := "res://tools/city_editor/examples/paving_court.json"
@@ -48,6 +50,8 @@ var time_minutes: int:
 var _file_action := ""
 var _pending := ""
 var _road_revision := -1
+var _road_lod := RoadLod.new()
+var _geometry: PreviewGeometry
 var _terrain_revision := -1
 var _basins: Array[Transform3D] = []
 var _storefronts: Array[Dictionary] = []
@@ -173,6 +177,14 @@ func _suspend_edit() -> void:
 func _document_changed() -> void:
 	ground.material.set_shader_parameter("coastal_ground", doc.presentation.get("coastal_ground", false))
 	var basins := doc.harbor_poses()
+	if _road_revision != doc.road_revision:
+		_road_lod.refresh(doc)
+	if is_instance_valid(_geometry):
+		_geometry.refresh(doc)
+	elif doc.layout.pieces.size() >= RoadLod.LARGE_PLAN:
+		_geometry = PreviewGeometry.new()
+		_geometry.refresh(doc)
+		doc._content.add_child(_geometry)
 	if _road_revision != doc.road_revision or _terrain_revision != doc.terrain_revision or _basins != basins:
 		ground.refresh(doc.layout, basins, doc.terrain)
 		_road_revision = doc.road_revision
@@ -202,6 +214,8 @@ func _selection_changed() -> void:
 	panels.show_selection()
 	var s := doc.selection
 	outline.selected = null if s.is_empty() else doc.node_for(s.kind, s.index)
+	if is_instance_valid(_geometry):
+		_geometry.select(outline.selected)
 	outline.bounds = AABB() if s.is_empty() else doc.local_bounds(s.kind, s.index)
 	outline.queue_redraw()
 

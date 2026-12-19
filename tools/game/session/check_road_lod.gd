@@ -126,7 +126,16 @@ func _check_pair(i: int, lod: RoadLod) -> void:
 	_check(far.visibility_range_begin - far.visibility_range_begin_margin > 180 + box.size.length() * .5
 			and far.visibility_range_begin_margin > 0 and far.visibility_range_end == 0,
 			"Full detail through the farthest port, no cutoff at altitude %d" % i)
-	_check(mesh.get_surface_count() == 1 and far.cast_shadow == near.cast_shadow, "Single shaded pass %d" % i)
+	_check(mesh.get_surface_count() == 1 and far.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
+			"Single shaded pass %d" % i)
+	var caster := near.get_node_or_null("NearRoadShadows") as MeshInstance3D
+	if plan.layout.pieces[i].id == "drawn":
+		_check(not caster and near.cast_shadow == far.cast_shadow, "Keep the original curved silhouette %d" % i)
+	else:
+		_check(caster and caster.mesh.get_surface_count() == 1 and caster.get_node_or_null(caster.visibility_parent) == far
+				and caster.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+				and near.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
+				"One shadow pass at full detail %d" % i)
 	far_triangles += mesh.surface_get_array_index_len(0) / 3
 	var arrays := mesh.surface_get_arrays(0)
 	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
@@ -218,6 +227,7 @@ func _check_light(stage: Node3D) -> void:
 			and detail.get_shader_parameter("grid_origin") == merged.get_shader_parameter("grid_origin")
 			and palette.albedo_texture == merged.get_shader_parameter("surface_texture"), "Shared pool atlas and palette")
 	var size := lightmap.copies.size()
+	_check(not original[0].has_node("NearRoadShadows/DistantRoadLight"), "No light pools on the shadow pass")
 	lightmap.display(network, false)
 	_check(not near.visible and not far.visible, "Daylight disables both light overlays")
 	lightmap.display(network, true)

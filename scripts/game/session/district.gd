@@ -107,12 +107,12 @@ func build(source: Document, fleet: Fleet, player: Player) -> Error:
 	if error:
 		return error
 	plan.include_roadside_cars()
-	var large := plan.layout.pieces.size() >= 128
+	var large := plan.layout.pieces.size() >= RoadLod.LARGE_PLAN
 	if large:
 		var geometry := DistrictGeometry.new()
 		geometry.prepare(plan)
 		add_child(geometry)
-		RoadLod.new().attach(plan)
+		RoadLod.new().attach(plan, source)
 	var buildings := BuildingLod.new(large)
 	for i in plan.objects.size():
 		var row := plan.objects[i]

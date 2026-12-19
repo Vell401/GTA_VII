@@ -1,6 +1,6 @@
 extends Node3D
 
-## Static, game-only draws for large plans. Group pavement by material within
+## Static geometry for large plans. Group pavement by material within
 ## a block. Each source keeps its own walking collider and vegetation children.
 const Document := preload("res://tools/city_editor/document.gd")
 const CELL := 96.0
@@ -19,15 +19,20 @@ func prepare(plan: Document) -> void:
 
 func _enter_tree() -> void:
 	# The district can be detached during a transfer to the airport or port.
+	_enable_culling()
+
+
+func _enable_culling() -> void:
 	var view := get_viewport()
-	_restore_culling = not view.use_occlusion_culling and not _occluders.is_empty()
-	if _restore_culling:
+	if not view.use_occlusion_culling and not _occluders.is_empty():
+		_restore_culling = true
 		view.use_occlusion_culling = true
 
 
 func _exit_tree() -> void:
 	if _restore_culling:
 		get_viewport().use_occlusion_culling = false
+		_restore_culling = false
 
 
 func _paving(plan: Document) -> void:
@@ -35,7 +40,7 @@ func _paving(plan: Document) -> void:
 	for i in plan.surfaces.size():
 		var patch := plan.node_for("surface", i) as Document.Paving.LawnSurface
 		# Worn patches have a local wear atlas. Trail axes have no surface.
-		if not patch or not patch.mesh or not patch.footpaths.is_empty():
+		if not patch or not patch.mesh or not _batchable(patch):
 			continue
 		var point := patch.position
 		var key := Vector2i(floori(point.x / CELL), floori(point.z / CELL))
@@ -55,11 +60,19 @@ func _paving(plan: Document) -> void:
 			batch.material_override = material
 			batch.position = origin
 			add_child(batch)
-			for patch: MeshInstance3D in patches:
-				# Drop only the slab's draw. Hiding the parent would also
-				# hide grass, while a zero layer mask still enters light lists.
-				patch.set_surface_override_material(0, null)
-				patch.mesh = null
+			_replace_patches(batch, patches)
+
+
+func _batchable(patch: Document.Paving.LawnSurface) -> bool:
+	return patch.footpaths.is_empty()
+
+
+func _replace_patches(_batch: MeshInstance3D, patches: Array) -> void:
+	for patch: MeshInstance3D in patches:
+		# Drop only the slab's draw. Hiding the parent would also
+		# hide grass, while a zero layer mask still enters light lists.
+		patch.set_surface_override_material(0, null)
+		patch.mesh = null
 
 
 func _walls(building: Node3D) -> void:
