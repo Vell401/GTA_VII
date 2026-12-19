@@ -136,13 +136,14 @@ func build(source: Document, fleet: Fleet, player: Player) -> Error:
 	add_child(walkers)
 	walkers.refresh(plan.presentation.get("walkers", []), player, player.camera,
 			plan.traffic_seed, plan.traffic_variation)
-	if not plan.routes.is_empty() or plan.presentation.get("traffic", false):
+	if walkers._crowd or not plan.routes.is_empty() or plan.presentation.get("traffic", false):
 		motion = CityMotion.new()
 		motion.name = "CityMotion"
 		add_child(motion)
 		var resolved: Array[Dictionary] = []
 		if source and is_instance_valid(source.preview_motion):
 			resolved = source.preview_motion.itineraries
+		motion.enable_contacts(walkers._crowd)
 		motion.refresh(plan, player.camera, player, resolved)
 	return OK
 

@@ -13,25 +13,28 @@ class Promenade extends Crowd:
 	var variation: float
 	var offsets := PackedVector3Array()
 
+	func pace_for(actor: Actor) -> float:
+		var person := _people[actor.number]
+		if actor.finished:
+			return 1.0 - variation * .28 * person.pause / 25.0
+		if person.pause < 6.0 * variation:
+			# A few strollers linger, each on a different schedule.
+			var cycle := fposmod(_time + person.phase * 4.0, 25.0 + person.pause)
+			return 1.0 - smoothstep(9.55, 10.0, cycle) * (1.0 - smoothstep(12.0, 12.55, cycle))
+		return 1.0
+
 	func _draw_routes(eye: Vector3, radius: float, step_time: float) -> void:
 		for actor in walkers:
-			var person := _people[actor.number]
-			var pace := 1.0
-			if actor.finished:
-				pace = 1.0 - variation * .28 * person.pause / 25.0
-			elif person.pause < 6.0 * variation:
-				# A few strollers linger, each on a different schedule.
-				var cycle := fposmod(_time + person.phase * 4.0, 25.0 + person.pause)
-				pace -= smoothstep(9.55, 10.0, cycle) * (1.0 - smoothstep(12.0, 12.55, cycle))
-			if step_time > 0.0 and pace > 0.0:
+			var pace := pace_for(actor)
+			if not _controlled and step_time > 0.0 and pace > 0.0:
 				actor.advance(step_time * pace, 0, NO_NEIGHBOURS)
 			if Vector2(actor.at.x - eye.x, actor.at.z - eye.z).length_squared() > radius * radius:
 				continue
-			var heading := actor.forward
+			var heading := actor.walk_heading() if _controlled else actor.forward
 			if actor.finished:
 				heading = heading.rotated(Vector3.UP, PI * (1.0 - smoothstep(0.0, .5, actor.dwell)))
 			draw_walker(actor.number, actor.at, heading, actor.metres, actor.speed * pace,
-					actor.at.distance_squared_to(eye))
+					actor.at.distance_squared_to(eye), actor.reaction)
 
 	func _make_room(person: Walker, at: Vector3, right: Vector3, player: Vector3,
 			space: PhysicsDirectSpaceState3D, step_time: float) -> Vector3:

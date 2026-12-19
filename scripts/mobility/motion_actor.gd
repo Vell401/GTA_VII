@@ -3,6 +3,7 @@ extends RefCounted
 ## One participant, measured along a shared itinerary. Obstacles use the
 ## same footprint without a path. No physics bodies or input handlers.
 const Course := preload("res://scripts/mobility/motion_path.gd")
+const Reaction := preload("res://scripts/life/reaction.gd")
 const Cars := preload("res://scripts/vehicles/vehicle_catalog.gd")
 const Traffic := ["mistral", "sundial", "tamarack", "sunline_taxi", "headland_crossover", "caprietta"]
 const TRAIN := "ocean_line_train"
@@ -21,6 +22,11 @@ var half_width := .36
 var half_length := .36
 var height := 1.80
 var at := Vector3.ZERO
+# The session can displace an actor without changing the route, signal
+# distances or authored lane width. Editor/export stay on the original path.
+var physical := false
+var deflection := Vector3.ZERO
+var reaction: Reaction
 var forward := Vector3.FORWARD
 var along := 0.0
 var metres := 0.0
@@ -218,7 +224,7 @@ func _pose(s: float, lane: float) -> void:
 		_axis = Vector3(_axis.x, 0, _axis.z).normalized()
 	forward = _axis
 	_lane = lane
-	at = path.sample(along) + _axis.cross(Vector3.UP).normalized() * (lane * direction)
+	at = path.sample(along) + _axis.cross(Vector3.UP).normalized() * (lane * direction) + deflection
 	if mode == "walk" and not path.crossings.is_empty():
 		if not crossing.is_empty():
 			crossing = {}
@@ -239,6 +245,23 @@ func _pose(s: float, lane: float) -> void:
 			if gap >= 0 and gap <= 1.5 and gap < _kerb:
 				approach = stripe
 				_kerb = gap
+
+
+## Project actual progress back onto this stretch only. A push parallel to
+## the road should not drag the person back to the point of impact, nor
+## advance a blocked vehicle invisibly through the next junction.
+func displace(correction: Vector3) -> void:
+	deflection += correction
+	var distance := deflection.dot(_axis)
+	if absf(distance) < .001:
+		return
+	var actual := at
+	var facing := forward
+	_pose(along + distance * direction, _lane)
+	deflection += actual - at
+	at = actual
+	if mode == "walk":
+		forward = facing
 
 
 func headlight_pose() -> Transform3D:
@@ -445,6 +468,10 @@ func _clearance(neighbours: Array) -> float:
 		var across := absf(right.dot(other.forward))
 		var width: float = half_width + other.half_width * absf(alignment) + other.half_length * across
 		var lateral := relative.dot(right)
+		# Already beside a flank. The normal constraint handles rubbing,
+		# leaving room for longitudinal motion even on narrow streets.
+		if physical and absf(lateral) >= width - .06 and ahead <= half_length + other.half_length:
+			continue
 		# Allow for the next step onto a crossing, including a walker who
 		# arrived during the preceding phase and is still in the street.
 		if other.mode == "walk" and mode != "walk":
@@ -483,7 +510,8 @@ func _blocked(neighbours: Array, entering: bool):
 	for other in neighbours:
 		var pedestrian: bool = mode == "walk" and other.mode in PEDESTRIANS
 		var occupied: bool = not pedestrian and entering and not crossing.is_empty() and other.overlaps(crossing, .1)
-		if occupied or overlaps(other, .01 if pedestrian else .05) or (mode != "walk" and not other.crossing.is_empty()
+		var solid: bool = not physical or other.id == TRAIN or (other.active and not other.physical)
+		if occupied or (solid and overlaps(other, .01 if pedestrian else .05)) or (mode != "walk" and not other.crossing.is_empty()
 				and overlaps(other.crossing, .1)):
 			return other
 	return null
@@ -639,6 +667,7 @@ func advance(delta: float, msec: int, neighbours: Array) -> void:
 	if mode == "walk" and _blocked_time > .4 and limit > .01 and _make_space(delta, neighbours):
 		_face_walk(delta)
 		return
+	var route_limit := limit
 	if not neighbours.is_empty():
 		limit = minf(limit, _clearance(neighbours))
 	var target := _pace()
@@ -648,6 +677,11 @@ func advance(delta: float, msec: int, neighbours: Array) -> void:
 	var previous := speed
 	speed = move_toward(speed, target, delta * (_power if target > speed else _brake))
 	speed = minf(speed, sqrt(2.0 * _brake * limit)) if limit > .00001 else 0.0
+	# Preserve scheduled stops and red lights. A sudden cut-in still
+	# requires a finite braking distance before the impact solver takes over.
+	if physical and mode != "walk" and limit < route_limit and speed < previous - delta * 8.5:
+		speed = minf(previous - delta * 8.5, sqrt(2.0 * _brake * route_limit))
+		limit = route_limit
 	braking = speed + .002 < previous or speed < .1
 	var step := minf(limit, speed * delta)
 	if stop < .008 and stop <= limit:

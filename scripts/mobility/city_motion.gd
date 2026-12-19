@@ -6,6 +6,7 @@ const Plan := preload("res://scripts/mobility/traffic_plan.gd")
 const Actor := preload("res://scripts/mobility/motion_actor.gd")
 const Course := preload("res://scripts/mobility/motion_path.gd")
 const Crowd := preload("res://scripts/life/pedestrians.gd")
+const Contacts := preload("res://scripts/mobility/traffic_contacts.gd")
 const Fleet := preload("res://scripts/mobility/traffic_fleet.gd")
 const Train := preload("res://scripts/mobility/line_train.gd")
 const CAPACITY := {"walk": 224, "car": 96, "bus": 64, "rail": 8}
@@ -33,6 +34,12 @@ var _cells: Dictionary[Vector2i, Array] = {}
 var _near: Array[Actor] = []
 var _eye := Vector3.ZERO
 var _radius := 0.0
+var _contacts: Contacts
+
+
+## The editor and exported previews have no live chassis or player.
+func enable_contacts(promenade: Contacts.Promenade = null) -> void:
+	_contacts = Contacts.new(promenade)
 
 
 static func export_routes(root: Node3D, doc) -> void:
@@ -63,7 +70,7 @@ func refresh(doc, camera: Camera3D, player: CharacterBody3D, resolved: Array[Dic
 			_crowd.explorer = player
 		return
 	_clear()
-	if is_inside_tree() and not itineraries.is_empty():
+	if is_inside_tree() and (not itineraries.is_empty() or (_contacts and _contacts.promenade)):
 		_start(doc)
 
 
@@ -170,7 +177,7 @@ func _start(doc = null) -> void:
 		if not actor.active:
 			actor.place(actor.first)
 	_draw(0.0)
-	set_physics_process(not actors.is_empty())
+	set_physics_process(not actors.is_empty() or (_contacts and _contacts.promenade))
 
 
 func _view() -> void:
@@ -188,13 +195,16 @@ func _index() -> void:
 		if is_instance_valid(target) and target.is_inside_tree():
 			actor.at = to_local(target.global_position)
 			actor.forward = -target.global_basis.z
+	var occupied: Node3D = _player.get("vehicle") if _contacts and is_instance_valid(_player) else null
 	for obstacle in _parked:
-		_insert(obstacle)
+		if not occupied or _drivers.get(obstacle) != occupied:
+			_insert(obstacle)
 	if is_instance_valid(_player) and _player.is_inside_tree():
 		var car := _player.get("vehicle") as Node3D
 		if is_instance_valid(car) and car.is_inside_tree():
 			var id := String(car.get_meta(&"model_id", ""))
-			if id != _observer.id:
+			if id != _observer.id or (_contacts and car != _contacts.driver):
+				_observer = Actor.new()
 				_observer.vehicle_size(id)
 			_observer.at = to_local(car.global_position)
 			_observer.forward = -car.global_basis.z
@@ -206,8 +216,12 @@ func _index() -> void:
 				_observer.mode = "player"
 			_observer.at = to_local(_player.global_position)
 			_insert(_observer)
+	if _contacts:
+		_contacts.index(self, occupied)
 	for actor in actors:
 		if actor.active:
+			if _contacts:
+				actor.physical = _contacts.near(actor)
 			_insert(actor)
 
 
@@ -280,17 +294,25 @@ func _step(delta: float, msec: int) -> void:
 			if not _in_view(actor):
 				_admit(actor)
 			continue
-		if actor.finished and actor.mode in ["car", "bus"] and actor.dwell <= 0.0:
+		var local := actor.physical
+		if not local and actor.finished and actor.mode in ["car", "bus"] and actor.dwell <= 0.0:
 			if not _in_view(actor):
 				actor.active = false
 				actor.finished = false
 				actor.place(actor.first)
 			continue
 		_nearby(actor)
-		actor.advance(delta, msec, _near)
+		if local:
+			_contacts.advance(actor, delta, msec, _near)
+		else:
+			actor.advance(delta, msec, _near)
+	if _contacts:
+		_contacts.solve(self, delta)
 
 
 func _draw(delta: float) -> void:
+	if _contacts and _contacts.promenade:
+		_contacts.promenade._draw_people(delta)
 	if _crowd:
 		_crowd.begin_walkers(delta)
 	var index := -1
@@ -307,7 +329,7 @@ func _draw(delta: float) -> void:
 				var heading := actor.walk_heading()
 				if actor.finished:
 					heading = heading.rotated(Vector3.UP, PI * (1.0 - smoothstep(0.0, .5, actor.dwell)))
-				_crowd.draw_walker(index, actor.at, heading, actor.metres, actor.speed, dist_sq)
+				_crowd.draw_walker(index, actor.at, heading, actor.metres, actor.speed, dist_sq, actor.reaction)
 			"rail":
 				if not _trains.has(actor):
 					var train := Train.new()

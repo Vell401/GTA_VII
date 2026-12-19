@@ -1,0 +1,312 @@
+extends SceneTree
+
+const Motion := preload("res://scripts/mobility/city_motion.gd")
+const Preview := preload("res://tools/city_editor/preview_walkers.gd")
+const Document := preload("res://tools/city_editor/document.gd")
+const Player := preload("res://scripts/game/player/player.gd")
+const Car := preload("res://scripts/game/cars/car.gd")
+const Actor := Motion.Actor
+const DT := 1.0 / 60.0
+
+
+class TestCar extends Car:
+	var hits := 0
+	var impulse := Vector3.ZERO
+
+	func receive_traffic_impulse(push: Vector3, point: Vector3) -> void:
+		hits += 1
+		impulse += push
+		super(push, point)
+
+
+var player := Player.new()
+var motion: Motion
+var checks := 0
+var failed := 0
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _check(ok: bool, label: String) -> void:
+	checks += 1
+	if not ok:
+		failed += 1
+		push_error(label)
+
+
+func _run() -> void:
+	_box(Vector3(0, -.25, 0), Vector3(300, .5, 120))
+	root.add_child(player)
+	player.set_physics_process(false)
+	await physics_frame
+	_walls()
+	_player_on_foot()
+	_promenade()
+	_traffic()
+	_passing()
+	await _drive()
+	if "--bench" in OS.get_cmdline_user_args():
+		_benchmark()
+	motion.free()
+	player.free()
+	await preload("res://tools/game/finish_audio.gd").drain(self)
+	print("TRAFFIC_CONTACTS checks=%d failed=%d" % [checks, failed])
+	quit(1 if failed else 0)
+
+
+func _box(center: Vector3, size: Vector3) -> StaticBody3D:
+	var wall := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	shape.shape = BoxShape3D.new()
+	shape.shape.size = size
+	wall.add_child(shape)
+	wall.position = center
+	root.add_child(wall)
+	wall.force_update_transform()
+	return wall
+
+
+func _line(mode: String, axis := Vector3.RIGHT, center := Vector3.ZERO, count := 1) -> Dictionary:
+	return {"mode": mode, "loop": false, "points": PackedVector3Array([center - axis * 95, center + axis * 95]),
+			"signals": [], "stops": PackedFloat32Array(), "count": count}
+
+
+func _start(routes: Array[Dictionary], crowd: Preview.Promenade = null, live := true) -> void:
+	if motion:
+		motion.free()
+	motion = Motion.new()
+	root.add_child(motion)
+	if live:
+		motion.enable_contacts(crowd)
+	var doc := Document.new()
+	doc.traffic_variation = 0.0
+	motion.refresh(doc, player.camera, player, routes)
+	motion.set_physics_process(false)
+
+
+func _place(index: int, distance: float, speed: float) -> Actor:
+	var actor := motion.actors[index]
+	actor.active = true
+	actor.place(actor.path.length * .5 + distance)
+	actor.speed = speed
+	return actor
+
+
+func _walls() -> void:
+	player.spawn_at(Vector3(0, 0, -6), Vector3.ZERO)
+	var wall := _box(Vector3(0, 1, 1.25), Vector3(12, 2, .10))
+	for mode: String in ["car", "walk"]:
+		_start([_line(mode, Vector3(1, 0, .17).normalized(), Vector3(0, 0, 1.0))])
+		var actor := _place(0, -7, 9.0 if mode == "car" else 1.36)
+		var max_z := -INF
+		var min_speed := INF
+		for i in (170 if mode == "car" else 1100):
+			motion._step(DT, 0)
+			if absf(actor.at.x) < 5:
+				max_z = maxf(max_z, actor.at.z + actor.half_width)
+				min_speed = minf(min_speed, actor.speed)
+		_check(max_z > .6 and max_z < 1.21 and min_speed > 1, "%s slides against an oblique wall" % mode)
+		_check(actor.at.x > 13 and actor.deflection.length() < .20, "%s recovers its route beyond the wall" % mode)
+	_start([_line("car", Vector3(.6, 0, .8))])
+	var angled := _place(0, -3.2, 9.0)
+	for i in 45:
+		motion._step(DT, 0)
+	_check(angled.at.x > 1.0 and angled.forward.x > .8, "An acute approach turns along the wall while retaining the tangent")
+	wall.free()
+	wall = _box(Vector3(0, 1, 0), Vector3(.04, 2, 10))
+	_start([_line("car")])
+	var blocked := _place(0, -3, 10)
+	for i in 180:
+		motion._step(DT, 0)
+	_check(blocked.at.x < -blocked.half_length and blocked.at.x > -blocked.half_length - .10
+			and blocked.speed < .1, "Head-on obstruction blocks the hull without tunnelling")
+	wall.free()
+
+
+func _player_on_foot() -> void:
+	player.spawn_at(Vector3.ZERO, Vector3.RIGHT)
+	_start([_line("walk")])
+	var walker := _place(0, .65, .25)
+	player.velocity = Vector3.RIGHT * 3.0
+	motion._step(DT, 0)
+	_check(walker.reaction and not walker.reaction.locked and player.velocity.x < 2,
+			"A shoulder bump transfers speed to a pedestrian")
+	player.spawn_at(Vector3.ZERO, Vector3.RIGHT)
+	_start([_line("car")])
+	var car := _place(0, -motion.actors[0].half_length - .42, 10)
+	motion._step(DT, 0)
+	_check(player._reaction.locked and player.velocity.x > 5 and not car.overlaps(motion._observer, -.02),
+			"A sudden incursion into the stopping distance transfers a route car impact to the player")
+	player.spawn_at(Vector3(0, 0, -7), Vector3.ZERO)
+
+
+func _promenade() -> void:
+	var preview := Preview.new()
+	root.add_child(preview)
+	preview.refresh([{"points": [[-5, 0, 0], [5, 0, 0]], "count": 1}], player, player.camera, 517, 0.0)
+	_start([], preview._crowd)
+	var actor := preview._crowd.walkers[0]
+	player.spawn_at(actor.at - Vector3.RIGHT * .65, actor.at)
+	player.velocity = Vector3.RIGHT * 3.4
+	motion._physics_process(DT)
+	_check(actor.physical and actor.reaction and not preview._crowd.is_physics_processing()
+			and preview._crowd._controlled, "Promenade-only scene uses one simulation, including impacts")
+	player.spawn_at(Vector3(0, 0, -7), Vector3.ZERO)
+	preview.free()
+
+
+func _traffic() -> void:
+	_start([_line("car"), _line("walk")])
+	var car := _place(0, -motion.actors[0].half_length - .36, 11)
+	var walker := _place(1, 0, 1.0)
+	motion._step(DT, 0)
+	_check(walker.reaction and walker.reaction.locked and car.speed < 10.8, "Traffic knocks down a walker and loses momentum")
+	var foot := walker.at
+	var contact_time := 0.0
+	for i in 240:
+		motion._step(DT, 0)
+		if walker.reaction and walker.reaction.locked:
+			contact_time += DT
+		if i == 30:
+			motion._draw(DT)
+			_check(walker.at.distance_to(foot) > 1.0 and walker.speed == 0.0,
+					"Downed pedestrian slides while gait is suspended")
+	_check(contact_time > 1.65 and contact_time < 1.9 and not walker.reaction and walker.speed > .9,
+			"One impact, get up and resume walking")
+	_start([_line("car"), _line("walk", Vector3.RIGHT, Vector3.UP * 6)])
+	car = _place(0, -motion.actors[0].half_length - .36, 11)
+	walker = _place(1, 0, 1.0)
+	for i in 45:
+		motion._step(DT, 0)
+	_check(not walker.reaction and car.speed > 9.0 and walker.at.y == 6.0, "Different decks never interact")
+	_start([_line("car"), _line("bus", Vector3.FORWARD, Vector3.RIGHT * 1.2)])
+	var bus := _place(1, 0, 0)
+	bus.dwell = 4.0
+	car = _place(0, 1.2 - bus.half_width - motion.actors[0].half_length - .08, 10.5)
+	motion._step(DT, 0)
+	for i in 12:
+		motion._step(DT, 0)
+	_check(car.speed < 4 and bus.at.x > 1.3 and not bus.overlaps(car, -.02),
+			"Two route vehicles exchange momentum according to mass")
+
+
+func _passing() -> void:
+	var right := _line("walk")
+	var left := _line("walk", Vector3.LEFT)
+	right.margins = PackedFloat32Array([.22, .22])
+	left.margins = right.margins
+	_start([right, left])
+	var a := _place(0, -1.2, 1.4)
+	var b := _place(1, -1.2, 1.4)
+	var gap := INF
+	for i in 200:
+		motion._step(DT, 0)
+		gap = minf(gap, a.at.distance_to(b.at))
+	_check(gap > .615 and a.at.x > 1 and b.at.x < -1, "Pedestrians slide past one another along a narrow promenade")
+	_start([_line("car")])
+	var car := _place(0, -1, 7)
+	var parked := Actor.new()
+	parked.vehicle_size("mistral")
+	parked.forward = Vector3.RIGHT
+	parked.at = Vector3(0, 0, car.half_width + parked.half_width - .03)
+	motion._parked.append(parked)
+	var speed := INF
+	for i in 70:
+		motion._step(DT, 0)
+		speed = minf(speed, car.speed)
+	_check(speed > 6.8 and car.at.x > 6 and not car.overlaps(parked, 0), "Light rubbing against a parked car preserves travel")
+
+
+func _drive() -> void:
+	var live := TestCar.new()
+	live.configure("mistral")
+	live.set_meta(&"model_id", "mistral")
+	root.add_child(live)
+	player.board(live)
+	_start([_line("car")])
+	var car := _place(0, 0, 3.5)
+	var obstacle := Actor.new()
+	obstacle.vehicle_size("mistral")
+	motion._parked.append(obstacle)
+	motion._drivers[obstacle] = live
+	live.reset_at(Transform3D(Basis.IDENTITY, Vector3(1.3, .01, car.half_width + obstacle.half_length - .06)))
+	live.linear_velocity = Vector3.FORWARD * 13.0
+	motion._step(DT, 0)
+	_check(live.hits == 1 and live.impulse.z > 1500 and car.at.z < -.02, "Occupied parking slot transfers exactly one impulse")
+	await physics_frame
+	_check(live.linear_velocity.z > -12.9, "Real rigid chassis loses normal speed after a sideswipe")
+	live.reset_at(Transform3D(Basis.IDENTITY, Vector3(1.3, .01, 10)))
+	for i in 25:
+		motion._step(DT, 0)
+	_check(absf(car.forward.z) > .05 and car.at.z < -.4, "An off-centre impact yaws the traffic car")
+	for i in 220:
+		motion._step(DT, 0)
+	_check(absf(car.forward.z) < .02 and absf(car.at.z) < .15 and car.speed > 2.0, "Traffic steers back after a shove")
+	# Tab may replace a borrowed car by another of the same model before
+	# the motion controller has had a chance to see an empty seat.
+	_start([_line("walk")])
+	var old_observer := motion._observer
+	var other := TestCar.new()
+	other.configure("mistral")
+	other.set_meta(&"model_id", "mistral")
+	root.add_child(other)
+	player.board(other)
+	live.free()
+	var walker := _place(0, 0, 0.0)
+	var wall := _box(Vector3(0, 1, -1.2), Vector3(12, 2, .08))
+	other.reset_at(Transform3D(Basis.IDENTITY, Vector3(0, .01, obstacle.half_length + .20)))
+	other.linear_velocity = Vector3.FORWARD * 14
+	motion._step(DT, 0)
+	_check(motion._observer != old_observer and other.hits == 1 and walker.reaction and walker.reaction.locked,
+			"A replacement vehicle hits a pedestrian through its own chassis")
+	for i in 6:
+		other.position.z -= .2
+		motion._step(DT, 0)
+	_check(other.hits == 1 and walker.at.z > -.86, "Sustained contact does not replay the hit or push a walker through a wall")
+	wall.free()
+	_start([_line("car")])
+	player.spawn_at(Vector3(0, 0, -7), Vector3.ZERO)
+	other.reset_at(Transform3D(Basis.IDENTITY, Vector3.ZERO))
+	car = _place(0, -obstacle.half_width - motion.actors[0].half_length - .07, 10.5)
+	motion._step(DT, 0)
+	_check(other.hits == 2 and not other.freeze and car.speed < 8, "An abandoned loan car remains physical after the player exits")
+	other.free()
+
+
+func _benchmark() -> void:
+	var lines: Array[Dictionary] = []
+	for z in [-11, -9, -7, 7, 9, 11]:
+		lines.append(_line("walk", Vector3.RIGHT, Vector3(0, 0, z), 34))
+	for z in [-4, 0, 4]:
+		lines.append(_line("car", Vector3.RIGHT, Vector3(0, 0, z), 12))
+	player.spawn_at(Vector3(0, 0, 13), Vector3.ZERO)
+	_start(lines, null, false)
+	var reference := motion
+	motion = null
+	_start(lines)
+	# Alternate the order at every tick so both runs see the same CPU load.
+	var times := [PackedInt64Array(), PackedInt64Array()]
+	var overhead := PackedInt64Array()
+	var locals := 0
+	for frame in 300:
+		for i in 2:
+			var index := (i + frame) % 2
+			var trial := motion if index == 1 else reference
+			var tick := Time.get_ticks_usec()
+			trial._step(DT, 0)
+			var elapsed := Time.get_ticks_usec() - tick
+			if frame >= 60:
+				times[index].append(elapsed)
+		if frame >= 60:
+			overhead.append(times[1][-1] - times[0][-1])
+			locals += motion._contacts._local.size()
+	overhead.sort()
+	times[0].sort()
+	times[1].sort()
+	print("TRAFFIC_BENCH backend=%s method=%s viewport=%s cpu=%s fixed=60Hz warmup=60 n=240 actors=%d local=%.1f median_us=%d/%d p95_us=%d/%d paired_median_us=%d" %
+			[DisplayServer.get_name(), RenderingServer.get_current_rendering_method(), root.size, OS.get_processor_name(),
+			motion.actors.size(), float(locals) / overhead.size(), times[0][120], times[1][120],
+			times[0][228], times[1][228], overhead[120]])
+	reference.free()
