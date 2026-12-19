@@ -5,13 +5,17 @@ extends Control
 const S := preload("res://scripts/game/session/style.gd")
 const Data := preload("res://scripts/game/session/map_data.gd")
 const Chart := preload("res://scripts/game/session/map_chart.gd")
+const Navigation := preload("res://scripts/game/session/map_navigation.gd")
 const Player := preload("res://scripts/game/player/player.gd")
 const Ports := Data.Ports
 const HUD_SIZE := Vector2(224, 162)
 const INK := Color("#12191c")
 const KEY := Color("#131917e8")
+const PIN := Color("#69d7ff")
+const MISSION := Color("#ffb75a")
 
 var data: Data
+var navigation: Navigation
 var location := Vector2.ZERO
 var heading := 0.0
 var expanded := false:
@@ -25,6 +29,8 @@ var expanded := false:
 var _city: Data
 var _catalog: Data.Catalog
 var _port_id := 0
+var _patrol := Vector2.INF
+var _airborne := false
 var _title: Label
 var _clip := Control.new()
 var _chart := Chart.new()
@@ -58,15 +64,63 @@ func _init() -> void:
 	_border.shadow_size = 5
 
 
-func configure(plan: Data.Document, start: Vector3) -> void:
+## During play on a private copy, the editor has the matching cached
+## network. Traffic simulation workers only consume resolved itineraries.
+func network_for(source: Data.Document, motion: Data.Document.CityMotion) -> Navigation.Network:
+	if source and is_instance_valid(source.preview_motion) and not source.preview_motion.itineraries.is_empty():
+		motion = source.preview_motion
+	if not is_instance_valid(motion) or motion._plan._road_key.is_empty():
+		return null
+	return motion._plan.network
+
+
+func configure(plan: Data.Document, start: Vector3, network: Navigation.Network = null) -> void:
 	_catalog = plan.catalog
 	_city = Data.new(plan.title, start)
 	_city.collect_plan(plan)
 	_chart.configure(_city)
+	navigation = Navigation.new(plan.layout, start, network)
 	_port_id = 0
+	_patrol = Vector2.INF
+	_airborne = false
 	data = _city
 	location = data.home
 	_layout()
+
+
+func set_objective(at: Vector3, caption: String) -> void:
+	if navigation and (at != navigation.objective or caption != navigation.caption):
+		navigation.set_objective(at, caption)
+		_refresh_navigation()
+
+
+func clear_objective() -> void:
+	set_objective(Vector3.INF, "")
+
+
+func set_waypoint(at: Vector2) -> void:
+	if navigation:
+		navigation.set_waypoint(at)
+		_refresh_navigation()
+
+
+func clear_waypoint() -> void:
+	set_waypoint(Vector2.INF)
+
+
+func set_patrol(at: Vector3) -> void:
+	if _patrol != Data.xz(at):
+		_patrol = Data.xz(at)
+		_pins.queue_redraw()
+
+
+func clear_patrol() -> void:
+	set_patrol(Vector3.INF)
+
+
+func _refresh_navigation() -> void:
+	_pins.queue_redraw()
+	queue_redraw()
 
 
 func hud_rect() -> Rect2:
@@ -87,6 +141,14 @@ func track(player: Player, ports: Ports, delta: float) -> void:
 		if ports:
 			data = Data.new("", target)
 			data.collect_port(ports, _catalog)
+			if navigation.in_port:
+				navigation.set_waypoint(Vector2.INF)
+	_airborne = vehicle is Ports.Air
+	var mode := "car" if vehicle else "walk"
+	if ports or _airborne or vehicle is Ports.Boat or vehicle is Ports.Line.Train:
+		mode = ""
+	if navigation.track(target, mode, ports != null, delta):
+		_refresh_navigation()
 	var course := -player.camera.heading
 	var span := 240.0
 	if vehicle:
@@ -166,6 +228,17 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			_dragging = event.pressed and _clip.get_rect().has_point(event.position)
+		elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+			if not _clip.get_rect().has_point(event.position):
+				return
+			var cursor: Vector2 = event.position - _clip.position
+			var waypoint := navigation.manual()
+			if waypoint.is_finite() and project(waypoint).distance_to(cursor) <= 12.0:
+				clear_waypoint()
+			else:
+				set_waypoint(_center + (cursor - _clip.size * .5) / _zoom)
+			accept_event()
+			return
 		elif event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 			if not _clip.get_rect().has_point(event.position):
 				return
@@ -194,6 +267,8 @@ func _draw() -> void:
 		return
 	if not expanded:
 		draw_style_box(_border, hud_rect())
+		if not _airborne:
+			_status(self, Rect2(hud_rect().position - Vector2(0, 31), Vector2(HUD_SIZE.x, 28)))
 		return
 	draw_rect(Rect2(Vector2.ZERO, size), INK)
 	var font := get_theme_default_font()
@@ -211,6 +286,9 @@ func _draw() -> void:
 	_command(Vector2(34, y), "ЛКМ", "Перемещение", 50)
 	_command(Vector2(236, y), "Колесо", "Масштаб", 70)
 	_command(Vector2(425, y), "Пробел", "К игроку", 72)
+	_command(Vector2(615, y), "ПКМ", "Поставить метку", 50)
+	if navigation.manual().is_finite():
+		_command(Vector2(844, y), "Del", "Снять метку", 38)
 	_command(Vector2(size.x - 162, y), "M", "Закрыть", 30)
 
 
@@ -225,6 +303,81 @@ func project(point: Vector2) -> Vector2:
 	return _clip.size * .5 + (point - _center) * _zoom
 
 
+func _status(canvas: CanvasItem, box: Rect2) -> void:
+	if not navigation.destination.is_finite():
+		return
+	var color := MISSION if navigation.mission else PIN
+	var font := get_theme_default_font()
+	var pixels := 13 if box.size.x < 200 else 15
+	var line := Vector2(0, roundf((box.size.y + font.get_ascent(pixels) - font.get_descent(pixels)) * .5))
+	var name_ := "Пешком" if navigation.mode == "walk" else "На машине"
+	if navigation.points.is_empty():
+		name_ = "По прямой"
+	var m := navigation.metres
+	var length := "%d м" % roundi(m) if m < 999.5 else ("%.1f км" % (m * .001)).replace(".", ",")
+	canvas.draw_style_box(_shortcut, box)
+	canvas.draw_circle(box.position + Vector2(11, box.size.y * .5), 3.5, color, true, -1, true)
+	canvas.draw_string(font, box.position + line + Vector2(21, 0), name_, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels, S.PAPER)
+	canvas.draw_string(font, box.position + line, length, HORIZONTAL_ALIGNMENT_RIGHT, box.size.x - 10, pixels, color)
+
+
+func _draw_route() -> void:
+	var line := navigation.trail(INF if expanded else _span)
+	if line.size() < 2:
+		return
+	var completed := line[-1] == Data.xz(navigation.points[-1])
+	var world_to_view := Transform2D(0.0, Vector2.ONE * _zoom, 0.0, project(Vector2.ZERO))
+	line = world_to_view * line
+	var color := MISSION if navigation.mission else PIN
+	var width := 4.0 if expanded else 3.0
+	_pins.draw_polyline(line, INK, width + 2.5, true)
+	_pins.draw_polyline(line, color, width, true)
+	# Footprints and front doors may sit beyond the last point on the road.
+	# Draw the last access separately from the verified route.
+	var end := project(navigation.destination)
+	if completed and line[-1].distance_to(end) >= 9:
+		_pins.draw_dashed_line(line[-1], end, color, 2.0, 4.0, true, true)
+
+
+## Outside the viewport, keep the bearing visible and move the pin a
+## further ten pixels inwards to make room for its directional chevron.
+func _marker_at(at: Vector2, color: Color) -> Vector2:
+	var point := project(at)
+	var center := _clip.size * .5
+	var vector := point - center
+	var limit := (center - Vector2(16, 16)) / vector.abs().max(Vector2(.001, .001))
+	var fraction := minf(limit.x, limit.y)
+	if fraction < 1:
+		var tip := center + vector * fraction
+		var dir := vector.normalized()
+		var wing := dir.orthogonal() * 5.5
+		var arrow := PackedVector2Array([tip + wing, tip + dir * 8, tip - wing])
+		_pins.draw_polyline(arrow, INK, 5, true)
+		_pins.draw_polyline(arrow, color, 2.8, true)
+		point = tip - dir * 11
+	return point
+
+
+func _draw_pin(at: Vector2, objective: bool, occupied: Array[Rect2]) -> void:
+	var color := MISSION if objective else PIN
+	if objective:
+		var diamond := PackedVector2Array([at + Vector2.UP * 10, at + Vector2.RIGHT * 10,
+				at + Vector2.DOWN * 10, at + Vector2.LEFT * 10, at + Vector2.UP * 10])
+		_pins.draw_colored_polygon(diamond.slice(0, 4), INK)
+		_pins.draw_polyline(diamond, INK, 5, true)
+		_pins.draw_polyline(diamond, color, 2.5, true)
+	else:
+		_pins.draw_circle(at, 9.0, INK, true, -1, true)
+		_pins.draw_circle(at, 6.5, color, false, 2.5, true)
+	_pins.draw_circle(at, 2.5, color, true, -1, true)
+	occupied.append(Rect2(at, Vector2.ZERO).grow(12))
+	if expanded:
+		var title := navigation.caption if objective else "Метка"
+		for offset: float in [-23, 23]:
+			if _label(occupied, at + Vector2(0, offset), title, 15, color):
+				break
+
+
 func _draw_markers() -> void:
 	if not data:
 		return
@@ -233,6 +386,7 @@ func _draw_markers() -> void:
 	var home := project(data.home)
 	var compass := Vector2(_clip.size.x - 22, 23)
 	var occupied: Array[Rect2] = [Rect2(actor, Vector2.ZERO).grow(21), Rect2(compass, Vector2.ZERO).grow(18)]
+	_draw_route()
 	for stop in data.stations:
 		var p := project(stop)
 		if frame.has_point(p):
@@ -246,6 +400,21 @@ func _draw_markers() -> void:
 		if frame.has_point(home):
 			_flag(_pins, home)
 			occupied.append(Rect2(home, Vector2.ZERO).grow(13))
+	if expanded and navigation.destination.is_finite():
+		occupied.append(Rect2(10, 10, 224, 29))
+	if _patrol.is_finite() and not _port_id:
+		var beacon := _marker_at(_patrol, Color("#ff7668"))
+		_pins.draw_circle(beacon, 9.0, INK, true, -1, true)
+		_pins.draw_arc(beacon, 5, -PI * .5, PI * .5, 10, Color("#fb5b55"), 5, true)
+		_pins.draw_arc(beacon, 5, PI * .5, PI * 1.5, 10, Color("#62a5ff"), 5, true)
+		occupied.append(Rect2(beacon, Vector2.ZERO).grow(10))
+		if expanded:
+			_label(occupied, beacon + Vector2(0, 21), "Патруль", 14, S.PAPER)
+	var pin := navigation.manual()
+	if pin.is_finite() and (not navigation.mission or expanded or frame.has_point(project(pin))):
+		_draw_pin(_marker_at(pin, PIN), false, occupied)
+	if navigation.mission:
+		_draw_pin(_marker_at(navigation.destination, MISSION), true, occupied)
 	if expanded:
 		occupied.append(Rect2(0, _clip.size.y - 36, 152, 36))
 		for runway: Data.Feature in data.layers[Data.Layer.RUNWAY]:
@@ -265,6 +434,10 @@ func _draw_markers() -> void:
 	_arrow(_pins, actor, heading, 1.30 if expanded else 1.0)
 	_compass(compass)
 	_ruler()
+	if expanded:
+		_status(_pins, Rect2(10, 10, 224, 29))
+	elif _airborne:
+		_status(_pins, Rect2(5, 5, 161, 24))
 	if not expanded:
 		var key := frame.end - Vector2(30, 26)
 		_pins.draw_style_box(_shortcut, Rect2(key, Vector2(23, 19)))

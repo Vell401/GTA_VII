@@ -76,7 +76,7 @@ func start(plan: Document, evening: bool, fps_counter: Overlay.FpsCounter = null
 	ui = Overlay.new()
 	add_child(ui)
 	ui.configure(fleet, fps_counter)
-	ui.minimap.configure(district.plan, district.home.origin)
+	ui.minimap.configure(district.plan, district.home.origin, ui.minimap.network_for(plan, district.motion))
 	ui.set_time_minutes(time_minutes)
 	ui.time_slider.time_changed.connect(set_time_minutes)
 	ui.resume_requested.connect(resume)
@@ -128,6 +128,8 @@ func _input(event: InputEvent) -> void:
 				resume()
 			KEY_SPACE:
 				ui.minimap.center_on_player()
+			KEY_DELETE:
+				ui.minimap.clear_waypoint()
 			KEY_TAB:
 				open_transport()
 	elif key == KEY_ESCAPE:
