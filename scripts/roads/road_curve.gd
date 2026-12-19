@@ -25,6 +25,7 @@ var radius := INF
 var error := ""
 var sampled := false
 var ground_datum := -8.0
+var _bounds := AABB()
 
 
 func _init(data: Dictionary) -> void:
@@ -136,6 +137,14 @@ func ports() -> Array:
 
 
 func bounds() -> AABB:
+	# A change of alignment or ground datum constructs a new RoadCurve.
+	# Keep the sampled local bounds across picking, framing and placement.
+	if not _bounds.has_volume():
+		_bounds = _measure_bounds()
+	return _bounds
+
+
+func _measure_bounds() -> AABB:
 	var limits: Array = Parts.PARTS[template_id].bounds
 	var size_z := outer_width()
 	var bounds3 := AABB(Vector3.ZERO, Vector3.ZERO)
