@@ -2,7 +2,8 @@
 
 from math import cos, hypot, sin, sqrt, tau
 
-from geometry import divisions, parametric
+from coachwork import side_surface, stripe
+from geometry import _roof_stations, divisions, parametric
 
 
 def _mix(a, b, amount):
@@ -178,12 +179,15 @@ def _cabin_ceiling(g, spec):
     if spec.get("roof") == "open" or g.backlight <= g.header:
         return
 
-    stations = divisions([g.header, *(z for z in g.cabin.z if g.header < z < g.backlight),
-                          g.backlight], .32)
-    across = (-1, -.76, -.40, 0, .40, .76, 1)
+    stations = [z for z in _roof_stations(g, False) if g.header <= z <= g.backlight]
+    across = (-1., -.855, -.612, -.306, 0., .306, .612, .855, 1.)
 
     def lining(z, u):
-        return g.cabin_top(z, u, -.022)
+        # Leave room to turn the headlining up into the weatherstrip. On a
+        # bulkhead the glass height can fall to a few mm in the last row.
+        height = g.cabin_side(z, 1)[1] - g.cabin_side(z, 0)[1]
+        x, y, depth = g.cabin_top(z, u, -min(.036, height * .38))
+        return x - .017 * u, y, depth
 
     parametric(g, "leather", stations, across, lining, (0, -1, 0))
     for z, facing in ((g.header, -1), (g.backlight, 1)):
@@ -192,8 +196,8 @@ def _cabin_ceiling(g, spec):
                    g.cabin_top(z, a), (0, 0, facing))
     for side in (-1, 1):
         for a, b in zip(stations, stations[1:]):
-            g.quad("leather", lining(a, side), lining(b, side), g.cabin_side(b, .966, side),
-                   g.cabin_side(a, .966, side), (-side, -.4, 0))
+            g.quad("leather", lining(a, side), lining(b, side), g.cabin_side(b, .947, side),
+                   g.cabin_side(a, .947, side), (-side, -.4, 0))
 
     # A panel van can have its bulkhead right at the end of the ceiling.
     if not spec["seats"] or g.tailglass - g.backlight < .035 or not spec.get("rearview_mirror", True):
@@ -345,9 +349,9 @@ def _mirror(g, spec, side):
 
 def _arch_floor(spec, z):
     radius = spec["radius"]
-    arch = spec.get("arch_radius", radius + .045)
+    arch = spec.get("arch_radius", radius + .045) + .032
     offset = min(abs(z - axle) for axle in spec["axles"])
-    return radius + sqrt(arch * arch - offset * offset) + .014 if offset < arch else 0
+    return radius + sqrt(max(0, arch * arch - offset * offset)) if offset <= arch + 1e-8 else 0
 
 
 def _door_panels(g, spec, side):
@@ -355,18 +359,18 @@ def _door_panels(g, spec, side):
     if not boundaries:
         return
     base = max(.22, spec["radius"] * .77, g.sill + .042)
+    skin = side_surface(g, side)
+    facing = (side, 0, 0)
     for i, z in enumerate(boundaries):
-        top = g.cabin_side(z, 0)[1] - .040
-        low = max(base, _arch_floor(spec, z))
+        top = min(g.cabin_side(z, 0)[1], g.body(z)[1]) - .008
+        sign = 1 if i == 0 else -1
+        low = max(base, _arch_floor(spec, z + sign * .037))
         if top <= low + .035:
             continue
-        rows = []
-        for t, bend in ((0, .037), (.14, .010), (.57, -.009), (1, 0)):
-            y = _mix(low, top, t)
-            zz = z + (bend if i == 0 else -bend)
-            rows.append([g.side_point(zz + width, y, side, .0034) for width in (-.0038, .0038)])
-        for a, b in zip(rows, rows[1:]):
-            g.quad("dark", *a, b[1], b[0], (side, 0, 0))
+        path = [(z + sign * bend, _mix(low, top, t)) for t, bend in
+                ((0, .037), (.05, .021), (.14, .010), (.38, -.005), (.57, -.009),
+                 (.78, -.006), (1, 0))]
+        stripe(g, "dark", path, .006, skin, .0038, facing, max_step=.024)
         if i or len(boundaries) == 1:
             hz = z - .123
             hy = g.cabin_side(hz, 0)[1] - .097
@@ -382,14 +386,16 @@ def _door_panels(g, spec, side):
             g.beam("paint" if spec["height"] < 1.80 else "metal", a, b, .008)
     if len(boundaries) > 1:
         a, b = boundaries[0] + .037, boundaries[-1] - .037
-        old = None
-        for step in range(13):
-            z = _mix(a, b, step / 12)
-            y = max(base, _arch_floor(spec, z))
-            row = [g.side_point(z, y + offset, side, .003) for offset in (-.0034, .0034)]
-            if old:
-                g.quad("dark", old[0], old[1], row[1], row[0], (side, 0, 0))
-            old = row
+        legs = [axle + sign * (g.arch + .032) for axle in spec["axles"] for sign in (-1, 1)]
+        path = []
+        for z in divisions([a, b] + [leg for leg in legs if a < leg < b], .032):
+            floor = max(base, _arch_floor(spec, z))
+            if path and floor > base == path[-1][1]:
+                path.append((z, base))
+            if path and floor == base < path[-1][1]:
+                path.append((path[-1][0], base))
+            path.append((z, floor))
+        stripe(g, "dark", path, .006, skin, .0038, facing)
 
 
 def _wipers(g, spec):

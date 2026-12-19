@@ -1,6 +1,8 @@
 """Tamarack. Wide-track, front-engined 1990s twin-turbo 2+2."""
 
-from math import atan2, cos, exp, pi, sin, tau
+from math import atan2, cos, exp, pi, sin, sqrt, tau
+
+from geometry import Profile, add, lerp, mul, oriented_normal, smooth, sub, unit
 
 
 SPEC = {
@@ -185,61 +187,125 @@ def _nose(g):
         old = row
 
 
-# Width and relief of the rolled carbon panel. The paired extractors pierce the hood.
-_HOOD = [
-    (-2.170, .305, .008), (-2.111, .459, .014), (-2.010, .543, .025),
-    (-1.886, .602, .036), (-1.750, .644, .045), (-1.662, .660, .054),
-    (-1.562, .673, .062), (-1.461, .685, .065), (-1.360, .693, .059),
-    (-1.258, .699, .052), (-1.146, .704, .040), (-1.034, .699, .020),
-    (-.997, .681, .009),
-]
-_HOOD_RIBS = [(0, .57), (.18, .37), (.32, .53), (.38, .82), (.64, 1.00),
-              (.70, .83), (.78, .35), (.91, .095), (.987, .021), (1, 0)]
+# Half-width and draw depth of the carbon pressing, in physical bonnet stations.
+_HOOD = Profile([(-2.180, .482, .001), (-2.055, .536, .014), (-1.911, .595, .030),
+                 (-1.745, .646, .047), (-1.561, .674, .059), (-1.448, .686, .062),
+                 (-1.302, .699, .053), (-1.163, .705, .034), (-1.067, .702, .014),
+                 (-.965, .693, .002)])
+_HOOD_UP = (0, 1, 0)
+
+
+def _hood_surface(g, z, x):
+    width, rise = _HOOD(z)
+    u = x / width
+    lobes = exp(-((u - .54) / .252) ** 2) + exp(-((u + .54) / .252) ** 2)
+    crown = .40 * exp(-(u / .226) ** 2)
+    return g.deck_point(z, x, .0075 + rise * (lobes + crown))
+
+
+def _hood_louvers(g, side, inner, outer, front, rear):
+    # A thin cambered section rolls over into the underside. Its ends are
+    # captured inside the vent walls; the open gaps look into the plenum.
+    angles = (0, pi / 6, pi / 2, 5 * pi / 6, pi, 1.5 * pi, tau)
+    for i in range(4):
+        middle = lerp(front, rear, (i + .5) / 4)
+
+        def blade(t, a):
+            u = lerp(inner - .004, outer + .004, t)
+            chord = cos(a)
+            z = middle + .027 * chord + .009 * (t - .5)
+            pos = _hood_surface(g, z, side * _HOOD(z)[0] * u)
+            lift = -.022 + .011 * chord + .0035 * sin(a) + .0025 * sin(pi * t)
+            return pos[0], pos[1] + lift, pos[2]
+
+        rows = []
+        for a in angles:
+            row = []
+            for t in (0, .5, 1):
+                dt = sub(blade(t + .001, a), blade(t - .001, a))
+                da = sub(blade(t, a + .001), blade(t, a - .001))
+                row.append((blade(t, a), oriented_normal(dt, da, (0, sin(a), cos(a)))))
+            rows.append(row)
+        for k, (a, b) in enumerate(zip(angles, angles[1:])):
+            mid = (a + b) * .5
+            g.sheet("carbon", rows[k:k + 2], (0, sin(mid), cos(mid)))
 
 
 def _hood(g, side):
-    rows = []
-    for z, w, relief in _HOOD:
-        rows.append([g.deck_point(z, side * w * u, .008 + relief * h)
-                     for u, h in _HOOD_RIBS])
-    for i, (a, b) in enumerate(zip(rows, rows[1:])):
-        for j in range(len(a) - 1):
-            if 5 <= i < 9 and j == 3:
-                continue
-            g.quad("carbon", a[j], b[j], b[j + 1], a[j + 1], (0, 1, 0))
-        z, width, _ = _HOOD[i]
-        nz, nw, _ = _HOOD[i + 1]
-        g.quad("dark", a[-1], b[-1], g.deck_point(nz, side * nw, .001),
-               g.deck_point(z, side * width, .001), (side, 0, 0))
-    for i, facing in ((0, -1), (-1, 1)):
-        z, width, _ = _HOOD[i]
-        for j, ((u, _), (v, _)) in enumerate(zip(_HOOD_RIBS, _HOOD_RIBS[1:])):
-            g.quad("dark", rows[i][j], rows[i][j + 1], g.deck_point(z, side * width * v),
-                   g.deck_point(z, side * width * u), (0, 0, facing))
+    nose, cowl = -2.175, -1.037
+    front, rear, inner, outer = -1.674, -1.244, .36, .65
+    rz, ru = .031, .046
+    zs = (nose, -2.065, -1.934, -1.805, front, front + rz, -1.524, -1.397,
+          rear - rz, rear, -1.127, cowl)
+    us = (0, .16, .265, inner, inner + ru, .51, outer - ru, outer, .778, .904, .977, 1)
 
-    # Fold all four cut edges into the plenum. Each louver has a rolled leading edge.
-    trough = []
-    for i in range(5, 10):
-        z, w, _ = _HOOD[i]
-        trough.append([g.deck_point(z, side * w * u, -.037) for u in (.38, .64)])
-    for k in range(4):
-        a, b = rows[k + 5], rows[k + 6]
-        p, q = trough[k], trough[k + 1]
-        g.quad("dark", p[0], q[0], q[1], p[1], (0, 1, 0))
-        g.quad("carbon", a[3], b[3], q[0], p[0], (side, 0, 0))
-        g.quad("carbon", a[4], b[4], q[1], p[1], (-side, 0, 0))
-        z, w, h = _HOOD[k + 5]
-        nz, nw, nh = _HOOD[k + 6]
-        blade = []
-        for t, lift in ((.18, -.030), (.57, -.005), (.59, -.015)):
-            zz, width = z + (nz - z) * t, w + (nw - w) * t
-            height = h + (nh - h) * t
-            blade.append([g.deck_point(zz, side * width * u, .008 + height * v + lift)
-                          for u, v in ((.381, .82), (.639, 1))])
-        for j, mat in enumerate(("carbon", "accent")):
-            g.quad(mat, *blade[j], blade[j + 1][1], blade[j + 1][0], (0, 1, .4))
-    for i, k, direction in ((5, 0, 1), (9, -1, -1)):
-        g.quad("dark", rows[i][3], rows[i][4], trough[k][1], trough[k][0], (0, 0, direction))
+    def plan(z, u):
+        corner = 1 - sqrt(max(0, 1 - u ** 4))
+        bow = .130 * corner * (1 - smooth(nose, -1.80, z))
+        bow += (.063 * u * u - .054 * corner) * smooth(-1.18, cowl, z)
+        z += bow
+        return z, side * _HOOD(z)[0] * u
+
+    def vertex(z, u):
+        z, x = plan(z, u)
+        dz = sub(_hood_surface(g, z + .0007, x), _hood_surface(g, z - .0007, x))
+        dx = sub(_hood_surface(g, z, x + .0007), _hood_surface(g, z, x - .0007))
+        return _hood_surface(g, z, x), oriented_normal(dz, dx, _HOOD_UP)
+
+    rows = [[vertex(z, u) for u in us] for z in zs]
+    for i, (a, b) in enumerate(zip(rows, rows[1:])):
+        for j, u in enumerate(us[:-1]):
+            if front <= zs[i] < rear and inner <= u < outer:
+                continue
+            points, normals = zip(a[j], b[j], b[j + 1], a[j + 1])
+            g.quad("carbon", *points, _HOOD_UP, normals)
+
+    edge = [(nose, u) for u in us] + [(z, 1) for z in zs[1:]]
+    edge.extend((cowl, u) for u in reversed(us[:-1]))
+    hem = [(_hood_surface(g, z, x), g.deck_point(z, x, -.003)) for z, x in
+           (plan(z, u) for z, u in edge)]
+    for (a, low_a), (b, low_b) in zip(hem, hem[1:]):
+        facing = (side * (b[2] - a[2]), 0, side * (a[0] - b[0]))
+        g.quad("dark", a, b, low_b, low_a, facing)
+
+    def fillet(z, u, along, across):
+        arc = [(z, u + across * ru)]
+        for a in (pi / 6, pi / 3):
+            arc.append((z + along * rz * (1 - cos(a)), u + across * ru * (1 - sin(a))))
+        arc.append((z + along * rz, u))
+        corner = vertex(z, u)
+        samples = [vertex(*p) for p in arc]
+        for a, b in zip(samples, samples[1:]):
+            points, normals = zip(corner, a, b)
+            g.tri("carbon", *points, _HOOD_UP, normals)
+        return arc
+
+    # This loop uses the same boundary vertices as the pressing, including
+    # the four corner arcs. Fold it inward into a backed, rounded duct.
+    rail = [z for z in zs if front + rz < z < rear - rz]
+    bridge = [u for u in us if inner + ru < u < outer - ru]
+    cut = (fillet(front, inner, 1, 1) + [(z, inner) for z in rail]
+           + fillet(rear, inner, -1, 1)[::-1] + [(rear, u) for u in bridge]
+           + fillet(rear, outer, -1, -1) + [(z, outer) for z in reversed(rail)]
+           + fillet(front, outer, 1, -1)[::-1] + [(front, u) for u in reversed(bridge)])
+    top = [vertex(z, u) for z, u in cut]
+    lip, well = [], []
+    for i, ((p, n), (z, u)) in enumerate(zip(top, cut)):
+        tangent = sub(top[(i + 1) % len(top)][0], top[i - 1][0])
+        inward = unit((side * tangent[2], 0, -side * tangent[0]))
+        lip.append((add(add(p, mul(inward, .006)), (0, -.006, 0)), inward))
+        z, x = plan(z, u)
+        well.append(g.deck_point(z + .012 * inward[2], x + .012 * inward[0], -.037))
+    center = g.deck_point(*plan((front + rear) * .5, (inner + outer) * .5), -.037)
+    for i, (p, n) in enumerate(top):
+        j = (i + 1) % len(top)
+        q, m = top[j]
+        a, an = lip[i]
+        b, bn = lip[j]
+        g.quad("carbon", p, q, b, a, add(_HOOD_UP, an), (n, m, bn, an))
+        g.quad("dark", a, b, well[j], well[i], an, (an, bn, bn, an))
+        g.tri("dark", center, well[i], well[j], _HOOD_UP)
+    _hood_louvers(g, side, inner, outer, front, rear)
 
 
 def _side(g, side):

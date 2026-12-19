@@ -1,6 +1,8 @@
 """Mistral — a five-door harbor hatch, with scalloped doors and high sail lamps."""
 from math import cos, exp, hypot, pi, sin, tau
 
+from coachwork import deck_surface, stripe
+
 
 SPEC = dict(
     id="mistral", name="Mistral", category="hatchback",
@@ -10,6 +12,11 @@ SPEC = dict(
     seats=(-0.16, 0.74), doors=(-0.875, 0.210, 1.140), pillars=(0.210,),
     windshield_end=-0.36, rear_glass_start=1.245, side_glass_end=1.50,
     front_plate_y=0.470, rear_plate_y=0.633, plate_text="MST427",
+    bonnet=(
+        ((-1.967, .412, 1, 0), (-1.820, .480, 1, .010), (-1.610, .545, 1, .018),
+         (-1.380, .599, 1, .019), (-1.190, .638, 1, .012), (-1.062, .656, 1, 0)),
+        ((-.052, 0), (-.026, .48), (0, 1), (.018, .76), (.049, 0)),
+    ),
     body=[
         (-2.03, .719, .671, .708), (-1.949, .786, .728, .775),
         (-1.70, .850, .848, .827), (-1.31, .884, .910, .873),
@@ -126,22 +133,9 @@ def _nose(g):
 
 
 def _hood(g, side):
-    upward = (0, 1, 0)
-    def sheet(z, x, gap):
-        return g.deck_point(z, side * x, gap)
-
-    ridge = [(-1.967, .412, .001), (-1.820, .480, .010), (-1.61, .545, .018),
-             (-1.380, .599, .019), (-1.19, .638, .012), (-1.062, .656, .001)]
-    last = None
-    for z, x, rise in ridge:
-        row = [sheet(z, x + u, .002 + rise * f) for u, f in
-               ((-.052, 0), (-.026, .48), (0, 1), (.018, .76), (.049, 0))]
-        if last:
-            for j in range(len(row) - 1):
-                g.quad("paint", last[j], last[j + 1], row[j + 1], row[j], upward)
-        last = row
-    _ribbon(g, "dark", [(-1.974, .498), (-1.78, .569), (-1.535, .636), (-1.27, .684),
-                        (-1.13, .691), (-1.06, .670)], .006, sheet, .0037, upward)
+    stripe(g, "dark", [(-1.974, .498), (-1.78, .569), (-1.535, .636), (-1.27, .684),
+                       (-1.13, .691), (-1.06, .670)], .006,
+           deck_surface(g, side), .004, (0, 1, 0), max_step=.024)
 
 
 def _flank_trim(g, side):

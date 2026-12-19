@@ -1,9 +1,9 @@
 """Pacifica Estate, a long-roof family wagon in slate blue."""
 
-from math import exp
+from math import atan2, cos, exp, pi, sin
 
 from coachwork import deck_surface, end_inset, end_surface, patch, side_surface, stripe
-from geometry import divisions, lerp
+from geometry import Profile, add, divisions, lerp, mul, oriented_normal, parametric, smooth, sub, unit
 
 
 SPEC = dict(
@@ -134,48 +134,191 @@ def _surround(g, side):
 
 
 def _tail_lamp(g, side):
-    # Project onto the hatch, carrying one lens from the vertical steel panel
-    # up onto the inclined backlight. Width is kept inside the glass surround.
-    def surface(x, y, gap):
-        hem = g.cabin_top(g.tailglass, x / g.cabin(g.tailglass)[3])
-        if y <= hem[1]:
-            return g.end_point(1, side * x, y, gap)
+    def glass_depth(x, y):
         lo, hi = g.backlight, g.tailglass
-        for _ in range(15):
+        for _ in range(18):
             z = (lo + hi) / 2
-            width = g.cabin(z)[3]
+            width = g.cabin_top(z, 1)[0]
             if g.cabin_top(z, x / width)[1] > y:
                 lo = z
             else:
                 hi = z
         z = (lo + hi) / 2
-        return side * x, y, g.cabin_top(z, x / g.cabin(z)[3])[2] + gap
+        return g.cabin_top(z, x / g.cabin_top(z, 1)[0])[2]
 
-    outline = [(.359, .890), (.390, .921), (.618, .936), (.652, .958),
-               (.663, .997), (.661, 1.142), (.643, 1.327), (.652, 1.360),
-               (.681, 1.373), (.700, 1.352), (.722, 1.200), (.734, 1.028),
-               (.756, .967), (.795, .946), (.801, .901), (.766, .865),
-               (.701, .853), (.437, .852), (.369, .866)]
-    patch(g, "#702b37", outline, surface, .009, (0, .2, 1), max_step=.055)
-    stripe(g, "dark", outline, .009, surface, .013, (0, .2, 1), closed=True, max_step=.045)
+    # The glazing ends several centimetres forward of the hatch skin beside
+    # the D-post. Bend the lens over that shelf, tangent to each pressed panel.
+    waist, pillar = .971, 1.035
+    hem_width = g.cabin_top(g.tailglass, 1)[0]
+
+    def surface(x, v, gap):
+        low = g.deck_point(g.rear, x)[1] - .006
+        if v <= waist:
+            y = v + (low - waist) * smooth(.943, waist, v)
+            return g.end_point(1, side * x, y, gap)
+        high = g.cabin_top(g.tailglass, x / hem_width)[1] + .022
+        if v >= pillar:
+            y = v + (high - pillar) * (1 - smooth(pillar, 1.14, v))
+            return side * x, y, glass_depth(x, y) + gap
+        t = (v - waist) / (pillar - waist)
+        a = (1 - t) ** 3
+        b, c, d = 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3
+        y = a * low + b * (low + .022) + c * (high - .013) + d * high
+        z = (a * g.end_point(1, x, low)[2] + b * g.end_point(1, x, low + .022)[2] +
+             c * glass_depth(x, high - .013) + d * glass_depth(x, high))
+        crown = 16 * t ** 2 * (1 - t) ** 2
+        return side * x, y + gap * crown, z + gap * (1 - .70 * crown)
+
+    edges = Profile([(.852, .437, .701), (.857, .390, .737), (.866, .369, .766),
+                     (.890, .359, .796), (.902, .367, .801), (.921, .390, .799),
+                     (.936, .618, .796), (.946, .639, .795), (.958, .652, .771),
+                     (waist, .658, .753), (pillar, .663, .734), (1.142, .661, .728),
+                     (1.200, .655, .722), (1.327, .643, .704), (1.352, .648, .700),
+                     (1.366, .663, .691), (1.372, .675, .682)])
+    levels = divisions([*edges.z, .987, 1.003, 1.019], .058)
+
+    def cover(v, t):
+        x = lerp(*edges(v), t)
+        return surface(x, v, .008 + .002 * sin(pi * t))
+
+    for left, right, mat in ((0, .025, "dark"), (.025, .975, "#702b37"), (.975, 1, "dark")):
+        spans = [left, .5, right] if mat != "dark" else [left, right]
+        parametric(g, mat, levels, spans, cover, (0, .4, 1))
+    for edge, facing in ((0, -side), (1, side)):
+        parametric(g, "dark", levels, [-.007, .008],
+                   lambda v, gap: surface(edges(v)[edge], v, gap), (facing, 0, 0))
+    for v, facing in ((levels[0], -1), (levels[-1], 1)):
+        parametric(g, "dark", [0, .5, 1], [-.007, .010],
+                   lambda t, h: surface(lerp(*edges(v), t), v, h - .002 * (1 - sin(pi * t))),
+                   (0, facing, 0))
+
     for path, width in (([(.391, .893), (.622, .900), (.666, .918), (.688, .963),
-                           (.687, 1.151), (.663, 1.336)], .022),
+                           (.689, waist), (.689, .988), (.689, 1.003), (.689, 1.019),
+                           (.689, pillar), (.687, 1.151), (.663, 1.336)], .022),
                         ([(.529, .871), (.705, .878), (.743, .899), (.751, .926)], .014)):
-        stripe(g, "brake", path, width, surface, .020, (0, .2, 1), max_step=.032)
-    stripe(g, "reverse_lens", [(.400, .870), (.491, .871)], .010, surface, .021, (0, 0, 1))
+        stripe(g, "brake", path, width, surface, .013, (0, .3, 1), max_step=.032)
+    stripe(g, "reverse_lens", [(.400, .870), (.491, .871)], .010, surface, .013, (0, 0, 1))
     quarter = side_surface(g, side)
-    tongue = [(2.132, .961), (2.294, .968), (2.466, .946),
-              (2.466, .899), (2.274, .924), (2.122, .950)]
-    patch(g, "#702b37", tongue, quarter, .006, (side, 0, 0))
-    stripe(g, "brake", [(2.155, .954), (2.297, .952), (2.465, .927)],
-           .012, quarter, .010, (side, 0, 0))
+    tongue = [(2.132, .961), (2.294, .968), (g.rear, .946),
+              (g.rear, .899), (2.274, .924), (2.122, .950)]
+    patch(g, "#702b37", tongue, quarter, .008, (side, 0, 0))
+    stripe(g, "brake", [(2.155, .954), (2.297, .952), (g.rear, .927)],
+           .012, quarter, .013, (side, 0, 0))
     # Carry the quarter lens around the roll at the end of the fender.
     corner = [(.786, .938), (g.side_point(g.rear, .946)[0], .946),
               (g.side_point(g.rear, .899)[0], .899), (.792, .901)]
     face = end_surface(g, 1, side)
-    patch(g, "#702b37", corner, face, .010, (0, 0, 1))
+    patch(g, "#702b37", corner, face, .008, (0, 0, 1))
     stripe(g, "brake", [(.751, .926), (.779, .921), (g.side_point(g.rear, .927)[0], .927)],
-           .012, face, .020, (0, 0, 1))
+           .012, face, .013, (0, 0, 1))
+    for lower, upper, depth, mat in ((.899, .946, .008, "#702b37"), (.921, .933, .013, "brake")):
+        def rolled(angle, y):
+            x, _, z = g.side_point(g.rear, y)
+            return side * (x + depth * sin(angle)), y, z + depth * cos(angle)
+
+        parametric(g, mat, [0, pi / 4, pi / 2], [lower, upper], rolled, (side, 0, 1))
+
+
+def _rear_bumper(g):
+    # Moulding section from the diffuser up to the loading sill. Depth eases
+    # down on the quarter, where the moulding ends behind the wheel opening.
+    relief = Profile([(0, .004, .004), (.07, .015, .011), (.21, .026, .016),
+                      (.28, .035, .024), (.52, .055, .036), (.70, .065, .041),
+                      (.82, .062, .040), (.90, .051, .036), (.96, .031, .024),
+                      (1, .004, .004)])
+    corner_end, quarter_end = 1.10, 1.56
+
+    def heights(s):
+        rise = smooth(0, 1, s)
+        taper = smooth(corner_end + .15, quarter_end, s)
+        return lerp(.208 + .023 * rise, .323, taper), lerp(.544 + .046 * rise, .404, taper)
+
+    def skin(s, t, side, proud=0):
+        y = lerp(*heights(s), t)
+        width = g.side_point(g.rear, y)[0]
+        x = min(s, 1) * width
+        # Sweep around the actual wing corner on an arc normal to both skins.
+        dz = g.end_point(1, x + .001, y)[2] - g.end_point(1, x - .001, y)[2]
+        angle = atan2(-dz, .002)
+        x, _, z = g.end_point(1, x, y)
+        if s > 1:
+            station = g.rear - max(0, s - corner_end)
+            a = g.side_point(station - .001, y)
+            b = g.side_point(min(g.rear, station + .001), y)
+            side_angle = atan2(b[2] - a[2], a[0] - b[0])
+            angle = lerp(angle, side_angle, min(1, (s - 1) / (corner_end - 1)))
+            x, _, z = g.side_point(station, y)
+        aft, corner = relief(t)
+        depth = lerp(aft, corner, smooth(.14, 1, s))
+        depth = lerp(depth, .003, smooth(corner_end + .075, quarter_end, s)) + proud
+        return side * (x + depth * sin(angle)), y, z + depth * cos(angle)
+
+    across = (0, .16, .32, .48, .64, .79, .91, 1, 1.025, 1.05, 1.075, corner_end,
+              1.19, 1.29, 1.40, 1.48, quarter_end)
+    for side in (-1, 1):
+        def panel(s, t):
+            return skin(s, t, side)
+
+        for low, high, mat in ((0, .21, "rubber"), (.21, .90, "paint"), (.90, 1, "#485258")):
+            levels = [t for t in relief.z if low <= t <= high]
+            parametric(g, mat, across, levels, panel, (side, 0, 1))
+        # Turn the rims into the body so the loading pad and sill have closed edges.
+        for t, facing in ((0, -1), (1, 1)):
+            parametric(g, "dark", across, [-.007, 0], lambda s, d: skin(s, t, side, d),
+                       (0, facing, 0))
+        parametric(g, "dark", relief.z, [-.006, 0], lambda t, d: skin(quarter_end, t, side, d),
+                   (0, 0, -1))
+
+        def lens(x, y, gap):
+            s = x / g.side_point(g.rear, y)[0]
+            low, high = heights(s)
+            return skin(s, (y - low) / (high - low), side, gap)
+
+        shape = [(.573, .322), (.582, .339), (.728, .347), (.743, .339),
+                 (.735, .321), (.601, .311)]
+        patch(g, "brake", shape, lens, .004, (side * .2, 0, 1))
+        stripe(g, "dark", shape, .005, lens, .0045, (side * .2, 0, 1), closed=True)
+
+
+def _spoiler(g):
+    root = 1.924
+    across = divisions([-.975, -.68, -.26, 0, .26, .68, .975], .135)
+    chord_stations = (0, .22, .40, .60, .80, 1)
+
+    def foil(u, t, lower=False):
+        span = abs(u)
+        chord = .177 - .049 * span ** 4
+        _, root_y, _ = g.cabin_top(root, u)
+        slope = (g.cabin_top(root + .005, u)[1] - g.cabin_top(root - .005, u)[1]) / .010
+        x, _, z = g.cabin_top(root + chord * t, u)
+        y = root_y + .002 + slope * chord * t + .005 * smooth(0, .75, t)
+        thickness = (.002 + .019 * smooth(0, .67, t)) * (1 - .39 * span ** 4)
+        return x, y - (thickness if lower else 0), z
+
+    def rim(u, angle):
+        edge = foil(u, 1)
+        tangent = unit(sub(edge, foil(u, .999)))
+        half = (edge[1] - foil(u, 1, True)[1]) * .5
+        x, y, z = add(edge, mul(tangent, half * sin(angle)))
+        return x, y - half * (1 - cos(angle)), z
+
+    parametric(g, "paint", across, chord_stations, foil, (0, 1, 0))
+    parametric(g, "dark", across, chord_stations, lambda u, t: foil(u, t, True), (0, -1, 0))
+    angles = (0, pi / 6, pi / 3, pi / 2, 2 * pi / 3, 5 * pi / 6, pi)
+    for low, high in ((-.975, -.26), (-.26, .26), (.26, .975)):
+        us = [u for u in across if low <= u <= high]
+        for a, b, mat in ((0, angles[1], "paint"),
+                          (angles[1], angles[-2], "brake" if low == -.26 else "paint"),
+                          (angles[-2], pi, "dark")):
+            middle = (a + b) * .5
+            parametric(g, mat, us, [v for v in angles if a <= v <= b], rim,
+                       (0, cos(middle), sin(middle)))
+    for u in (across[0], across[-1]):
+        for a, b in zip(chord_stations, chord_stations[1:]):
+            g.quad("paint", foil(u, a), foil(u, b), foil(u, b, True), foil(u, a, True), (u, 0, 0))
+        mid = tuple(lerp(a, b, .5) for a, b in zip(foil(u, 1), foil(u, 1, True)))
+        for a, b in zip(angles, angles[1:]):
+            g.tri("paint", mid, rim(u, a), rim(u, b), (u, 0, 0))
 
 
 def _hatch(g):
@@ -188,47 +331,26 @@ def _hatch(g):
     stripe(g, "dark", [(-.178, .794), (0, .797), (.178, .794)], .015, face, .022, (0, 0, 1))
     for side in (-1, 1):
         _tail_lamp(g, side)
-        shut = [(.778, .981), (.793, .795), (.769, .629), (.722, .560), (.666, .547), (0, .547)]
+        shut = [(.778, .974), (.793, .795), (.778, .683), (.757, .626), (.730, .607),
+                (.666, .593), (.50, .581), (.33, .567), (.16, .555), (0, .552)]
         stripe(g, "dark", shut, .0065, end_surface(g, 1, side), .004, (0, 0, 1))
+    _rear_bumper(g)
+    _spoiler(g)
 
-    us = divisions([-1, -.94, -.80, -.54, 0, .54, .80, .94, 1], .14)
-    last = None
-    for u in us:
-        f = abs(u)
-        rows = [(.544 + .046 * f ** 3, .003), (.510 + .065 * f ** 3, .054 * (1 - .75 * f ** 4)),
-                (.447 + .071 * f ** 3, .065 * (1 - .84 * f ** 4)), (.280 + .022 * f, .026),
-                (.209 + .022 * f, .011)]
-        row = [face(u * (g.side_point(g.rear, y)[0] - .003), y, gap) for y, gap in rows]
-        if last:
-            for i, mat in enumerate(("#485258", "paint", "paint", "rubber")):
-                g.quad(mat, last[i], row[i], row[i + 1], last[i + 1], (0, .15, 1))
-        last = row
-    for side in (-1, 1):
-        x, y = .659, .326
-        reflector = [(-.086, -.004), (-.077, .013), (.069, .021),
-                     (.084, .013), (.076, -.005), (-.058, -.015)]
-        end_inset(g, 1, side, x, y, reflector, [(.95, .82, .068, "dark")], "brake", base_gap=.059)
-    def glass(z, u):
-        return g.cabin_top(z, u, .016)
+    def glass(z, u, gap):
+        along = sub(g.cabin_top(z + .001, u), g.cabin_top(z - .001, u))
+        across = sub(g.cabin_top(z, u + .001), g.cabin_top(z, u - .001))
+        normal = oriented_normal(along, across, (0, 1, 1))
+        return add(g.cabin_top(z, u), mul(normal, gap))
 
-    g.beam("dark", glass(2.351, .40), glass(2.321, .17), .009)
-    g.beam("rubber", glass(2.301, -.28), glass(2.323, .41), .007)
-
-    last = None
-    for u in (-.98, -.84, -.55, -.26, 0, .26, .55, .84, .98):
-        x, y, z = g.cabin_top(1.994, u)
-        tip = (x, y - .005, z + .099 - .050 * u ** 4)
-        underside = (x, tip[1] - .020 + .012 * u ** 4, tip[2] - .002)
-        row = [g.cabin_top(1.934, u, .002), g.cabin_top(1.987, u, .011),
-               tip, underside, g.cabin_top(2.040, u, .001)]
-        if last:
-            for i, mat in enumerate(("paint", "paint", "brake" if -.26 < u <= .26 else "paint", "dark")):
-                g.quad(mat, last[i], row[i], row[i + 1], last[i + 1],
-                       (0, -1 if i == 3 else 1 if i < 2 else 0, 1))
-        if abs(u) == .98:
-            for i in range(1, len(row) - 1):
-                g.tri("paint", row[0], row[i], row[i + 1], (u, 0, 0))
-        last = row
+    pivot = glass(2.351, .40, .019)
+    joint = glass(2.315, .12, .016)
+    g.cylinder("dark", glass(2.351, .40, -.002), pivot, .023, 10)
+    g.beam("dark", pivot, joint, .009)
+    blade = [glass(lerp(2.301, 2.325, t), lerp(-.28, .41, t), .009)
+             for t in (0, .28, .58, .80, 1)]
+    for a, b in zip(blade, blade[1:]):
+        g.beam("rubber", a, b, .0065)
 
 
 def detail(g):

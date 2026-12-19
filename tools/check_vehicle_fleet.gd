@@ -41,6 +41,9 @@ func _check_model(model: Dictionary) -> void:
 	_expect(far.surface_get_array_index_len(0) / 3 < triangles, id + " distant mesh does not reduce triangles")
 	_expect(absf(wheel.get_aabb().position.y + model.radius) < .015, id + " wheel is not centred on its rolling radius")
 	_expect(absf(far.get_aabb().position.y) < .07, id + " distant tyres lost their contact plane")
+	_check_lods(model, body, "body")
+	_check_lods(model, wheel, "wheel")
+	_check_lods(model, far, "distant")
 	var mounts: PackedVector3Array = model.wheel_positions
 	var axles: Vector2 = model.axles
 	_expect(mounts.size() == 4 and axles.x < 0 and axles.y > 0, id + " missing front or rear axle")
@@ -55,6 +58,34 @@ func _check_model(model: Dictionary) -> void:
 			"Sundial no longer fits the original garage trim")
 	if id == "mesa_suntrail":
 		_check_motorhome(model)
+
+
+func _check_lods(model: Dictionary, mesh: ArrayMesh, part: String) -> void:
+	# Unused vertices keep the original AABB even if a LOD loses its tyres.
+	var label: String = model.id + " " + part
+	var radius := float(model.radius)
+	var limit := .5 * float(model.tire)
+	if part != "distant" and not model.has("parts"):
+		limit = minf(limit, .035)
+	for i in mesh.get_surface_count():
+		var raw := RenderingServer.mesh_get_surface(mesh.get_rid(), i)
+		var stride := RenderingServer.mesh_surface_get_format_index_stride(raw.format, raw.vertex_count)
+		var vertices: PackedVector3Array
+		for lod: Dictionary in raw.get("lods", []):
+			_expect(lod.edge_length <= limit + .00001, label + " excessive LOD error")
+			if part == "body":
+				continue
+			if vertices.is_empty():
+				vertices = mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]
+			var data: PackedByteArray = lod.index_data
+			var grounded := false
+			for offset in range(0, data.size(), stride):
+				var index := data.decode_u16(offset) if stride == 2 else data.decode_u32(offset)
+				var height := vertices[index].y + (radius if part == "wheel" else 0.)
+				if absf(height) < .05 * radius:
+					grounded = true
+					break
+			_expect(grounded, label + " tyres floated above the road at reduced LOD")
 
 
 func _check_motorhome(model: Dictionary) -> void:

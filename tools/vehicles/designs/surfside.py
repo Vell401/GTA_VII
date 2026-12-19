@@ -2,7 +2,10 @@
 from math import hypot, sqrt
 
 from coachwork import ellipse, end_inset, end_surface, patch, side_surface, stripe
-from geometry import Profile, divisions, lerp, parametric, samples, smooth
+from fittings import build_fittings
+from geometry import (Geometry, Profile, _roof_normal, _roof_stations, _window_heights,
+                      _window_normal, body_stations, build_deck, build_ends, build_fenders,
+                      canopy_top, cross, lerp, smooth, stitch_rows, sub, unit)
 
 
 SPEC = dict(
@@ -40,128 +43,178 @@ POSTS = (-1.055, -.458, .113, .681, 1.245)
 
 
 def _belt(z):
-    return 1.111 + .008 * smooth(-2.192, -1.70, z) - .014 * smooth(1.43, 2.194, z)
+    return 1.111 + .008 * smooth(-1.98, -1.64, z) - .014 * smooth(1.43, 1.99, z)
 
 
 def _two_tone(g):
-    for end, z in ((-1, g.front), (1, g.rear)):
-        width, shoulder, _ = g.body(z)
+    """Split the original stamped steel faces at the paint break."""
+    skin = g.parts.pop("paint")
+    height = []
+    for x, y, z in skin.positions:
+        if z < -1.98:
+            u = min(abs(x) / g.side_point(g.front, y)[0], 1.)
+            height.append(y - NOSE_LINE(u)[0])
+        else:
+            height.append(y - _belt(z))
 
-        def face(u, v):
-            low = NOSE_LINE(abs(u))[0] if end < 0 else _belt(z)
-            y = lerp(low, shoulder, v)
-            x = u * g.side_point(z, y)[0]
-            rise = g.deck_point(z, u * width * .94)[1] - shoulder
-            return g.end_point(end, x, y + rise * v, .0045)
+    def split(vertices, level):
+        lower, upper = [], []
+        for i, current in enumerate(vertices):
+            following = vertices[(i + 1) % len(vertices)]
+            if current[2] <= level:
+                lower.append(current)
+            if current[2] >= level:
+                upper.append(current)
+            if min(current[2], following[2]) < level < max(current[2], following[2]):
+                # Both triangles on an edge interpolate from its lower end.
+                lo, hi = sorted((current, following), key=lambda v: v[2])
+                t = (level - lo[2]) / (hi[2] - lo[2])
+                p = tuple(lerp(a, b, t) for a, b in zip(lo[0], hi[0]))
+                n = unit(tuple(lerp(a, b, t) for a, b in zip(lo[1], hi[1])))
+                cut = p, n, level
+                upper.append(cut)
+                lower.append(cut)
+        return lower, upper
 
-        us = divisions([-1, -.84, -.62, -.32, -.09, 0, .09, .32, .62, .84, 1], .10)
-        parametric(g, "accent", us, [0, .18, .46, .74, 1], face, (0, 0, end))
-        line = [face(u, 0)[:2] for u in us]
-        stripe(g, "chrome", line, .012, end_surface(g, end), .010, (0, 0, end))
+    def emit(material, vertices, normal):
+        for i in range(1, len(vertices) - 1):
+            points, normals, _ = zip(vertices[0], vertices[i], vertices[i + 1])
+            g.tri(material, *points, normal, normals)
 
+    for j in range(0, len(skin.indices), 3):
+        ids = skin.indices[j:j + 3]
+        tri = [(skin.positions[i], skin.normals[i], height[i]) for i in ids]
+        a, b, c = (v[0] for v in tri)
+        normal = cross(sub(b, a), sub(c, a))
+        if max(v[2] for v in tri) <= -.005:
+            emit("paint", tri, normal)
+        elif min(v[2] for v in tri) >= .005:
+            emit("accent", tri, normal)
+        else:
+            lower, band = split(tri, -.005)
+            bead, upper = split(band, .005)
+            emit("paint", lower, normal)
+            emit("chrome", bead, normal)
+            emit("accent", upper, normal)
+
+
+def _roof(g, z, u, gap=0):
+    x, y, zz = Geometry.cabin_top(g, z, u, gap)
+    rise = .059 * smooth(g.header, -1.47, z) * (1 - smooth(1.55, g.backlight, z))
+    return x, y + rise * (1 - u ** 4), zz
+
+
+class _BusShell(Geometry):
+    # The dome, its headlining and the rack feet use the same roof pressing.
+    cabin_top = _roof
+
+
+def _panes(g, t):
+    corner = max(0, 1 - min(t - .085, .887 - t) / .12)
+    flare = .072 * (1 - sqrt(max(0, 1 - corner * corner)))
+    posts = [(g.cowl, lerp(-1.899, -1.709, t) + flare)]
+    for z in POSTS:
+        center = z + .022 * t
+        posts.append((center - .030 - flare, center + .030 + flare))
+    posts.append((lerp(1.920, 1.807, t) - flare, g.tailglass))
+    spans = []
+    for i, (left, right) in enumerate(posts):
+        if i:
+            last = posts[i - 1][1]
+            spans.extend(((last, last + .010, "rubber"), (last + .010, left - .010, "glass"),
+                          (left - .010, left, "rubber")))
+        spans.append((left, right, "accent"))
+    return spans
+
+
+def _windows(g, side, stations, distant):
+    """One skin across the six apertures, their seals and the pressed steel posts."""
+    facing = (side, 0, 0)
+    jamb = _window_heights(distant)
+
+    def row(t, zs):
+        # The seals under the end panes terminate on these exact jamb vertices.
+        end_t = min(jamb, key=lambda v: abs(v - t))
+        vertices = []
+        for z in zs:
+            v = end_t if z == g.cowl or z == g.tailglass else t
+            n = _roof_normal(g, z, side) if v == 1 else _window_normal(g, z, v, side)
+            vertices.append((z, g.cabin_side(z, v, side), n))
+        return vertices
+
+    heights = (.085, .101, .133, .205, .49, .767, .839, .870, .887) if distant else (
+        .085, .101, .112, .133, .162, .205, .42, .60, .767, .810, .839, .860, .870, .887)
+    lower = row(0, [z for z in body_stations(g, distant) if g.cowl <= z <= g.tailglass])
+    for t in (v for v in jamb if 0 < v < .085):
+        middle = row(t, stations)
+        stitch_rows(g, "accent", facing, lower, middle)
+        lower = middle
+    previous = None
+    for t in sorted(set(heights).union(v for v in jamb if .085 < v < .887)):
+        strips = []
+        whole = []
+        for left, right, mat in _panes(g, t):
+            zs = [left, *(z for z in stations if left + 1e-8 < z < right - 1e-8), right]
+            vertices = row(t, zs)
+            strips.append((mat, vertices))
+            whole.extend(vertices[1:] if whole else vertices)
+        if previous is None:
+            stitch_rows(g, "accent", facing, lower, whole)
+        else:
+            for (_, below), (mat, above) in zip(previous, strips):
+                if mat == "glass" and (t <= .101 or t > .870):
+                    mat = "rubber"
+                stitch_rows(g, mat, facing, below, above)
+        previous = strips
+    for t in (v for v in jamb if v > .887):
+        upper = row(t, stations)
+        stitch_rows(g, "accent", facing, whole, upper)
+        whole = upper
+
+
+def _windscreen_bar(g):
+    rim = min(.030, (g.header - g.cowl) * .09)
+    first, last = g.cowl + rim * .55, g.header - rim * .55
+    stations = [first, *(z for z in _roof_stations(g, False) if first < z < last), last]
+    profile = ((-.034, 0), (-.028, .004), (-.021, .006), (.021, .006), (.028, .004), (.034, 0))
+    previous = None
+    for z in stations:
+        fade = smooth(first, first + .013, z) * (1 - smooth(last - .012, last, z))
+        ring = []
+        for u, depth in profile:
+            p = g.cabin_top(z, u)
+            n = _roof_normal(g, z, u)
+            ring.append(tuple(a + b * (depth * fade + .0007) for a, b in zip(p, n)))
+        if previous:
+            for j, mat in enumerate(("rubber", "rubber", "accent", "rubber", "rubber")):
+                g.quad(mat, previous[j], ring[j], ring[j + 1], previous[j + 1], (0, .3, -1))
+        previous = ring
     for side in (-1, 1):
-        flank = side_surface(g, side)
-        zs = divisions(g.body.z, .13)
-        parametric(g, "accent", zs, [0, .37, .72, 1],
-                   lambda z, t: flank(z, lerp(_belt(z), g.body(z)[1], t), .005),
-                   (side, 0, 0))
-        stripe(g, "chrome", [(z, _belt(z)) for z in zs], .012, flank, .009, (side, 0, 0))
-        for a, b, under_cabin in ((g.front, g.cowl, False), (g.cowl, g.tailglass, True),
-                                  (g.tailglass, g.rear, False)):
-            zs = divisions([a, b] + [z for z in g.cabin.z + g.body.z if a < z < b], .16)
-
-            def deck(z, t):
-                outer = .94 * g.body(z)[0]
-                base, _, inner, _ = g.cabin(z)
-                inner = min(outer - .004, inner) if under_cabin else 0
-                x, y, zz = g.deck_point(z, side * lerp(inner, outer, t))
-                if under_cabin:
-                    y += (base - g.deck_point(z, inner)[1]) * (1 - smooth(0, 1, t))
-                return x, y + .005, zz
-
-            parametric(g, "accent", zs, [0, .35, .70, 1], deck, (0, 1, 0))
-    for z, end in ((g.cowl, -1), (g.tailglass, 1)):
-        def rail(u, v):
-            lo = g.deck_point(z, u * g.cabin(z)[2], .005)
-            hi = g.cabin_top(z, u, .005)
-            return tuple(lerp(a, b, v) for a, b in zip(lo, hi))
-        parametric(g, "accent", samples(-1, 1, .10), [0, 1], rail, (0, 1, end))
+        def mount(u, t):
+            z = lerp(g.cowl, g.header, t)
+            p = g.cabin_top(z, side * u)
+            n = _roof_normal(g, z, side * u)
+            return tuple(a + .016 * b for a, b in zip(p, n))
+        g.beam("metal", mount(.775, .065), mount(.530, .206), .008)
+        g.beam("rubber", mount(.207, .252), mount(.815, .159), .009)
 
 
-def _roof(g, z, u):
-    x, y, zz = g.cabin_top(z, u)
-    rise = .053 * smooth(g.header, -1.47, z) * (1 - smooth(1.55, g.backlight, z))
-    return x, y + .006 + rise * (1 - u ** 4), zz
-
-
-def _glasshouse(g):
-    roof_stations = divisions([g.header, g.backlight] +
-                              [z for z in g.cabin.z if g.header < z < g.backlight], .15)
-    parametric(g, "accent", roof_stations, samples(-1, 1, .11),
-               lambda z, u: _roof(g, z, u), (0, 1, 0))
-    for start, finish, end in ((g.cowl, g.header, -1), (g.backlight, g.tailglass, 1)):
-        zs = divisions([start, finish] + [z for z in g.cabin.z if start < z < finish], .023)
-
-        def pane(z, u, d=.006):
-            x, y, zz = g.cabin_top(z, u)
-            return x, y + d * .45, zz + end * d
-
-        for a, b in ((-1, -.945), (.945, 1)):
-            parametric(g, "accent", zs, [a, b], pane, (0, .3, end))
-        if end < 0:
-            for a, b, mat, gap in ((-.034, -.021, "rubber", .009),
-                                   (-.021, .021, "accent", .013),
-                                   (.021, .034, "rubber", .009)):
-                parametric(g, mat, zs, [a, b], lambda z, u: pane(z, u, gap), (0, .3, -1))
-            for side in (-1, 1):
-                def mount(u, t):
-                    return pane(lerp(start, finish, t), side * u, .019)
-                g.beam("metal", mount(.775, .065), mount(.530, .206), .008)
-                g.beam("rubber", mount(.207, .252), mount(.815, .159), .009)
-
+def _gutters(g):
+    start, end = g.header + .023, g.backlight - .023
+    stations = [start, *(z for z in _roof_stations(g, False) if start < z < end), end]
+    section = ((0, -.012), (.009, -.009), (.013, -.004), (.010, .002), (-.004, 0))
     for side in (-1, 1):
-        def side_glass(z, t, gap=.008):
-            return g.cabin_side(z, t, side, gap)
-
-        previous = None
-        for z in roof_stations:
+        prev = None
+        for z in stations:
             x, y, zz = g.cabin_top(z, side)
-            gutter = [(x + side * dx, y + dy, zz) for dx, dy in
-                      ((.006, -.018), (.016, -.014), (.018, -.003), (.012, .004), (0, .006))]
-            if previous:
-                for i, material in enumerate(("accent", "metal", "accent", "accent")):
-                    g.quad(material, previous[i], gutter[i], gutter[i + 1], previous[i + 1],
-                           (side, .35, 0))
-            previous = gutter
-
-        zs = divisions(g.cabin.z, .094)
-        for low, high, mat in ((0, .085, "accent"), (.085, .101, "rubber"),
-                               (.870, .887, "rubber"), (.887, 1, "accent")):
-            parametric(g, mat, zs, [low, high], side_glass, (side, 0, 0))
-
-        # A pressed window opening has a finite draw radius at all four corners.
-        # The end posts spread at the windscreen and the curved rear hatch.
-        spans = (.085, .101, .112, .133, .162, .205, .49, .767, .810, .839, .860, .870, .887)
-        for j in range(len(POSTS) + 2):
-            for mat, band in (("accent", (0, 1)), ("rubber", (-1, 0)), ("rubber", (1, 2))):
-                if (j == 0 and band[0] == -1) or (j == len(POSTS) + 1 and band[0] == 1):
-                    continue
-
-                def post(t, q):
-                    corner = max(0, 1 - min(t - .085, .887 - t) / .12)
-                    flare = .072 * (1 - sqrt(max(0, 1 - corner * corner)))
-                    if j == 0:
-                        left, right = g.cowl, lerp(-1.899, -1.709, t) + flare
-                    elif j == len(POSTS) + 1:
-                        left, right = lerp(1.920, 1.807, t) - flare, g.tailglass
-                    else:
-                        center = POSTS[j - 1] + .022 * t
-                        left, right = center - .030 - flare, center + .030 + flare
-                    limits = {-1: left - .010, 0: left, 1: right, 2: right + .010}
-                    return side_glass(lerp(limits[band[0]], limits[band[1]], q), t, .0105)
-
-                across = [0, .25, .50, .75, 1] if j in (0, len(POSTS) + 1) else [0, .5, 1]
-                parametric(g, mat, spans, across, post, (side, 0, 0))
+            fade = smooth(start, start + .091, z) * (1 - smooth(end - .091, end, z))
+            ring = [(x + side * dx * fade, y + dy * fade, zz) for dx, dy in section]
+            if prev:
+                for j, mat in enumerate(("accent", "metal", "accent", "accent")):
+                    dx, dy = section[j]
+                    nx, ny = section[j + 1][1] - dy, dx - section[j + 1][0]
+                    g.quad(mat, prev[j], ring[j], ring[j + 1], prev[j + 1], (side * nx, ny, 0))
+            prev = ring
 
 
 def _round_lamp(g, end, side, x, y, radius, lens):
@@ -317,10 +370,31 @@ def _rack(g):
 
 
 def detail(g):
-    _two_tone(g)
-    _glasshouse(g)
+    _windscreen_bar(g)
+    _gutters(g)
     _ends(g)
     _saloon(g)
     for side in (-1, 1):
         _engine_vents(g, side)
     _rack(g)
+
+
+def coach(g, distant=False):
+    shell = _BusShell(g.spec, g.flank)
+    shell.parts = g.parts
+    stations = _roof_stations(shell, distant)
+    build_deck(shell, distant)
+    canopy_top(shell, stations, distant)
+    shell.parts["accent"] = shell.parts.pop("paint")
+    for side in (-1, 1):
+        _windows(shell, side, stations, distant)
+    build_fenders(shell, distant)
+    build_ends(shell, distant)
+    _two_tone(shell)
+    if distant:
+        from bake import distant_detail
+        fittings = Geometry(g.spec, g.flank)
+        detail(fittings)
+        distant_detail(shell, fittings)
+    else:
+        build_fittings(shell, g.spec)

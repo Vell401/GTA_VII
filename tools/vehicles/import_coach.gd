@@ -4,15 +4,23 @@ extends EditorScenePostImport
 const MeshLods := preload("res://tools/mesh_lods.gd")
 const CABIN_LAYER := 1 << 9
 
-## A parked motorhome has a walkable floor instead of one solid body box.
-## glTF extras hold the local shapes in the same frame as the mesh they follow.
+## Keep the body, wheels and traffic proxy intact at their coarsest mesh LODs.
 func _post_import(scene: Node) -> Object:
 	var coach := scene.get_child(0) as Node3D
 	var data: Dictionary = coach.get_meta(&"extras")
-	# A larger error can collapse the front cap or reduce a tyre to the hub.
+	# Keep the separate body and wheel within the depth of a typical arch
+	# return. At larger errors the skin can cross a duct or bury the rim.
+	var chassis_limit := .5 * float(data.tire)
 	var checked := {}
 	for item: MeshInstance3D in coach.find_children("*", "MeshInstance3D", true, false):
-		MeshLods.limit_error(item.mesh, .5 * float(data.tire), checked)
+		var limit := chassis_limit
+		if not data.has("boxes") and item.name != &"Distant":
+			limit = minf(limit, .035)
+		MeshLods.limit_error(item.mesh, limit, checked)
+	if not data.has("boxes"):
+		return scene
+	# A parked motorhome has a walkable floor instead of one solid body box.
+	# glTF extras store each local shape in the frame of the mesh it follows.
 	_add_shapes(scene, scene, "ParkedBody", data.boxes)
 	var interior := coach.get_node("Parts/Interior") as MeshInstance3D
 	for part: MeshInstance3D in coach.get_node("Parts").get_children():

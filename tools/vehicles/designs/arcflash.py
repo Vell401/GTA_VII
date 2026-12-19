@@ -2,7 +2,7 @@
 from math import exp, pi, sin
 
 from coachwork import deck_surface, end_inset, end_surface, patch, side_surface, stripe
-from geometry import Profile, divisions, parametric, samples
+from geometry import Profile, divisions, oriented_normal, parametric, samples, sub
 
 
 SPEC = dict(
@@ -16,8 +16,8 @@ SPEC = dict(
     rear_plate_y=.435, plate_text="ARC009",
     body=[
         (-2.410, .741, .469, .406), (-2.297, .822, .521, .458),
-        (-2.116, .935, .622, .525), (-1.855, .994, .762, .591),
-        (-1.494, 1.015, .821, .667), (-1.210, .997, .797, .708),
+        (-2.116, .935, .628, .535), (-1.855, .994, .782, .626),
+        (-1.494, 1.015, .853, .727), (-1.210, .997, .809, .730),
         (-.845, .964, .741, .722), (-.410, .941, .718, .718),
         (.105, .935, .738, .726), (.554, .959, .778, .729),
         (.994, 1.003, .830, .752), (1.448, 1.030, .878, .782),
@@ -44,6 +44,29 @@ def flank(z, t):
     return sin(pi * along) ** .9 * (
         -.146 * exp(-((t - hollow) / .32) ** 2)
         + .019 * exp(-((t - hollow - .26) / .11) ** 2))
+
+
+def _hood_seal(g, side):
+    # Stagger the two banks of the narrow seal so they survive the traffic mesh reduction.
+    stations = [(-2.256, .388, .007), (-2.160, .418, .008), (-2.018, .447, .009),
+                (-1.972, .471, .010), (-1.904, .484, .010), (-1.761, .539, .011),
+                (-1.679, .555, .011), (-1.587, .589, .011), (-1.519, .593, .010),
+                (-1.447, .612, .010), (-1.369, .612, .009), (-1.275, .627, .008)]
+    hood = deck_surface(g, side)
+    top, foot, normals = [], [], []
+    for z, x, lift in stations:
+        top.append(hood(z, x, lift))
+        foot.append(hood(z, x, -.008))
+        dz = sub(hood(z + .001, x), hood(z - .001, x))
+        dx = sub(hood(z, x + .001), hood(z, x - .001))
+        normals.append(oriented_normal(dz, dx, (0, 1, 0)))
+    for i in range(len(top) - 2):
+        g.tri("dark", *top[i:i + 3], (0, 1, 0), normals[i:i + 3])
+    last = len(top) - 1
+    for start, outward in ((1, side), (2, -side)):
+        bank = [0, *range(start, last, 2), last]
+        for i, j in zip(bank, bank[1:]):
+            g.quad("rubber", top[i], top[j], foot[j], foot[i], (outward, 0, 0))
 
 
 def _nose(g, side):
@@ -77,8 +100,7 @@ def _nose(g, side):
     patch(g, "accent", blade, hood, .008, up, max_step=.075)
     stripe(g, "lamp", [(-2.393, .612), (-2.322, .675), (-2.209, .746),
                        (-2.096, .801)], .013, hood, .013, up)
-    stripe(g, "dark", [(-2.256, .388), (-2.027, .449), (-1.767, .533),
-                       (-1.529, .596), (-1.300, .624)], .007, hood, .006, up)
+    _hood_seal(g, side)
 
 
 def _splitter(g):

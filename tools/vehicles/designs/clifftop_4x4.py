@@ -1,8 +1,9 @@
 """Clifftop 4×4, a short coast-road utility with a bolt-on glassfibre hardtop."""
-from math import cos, exp, pi, sin, sqrt, tau
+from math import asin, cos, exp, hypot, pi, sin, sqrt, tau
 
-from coachwork import deck_surface, ellipse, end_inset, end_surface, patch, side_surface, stripe
-from geometry import divisions, lerp, parametric, smooth
+from coachwork import deck_surface, end_inset, end_surface, patch, side_surface, stripe
+from geometry import (Profile, add, cross, divisions, lerp, mul, oriented_normal,
+                      parametric, samples, smooth, sub, unit)
 
 
 SPEC = dict(
@@ -96,67 +97,163 @@ def _hardtop(g):
                .019, wall, .015, outward)
 
 
+def _tangent(points, i, loop=False):
+    if not loop and i == 0:
+        return sub(points[1], points[0])
+    if not loop and i == len(points) - 1:
+        return sub(points[-1], points[-2])
+    return add(unit(sub(points[i], points[i - 1])),
+               unit(sub(points[(i + 1) % len(points)], points[i])))
+
+
+def _sweep(g, rows, materials, sign=1, loop=False, first_normals=None):
+    """Keep the normals continuous along and across a formed sheet's section."""
+    columns = list(zip(*rows))
+    normals = []
+    for i, row in enumerate(rows):
+        ns = [mul(unit(cross(_tangent(col, i, loop), _tangent(row, j))), sign)
+              for j, col in enumerate(columns)]
+        if first_normals is not None:
+            ns[0] = first_normals[i]
+        normals.append(ns)
+    for i in range(len(rows) if loop else len(rows) - 1):
+        k = (i + 1) % len(rows)
+        for j, material in enumerate(materials):
+            ids = ((i, j), (k, j), (k, j + 1), (i, j + 1))
+            ns = tuple(normals[a][b] for a, b in ids)
+            g.quad(material, *(rows[a][b] for a, b in ids), add(ns[0], ns[2]), ns)
+
+
 def _fender(g, axle, side):
-    r, arch = SPEC["radius"], g.arch
-    offsets = [-.600, -.570, -.534, -.494, *(-arch * cos(pi * i / 20) for i in range(21)),
-               .492, .525, .550, .572]
+    arch, r = g.arch, SPEC["radius"]
+    start, end = -.600, min(.572, g.rear - axle - .018)
+    # A small tangent fillet joins the circular opening to the horizontal hem.
+    # Offset the binding radially so it keeps its width beside a vertical tyre.
+    toe = .032
+    tangent = asin(toe / (arch + toe))
+    center = sqrt((arch + toe) ** 2 - toe ** 2)
+    toe_arc = [(center - toe * sin(a), r + toe * (1 - cos(a)), sin(a), cos(a))
+               for a in samples(0, pi / 2 - tangent, .20)[:-1]]
+    cut = ([(d, r, 0, 1) for d in samples(start, -center, .028)[:-1]] +
+           [(-d, y, -nz, ny) for d, y, nz, ny in toe_arc] +
+           [(-arch * cos(a), r + arch * sin(a), -cos(a), sin(a))
+            for a in samples(tangent, pi - tangent, pi / 36)] +
+           list(reversed(toe_arc)) + [(d, r, 0, 1) for d in samples(center, end, .025)[1:]])
     rows = []
-    for offset in offsets:
-        z = axle + offset
-        low = r + sqrt(max(0, arch * arch - offset * offset))
-        lead = smooth(-.600, -.353, offset)
-        trail = 1 - smooth(.323, .572, offset)
-        top = max(low + .064, .574 + (.402 if axle < 0 else .415) * lead * trail)
-        root = abs(g.side_point(z, top, side)[0])
-        wing = smooth(-.600, -.460, offset) * (1 - smooth(.438, .572, offset))
-        edge = lerp(root + .023, .933, wing)
-        front_z = g.side_point(z, top, side)[2]
-        lower_z = g.side_point(z, low, side)[2]
-        rows.append([
-            (side * (root - .010), top - .003, front_z),
-            (side * lerp(root, edge, .26), top + .006, front_z),
-            (side * (edge - .017), top + .006, front_z),
-            (side * (edge - .002), top - .006, front_z),
-            (side * edge, top - .041, front_z),
-            (side * (edge + .002), low + .025, lower_z),
-            (side * (edge - .005), low + .005, lower_z),
-            (side * (edge - .021), low + .002, lower_z),
-            g.side_point(z, low + .002, side, -.007),
-        ])
-    sections = [("paint", (side * .1, 1, 0)), ("paint", (0, 1, 0)), ("paint", (side, .8, 0)),
-                ("paint", (side, .2, 0)), ("paint", (side, 0, 0)), ("rubber", (side, -.2, 0)),
-                ("rubber", (side, -1, 0)), ("rubber", (0, -1, 0))]
-    for a, b in zip(rows, rows[1:]):
-        for i, (mat, normal) in enumerate(sections):
-            g.quad(mat, a[i], b[i], b[i + 1], a[i + 1], normal)
-    for row, facing in ((rows[0], -1), (rows[-1], 1)):
-        for i in range(1, len(row) - 1):
-            g.tri("paint", row[0], row[i], row[i + 1], (0, 0, facing))
+    for d, low, nz, ny in cut:
+        offset = d + .018 * nz
+        lead = smooth(start, -.349, offset)
+        tail = 1 - smooth(.324, end, offset)
+        top = .574 + (.402 if axle < 0 else .415) * lead * tail
+        wing = smooth(start, -.440, offset) * (1 - smooth(.402, end, offset))
+
+        # Both ends disappear into the parent panel. The root follows the skin
+        # at each height, including the swept corners and the inner arch lip.
+        def point(y, fraction, inset=0, radial=.018):
+            z = axle + d + radial * nz
+            x, _, contact_z = g.side_point(z, y, side)
+            root = abs(x) - .035
+            edge = lerp(abs(x) - .012, .933, wing)
+            # The outer stamping follows the wheel. The root meets the body's
+            # changing longitudinal sweep through the height of the shoulder.
+            arch_z = g.side_point(z, r + .02, side)[2]
+            depth = lerp(contact_z, arch_z, wing * fraction)
+            return side * (lerp(root, edge, fraction) - inset), y, depth
+
+        top_span = abs(point(top, 1)[0] - point(top, 0)[0])
+        low_span = abs(point(low, 1)[0] - point(low, 0)[0])
+        brow, hem = min(.034, top_span * .37), min(.013, low_span * .35)
+        # Shelf, rolled shoulder, pressed face, rubber binding and underside.
+        row = [point(top + .009 * wing * (1 - t) ** 2, t, brow * t)
+               for t in (0, .35, .72, 1)]
+        for a in range(1, 7):
+            angle = pi * a / 12
+            row.append(point(top - .030 * (1 - cos(angle)), 1, brow * (1 - sin(angle))))
+        for t in (.26, .55, .82, 1):
+            y = lerp(top - .030, low + .018 * ny, t)
+            row.append(point(y, 1, -.0015 * wing * sin(pi * t) ** 2))
+        binding_start = len(row) - 1
+        for a in range(1, 6):
+            angle = pi * a / 10
+            radial = .018 * (1 - sin(angle))
+            row.append(point(low + radial * ny, 1, hem * (1 - cos(angle)), radial))
+        for t in (.5, 0):
+            radial = .010 * (1 - t) ** 2
+            row.append(point(low + radial * ny, t, hem * t, radial))
+        rows.append(row)
+    materials = ["paint"] * binding_start + ["rubber"] * (len(rows[0]) - 1 - binding_start)
+    _sweep(g, rows, materials, side)
+
+
+_LID = Profile([(-1.773, .500, .025), (-1.694, .524, .045), (-1.485, .533, .060),
+                (-1.110, .550, .056), (-.830, .579, .039), (-.736, .587, .022)])
+
+
+def _lid_height(z, x):
+    width, rise = _LID(z)
+    q = (x / width) ** 2
+    return rise * (1 - .15 * q - .09 * q * q)
 
 
 def _bonnet(g):
-    # The narrow bonnet lid stands above the fixed wings. A downturned side
-    # flange and a rolled nose complete its section on all four sides.
-    stations = [(-1.772, .502, .024), (-1.694, .525, .047), (-1.485, .533, .060),
-                (-1.11, .550, .056), (-.830, .579, .038), (-.736, .587, .018)]
-    last = None
-    for z, width, rise in stations:
-        section = [(-1, .07), (-.987, .79), (-.939, .97), (-.66, 1), (0, 1),
-                   (.66, 1), (.939, .97), (.987, .79), (1, .07)]
-        row = [g.deck_point(z, x * width, height * rise + .002) for x, height in section]
-        if last:
-            for i in range(len(row) - 1):
-                g.quad("paint", last[i], row[i], row[i + 1], last[i + 1],
-                       (section[i][0] if i in (0, 7) else 0, 1, 0))
-        if z in (stations[0][0], stations[-1][0]):
-            for a, b in zip(row, row[1:]):
-                g.quad("paint", a, b, g.deck_point(z, b[0]), g.deck_point(z, a[0]),
-                       (0, 0, -1 if last is None else 1))
-        last = row
+    front, back = _LID.z[0], _LID.z[-1]
+    nose_radius, tail_radius, roll = .062, .050, .020
+    middle = divisions([front + nose_radius, back - tail_radius, *(
+        z for z in g.body.z + _LID.z if front + nose_radius < z < back - tail_radius)], .081)
+    across = samples(-1, 1, .11)
+
+    def rails(inset):
+        rows = []
+        for end, radius, direction in ((front, nose_radius, -1), (back, tail_radius, 1)):
+            arc = []
+            for i in range(6):
+                angle = pi * i / 12
+                z = end - direction * radius + direction * (radius - inset) * cos(angle)
+                w = _LID(z)[0] - inset - (radius - inset) * (1 - sin(angle))
+                arc.append((z, w))
+            if direction < 0:
+                rows.extend(arc)
+                rows.extend((z, _LID(z)[0] - inset) for z in middle)
+            else:
+                rows.extend(reversed(arc))
+        return rows
+
+    def perimeter(stations):
+        f, fw = stations[0]
+        b, bw = stations[-1]
+        return ([(f, u * fw) for u in across] + [(z, w) for z, w in stations[1:-1]] +
+                [(b, u * bw) for u in reversed(across)] + [(z, -w) for z, w in stations[-2:0:-1]])
+
+    def crown(z, x):
+        return g.deck_point(z, x, _lid_height(z, x))
+
+    def top_normal(z, x):
+        e = .0005
+        return oriented_normal(sub(crown(z + e, x), crown(z - e, x)),
+                               sub(crown(z, x + e), crown(z, x - e)), (0, 1, 0))
+
+    # Cartesian derivatives keep the highlights continuous across the crown
+    # and at the four rounded corners where the boundary grid changes direction.
+    inner = rails(roll)
+    grid = [[(crown(z, u * w), top_normal(z, u * w)) for u in across] for z, w in inner]
+    g.sheet("paint", grid, (0, 1, 0))
+    top_normals = [top_normal(z, x) for z, x in perimeter(inner)]
+    rings = []
+    for i in range(7):
+        angle = pi * i / 12
+        ring = []
+        for z, x in perimeter(rails(roll * (1 - sin(angle)))):
+            h = _lid_height(z, x)
+            ring.append(g.deck_point(z, x, h - min(.015, h * .53) * (1 - cos(angle))))
+        rings.append(ring)
+    # The painted skirt meets a narrow dark gasket. Its outer return is sunk
+    # into the fixed apron along all four edges, including under the catches.
+    for inset, gap in ((0, .0045), (-.003, .0035), (-.0055, -.008)):
+        rings.append([g.deck_point(z, x, gap) for z, x in perimeter(rails(inset))])
+    _sweep(g, list(zip(*rings)), ["paint"] * 7 + ["rubber"] * 2, loop=True,
+           first_normals=top_normals)
     for side in (-1, 1):
         skin = deck_surface(g, side)
-        stripe(g, "dark", [(z, width + .004) for z, width, _ in stations], .009,
-               skin, .003, (0, 1, 0))
         # A flush cowl vent and an over-centre hook hold each side of the bonnet.
         vent = [(-.725, .132), (-.675, .138), (-.680, .532), (-.729, .540)]
         patch(g, "dark", vent, skin, .005, (0, 1, 0))
@@ -164,12 +261,18 @@ def _bonnet(g):
             stripe(g, "paint", [(-.724, x), (-.679, x + .014)], .013,
                    skin, .011, (0, 1, 0))
         z = -1.040
-        a = g.deck_point(z, side * .622, .001)
-        b = g.deck_point(z, side * .571, .034)
-        c = g.deck_point(z, side * .551, .053)
-        g.box("metal", a, (.052, .017, .080), .004)
-        g.cylinder("rubber", a, b, .017, 8)
-        g.beam("metal", b, c, .009)
+        edge = _LID(z)[0]
+        pivot, catch = edge + .065, edge - .027
+        foot = [(z + dz, pivot + dx) for dz, dx in _clipped(.041, .023, .009)]
+        patch(g, "metal", foot, skin, .003, (0, 1, 0), max_step=.035)
+        a = skin(z, pivot, .009)
+        b = skin(z, edge + .013, _lid_height(z, catch) + .009)
+        c = skin(z, catch, _lid_height(z, catch) + .006)
+        g.cylinder("dark", skin(z - .018, pivot, .008), skin(z + .018, pivot, .008), .008, 12)
+        g.cylinder("rubber", a, b, .014, 12)
+        g.beam("metal", b, c, .007)
+        g.cylinder("metal", skin(z - .016, catch, _lid_height(z - .016, catch) + .003),
+                   skin(z + .016, catch, _lid_height(z + .016, catch) + .003), .007, 12)
 
 
 def _bumper(g, end):
@@ -203,6 +306,42 @@ def _bumper(g, end):
                        (x + b[0], b[1], z + end * b[2]), .011, 8)
 
 
+def _headlamp(g, side):
+    face = end_surface(g, -1, side)
+    cx, cy, rx, ry = .548, .878, .112, .104
+    # Section from the crown of the sealed lens through the spun retaining ring
+    # to the gasket. The outer edge stays below the fixed apron beside the lid.
+    rings = [(0, .036, None), (.28, .035, "lamp"), (.52, .030, "lamp"),
+             (.65, .025, "lamp"), (.720, .019, "lamp"), (.747, .018, "#acb6af"),
+             (.764, .019, "dark"), (.788, .025, "dark"), (.816, .029, "metal"),
+             (.845, .028, "metal"), (.867, .024, "metal"), (.900, .023, "paint"),
+             (.940, .020, "paint"), (.976, .013, "paint"), (.993, .007, "paint"),
+             (1.011, .004, "rubber"), (1.026, -.006, "rubber")]
+    depth = Profile([(r, gap) for r, gap, _ in rings])
+
+    def skin(x, y, gap=0):
+        radius = hypot((x - cx) / rx, (y - cy) / ry)
+        return face(x, y, depth(radius)[0] + gap)
+
+    rows = []
+    for r, _, _ in rings:
+        row = []
+        for i in range(40):
+            a = tau * i / 40
+            x, y = cx + rx * r * cos(a), cy + ry * r * sin(a)
+            e = .00015
+            n = oriented_normal(sub(skin(x + e, y), skin(x - e, y)),
+                                sub(skin(x, y + e), skin(x, y - e)), (0, 0, -1))
+            row.append((skin(x, y), n))
+        rows.append(row + row[:1])
+    for i, (_, _, mat) in enumerate(rings[1:]):
+        g.sheet(mat, rows[i:i + 2], (0, 0, -1))
+    for offset in (-.034, 0, .034):
+        rise = .045 if offset else .051
+        stripe(g, "#c1cec8", [(cx + offset, cy - rise), (cx + offset, cy + rise)],
+               .005, skin, .0011, (0, 0, -1), max_step=.014)
+
+
 def _nose(g):
     face, forward = end_surface(g, -1), (0, 0, -1)
     grille = [(-.348, -.066), (-.308, -.107), (.308, -.107), (.348, -.066),
@@ -215,15 +354,7 @@ def _nose(g):
         stripe(g, "#757b6e", [(-half, .877 + dy), (0, .877 + dy), (half, .877 + dy)],
                .012, face, .023, forward)
     for side in (-1, 1):
-        sf = end_surface(g, -1, side)
-        end_inset(g, -1, side, .548, .885, ellipse(.110, .108),
-                  [(.994, .994, .017, "dark"), (.920, .920, .030, "paint"),
-                   (.830, .830, .035, "metal"), (.760, .760, .022, "dark"),
-                   (.716, .716, .023, "#acb6af")], "lamp")
-        for xoff in (-.034, 0, .034):
-            rise = .045 if xoff else .051
-            stripe(g, "#c1cec8", [(.548 + xoff, .885 - rise), (.548 + xoff, .885 + rise)],
-                   .006, sf, .025, forward)
+        _headlamp(g, side)
         end_inset(g, -1, side, .550, .745, _clipped(.080, .024, .009),
                   [(.97, .94, .016, "dark"), (.90, .78, .025, "metal"),
                    (.84, .68, .029, "amber")], "amber")

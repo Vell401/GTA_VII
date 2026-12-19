@@ -2,8 +2,8 @@
 
 from math import exp
 
-from coachwork import deck_surface, end_inset, end_surface, patch, side_surface, stripe
-from geometry import Profile, divisions, lerp
+from coachwork import end_inset, end_surface, patch, side_surface, stripe
+from geometry import lerp
 
 
 SPEC = dict(
@@ -16,6 +16,11 @@ SPEC = dict(
     pillars=(.209,), pillar_halfwidth=.047, side_glass_end=2.215,
     windshield_end=-.586, rear_glass_start=2.344,
     front_plate_y=.549, rear_plate_y=.870, plate_text="AGV628",
+    bonnet=(
+        ((-2.528, .580, 1, 0), (-2.375, .594, 1, .023), (-2.010, .659, 1, .038),
+         (-1.602, .737, 1, .035), (-1.307, .769, 1, .009), (-1.267, .766, 1, 0)),
+        ((-.080, 0), (-.014, .96), (.014, 1), (.113, 0)),
+    ),
     body=[
         (-2.633, .941, 1.079, 1.114), (-2.540, .974, 1.137, 1.163),
         (-2.282, 1.002, 1.193, 1.195), (-1.875, 1.020, 1.246, 1.220),
@@ -128,19 +133,6 @@ def _headlamp(g, side):
            .031, wing, .009, (side, 0, 0))
     stripe(g, "amber", [(g.front, .991), (-2.542, 1.009), (-2.478, 1.018)],
            .012, wing, .013, (side, 0, 0))
-
-    ridge = Profile([(-2.528, .580, .003), (-2.375, .594, .023), (-2.010, .659, .038),
-                     (-1.602, .737, .035), (-1.307, .769, .009), (-1.267, .766, .002)])
-    bonnet = deck_surface(g, side)
-    last = None
-    for z in divisions(ridge.z, .105):
-        x, height = ridge(z)
-        rail = [bonnet(z, x + dx, .002 + scale * height) for dx, scale in
-                ((-.080, 0), (-.014, .96), (.014, 1), (.113, 0))]
-        if last:
-            for j in range(len(rail) - 1):
-                g.quad("paint", last[j], last[j+1], rail[j+1], rail[j], (0, 1, 0))
-        last = rail
 
 
 def _arch(g, axle, side):

@@ -2,13 +2,14 @@
 from math import ceil, hypot
 
 from coachwork import deck_surface, ellipse, end_inset, end_surface, patch, side_surface, stripe
-from geometry import Profile, divisions, lerp, parametric
+from geometry import (Profile, _deck_normal, _glass_bands, add, body_stations, cross,
+                      dot, lerp, mul, parametric, stitch_rows, sub, unit)
 
 
 # The deck has real openings for the two lamp buckets and the engine bay.
 LAMP_ROWS = [(-2.046, .438, .683), (-2.007, .411, .734),
              (-1.710, .439, .778), (-1.646, .473, .740)]
-LAMP_CUT_WIDTH = .803
+LAMP_BAY = (-2.100, -1.602, .803)
 BAY_FRONT, BAY_REAR, BAY_WIDTH = .855, 2.018, .552
 
 SPEC = dict(
@@ -21,21 +22,21 @@ SPEC = dict(
     seats=(-.070,), doors=(-.884, .450), pillars=(-.581,), pillar_halfwidth=.012,
     windshield_end=-.395, rear_glass_start=.369, side_glass_end=.285,
     rear_plate_y=.393, plate_text="SALT084",
-    deck_open=[(LAMP_ROWS[0][0], LAMP_ROWS[-1][0], LAMP_CUT_WIDTH),
-               (BAY_FRONT, BAY_REAR, BAY_WIDTH)],
+    deck_open=[LAMP_BAY, (BAY_FRONT, BAY_REAR, BAY_WIDTH)],
     body=[
         (-2.260, .798, .427, .362), (-2.154, .867, .466, .394),
-        (-1.948, .908, .550, .458), (-1.632, .932, .669, .555),
-        (-1.300, .950, .739, .624), (-1.113, .944, .746, .669),
-        (-.902, .928, .744, .697), (-.420, .908, .730, .709),
+        (-1.948, .908, .550, .461), (-1.632, .932, .669, .601),
+        (-1.300, .950, .739, .716), (-1.212, .949, .744, .745),
+        (-1.113, .944, .746, .746), (-.902, .928, .744, .736),
+        (-.420, .908, .730, .713),
         (.126, .908, .738, .721), (.628, .936, .761, .729),
         (.950, .966, .791, .738), (1.324, .975, .813, .746),
         (1.655, .969, .820, .761), (1.960, .949, .806, .763),
         (2.152, .918, .781, .751), (2.260, .861, .750, .735),
     ],
     cabin=[
-        (-1.133, .715, .724, .762, .752), (-.998, .716, .797, .782, .718),
-        (-.747, .717, .940, .791, .657), (-.461, .721, 1.085, .789, .586),
+        (-1.133, .741, .752, .762, .758), (-.998, .740, .826, .782, .718),
+        (-.747, .727, .958, .791, .657), (-.461, .722, 1.091, .789, .586),
         (-.395, .724, 1.111, .788, .575), (-.204, .729, 1.122, .785, .571),
         (.120, .738, 1.124, .776, .565), (.369, .748, 1.113, .765, .559),
         (.482, .751, 1.083, .757, .550), (.615, .753, .966, .737, .556),
@@ -55,32 +56,82 @@ def flank(z, t):
 def _lamp_door(g, side):
     hood = deck_surface(g, side)
     up = (0, 1, 0)
-    for (a, inner_a, outer_a), (b, inner_b, outer_b) in zip(LAMP_ROWS, LAMP_ROWS[1:]):
-        zs = divisions([a, b] + [z for z in g.body.z if a < z < b], .09)
-        for la, lb, ra, rb in ((0, 0, inner_a, inner_b),
-                               (outer_a, outer_b, LAMP_CUT_WIDTH, LAMP_CUT_WIDTH)):
-            def surround(z, t):
-                along = (z - a) / (b - a)
-                return hood(z, lerp(lerp(la, lb, along), lerp(ra, rb, along), t))
+    start, stop, width = LAMP_BAY
+    stations = [z for z in body_stations(g) if start <= z <= stop]
+    xs = [width * t for t in _glass_bands(False)]
+    shell = ([(z, 0.) for z in stations], [(stop, x) for x in xs],
+             [(z, width) for z in reversed(stations)], [(start, x) for x in reversed(xs)])
+    inner = [(z, left) for z, left, _ in LAMP_ROWS]
+    outer = [(z, right) for z, _, right in reversed(LAMP_ROWS)]
+    opening = (inner, [inner[-1], outer[0]], outer, [outer[-1], inner[0]])
 
-            parametric(g, "paint", zs, [0, .35, .68, 1], surround, up)
+    def paint_vertex(t, z, x):
+        u = side * x / (.94 * g.body(z)[0])
+        return t, hood(z, x), _deck_normal(g, z, u)
 
-    opening = [(z, inner) for z, inner, _ in LAMP_ROWS]
-    opening += [(z, outer) for z, _, outer in reversed(LAMP_ROWS)]
-    cz, cx = -1.846, .590
-    for a, b in zip(opening, opening[1:] + opening[:1]):
-        count = ceil(hypot(b[0] - a[0], b[1] - a[1]) / .075)
-        old = None
-        for i in range(count + 1):
-            z, x = lerp(a[0], b[0], i / count), lerp(a[1], b[1], i / count)
-            row = [hood(lerp(cz, z, scale), lerp(cx, x, scale), gap)
-                   for scale, gap in ((1, 0), (.965, -.019), (.949, -.019), (.940, -.003))]
-            if old:
-                for j, mat in enumerate(("rubber", "dark", "paint")):
-                    g.quad(mat, old[j], row[j], row[j + 1], old[j + 1], up)
-            old = row
-    lid = [(lerp(cz, z, .940), lerp(cx, x, .940)) for z, x in opening]
-    patch(g, "paint", lid, hood, -.003, up, max_step=.10)
+    # Match the existing bonnet's vertices at all four edges. The surround
+    # and the stamped lip also share every vertex of the lamp opening.
+    border = []
+    for edge_index, (frame, corners) in enumerate(zip(shell, opening)):
+        axis = edge_index % 2
+        edge = []
+        for a, b in zip(corners, corners[1:]):
+            count = ceil(hypot(b[0] - a[0], b[1] - a[1]) / .073)
+            edge.extend((lerp(a[0], b[0], i / count), lerp(a[1], b[1], i / count))
+                        for i in range(count))
+        border.extend(edge)
+        edge.append(corners[-1])
+        span = frame[-1][axis] - frame[0][axis]
+        last = [paint_vertex((p[axis] - frame[0][axis]) / span, *p) for p in frame]
+        span = corners[-1][axis] - corners[0][axis]
+        for across in (1 / 3, 2 / 3, 1.):
+            row = []
+            for z, x in edge:
+                t = ((z, x)[axis] - corners[0][axis]) / span
+                fz = lerp(frame[0][0], frame[-1][0], t)
+                fx = lerp(frame[0][1], frame[-1][1], t)
+                row.append(paint_vertex(t, lerp(fz, z, across), lerp(fx, x, across)))
+            stitch_rows(g, "paint", up, last, row)
+            last = row
+
+    def lid_skin(z, x, gap):
+        normal = _deck_normal(g, z, side * x / (.94 * g.body(z)[0]))
+        return add(hood(z, x), mul(normal, gap))
+
+    # Measure the return in the tangent plane of the stamped metal. The front
+    # bumper sweeps the deck stations aft, especially at the outer two corners.
+    section = [(0., 0.), (.0008, -.0028), (.0053, -.0028), (.0062, -.0009)]
+    lid_width, lid_height = section[-1]
+    rings, lid = [], []
+    for i, (z, x) in enumerate(border):
+        along = mul(sub(hood(z + .0005, x), hood(z - .0005, x)), 1000)
+        across = mul(sub(hood(z, x + .0005), hood(z, x - .0005)), 1000)
+        normal = unit(cross(along, across))
+        inward = []
+        for a, b in ((border[i - 1], (z, x)), ((z, x), border[(i + 1) % len(border)])):
+            edge = add(mul(along, b[0] - a[0]), mul(across, b[1] - a[1]))
+            inward.append(unit(cross(normal, edge)))
+        miter = mul(add(*inward), 1 / (1 + dot(*inward)))
+        dx = side * miter[0]
+        dz = (miter[2] - across[2] * dx) / along[2]
+        rings.append([lid_skin(z + dz * w, x + dx * w, h) for w, h in section])
+        lid.append((z + dz * lid_width, x + dx * lid_width))
+    for a, b in zip(rings, rings[1:] + rings[:1]):
+        for j, mat in enumerate(("rubber", "dark", "paint")):
+            g.quad(mat, a[j], b[j], b[j + 1], a[j + 1], up)
+    patch(g, "paint", lid, lid_skin, lid_height, up, max_step=.105)
+
+    # The pressed carrier turns down inside the wing. Its underlap closes
+    # the independent bonnet and wing meshes when the distance mesh clusters them.
+    last = None
+    for z in (start - .084, start + .090, stop - .100, stop + .084):
+        half, shoulder, _ = g.body(z)
+        row = [hood(z, half * .94 * t, -.017) for t in (0., .48, .75, .98)]
+        row.append(g.side_point(z, lerp(g.sill, shoulder, .85), side, -.006))
+        if last:
+            for j in range(len(row) - 1):
+                g.quad("paint", last[j], last[j + 1], row[j + 1], row[j], up)
+        last = row
 
 
 def _nose(g):
@@ -117,9 +168,12 @@ def _nose(g):
 
     # A pressed front boot lid sits between the chamfered headlamp doors.
     half_lid = [(-2.147, .251), (-2.104, .309), (-1.814, .355),
-                (-1.603, .389), (-1.255, .545), (-1.230, .516)]
-    outline = half_lid + [(z, -x) for z, x in reversed(half_lid)]
-    stripe(g, "dark", outline, .008, deck_surface(g), .005, (0, 1, 0), closed=True)
+                (-1.603, .389), (-1.257, .540)]
+    screen_width = g.cabin_top(g.cowl, 1.)[0]
+    back_edge = [(g.cabin_top(g.cowl, x / screen_width)[2] - .047, x)
+                 for x in (.524, .393, .262, .131, 0., -.131, -.262, -.393, -.524)]
+    outline = half_lid + back_edge + [(z, -x) for z, x in reversed(half_lid)]
+    stripe(g, "dark", outline, .0058, deck_surface(g), .0028, (0, 1, 0), closed=True)
 
 
 def _side_intake(g, side):
@@ -151,25 +205,32 @@ def _side_intake(g, side):
         stripe(g, mat, path, .018, skin, .009, outward)
 
 
+_SAIL = Profile([
+    (.333, .666, .752, .535, .570, .326), (.466, .650, .789, .546, .616, .332),
+    (.655, .628, .833, .571, .659, .303), (.880, .610, .863, .599, .707, .260),
+    (1.156, .603, .893, .644, .761, .201), (1.469, .607, .902, .693, .809, .128),
+    (1.752, .652, .893, .742, .832, .072), (1.932, .708, .876, .773, .843, .031),
+    (2.052, .761, .860, .799, .838, -.003),
+])
+
+
 def _buttress(g, side):
-    # Each sail leaves the roof edge, bridges the backlight and lands on the
-    # quarter. The upright inboard face forms one side of the engine channel.
-    old = None
-    for z, foot_i, foot_o, rail_i, rail_o, rise in (
-            (.333, .666, .752, .535, .570, .326), (.466, .650, .789, .546, .616, .332),
-            (.655, .628, .833, .571, .659, .303), (.880, .610, .863, .599, .707, .260),
-            (1.156, .603, .893, .644, .761, .201), (1.469, .607, .902, .693, .809, .128),
-            (1.752, .652, .893, .742, .832, .072), (1.932, .708, .876, .773, .843, .031),
-            (2.052, .761, .860, .799, .838, .002)):
+    # Keep the long pressed creases across the sail section. Along the rail
+    # the nine stations share the tangent of the stamping from roof to deck.
+    def section(z):
+        foot_i, foot_o, rail_i, rail_o, rise = _SAIL(z)
         bevel = lerp(rail_o, foot_o, .40)
-        section = [(foot_i, -.009), (rail_i, rise), (rail_o, rise * .98),
-                   (bevel, rise * .71), (foot_o, -.009)]
-        row = [g.deck_point(z, side * x, y) for x, y in section]
-        if old:
-            for j, normal in enumerate(((-side, .25, 0), (0, 1, 0),
-                                        (side, 1, 0), (side, .25, 0))):
-                g.quad("paint", old[j], old[j + 1], row[j + 1], row[j], normal)
-        old = row
+        return [(foot_i, -.009), (rail_i, rise), (rail_o, rise * .98),
+                (bevel, rise * .71), (foot_o, -.009)]
+
+    for j, facing in enumerate(((-side, .25, 0), (0, 1, 0), (side, 1, 0), (side, .25, 0))):
+        def surface(z, t):
+            a, b = section(z)[j:j + 2]
+            start = g.deck_point(z, side * a[0], a[1])
+            end = g.deck_point(z, side * b[0], b[1])
+            return add(start, mul(sub(end, start), t))
+
+        parametric(g, "paint", _SAIL.z, (0., 1.), surface, facing)
 
 
 def _engine_hatch(g):

@@ -1,8 +1,8 @@
 """Nerezza R. A two-seat road car with open brake channels and a top-mounted wing."""
-from math import exp, pi, sin
+from math import cos, exp, hypot, pi, sin, tau
 
 from coachwork import deck_surface, ellipse, end_inset, end_surface, patch, side_surface, stripe
-from geometry import Profile, clamp, divisions, lerp, parametric, samples, smooth
+from geometry import Profile, add, clamp, divisions, lerp, mul, oriented_normal, parametric, samples, smooth, sub, unit
 
 
 SPEC = dict(
@@ -14,15 +14,15 @@ SPEC = dict(
     windshield_end=-.379, rear_glass_start=.506, side_glass_end=.743, pillars=(.273,),
     seats=(.005,), doors=(-.927, .347), rear_plate_y=.556, plate_text="NRZ410",
     body=[
-        (-2.353, .688, .539, .507), (-2.212, .732, .575, .533),
-        (-2.055, .833, .648, .558), (-1.880, .958, .732, .584),
-        (-1.644, .990, .798, .621), (-1.415, 1.004, .838, .658),
-        (-1.177, .992, .820, .693), (-.943, .965, .775, .710),
+        (-2.353, .886, .616, .507), (-2.212, .925, .655, .535),
+        (-2.055, .956, .702, .570), (-1.880, .976, .754, .604),
+        (-1.644, .997, .818, .650), (-1.415, 1.004, .853, .689),
+        (-1.177, .992, .823, .708), (-.943, .965, .775, .710),
         (-.591, .945, .754, .671), (-.143, .937, .747, .642),
         (.222, .943, .767, .654), (.513, .968, .827, .688),
         (.792, 1.005, .905, .724), (1.071, 1.024, .944, .746),
         (1.370, 1.030, .955, .762), (1.686, 1.020, .910, .784),
-        (1.975, .986, .850, .788), (2.254, .908, .791, .759),
+        (1.975, .986, .850, .788), (2.305, .908, .791, .759),
     ],
     cabin=[
         (-1.045, .747, .754, .738, .736), (-.863, .745, .900, .777, .730),
@@ -36,11 +36,15 @@ SPEC = dict(
 
 
 def flank(z, t):
-    line = .49 - .16 * exp(-((z + .31) / .45) ** 2) + .21 * smooth(.05, .73, z)
-    door = exp(-((z + .12) / .79) ** 4)
-    channel = exp(-((z - .680) / .287) ** 2 - ((t - .47) / .29) ** 2)
-    return door * (.032 * exp(-((t - line) / .075) ** 2)
-                   - .075 * exp(-((t - line + .18) / .20) ** 2)) - .170 * channel
+    # The side of the nose turns in below the lamp. The same skin rolls out
+    # again above it, enclosing the brake channel continuously into the wheel arch.
+    brake_channel = (1 - smooth(-2.255, -1.823, z)) * exp(-((t - .457) / .287) ** 2)
+    shoulder = .637 - .085 * exp(-((z + .409) / .58) ** 2) + .155 * smooth(-.12, .91, z)
+    door = exp(-((z + .068) / .935) ** 4)
+    crown = .022 * exp(-((t - shoulder) / .163) ** 2)
+    draw = .043 * exp(-((t - shoulder + .224) / .238) ** 2)
+    intake = .073 * exp(-((z - .649) / .395) ** 2 - ((t - .475) / .311) ** 2)
+    return -.263 * brake_channel + door * (crown - draw) - intake
 
 
 def _plate_yz(g, x, points, thickness, material, edge):
@@ -59,42 +63,12 @@ def _plate_yz(g, x, points, thickness, material, edge):
                surface(*b, h), surface(*a, h), normal)
 
 
-# The upper front fenders bridge empty space outside the narrow central crash structure.
-# Stations give the root and tip X, height over the hood line, and section depth.
-CHEEK = Profile([
-    (-2.353, .428, .848, .079, .107), (-2.248, .441, .920, .096, .112),
-    (-2.086, .510, .963, .090, .101), (-1.917, .606, .988, .047, .074),
-    (-1.767, .715, .973, .022, .040), (-1.627, .821, .940, -.022, .013),
-])
-
-
-def _cheek_point(g, side, z, t, depth=0):
-    inner, outer, rise, thickness = CHEEK(z)
-    x = lerp(inner, outer, t)
-    lift = rise * smooth(-.12, .62, t) + .012 * sin(pi * t)
-    return g.deck_point(z, side * x, lift - depth * thickness * (.83 + .17 * t))
-
-
 def _front_corner(g, side):
-    zs = divisions(CHEEK.z, .086)
-    across = [0, .15, .31, .49, .67, .84, 1]
-    for depth, mat, normal in ((0, "paint", (0, 1, 0)), (1, "carbon", (0, -1, 0))):
-        parametric(g, mat, zs, across,
-                   lambda z, t: _cheek_point(g, side, z, t, depth), normal)
-    for t, normal, mat in ((0, (-side, 0, 0), "dark"), (1, (side, 0, 0), "paint")):
-        for a, b in zip(zs, zs[1:]):
-            g.quad(mat, _cheek_point(g, side, a, t), _cheek_point(g, side, b, t),
-                   _cheek_point(g, side, b, t, 1), _cheek_point(g, side, a, t, 1), normal)
     forward = (0, 0, -1)
     front = end_surface(g, -1, side)
-    for a, b in zip(across, across[1:]):
-        g.quad("paint", _cheek_point(g, side, g.front, a), _cheek_point(g, side, g.front, b),
-               _cheek_point(g, side, g.front, b, 1), _cheek_point(g, side, g.front, a, 1), forward)
-
-    inner, outer, _, _ = CHEEK(g.front)
 
     def face(x, v, gap):
-        y = _cheek_point(g, side, g.front, (x - inner) / (outer - inner))[1] + v
+        y = g.deck_point(g.front, side * x)[1] + v
         return front(x, y, gap)
 
     rim = [(.459, -.068), (.479, -.042), (.560, -.020), (.715, -.013), (.807, -.017),
@@ -115,18 +89,25 @@ def _front_corner(g, side):
                   [(.86, .88, .024, "chrome"), (.72, .68, .022, "dark")],
                   "#c4d2da", base_gap=.015)
 
-    # A curved carbon return guides air through the open cheek and out beside the wheel.
-    panel = side_surface(g, side)
-    lining = [(-2.350, .184), (-2.350, .463), (-2.224, .491), (-2.105, .534),
-              (-1.972, .562), (-1.938, .505), (-2.036, .273), (-2.148, .195)]
-    patch(g, "carbon", lining, panel, .008, (side, 0, 0), max_step=.080)
-    last = None
-    for z in samples(-2.257, -2.061, .041):
-        edge = _cheek_point(g, side, z, 1)
-        row = [(edge[0] + side * .003, edge[1] - h, edge[2]) for h in (.040, .051)]
-        if last:
-            g.quad("amber", *last, row[1], row[0], (side, 0, 0))
-        last = row
+    # The insert follows the curved inner wall all the way to the front of the channel.
+    lining = Profile([(g.front, .248, .647), (-2.232, .250, .621),
+                      (-2.101, .292, .576), (-2.001, .367, .535), (-1.949, .437, .483)])
+    zs = divisions(lining.z, .047)
+    across = samples(0, 1, .10)
+    def duct(z, t, gap=.006):
+        y = lerp(g.sill, g.body(z)[1], lerp(*lining(z), t))
+        return g.side_point(z, y, side, gap)
+    parametric(g, "carbon", zs, across, duct, (side, 0, 0))
+    for z, facing in ((g.front, -1), (zs[-1], 1)):
+        for a, b in zip(across, across[1:]):
+            g.quad("carbon", duct(z, a), duct(z, b), duct(z, b, -.002),
+                   duct(z, a, -.002), (0, 0, facing))
+    for t, sign in ((0, -1), (1, 1)):
+        for a, b in zip(zs, zs[1:]):
+            g.quad("carbon", duct(a, t), duct(b, t), duct(b, t, -.002),
+                   duct(a, t, -.002), (0, sign, 0))
+    marker = [(z, g.body(z)[1] - .060) for z in samples(-2.256, -2.088, .042)]
+    stripe(g, "amber", marker, .009, side_surface(g, side), .005, (side, 0, 0))
 
 
 def _nose(g):
@@ -146,115 +127,136 @@ def _nose(g):
         stripe(g, "carbon", [(x - .018, low), (x + .018, high)],
                .010, face, .017, forward)
 
-    # Planform of the splitter turns back under the free-standing headlamp fenders.
+    # A swept oval plan rounds each outer tip back under the brake channel.
+    # The upper and lower skins share the vertices of the rolled perimeter.
+    angles = samples(0, tau, tau / 48)
+    edge = ((0, .020, 1, 0), (.48, .020, 1, 0), (.78, .020, 1, 0), (.979, .020, 1, 0),
+            (.994, .017, .76, .64), (1, .010, 0, 1), (.996, .002, -.64, .77),
+            (.984, -.005, -1, 0), (.70, -.005, -1, 0), (0, -.005, -1, 0))
     last = None
-    for u in samples(-1, 1, .10):
-        x = u * .953
-        bow = abs(u)
-        z = -2.397 + .128 * bow ** 2 + .066 * bow ** 6
-        y = .126 + .031 * bow ** 4
-        rear = -2.077 + .129 * bow ** 2
-        row = [(x, y, z + .009), (x, y + .014, z), (x, y + .029, z + .018),
-               (x, y + .036 + .041 * bow ** 2, rear - .040), (x, y + .028, rear),
-               (x, y + .003, rear - .002)]
+    for radius, lift, vertical, horizontal in edge:
+        row = []
+        for a in angles[:-1]:
+            u, v = radius * sin(a), radius * cos(a)
+            p = (.915 * u, .135 + .023 * u ** 4 + lift, -2.216 + .087 * u * u - .179 * v)
+            up = unit((-.092 / .915 * u ** 3, 1, 0))
+            out = unit((.174 * u * cos(a) + .179 * sin(a), 0, -.915 * cos(a)))
+            row.append((p, unit(add(mul(up, vertical), mul(out, horizontal)))))
+        row.append(row[0])
         if last:
-            for i, normal in enumerate(((0, 0, -1), (0, 1, -1), (0, 1, 0),
-                                        (0, 1, 1), (0, 0, 1), (0, -1, 0))):
-                j = (i + 1) % len(row)
-                g.quad("carbon", last[i], row[i], row[j], last[j], normal)
-        if abs(abs(u) - 1) < .001:
-            for i in range(1, len(row) - 1):
-                g.tri("carbon", row[0], row[i], row[i + 1], (u, 0, 0))
+            for i in range(len(row) - 1):
+                points, normals = zip(last[i], row[i], row[i + 1], last[i + 1])
+                g.quad("carbon", *points, add(normals[0], normals[2]), normals)
         last = row
 
 
 HOOD = Profile([(-2.314, .366), (-2.048, .482), (-1.788, .536),
                 (-1.463, .575), (-1.146, .619)])
-HOOD_VENT = Profile([(-1.968, .140, .214, .012), (-1.875, .150, .282, .064),
+HOOD_VENT = Profile([(-1.968, .140, .214, .000), (-1.875, .150, .282, .048),
                      (-1.705, .170, .369, .123), (-1.459, .196, .416, .156)])
+VENT_SECTION = Profile([
+    (0, 0, 0), (.04, .012, .002), (.12, .033, .17), (.22, .058, .82),
+    (.32, .112, .972), (.50, .50, 1), (.68, .888, .972), (.78, .942, .82),
+    (.88, .967, .17), (.96, .988, .002), (1, 1, 0),
+])
 
 
 def _bonnet(g, side):
     def skin(z, x, gap=0):
-        w = HOOD(z)[0]
-        t = x / w
-        crown = .009 + .022 * sin(pi * clamp(t)) ** 2
+        t = clamp(x / HOOD(z)[0])
+        ends = smooth(HOOD.z[0], -2.151, z) * (1 - smooth(-1.311, HOOD.z[-1], z))
+        crown = .0045 + .018 * ends * sin(pi * t) ** 2
         return g.deck_point(z, side * x, gap + crown)
 
     start, stop = HOOD_VENT.z[0], HOOD_VENT.z[-1]
-    for a, b in ((HOOD.z[0], start), (start, stop), (stop, HOOD.z[-1])):
-        zs = divisions([a, b] + [z for z in HOOD.z + HOOD_VENT.z if a < z < b], .092)
-        for band in ((0, 1) if a == start else (2,)):
-            def top(z, t):
-                width = HOOD(z)[0]
-                inside, outside, _ = HOOD_VENT(z)
-                lo, hi = ((0, inside), (outside, width), (0, width))[band]
-                return skin(z, lerp(lo, hi, t))
-            parametric(g, "carbon", zs, [0, .23, .5, .76, 1], top, (0, 1, 0))
+    stations = divisions(HOOD.z + HOOD_VENT.z, .063)
+    section = divisions(VENT_SECTION.z, .11)
+    across = [0, .2, .4, .6, .8, 1]
 
-    last = None
-    for z in divisions(HOOD_VENT.z, .075):
+    def wing(z, t, outer):
+        inside, outside, _ = HOOD_VENT(z)
+        x = lerp(outside, HOOD(z)[0], t) if outer else t * inside
+        return skin(z, x)
+
+    def well(z, t, opened):
         inside, outside, depth = HOOD_VENT(z)
-        row = [skin(z, inside), skin(z, inside + .010, -depth),
-               skin(z, outside - .010, -depth), skin(z, outside)]
-        if last:
-            for i, normal in enumerate(((side, 0, 0), (0, 1, 0), (-side, 0, 0))):
-                g.quad("dark" if i == 1 else "carbon", last[i], row[i],
-                       row[i + 1], last[i + 1], normal)
-        else:
-            g.quad("carbon", *row, (0, 0, 1))
-        last = row
-    g.quad("#161c22", *last, (0, 0, -1))
-    for h in (.038, .077, .115):
-        g.beam("metal", skin(stop - .004, .208, -h), skin(stop - .004, .404, -h), .004)
-    for z0, z1 in zip(HOOD.z, HOOD.z[1:]):
-        zs = samples(z0, z1, .076)
-        for a, b in zip(zs, zs[1:]):
-            x0, x1 = HOOD(a)[0], HOOD(b)[0]
-            g.quad("dark", skin(a, x0), skin(b, x1), skin(b, x1, -.009),
-                   skin(a, x0, -.009), (side, 0, 0))
+        u, fall = VENT_SECTION(t)
+        drop = depth * fall * smooth(start, start + .097, z) if opened else 0
+        return skin(z, lerp(inside, outside, u), -drop)
+
+    for a, b in ((HOOD.z[0], start), (start, stop), (stop, HOOD.z[-1])):
+        zs = [z for z in stations if a <= z <= b]
+        for outer in (False, True):
+            parametric(g, "carbon", zs, across, lambda z, t: wing(z, t, outer), (0, 1, 0))
+        opened = a == start
+        parametric(g, "carbon", zs, section, lambda z, t: well(z, t, opened), (0, 1, 0))
+    for a, b in zip(section, section[1:]):
+        g.quad("#192029", well(stop, a, False), well(stop, b, False),
+               well(stop, b, True), well(stop, a, True), (0, 0, -1))
+    for h in (.040, .078, .116):
+        g.beam("metal", skin(stop - .005, .210, -h), skin(stop - .005, .404, -h), .0033)
+
+    # A folded hem closes the entire bonnet to the painted deck, including the cowl.
+    for a, b in zip(stations, stations[1:]):
+        x0, x1 = HOOD(a)[0], HOOD(b)[0]
+        g.quad("dark", skin(a, x0), skin(b, x1), skin(b, x1, -.007),
+               skin(a, x0, -.007), (side, 0, 0))
+    for z, facing in ((HOOD.z[0], -1), (HOOD.z[-1], 1)):
+        row = ([wing(z, t, False) for t in across[:-1]] + [well(z, t, False) for t in section[:-1]]
+               + [wing(z, t, True) for t in across])
+        for a, b in zip(row, row[1:]):
+            g.quad("dark", a, b, (b[0], b[1] - .007, b[2]),
+                   (a[0], a[1] - .007, a[2]), (0, 0, facing))
 
 
-SHOULDER = Profile([
-    (-.963, .598, .018, .003), (-.713, .576, .080, .031),
-    (-.299, .552, .089, .039), (.056, .569, .091, .049),
-    (.397, .654, .119, .061), (.635, .755, .132, .079),
-    (.805, .835, .117, .068), (.989, .887, .071, .032), (1.141, .912, .012, .002),
+PORT_EDGE = Profile([
+    (0, .006, 0), (.70, .006, 0), (.858, .007, 0), (.900, .009, .004),
+    (.952, .015, .011), (.991, .017, .014), (1.031, .012, .009),
+    (1.074, .003, .002), (1.105, -.004, 0),
 ])
+ROCKER = Profile([(0, 0), (.14, .014), (.30, .024), (.48, .026),
+                  (.69, .020), (.84, .011), (1, 0)])
 
 
 def _door(g, side):
-    surface = side_surface(g, side)
     lateral = (side, 0, 0)
-    vent = [(.253, .389), (.481, .455), (.661, .558), (.831, .703), (.911, .756),
-            (.938, .712), (.899, .535), (.814, .384), (.689, .305), (.454, .288)]
-    patch(g, "#1c212a", vent, surface, .020, lateral, max_step=.077)
-    stripe(g, "carbon", vent, .025, surface, .032, lateral, max_step=.066, closed=True)
-    for a, b in (((.629, .341), (.859, .507)), ((.682, .369), (.880, .568))):
-        stripe(g, "carbon", [a, b], .015, surface, .041, lateral, max_step=.057)
+    # The lip turns back into the door skin. Its deepest return lies directly
+    # ahead of the rear wheel. All rings share the tangent of the rolled edge.
+    def port(u, v, extra=0):
+        z = .647 + .258 * u
+        y = .462 + .138 * u + .018 * u * u + (.137 + .043 * u) * v
+        base, aft = PORT_EDGE(hypot(u, v))
+        return g.side_point(z, y, side, base + aft * smooth(-.60, .85, u) + extra)
 
-    # An upper return runs the length of the door and curls over the rear intake.
-    section = [(-1, .04), (-.59, .54), (-.20, .87), (0, 1), (.20, .69), (.42, .05)]
-    last = None
-    for z in divisions(SHOULDER.z, .086):
-        y, width, stand = SHOULDER(z)
-        row = [surface(z, y + width * v, stand * d + .003) for v, d in section]
-        if last:
-            for i in range(len(row) - 1):
-                g.quad("paint", last[i], row[i], row[i + 1], last[i + 1], lateral)
-        last = row
+    def vertex(u, v):
+        dz = sub(port(u + .0007, v), port(u - .0007, v))
+        dy = sub(port(u, v + .0007), port(u, v - .0007))
+        return port(u, v), oriented_normal(dz, dy, lateral)
 
-    last = None
-    for z in samples(-.979, .956, .113):
-        u = smooth(-.979, .956, z)
-        y = .169 + .050 * u ** 4
-        row = [surface(z, y - .018, -.009), surface(z, y - .009, .032),
-               surface(z, y + .017, .045), surface(z, y + .062 + .052 * u ** 5, .005)]
-        if last:
-            for i in range(3):
-                g.quad("carbon" if i != 1 else "dark", last[i], row[i],
-                       row[i + 1], last[i + 1], lateral)
-        last = row
+    angles = samples(0, tau, tau / 40)
+    rings = sorted([.22, .45, .58, *PORT_EDGE.z])
+    previous = None
+    for radius in rings:
+        row = [vertex(radius * cos(a), radius * sin(a)) for a in angles[:-1]]
+        row.append(row[0])
+        if previous is not None:
+            mat = "#20252d" if radius <= .858 else "carbon"
+            g.sheet(mat, [previous, row], lateral)
+        previous = row
+    for center in (-.32, .02):
+        def vane(s, t):
+            u = lerp(-.43, .81, s)
+            v = center - .15 * s + .051 * t
+            lift = -.002 + .013 * sin(pi * s) ** 2 * (1 - t * t)
+            return port(u, v, lift)
+        parametric(g, "carbon", samples(0, 1, .10), [-1, -.55, 0, .55, 1], vane, lateral)
+
+    def rocker(z, t):
+        rise = smooth(-.18, .94, z)
+        y = .150 + .023 * rise + (.085 + .031 * rise) * t
+        extent = smooth(-.969, -.746, z) * (1 - smooth(.720, .955, z))
+        return g.side_point(z, y, side, -.003 + extent * ROCKER(t)[0])
+    parametric(g, "carbon", samples(-.969, .955, .080), ROCKER.z, rocker, lateral)
 
 
 def _engine_cover(g):
@@ -344,8 +346,21 @@ def _tail(g):
               (.764, .073), (.816, -.036), (.747, -.113), (.548, -.140),
               (0, -.150), (-.548, -.140), (-.747, -.113)]
     end_inset(g, 1, 1, 0, .323, throat, [
-        (.985, .968, .057, "paint"), (.947, .897, .117, "carbon"),
-        (.885, .691, .014, "dark")], "#181d23", max_step=.106)
+        (.993, .979, .022, "paint"), (.970, .923, .043, "carbon"),
+        (.938, .823, .047, "carbon"), (.894, .699, .012, "dark")],
+        "#181d23", max_step=.106)
+
+    def ramp(x, t):
+        rise = .103 - .037 * (x / .805) ** 2
+        end = face(x, .136 + rise, .079)[2]
+        return x, .135 + rise * t ** 2, lerp(g.rear - .390, end, t)
+    span = samples(-.805, .805, .077)
+    course = samples(0, 1, .10)
+    parametric(g, "carbon", span, course, ramp, (0, -1, 0))
+    for a, b in zip(span, span[1:]):
+        p, q = ramp(a, 1), ramp(b, 1)
+        g.quad("carbon", p, q, (q[0], q[1] + .010, q[2] - .005),
+               (p[0], p[1] + .010, p[2] - .005), aft)
     for side in (-1, 1):
         rear = end_surface(g, 1, side)
         lamp = [(-.265, -.020), (-.237, .007), (-.125, .034), (.075, .047),
@@ -365,13 +380,13 @@ def _tail(g):
             (.99, .98, .040, "carbon"), (.90, .85, .049, "metal"),
             (.82, .67, .014, "dark")], "#15191d", max_step=.060)
         for x in (.192, .431, .670):
-            exit_z = rear(x, .244, .140)[2]
-            height = .370 + .029 * x
-            blade = [(1.858, .147), (2.112, .151), (exit_z - .117, .195),
-                     (exit_z - .107, height - .053), (exit_z - .043, height),
-                     (exit_z, height - .004), (exit_z - .011, .192),
-                     (exit_z - .041, .154), (2.122, .122), (1.875, .133)]
-            _plate_yz(g, side * x, blade, .020, "carbon", "dark")
+            top = [ramp(side * x, t) for t in course]
+            exit_z = top[-1][2]
+            blade = [(z, y + .002) for _, y, z in top]
+            blade += [(exit_z + .001, top[-1][1] - .009), (exit_z - .009, .164),
+                      (exit_z - .019, .149), (exit_z - .040, .143), (exit_z - .219, .125),
+                      (top[0][2] + .036, .130)]
+            _plate_yz(g, side * x, blade, .016, "carbon", "dark")
     stop = [(-.125, .718), (-.109, .735), (.109, .735), (.125, .718),
             (.110, .710), (-.110, .710)]
     patch(g, "carbon", stop, face, .007, aft)

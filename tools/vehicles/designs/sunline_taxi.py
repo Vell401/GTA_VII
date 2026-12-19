@@ -12,6 +12,12 @@ SPEC = dict(
     seats=(-.455, .975), doors=(-1.060, .145, 1.407), pillars=(.145, 1.407),
     pillar_halfwidth=.042, windshield_end=-.667, rear_glass_start=1.497,
     side_glass_end=1.704, front_plate_y=.399, rear_plate_y=.708, plate_text="SLN086",
+    bonnet=(
+        ((-2.258, .333, 1, 0), (-2.197, .380, 1, .015), (-2.083, .436, 1, .028),
+         (-1.913, .506, 1, .034), (-1.729, .562, 1, .031), (-1.528, .613, 1, .024),
+         (-1.354, .660, 1, .016), (-1.241, .675, 1, 0)),
+        ((-.086, 0), (-.051, .42), (-.014, 1), (.016, .86), (.055, .20), (.079, 0)),
+    ),
     body=[
         (-2.290, .799, .835, .865), (-2.191, .861, .902, .909),
         (-1.989, .921, .960, .953), (-1.557, .954, 1.015, .995),
@@ -99,20 +105,9 @@ def _front(g):
 
 
 def _bonnet(g):
+    line = [(z, x + .085) for z, x, _, _ in SPEC["bonnet"][0]]
     for side in (-1, 1):
-        old = None
-        stations = ((-2.258, .333, .004), (-2.197, .380, .015), (-2.083, .436, .028),
-                    (-1.913, .506, .034), (-1.729, .562, .031), (-1.528, .613, .024),
-                    (-1.354, .660, .016), (-1.241, .675, .003))
-        for z, x, h in stations:
-            row = [g.deck_point(z, side * (x + dx), .002 + weight * h) for dx, weight in
-                   ((-.086, 0), (-.051, .42), (-.014, 1), (.016, .86), (.055, .20), (.079, 0))]
-            if old:
-                for k in range(len(row) - 1):
-                    g.quad("paint", old[k], row[k], row[k + 1], old[k + 1], (0, 1, 0))
-            old = row
-        stripe(g, "dark", [(z, x + .085) for z, x, _ in stations], .006,
-               deck_surface(g, side), .004, (0, 1, 0))
+        stripe(g, "dark", line, .006, deck_surface(g, side), .004, (0, 1, 0))
 
 
 def _buffers(g, end, side):

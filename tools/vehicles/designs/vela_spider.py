@@ -1,9 +1,12 @@
 """Vela Spider, a mid-engine two-seater with a twin-cowl engine cover."""
 from math import cos, exp, hypot, pi, sin, tau
 
-from coachwork import deck_surface, ellipse, end_inset, end_surface, patch, side_surface, stripe
-from geometry import Profile, divisions, lerp, parametric, samples, smooth, unit
+from coachwork import ellipse, end_inset, end_surface, patch, side_surface, stripe
+from geometry import (Profile, _glass_bands, body_stations, divisions, lerp, oriented_normal,
+                      parametric, samples, smooth, stitch_rows, sub, unit)
 
+
+BONNET = (-2.218, -1.080, .785)
 
 SPEC = dict(
     id="vela_spider", name="Vela Spider", category="supercar",
@@ -30,7 +33,7 @@ SPEC = dict(
         (-.344, .747, 1.215, .791, .651), (.052, .745, 1.029, .797, .718),
         (.300, .765, .897, .794, .741), (.615, .814, .817, .767, .763),
     ],
-    deck_open=[(-1.039, .615, .724), (.815, 1.814, .166)],
+    deck_open=[BONNET, (-1.039, .615, .724), (.815, 1.814, .166)],
 )
 
 
@@ -63,13 +66,14 @@ def _fairing(g, side):
 
     # The forward face is upholstered and nestled inside the painted return.
     z = form.z[0]
-    cx, width, _ = form(z)
+    cx, width, rise = form(z)
     last = None
     for angle in angles:
         outer = skin(z, angle)
         x = side * (cx + .86 * width * sin(angle))
-        floor = g.deck_point(z, x, -.004)
-        inner = (x, floor[1] + .84 * (outer[1] - floor[1]), z - .006)
+        floor = g.deck_point(z, x, -.005)
+        arch = max(0, cos(angle)) ** .93
+        inner = (x, floor[1] + .84 * rise * arch, z - .006 * arch)
         row = (outer, inner, floor)
         if last:
             for j, mat in enumerate(("paint", "leather")):
@@ -158,28 +162,52 @@ def _engine_cover(g):
 def _inlet(g, side):
     face = side_surface(g, side)
     outward = (side, 0, 0)
-    outline = [(.251, .337), (.350, .403), (.524, .544), (.679, .678),
-               (.774, .730), (.855, .735), (.914, .695), (.903, .615),
-               (.835, .490), (.733, .386), (.594, .317), (.433, .295), (.313, .303)]
-    cx, cy = .658, .488
-    perimeter = []
-    for a, b in zip(outline, outline[1:] + outline[:1]):
-        spans = samples(0, 1, .070 / hypot(b[0] - a[0], b[1] - a[1]))
-        perimeter.extend((lerp(a[0], b[0], t), lerp(a[1], b[1], t)) for t in spans[:-1])
-    last = [face(z, y, .006) for z, y in perimeter]
-    for sx, sy, gap, lip, mat in ((.97, .94, .017, .042, "paint"),
-                                  (.91, .86, .017, .042, "carbon"),
-                                  (.84, .76, .016, 0, "#272d30")):
-        ring = [(cx + (z - cx) * sx, cy + (y - cy) * sy) for z, y in perimeter]
-        row = [face(z, y, gap + lip * smooth(.40, .79, z)) for z, y in ring]
-        for i in range(len(row)):
+    # Bend a single disk along the door scallop. Every radial section keeps
+    # the same order through the narrow tip, the folded lip and the duct bed.
+    guide = Profile([(.251, .337, .047), (.350, .352, .071), (.507, .413, .116),
+                     (.668, .508, .161), (.786, .585, .187), (.874, .649, .181),
+                     (.914, .680, .153)])
+    draw = Profile([(0, .013, 0), (.72, .013, 0), (.79, .016, .004),
+                    (.838, .021, .020), (.875, .022, .024), (.922, .016, .018),
+                    (.950, .009, .009), (.975, .003, .0015), (.99, .0011, .0001), (1, .001, 0),
+                    (1.02, .001, 0)])
+
+    def skin(u, v, offset=0):
+        z = lerp(guide.z[0], guide.z[-1], (u + 1) * .5)
+        height, width = guide(z)
+        gap, flare = draw(hypot(u, v))
+        return face(z, height + width * v, gap + flare * smooth(.40, .80, z) + offset)
+
+    def vertex(u, v):
+        du = sub(skin(u + .0007, v), skin(u - .0007, v))
+        dv = sub(skin(u, v + .0007), skin(u, v - .0007))
+        return skin(u, v), oriented_normal(du, dv, outward)
+
+    last = None
+    center = vertex(0, 0)
+    circle = [(cos(tau * i / 32), sin(tau * i / 32)) for i in range(32)]
+    rings = ((.28, "#141b1d"), (.52, "#141b1d"), (.72, "#141b1d"),
+             (.79, "#272d30"), (.838, "#272d30"), (.875, "carbon"), (.90, "carbon"),
+             (.925, "paint"), (.95, "paint"), (.972, "paint"), (.985, "paint"), (1, "paint"))
+    for radius, mat in rings:
+        row = [vertex(radius * u, radius * v) for u, v in circle]
+        for i, a in enumerate(row):
             j = (i + 1) % len(row)
-            g.quad(mat, last[i], last[j], row[j], row[i], outward)
+            if last:
+                p, n = zip(last[i], last[j], row[j], a)
+                g.quad(mat, *p, outward, normals=n)
+            else:
+                p, n = zip(center, a, row[j])
+                g.tri(mat, *p, outward, normals=n)
         last = row
-    patch(g, "#141b1d", ring, face, .016, outward, max_step=.065)
-    for a, b in [((.563, .412), (.802, .489)), ((.614, .497), (.842, .584))]:
-        path = [a, (lerp(a[0], b[0], .51), lerp(a[1], b[1], .45)), b]
-        stripe(g, "carbon", path, .019, face, .025, outward, max_step=.05)
+    for v in (-.39, .02):
+        # Two shallow guide vanes inside the throat, with their ends let into
+        # the return. The folded edge follows the same section as its supports.
+        end = (.81 ** 2 - v * v) ** .5
+        for a, b, d0, d1 in ((-.055, .029, .005, .012), (.029, .052, .012, .002)):
+            def vane(u, t):
+                return skin(u, v + lerp(a, b, t), lerp(d0, d1, t))
+            parametric(g, "carbon", samples(-.24, end, .20), (0, 1), vane, outward)
 
     # A folded, outward-flared sill joins the front sill cut to the scoop.
     last = None
@@ -226,18 +254,64 @@ def _nose(g, side):
     for a, b in [((.399, .310), (.719, .315)), ((.459, .358), (.734, .364))]:
         stripe(g, "carbon", [a, b], .013, face, .016, forward, max_step=.08)
 
-    bonnet = deck_surface(g, side)
-    seam = [(-2.218, .339), (-2.059, .379), (-1.827, .447), (-1.568, .515),
-            (-1.334, .587), (-1.177, .653), (-1.080, .695)]
-    stripe(g, "dark", seam, .0065, bonnet, .004, (0, 1, 0), max_step=.055)
+
+def _bonnet(g, side):
+    start, stop, half = BONNET
+    seam = Profile([(start, .339), (-2.059, .379), (-1.827, .447), (-1.568, .515),
+                    (-1.334, .587), (-1.177, .653), (stop, .695)])
+    up = (0, 1, 0)
+
+    def skin(z, x, gap=0):
+        line = seam(z)[0]
+        crest = line + .048
+        width = .112 if x < crest else min(.106, half - crest)
+        ridge = max(0, 1 - ((x - crest) / width) ** 2) ** 3
+        hollow = max(0, 1 - ((x - line + .074) / .092) ** 2) ** 3
+        fade = sin(pi * (z - start) / (stop - start)) ** 2
+        return g.deck_point(z, side * x, gap + fade * (.024 * ridge - .006 * hollow))
+
+    # The outer rows land on the shared deck stations. Across each end the
+    # panel mates with the same transverse vertices as the body apron.
+    stations = [z for z in body_stations(g) if start <= z <= stop]
     last = None
-    for j, (z, x) in enumerate(seam):
-        lift = .024 * sin(pi * j / (len(seam) - 1))
-        row = [bonnet(z, x + dx, .002 + f * lift) for dx, f in
-               ((.010, 0), (.036, .74), (.055, 1), (.087, .52), (.124, 0))]
+    for z in stations:
+        line = seam(z)[0]
+        crest = line + .048
+        width = min(.106, half - crest)
+        if z in (start, stop):
+            xs = [half * u for u in _glass_bands(False)]
+        else:
+            xs = [0, .5 * (line - .167)]
+            xs += [line + d for d in (-.167, -.124, -.075, -.038, -.015, 0, .024, .048)]
+            xs += [crest + width * t for t in (.24, .50, .78, 1)]
+            if half - xs[-1] > .025:
+                xs.append((half + xs[-1]) * .5)
+            if xs[-1] < half - .00001:
+                xs.append(half)
+        row = []
+        for x in xs:
+            dz = sub(skin(z + .0007, x), skin(z - .0007, x))
+            dx = sub(skin(z, x + .0007), skin(z, x - .0007))
+            row.append((x / half, skin(z, x), oriented_normal(dz, dx, up)))
         if last:
-            for k in range(len(row) - 1):
-                g.quad("paint", last[k], row[k], row[k + 1], last[k + 1], (0, 1, 0))
+            stitch_rows(g, "paint", up, last, row)
+        last = row
+    stripe(g, "dark", [(z, seam(z)[0]) for z in stations], .0055, skin, .0028, up,
+           max_step=.048)
+
+    # A thin mounting flange turns under the neighbouring sheet. Its overlap
+    # keeps the independently simplified bonnet and fenders closed at distance.
+    edge = [(start, half * u) for u in _glass_bands(False)]
+    edge += [(z, half) for z in stations[1:-1]]
+    edge += [(stop, half * u) for u in reversed(_glass_bands(False))]
+    last = None
+    front_hem = max(g.front + .002, start - .095)
+    for z, x in edge:
+        outer_z = lerp(front_hem, stop + .086, (z - start) / (stop - start))
+        outer_x = x / half * min(half + .105, g.body(outer_z)[0] * .94 - .002)
+        row = g.deck_point(z, side * x), g.deck_point(outer_z, side * outer_x, -.018)
+        if last:
+            g.quad("paint", last[0], row[0], row[1], last[1], up)
         last = row
 
 
@@ -304,4 +378,5 @@ def detail(g):
         _roll_hoop(g, side)
         _inlet(g, side)
         _nose(g, side)
+        _bonnet(g, side)
         _tail(g, side)

@@ -301,7 +301,7 @@ def bake(model):
     bake_motion(asset, design)
     data = asset.bytes()
     path = DEST / (model + ".glb")
-    embedded_textures(path, import_script="res://tools/vehicles/import_coach.gd" if cabin else None)
+    embedded_textures(path, import_script="res://tools/vehicles/import_coach.gd")
     replace_if_changed(path, data)
     counts = [sum(len(s.indices) // 3 for g in group for s in g.parts.values())
               for group in ((body, detail), (wheel,), (proxy,))]

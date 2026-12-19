@@ -11,7 +11,7 @@ SPEC = dict(
     axles=(-1.566, 1.474), track=1.695, rim=(14, .574, "turbine"),
     paint="#74c9bf", accent="#f1e7ce", trim="#d9cdb5", rim_color="chrome",
     clearance=.224, arch_radius=.406, windshield_end=-.503, rear_glass_start=.835,
-    side_glass_end=1.204, pillars=[], seat_style="touring",
+    roof_material="accent", side_glass_end=1.204, pillars=[], seat_style="touring",
     seats=(-.031, .823), doors=(-.754, .644), plate_text="SLA057",
     front_plate_y=.324, rear_plate_y=.648,
     body=[
@@ -73,8 +73,6 @@ def _side_spear(g, side):
 def _greenhouse(g):
     roof_stations = divisions([g.header, g.backlight] +
                               [z for z in g.cabin.z if g.header < z < g.backlight], .105)
-    parametric(g, "accent", roof_stations, samples(-1, 1, .2),
-               lambda z, u: g.cabin_top(z, u, .005), (0, 1, 0))
     for side in (-1, 1):
         # Carry the front glass around the corners to the reverse-raked hardtop pillars.
         stations = divisions([g.cowl + .032, g.header - .030] +

@@ -1,11 +1,13 @@
 """Lowtide Mini, an iris-lacquer single-cab stepside with a shaved roll pan."""
+from bisect import bisect_right
 from math import exp
 
 from coachwork import deck_surface, end_inset, end_surface, patch, side_surface, stripe
-from geometry import divisions, lerp, parametric, samples, smooth
+from geometry import Profile, body_stations, divisions, lerp, parametric, samples, smooth
 
 
-BED_FRONT, BED_BACK, BED_OPEN = .415, 2.116, .642
+BED_FRONT, BED_BACK = .415, 2.116
+BED_OPEN, BED_ROOT = .642, .689
 REAR_AXLE = 1.309
 FLOOR = .465
 
@@ -18,14 +20,23 @@ SPEC = dict(
     windshield_end=-.602, rear_glass_start=.154, side_glass_end=.018,
     front_plate_y=.451, rear_plate_y=.345, plate_text="LOW934",
     body=[
-        (-2.205,.803,.743,.757),(-2.123,.833,.774,.787),(-1.829,.859,.802,.821),
-        (-1.361,.875,.840,.854),(-1.078,.848,.859,.873),(-.565,.836,.866,.883),
+        (-2.205,.803,.743,.757),(-2.137,.823,.761,.779),(-2.010,.842,.783,.804),
+        (-1.813,.858,.808,.832),(-1.600,.870,.829,.852),(-1.364,.871,.846,.867),
+        (-1.140,.855,.858,.875),(-.918,.842,.863,.880),(-.565,.836,.866,.883),
         (.134,.838,.871,.887),(.254,.838,.870,.885),(.298,.815,.864,.878),
-        (.320,.790,.847,.855),(.346,.756,.870,.881),(.412,.728,.877,.887),
-        (.668,.716,.875,.886),(.988,.721,.879,.891),(REAR_AXLE,.725,.886,.897),
-        (1.609,.721,.883,.895),(1.932,.717,.876,.889),(2.117,.742,.872,.883),
-        (2.233,.746,.860,.872),
+        (.321,.789,.854,.868),(.350,.760,.863,.879),(BED_FRONT,.744,.874,.887),
+        (.526,.745,.854,.872),(.633,.752,.824,.849),(.749,.776,.790,.823),
+        (.866,.811,.765,.805),(.981,.841,.753,.797),(1.102,.857,.751,.795),
+        (REAR_AXLE,.864,.756,.799),(1.512,.857,.751,.795),(1.633,.842,.753,.797),
+        (1.749,.816,.765,.805),(1.867,.780,.791,.824),(1.977,.754,.826,.849),
+        (2.057,.745,.853,.870),(BED_BACK,.744,.869,.883),(2.233,.746,.860,.872),
     ],
+    bonnet=(
+        [(-2.151,.509,.73,0),(-2.040,.525,.87,.004),(-1.815,.550,1,.008),
+         (-1.565,.578,1.04,.010),(-1.341,.603,1,.009),(-1.214,.619,.90,.005),
+         (-1.138,.629,.77,0)],
+        [(-.130,0),(-.082,.26),(-.029,.77),(.008,1),(.032,.92),(.068,.34),(.102,0)],
+    ),
     cabin=[
         (-1.123,.861,.873,.776,.770),(-.996,.862,1.020,.782,.758),
         (-.804,.863,1.249,.781,.721),(-.602,.864,1.382,.779,.690),
@@ -34,23 +45,35 @@ SPEC = dict(
         (.185,.868,1.360,.778,.692),(.236,.868,1.111,.775,.731),
         (.273,.867,.877,.772,.765),
     ],
-    deck_open=[(BED_FRONT, BED_BACK, BED_OPEN)],
+    deck_open=[(BED_FRONT, BED_BACK, BED_ROOT)],
 )
 
 
 def flank(z, t):
-    # The upper bed rails remain parallel. The rear quarter bulges out below
-    # them and falls back into the recessed steps on each side of the wheel.
-    dz = abs(z - REAR_AXLE)
-    span = 1 - smooth(.265, .656, dz)
-    skirt = 1 - smooth(.63, .99, t)
-    flare = .228 * span * skirt
-    cab = (1 - smooth(.20, .33, z)) * smooth(-2.16, -1.87, z)
-    swage = .022 * exp(-((t - .76) / .090) ** 2) - .031 * exp(-((t - .49) / .19) ** 2)
-    return flare + cab * swage
+    door = smooth(-1.34, -.900, z) * (1 - smooth(.14, .320, z))
+    swage = .014 * exp(-((t - .75) / .14) ** 2) - .019 * exp(-((t - .47) / .21) ** 2)
+    wing = 1 - smooth(.32, .68, abs(z - REAR_AXLE))
+    lower_return = .027 * exp(-((t - .28) / .23) ** 2)
+    return door * swage + wing * lower_return
 
 
-def _bed(g):
+# The wheel openings live in the broad lower wings. A narrow, straight cargo
+# box rises from their crowns and rolls over into the inside of the bed.
+RAIL_SECTION = Profile([
+    (0, BED_ROOT, 0), (.10, .684, .004), (.21, .680, .043), (.31, .679, .12),
+    (.66, .678, .84), (.76, .677, .947), (.84, .673, .989), (.91, .666, 1),
+    (1, BED_OPEN, 1),
+])
+
+
+def _rail_point(g, z, x, rise=1):
+    p = g.deck_point(z, x)
+    along = (z - BED_FRONT) / (BED_BACK - BED_FRONT)
+    crown = lerp(g.deck_point(BED_FRONT, x)[1], g.deck_point(BED_BACK, x)[1], along)
+    return x, lerp(p[1], crown, rise), p[2]
+
+
+def _bed(g, stations):
     # The inside tub and the corrugations share one continuous pressed floor.
     def floor(x, z):
         tub = smooth(.454, .580, abs(x)) * (1 - smooth(.195, .487, abs(z - REAR_AXLE)))
@@ -59,26 +82,37 @@ def _bed(g):
         rib *= 1 - smooth(BED_BACK - .12, BED_BACK, z)
         return x, FLOOR + .208 * tub + .013 * rib, g.deck_point(z, x)[2]
 
-    xs = [-.612, -.580, -.549, -.515, -.482, -.454, .454, .482, .515, .549, .580, .612]
+    xs = [-.454, .454]
     for lane in range(-3, 4):
         xs.extend(lane * .133 + d for d in (-.031, -.019, -.010, .010, .019, .031))
-    zs = divisions([BED_FRONT,BED_FRONT+.065,BED_FRONT+.13,
-                    *(REAR_AXLE+d for d in (-.487,-.430,-.34,-.25,-.195,0,.195,.25,.34,.430,.487)),
-                    BED_BACK-.12,BED_BACK-.06,BED_BACK], .24)
-    parametric(g, "#504762", sorted(xs), zs, floor, (0, 1, 0))
+    roll_z = [BED_FRONT,BED_FRONT+.065,BED_FRONT+.13,BED_BACK-.12,BED_BACK-.06,BED_BACK]
+    parametric(g, "#504762", sorted(xs), roll_z, floor, (0, 1, 0))
+    rim_z = [z for z in stations if BED_FRONT <= z <= BED_BACK]
+    tub_z = [REAR_AXLE+d for d in (-.487,-.430,-.34,-.25,-.195,0,.195,.25,.34,.430,.487)]
+    zs = sorted(set(rim_z + tub_z + roll_z))
 
     for side in (-1, 1):
+        tub_x = [side*x for x in (.454,.482,.515,.549,.580,.612)]
+        parametric(g, "#504762", tub_x, zs, floor, (0, 1, 0))
+
+        def rail(z, t):
+            x, rise = RAIL_SECTION(t)
+            return _rail_point(g, z, side * x, rise)
+        parametric(g, "paint", rim_z, RAIL_SECTION.z, rail, (side, .7, 0))
+
         def wall(z, t):
-            top = g.deck_point(z, side * BED_OPEN)
+            top = _rail_point(g, z, side * BED_OPEN)
             toe = floor(side * .612, z)
             x = .612 - .007 * smooth(0, .13, t) + .037 * smooth(.53, 1, t)
             return side * x, lerp(toe[1], top[1], t), lerp(toe[2], top[2], t)
         parametric(g, "paint", zs, [0,.12,.32,.54,.70,.84,1], wall, (-side, 0, 0))
-        # Two recessed mounting pockets in each painted rail.
+        def cap(z, x, gap):
+            px, y, pz = _rail_point(g, z, side * x)
+            return px, y + gap, pz
         for z in (.562, 1.941):
-            aperture = [(z-.039,.653),(z+.027,.653),(z+.039,.658),
-                        (z+.032,.674),(z-.030,.674),(z-.040,.669)]
-            patch(g, "rubber", aperture, deck_surface(g, side), .003, (0,1,0))
+            aperture = [(z-.039,.649),(z+.027,.649),(z+.039,.653),
+                        (z+.032,.663),(z-.030,.663),(z-.040,.659)]
+            patch(g, "rubber", aperture, cap, .0015, (0,1,0))
 
     for z, facing in ((BED_FRONT, 1), (BED_BACK, -1)):
         def cross_wall(u, t):
@@ -89,6 +123,35 @@ def _bed(g):
             return x, lerp(FLOOR, lid[1], t), lid[2] + facing * shoulder
         parametric(g, "paint", [-1,-.84,-.53,0,.53,.84,1],
                    [0,.28,.54,.68,.76,.84,1], cross_wall, (0,0,facing))
+
+
+COACHLINE = Profile([
+    (-.944,.315,.002),(-.831,.321,.012),(-.416,.335,.014),(.121,.354,.014),
+    (.342,.378,.014),(.550,.418,.014),(.748,.491,.014),(.953,.592,.014),
+    (1.138,.674,.013),(1.294,.714,.013),(1.443,.693,.013),(1.624,.624,.014),
+    (1.832,.525,.014),(1.995,.464,.010),(2.127,.427,.0015),
+])
+
+
+def _coachline(g, side, stations):
+    def ribbon(z, offset):
+        height, half_width = COACHLINE(z)
+        y = height + offset * half_width
+        # Between two stamped sections the triangles span a chord. Follow it
+        # through the tucked-in front of the bed as well as over the wing.
+        index = bisect_right(stations, z)
+        left, right = stations[index-1], stations[index]
+        a = g.side_point(left, y, side)
+        b = g.side_point(right, y, side)
+        t = (z - left) / (right - left)
+        return lerp(a[0],b[0],t) + side*.003, y, lerp(a[2],b[2],t)
+
+    # Each painted panel ends at its shut line. On the wing the same two
+    # ribbons sweep above the rolled edge and taper into the rear marker.
+    for start, end in ((COACHLINE.z[0],.131),(.139,.318),(.324,COACHLINE.z[-1])):
+        zs = divisions([start,end,*(z for z in stations + COACHLINE.z if start < z < end)],.052)
+        for material, edges in (("accent",[-1,1]),("#f49b72",[-2.25,-1.59])):
+            parametric(g, material, zs, edges, ribbon, (side,0,0))
 
 
 def _side(g, side):
@@ -111,18 +174,6 @@ def _side(g, side):
         x,y,pz = face(z,.244,-.005)
         g.box("rubber",(x+side*.056,y+.014,pz),(.062,.006,.014),.002)
 
-    # The aqua band and melon pinline turn upward behind the door, with a
-    # small break at the cab/bed joint and a separate flash behind the arch.
-    for lower, upper in ((-.944,.306),(.348,.886)):
-        def sweep(z):
-            return .313 + .026 * (z+.94) + .111 * smooth(.025,.406,z)
-        path = [(z, sweep(z)) for z in divisions([lower,upper] +
-                [k for k in (.025,.110,.211,.300,.406,.538,.730) if lower < k < upper],.19)]
-        stripe(g,"accent",path,.025,face,.006,outward,max_step=.059)
-        stripe(g,"#f49b72",[(z,y-.027) for z,y in path],.010,face,.006,outward,max_step=.059)
-    patch(g,"accent",[(1.699,.451),(1.839,.467),(2.137,.469),
-                      (2.007,.443),(1.753,.440)],face,.007,outward,max_step=.070)
-    stripe(g,"#f49b72",[(1.769,.426),(1.924,.427),(2.051,.439)],.010,face,.007,outward)
     stripe(g,"dark",[(.321,.243),(.321,.491),(.321,.701),(.321,.847)],
            .010,face,.005,outward,max_step=.072)
     if side < 0:
@@ -192,8 +243,9 @@ def _nose(g):
         # Molded diffuser flutes subdivide the broad period composite lens.
         for x in (.450,.476,.507,.535,.607,.631,.652):
             stripe(g,"#c0d0d1",[(x-.004,.638),(x,.673)],.004,half,.027,outward)
-        crease = [(-2.170,.576),(-2.071,.613),(-1.659,.661),(-1.150,.713)]
-        stripe(g,"dark",crease,.007,deck_surface(g,side),.003,(0,1,0))
+        crease = [(-2.187,0),(-2.185,.378),(-2.171,.516),(-2.139,.578),
+                  (-2.056,.617),(-1.811,.652),(-1.538,.682),(-1.124,.727)]
+        stripe(g,"dark",crease,.0045,deck_surface(g,side),.0025,(0,1,0),max_step=.049)
     _air_dam(g)
 
 
@@ -229,8 +281,10 @@ def _tail(g):
 
 
 def detail(g):
-    _bed(g)
+    stations = body_stations(g)
+    _bed(g, stations)
     for side in (-1,1):
         _side(g,side)
+        _coachline(g,side,stations)
     _nose(g)
     _tail(g)

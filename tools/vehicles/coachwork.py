@@ -5,7 +5,7 @@ body. Artwork owns its materials, fit, outline and section, including light opti
 """
 from math import ceil, cos, hypot, sin, tau
 
-from geometry import cross, sub
+from geometry import cross, oriented_normal, sub
 
 
 def end_surface(g, end, side=1):
@@ -91,6 +91,13 @@ def _triangulate(outline):
     yield tuple(points)
 
 
+def _skin_normal(surface, p, gap, outward):
+    a, b = p
+    da = sub(surface(a + .0007, b, gap), surface(a - .0007, b, gap))
+    db = sub(surface(a, b + .0007, gap), surface(a, b - .0007, gap))
+    return oriented_normal(da, db, outward)
+
+
 def patch(g, mat, outline, surface, gap, outward, *, max_step=.12):
     """Fill a simple local contour, sampling the skin throughout its interior.
 
@@ -101,6 +108,8 @@ def patch(g, mat, outline, surface, gap, outward, *, max_step=.12):
         raise ValueError("max_step must be positive")
     pending = list(_triangulate(outline))
     vertices = {}
+    normals = {}
+    smooth = mat in ("paint", "accent", "metal", "carbon", "chrome")
     while pending:
         tri = pending.pop()
         lengths = [hypot(a[0] - b[0], a[1] - b[1]) for a, b in
@@ -114,7 +123,10 @@ def patch(g, mat, outline, surface, gap, outward, *, max_step=.12):
         for p in tri:
             if p not in vertices:
                 vertices[p] = surface(*p, gap)
-        g.tri(mat, *(vertices[p] for p in tri), outward)
+                if smooth:
+                    normals[p] = _skin_normal(surface, p, gap, outward)
+        g.tri(mat, *(vertices[p] for p in tri), outward,
+              tuple(normals[p] for p in tri) if smooth else None)
 
 
 def _mix(a, b, t):
@@ -130,6 +142,9 @@ def stripe(g, mat, path, width, surface, gap, outward, *, max_step=.12, closed=F
         points.pop()
     if len(points) < (3 if closed else 2) or width <= 0:
         return
+    # Long chords of narrow shut lines can sink under a curved panel.
+    if 0 < gap <= .008 and width <= .022 and max_step <= .12:
+        max_step = min(max_step, .037)
     normals = []
     for a, b in _edges(points, closed):
         dx, dy = b[0] - a[0], b[1] - a[1]

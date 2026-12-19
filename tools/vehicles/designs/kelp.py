@@ -2,14 +2,14 @@
 from math import exp
 
 from coachwork import deck_surface, end_inset, end_surface, side_surface, stripe
-from geometry import divisions, lerp, parametric, samples
+from geometry import divisions, lerp, samples
 
 
 SPEC = dict(
     id="kelp", name="Kelp E2", category="compact",
     length=3.16, width=1.47, height=1.73, radius=.257, tire=.145,
     axles=(-1.145, 1.139), track=1.260, clearance=.148, arch_radius=.296,
-    paint="#84c5af", accent="#ececda", trim="#b6a58d",
+    paint="#84c5af", accent="#ececda", roof_material="accent", trim="#b6a58d",
     rim=(8, .643, "steel"), rim_color="#cbd4c8",
     seats=(-.300, .585), doors=(-.940, .100, .985), pillars=(.100, .985),
     pillar_halfwidth=.032, windshield_end=-.706, rear_glass_start=1.208,
@@ -121,22 +121,23 @@ def _roof(g):
     zs = divisions([g.header, *(z for z in g.cabin.z if g.header < z < g.backlight), g.backlight], .15)
     us = samples(-1, 1, .125)
 
-    def cap(z, u):
-        x, y, pz = g.cabin_top(z, u, .011)
-        return x + .008 * u ** 7, y, pz
-
-    parametric(g, "accent", zs, us, cap, (0, 1, 0))
+    # The drip rail folds out from the structural roof edge and back into the window frame.
     for side in (-1, 1):
-        for a, b in zip(zs, zs[1:]):
-            g.quad("accent", cap(a, side), cap(b, side), g.cabin_side(b, .954, side, .003),
-                   g.cabin_side(a, .954, side, .003), (side, 0, 0))
+        sections = [(g.cabin_top(z, side), g.cabin_side(z, .977, side, .014),
+                     g.cabin_side(z, .947, side)) for z in zs]
+        for a, b in zip(sections, sections[1:]):
+            g.quad("accent", a[0], b[0], b[1], a[1], (side, 1, 0))
+            g.quad("accent", a[1], b[1], b[2], a[2], (side, -1, 0))
+        g.tri("accent", *sections[0], (0, 0, -1))
+        g.tri("accent", *sections[-1], (0, 0, 1))
 
-    # The pressed roof turns down over the top of the rear glass as a short, hollow eave.
+    # The visor starts on the rear glass header and closes around the high stop lamp.
     def visor(u):
-        x, y, z = cap(g.backlight, u)
+        x, y, z = g.cabin_top(g.backlight, u)
         reach = .118 - .049 * abs(u) ** 3
+        depth = .048 - .011 * u * u
         return [(x, y, z), (x + .004 * u, y - .005, z + reach - .019),
-                (x + .003 * u, y - .014, z + reach), (x, y - .037, z + reach - .002),
+                (x + .003 * u, y - .014, z + reach), (x, y - depth, z + reach - .002),
                 (x - .002 * u, y - .035, z)]
 
     for a, b in zip(us, us[1:]):
@@ -145,8 +146,7 @@ def _roof(g):
         for i, (mat, normal) in enumerate((("accent", (0, 1, 0)), ("accent", (0, 1, 1)),
                                            (stop, (0, 0, 1)), ("#52675d", (0, -1, 0)))):
             g.quad(mat, left[i], right[i], right[i + 1], left[i + 1], normal)
-        g.quad("accent", g.cabin_top(g.header, a), g.cabin_top(g.header, b),
-               cap(g.header, b), cap(g.header, a), (0, 0, -1))
+        g.quad("accent", left[-1], right[-1], right[0], left[0], (0, 0, -1))
     for side in (-1, 1):
         ring = visor(side)
         for a, b in zip(ring[1:], ring[2:]):

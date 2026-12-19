@@ -16,11 +16,16 @@ SPEC = dict(
     id="tidepool", name="Tidepool Patrol", category="service",
     length=5.34, width=2.045, height=2.304, radius=.418, tire=.265,
     axles=(-1.569, 1.588), track=1.727, clearance=.358, arch_radius=.487,
-    paint="#f4be27", accent="#df432b", trim="#716858", arch_material="rubber",
+    paint="#f4be27", accent="#df432b", trim="#716858", arch_material="rubber", roof_material=IVORY,
     rim=(8, .543, "steel"), rim_color="#c7c8b7",
     seats=(-.232,), doors=(-1.058, .297), pillars=(.297,), pillar_halfwidth=.032,
     windshield_end=-.593, rear_glass_start=.464, side_glass_end=.465,
     front_plate_y=.710, rear_plate_y=.710, plate_text="SURF36",
+    bonnet=(
+        ((-2.526, .419, 1, 0), (-2.311, .444, 1, .026), (-1.962, .489, 1, .040),
+         (-1.623, .545, 1, .047), (-1.372, .602, 1, .037), (-1.198, .652, 1, 0)),
+        ((-.121, 0), (-.055, .66), (.010, 1), (.030, .94), (.083, 0)),
+    ),
     body=[
         (-2.617,.914,1.103,1.128), (-2.470,.966,1.137,1.150),
         (-2.161,.988,1.177,1.160), (-1.569,1.008,1.224,1.218),
@@ -152,26 +157,8 @@ def _bodywork(g):
         g.box(RAIL,(side*.991,.349,-.250),(.130,.065,1.498),.021)
         g.box("rubber",(side*1.005,.383,-.250),(.081,.012,1.314),.004)
 
-        # The bonnet has a raised tapered press line running into each scuttle corner.
-        last = None
-        for z,x,h in ((-2.526,.419,.004),(-2.311,.444,.026),(-1.962,.489,.040),
-                      (-1.623,.545,.047),(-1.372,.602,.037),(-1.198,.652,.004)):
-            row = [g.deck_point(z,side*(x+k),.002+h*f) for k,f in
-                   ((-.121,0),(-.055,.66),(.010,1),(.030,.94),(.083,0))]
-            if last:
-                for j in range(len(row)-1):
-                    g.quad("paint",last[j],row[j],row[j+1],last[j+1],(0,1,0))
-            last = row
         stripe(g,"dark",[(-2.401,.699),(-1.922,.754),(-1.404,.811),(-1.220,.838)],
                .010,deck_surface(g,side),.006,(0,1,0))
-
-    last = None
-    for z in divisions([g.header,-.410,.050,.330,g.backlight],.105):
-        row = [g.cabin_top(z,u,.003) for u in samples(-1,1,.20)]
-        if last:
-            for j in range(len(row)-1):
-                g.quad(IVORY,last[j],row[j],row[j+1],last[j+1],(0,1,0))
-        last = row
 
 
 def _bed(g):

@@ -2,7 +2,7 @@
 from math import exp, sin, pi
 
 from coachwork import deck_surface, ellipse, end_inset, end_surface, patch, side_surface, stripe
-from geometry import Profile, divisions, lerp, parametric, samples
+from geometry import Profile, _deck_skin, divisions, lerp, parametric, samples
 
 
 SPEC = dict(
@@ -13,6 +13,17 @@ SPEC = dict(
     rim=(7, .725, "blade"), rim_color="#96866c",
     seats=(-.054,), doors=(), pillars=(), windshield_end=-.307,
     rear_glass_start=.266, side_glass_end=.584, rear_plate_y=.393, plate_text="FLM015",
+    # One stamped wing on each side of the bonnet. The narrow leading end
+    # seats the lamps. Above the tyre the section widens inboard over the tub.
+    bonnet=(
+        [(-2.517, .668, .058, 0), (-2.431, .680, .117, .053),
+         (-2.293, .703, .151, .125), (-2.087, .739, .166, .178),
+         (-1.859, .735, .193, .199), (-1.601, .715, .223, .213),
+         (-1.430, .714, .228, .208), (-1.285, .719, .220, .185),
+         (-1.186, .731, .198, .143), (-.972, .761, .144, .060),
+         (-.852, .761, .102, .018), (-.768, .751, .072, 0)],
+        [(u, (1 - u * u) ** 1.46) for u in samples(-1, 1, .125)],
+    ),
     body=[
         (-2.525, .805, .413, .316), (-2.432, .856, .468, .327),
         (-2.275, .929, .565, .351), (-2.034, .978, .674, .382),
@@ -48,16 +59,6 @@ def flank(z, t):
     return -.048 * door - .085 * throat
 
 
-# Centre, half-width and height above the deck. The inboard sides of the
-# separate front wings fall all the way down into the concave centre channel.
-FRONT_WING = Profile([
-    (-2.517, .668, .058, .001), (-2.431, .680, .117, .057),
-    (-2.293, .703, .151, .129), (-2.087, .740, .164, .182),
-    (-1.859, .765, .166, .207), (-1.602, .782, .159, .215),
-    (-1.430, .791, .156, .193), (-1.186, .799, .132, .104),
-    (-.972, .783, .104, .037), (-.768, .751, .060, .001),
-])
-
 # The deck fairings grow into the load-bearing ends of the bridge wing.
 TAIL_FAIRING = Profile([
     (.713, .811, .086, .001), (1.014, .826, .118, .031),
@@ -69,22 +70,26 @@ TAIL_FAIRING = Profile([
 ])
 
 
-def _fairing(g, side, profile):
-    def surface(z, x, gap=0):
-        cx, width, lift = profile(z)
-        crown = max(0, 1 - ((x - cx) / width) ** 2) ** 1.46
-        return g.deck_point(z, side * x, lift * crown - .004 + gap)
-
+def _tail_fairing(g, side):
     def skin(z, u):
-        cx, width, _ = profile(z)
-        return surface(z, cx + width * u)
+        cx, width, lift = TAIL_FAIRING(z)
+        crown = max(0, 1 - u * u) ** 1.46
+        return g.deck_point(z, side * (cx + width * u), lift * crown - .004)
 
-    parametric(g, "paint", divisions(profile.z, .111), samples(-1, 1, .143), skin, UP)
-    return surface
+    parametric(g, "paint", divisions(TAIL_FAIRING.z, .111), samples(-1, 1, .143), skin, UP)
 
 
 def _front_wing(g, side):
-    surface = _fairing(g, side, FRONT_WING)
+    def surface(z, x, gap=0):
+        if z <= g.cowl:
+            return g.deck_point(z, side * x, gap)
+        # The tail of the graphic passes beside the windscreen. Here the
+        # bonnet rolls down to the cabin sill before it meets the glass.
+        sill = abs(g.cabin_side(z, 0, side)[0])
+        t = (x - sill) / (.94 * g.body(z)[0] - sill)
+        px, py, pz = _deck_skin(g, z, t, side, True, 0)
+        return px, py + gap, pz
+
     shield = [(-2.429, .638), (-2.400, .727), (-2.332, .767),
               (-2.179, .798), (-2.071, .785), (-2.097, .733),
               (-2.217, .638), (-2.333, .593), (-2.393, .603)]
@@ -100,12 +105,13 @@ def _front_wing(g, side):
                        (-2.331, .746)], .014, surface, .019, UP, max_step=.035)
     stripe(g, "amber", [(-2.313, .758), (-2.261, .772)], .012, surface, .018, UP)
 
-    flash = [(-2.058, .710), (-1.962, .720), (-1.671, .748), (-1.422, .776),
-             (-1.158, .834), (-.966, .839), (-1.157, .767), (-1.403, .702),
-             (-1.706, .678), (-1.901, .679)]
-    patch(g, "accent", flash, surface, .009, UP, max_step=.066)
-    stripe(g, ORANGE, [(-1.999, .690), (-1.791, .672), (-1.499, .682),
-                       (-1.236, .735)], .018, surface, .011, UP, max_step=.043)
+    flash = [(-2.058, .710), (-1.962, .740), (-1.671, .807), (-1.422, .839),
+             (-1.158, .854), (-.966, .839), (-1.157, .768), (-1.403, .699),
+             (-1.706, .677), (-1.901, .679)]
+    patch(g, "accent", flash, surface, .006, UP, max_step=.055)
+    stripe(g, ORANGE, [(-2.002, .720), (-1.858, .735), (-1.656, .741),
+                       (-1.476, .747), (-1.312, .753), (-1.191, .767)],
+           .037, surface, .014, UP, max_step=.040)
     for z in (-1.327, -1.237, -1.147):
         stripe(g, "carbon", [(z, .752), (z + .022, .807), (z + .044, .857)],
                .019, surface, .018, UP, max_step=.031)
@@ -249,7 +255,7 @@ def detail(g):
     _spine(g)
     for side in (-1, 1):
         _front_wing(g, side)
-        _fairing(g, side, TAIL_FAIRING)
+        _tail_fairing(g, side)
         _engine_vents(g, side)
         _sidepod(g, side)
     _bridge(g)

@@ -85,6 +85,35 @@ class Profile:
                      zip(self.values[i], self.values[i + 1], self.tangents[i], self.tangents[i + 1]))
 
 
+class BonnetPressing:
+    """A stamped rib in the bonnet skin, with no second layer of paint.
+
+    Rails specify (z, centre, scale, lift) in metres. The section gives
+    (lateral offset, lift fraction). Both profiles meet the skin tangentially.
+    """
+    def __init__(self, rails, section):
+        self.rails = Profile(rails)
+        self.section = Profile(section)
+        for i in (0, -1):
+            self.rails.tangents[i] = (*self.rails.tangents[i][:2], 0.)
+            self.section.tangents[i] = (0.,)
+        self.start, self.end = self.rails.z[0], self.rails.z[-1]
+        self.bands = divisions(self.section.z, (self.section.z[-1] - self.section.z[0]) / 12)
+
+    def height(self, z, x):
+        if not self.start < z < self.end:
+            return 0.
+        center, scale, lift = self.rails(z)
+        return lift * self.section((abs(x) - center) / scale)[0]
+
+    def columns(self, z, edge):
+        center, scale, _ = self.rails(z)
+        rib = [(center + scale * u) / edge for u in self.bands]
+        if rib[0] < 0 or rib[-1] >= 1:
+            raise ValueError(f"Bonnet pressing exceeds deck at {z}")
+        return (samples(0, rib[0], .115)[:-1] if rib[0] else []) + rib + samples(rib[-1], 1, .063)[1:]
+
+
 class Surface:
     def __init__(self):
         self.positions = []
@@ -104,8 +133,12 @@ class Surface:
 
 
 FLANK_SECTION = Profile([
-    (0.00, 0.910), (0.055, 0.944), (0.16, 0.960), (0.38, 0.969),
-    (0.68, 0.986), (0.80, 1.000), (0.91, 0.990), (1.00, 0.940),
+    # Height, ordinary shoulder, shoulder beneath a tall central crown.
+    (0.00, .910, .910), (.025, .929, .929), (.055, .944, .944),
+    (.105, .954, .954), (.16, .960, .960), (.38, .969, .969),
+    (.68, .986, .986), (.80, 1., 1.), (.89, .993, .985),
+    (.94, .981, .967), (.972, .966, .953), (.990, .951, .945),
+    (1., .940, .940),
 ])
 
 
@@ -114,6 +147,7 @@ class Geometry:
         self.spec = spec
         self.parts = {}
         self.body = Profile(spec["body"])
+        self.bonnet = BonnetPressing(*spec["bonnet"]) if "bonnet" in spec else None
         self.cabin = Profile(spec["cabin"])
         self.flank = flank
         self.sill = spec.get("clearance", spec["radius"] * 0.56)
@@ -153,6 +187,9 @@ class Geometry:
             aggregate = add(cross(sub(b, a), sub(c, a)), cross(sub(c, a), sub(d, a)))
             normal = unit(mul(aggregate, -1) if dot(aggregate, outward) < 0 else aggregate)
             normals = (normal,) * 4
+            # At a rolled edge the reference axis can be tangent to the
+            # panel. Orient both triangles by the panel's actual normal.
+            outward = normal
         self.tri(mat, a, b, c, outward, normals[:3])
         self.tri(mat, a, c, d, outward, (normals[0], normals[2], normals[3]))
 
@@ -275,21 +312,29 @@ class Geometry:
             0.088 * crossfall + 0.057 * (t - 0.37) ** 2)
 
     def side_point(self, z, y, side=1, gap=0):
-        w, shoulder, _ = self.body(z)
-        t = clamp((y - self.sill) / max(0.1, shoulder - self.sill))
-        x = w * FLANK_SECTION(t)[0]
+        w, shoulder, deck = self.body(z)
+        height = max(.001, shoulder - self.sill)
+        t = clamp((y - self.sill) / height)
+        # A steep crown needs a more upright return or its cap folds back
+        # through the side at the two upper corners.
+        x = w * lerp(*FLANK_SECTION(t), smooth(.17, .39, (deck - shoulder) / height))
         for axle in self.spec["axles"]:
             dz, dy = z - axle, max(0, y - self.spec["radius"])
             distance = sqrt(dz * dz + dy * dy) - self.arch
             x += 0.016 * exp(-((distance - 0.025) / 0.078) ** 2) * sin(pi * t)
         if self.flank:
             x += self.flank(z, t) * sin(pi * t)
-        return side * (x + gap), y, self._bumper_z(z, x, y, w, shoulder)
+        depth = self._bumper_z(z, x, y, w, shoulder)
+        if depth != z:
+            depth = _fender_depth(self, z, y, depth, x, w, shoulder)
+        return side * (x + gap), y, depth
 
     def deck_point(self, z, x, gap=0):
         w, shoulder, deck = self.body(z)
         fraction = clamp(abs(x) / max(0.01, w * 0.94))
         y = lerp(deck, shoulder, fraction ** 2.35)
+        if self.bonnet:
+            y += self.bonnet.height(z, x)
         return x, y + gap, self._bumper_z(z, x, y, w, shoulder)
 
     def end_point(self, end, x, y, gap=0):
@@ -300,18 +345,42 @@ class Geometry:
     def _roof_crown(self, base, top):
         return min(0.063, max(0, top - base) * 0.105)
 
-    def cabin_side(self, z, t, side=1, gap=0):
+    def _frame(self, z):
         base, top, lower, upper = self.cabin(z)
         rail = top - self._roof_crown(base, top)
-        x = lerp(lower, upper, t) + min(0.028, max(0, rail - base) * 0.08) * sin(pi * t)
-        return side * (x + gap), lerp(base, rail, t), z
+        if self.exposed_windscreen or not self.spec["seats"]:
+            return base, top, rail, lower, upper, z
+        # Reserve a proper return below the glass. Without it a tall shoulder
+        # could fold across itself in the last few millimetres of width.
+        width, shoulder, _ = self.body(z)
+        inset = .008 + min(.060, abs(base - shoulder)) * .65
+        lower = min(lower, .94 * width - inset)
+        y, depth = self.deck_point(z, lower)[1:]
+        # End the sill on the bonnet itself. A few profiles have different
+        # stations less than 2 mm apart here, too little run for a vertical step.
+        blend = smooth(0, .14, min(z - self.cowl, self.tailglass - z))
+        base = lerp(y, base, blend)
+        rail = max(rail, base + .004)
+        top = max(top, rail + .001)
+        upper = min(upper, lower + .06 * (rail - base))
+        # Short overhangs bring the glass into the curved part of the fascia.
+        # The corner follows the actual plan of the sill, including its sweep.
+        return base, top, rail, lower, upper, depth
+
+    def cabin_side(self, z, t, side=1, gap=0):
+        base, _, rail, lower, upper, depth = self._frame(z)
+        bow = min(.028, max(0, rail - base) * .08)
+        bow *= smooth(0, .055, min(z - self.cowl, self.tailglass - z))
+        x = lerp(lower, upper, t) + bow * sin(pi * t)
+        return side * (x + gap), lerp(base, rail, t), depth
 
     def cabin_top(self, z, u, gap=0):
-        base, top, _, upper = self.cabin(z)
-        crown = self._roof_crown(base, top)
+        _, top, rail, _, upper, depth = self._frame(z)
+        if abs(u) == 1:
+            return u * upper, rail + gap, depth
         midpoint = (self.cowl + self.tailglass) * 0.5
         bow = lerp(-0.072, 0, smooth(self.cowl, midpoint, z)) + 0.064 * smooth(midpoint, self.tailglass, z)
-        return u * upper, top - crown * abs(u) ** 2.6 + gap, z + bow * (1 - u * u)
+        return u * upper, top - (top - rail) * abs(u) ** 2.6 + gap, lerp(z + bow, depth, u * u)
 
 
 def oriented_normal(a, b, toward):
@@ -321,95 +390,348 @@ def oriented_normal(a, b, toward):
 
 def parametric(g, mat, axis0, axis1, point, toward):
     """Tangent-derived normals keep curved highlights continuous across panel edges."""
+    # At the foot of a half-round fairing a central difference crosses the
+    # rim. Its projection goes through zero and can flip the entire last row.
+    lo, hi = min(axis0), max(axis0)
+    left, right = min(axis1), max(axis1)
+
     def vertex(a, b):
         p = point(a, b)
-        da = sub(point(a + 0.0007, b), point(a - 0.0007, b))
-        db = sub(point(a, b + 0.0007), point(a, b - 0.0007))
+        da = sub(point(min(hi, a + .0007), b), point(max(lo, a - .0007), b))
+        db = sub(point(a, min(right, b + .0007)), point(a, max(left, b - .0007)))
         return p, oriented_normal(da, db, toward)
     grid = [[vertex(a, b) for b in axis1] for a in axis0]
     g.sheet(mat, grid, toward)
 
 
-def build_fenders(g, distant=False):
-    """The skin terminates at the arch. Its inward return forms the wheel tub."""
-    spec, r, arch = g.spec, g.spec["radius"], g.arch
-    bounds = [g.front, g.rear]
-    for axle in spec["axles"]:
-        bounds.extend((axle - arch, axle + arch))
-    bounds.sort()
-    lips = spec.get("arch_material", "paint")
-    bands = (0, 0.16, 0.68, 0.83, 1) if distant else (0, 0.055, 0.16, 0.29, 0.45, 0.68, 0.80, 0.91, 1)
-    for start, finish in zip(bounds, bounds[1:]):
-        if start >= finish or start < g.front - 1e-6 or finish > g.rear + 1e-6:
-            continue
-        middle = (start + finish) * 0.5
-        axle = next((a for a in spec["axles"] if abs(a - middle) < arch), None)
-        if axle is None:
-            zs = divisions([start, finish] + [z for z in g.body.z if start < z < finish],
-                           0.64 if distant else 0.17)
+def _fender_depth(g, z, y, depth, x, w, shoulder):
+    """Keep the plan-view sweep of very short bumpers out of the tyre."""
+    at_front = depth > z
+    tip, axle = (g.front, g.spec["axles"][0]) if at_front else (g.rear, g.spec["axles"][-1])
+    overhang = abs(axle - tip) - g.arch
+    if overhang >= .34 or y >= shoulder:
+        return depth
+    # Preserve the fascia and the deck exactly. Reduce the sweep along the
+    # lower wing with a bounded slope so successive stations stay in order.
+    r = g.spec["radius"]
+    blend = (1 - smooth(.18, .34, overhang)) * (1 - smooth(r + .16, min(shoulder, r + .47), y))
+    bow = abs(g._bumper_z(tip, x, y, w, shoulder) - tip)
+    bow = lerp(bow, .113 if at_front else .083, clamp(abs(z - tip) / .055))
+    remaining = bow - .81 * abs(z - tip)
+    if abs(remaining) < .024:
+        remaining = (remaining + .024) ** 2 / .096
+    corrected = z + (1 if at_front else -1) * max(0, remaining)
+    return lerp(depth, corrected, blend)
+
+
+def _wells(g, distant):
+    # The outer edge of the rolled flange is also the boundary of the skin.
+    # A truck's second axle can be well behind the cab, under a separate bed.
+    radius = g.arch if distant else g.arch + .038
+    return [(round(a - radius, 10), round(a + radius, 10), a) for a in g.spec["axles"]
+            if g.front < a - radius and a + radius < g.rear]
+
+
+def body_stations(g, distant=False):
+    """One exact longitudinal seam for the deck, wings and door skins."""
+    from math import acos
+    wells = _wells(g, distant)
+    keys = {g.front, g.rear, g.cowl, g.tailglass, *g.cabin.z}
+    if not g.exposed_windscreen:
+        keys.update(edge[0] for edge, _ in _window_edges(g))
+        keys.update(z for z in _roof_stations(g, distant)
+                    if z < g.cowl + .084 or z > g.tailglass - .084)
+    for a, b, _ in g.spec.get("deck_open", []):
+        keys.update((a, b))
+    # A full-width station too close to a cutout can make a coarse chord
+    # cross the next row on a swept nose. Keep the actual cutout boundary.
+    for z in g.body.z:
+        if not distant or all(abs(z - k) >= .012 for k in keys):
+            keys.add(z)
+    if not distant:
+        keys.update((g.front + .015, g.rear - .015))
+        if g.bonnet:
+            keys.update(divisions(g.bonnet.rails.z, .069))
+    for a, b, axle in wells:
+        keys.update((a, b, round(axle - g.arch, 10), round(axle + g.arch, 10)))
+        if not distant:
+            keys.update((round(a - .045, 10), round(b + .045, 10)))
+    keys = sorted(z for z in keys if g.front <= z <= g.rear)
+    stations = [g.front]
+    for a, b in zip(keys, keys[1:]):
+        well = next((w for w in wells if w[0] <= a and b <= w[1]), None)
+        if well:
+            # Subdivide in angle so spacing stays uniform even at the two
+            # almost vertical tangencies of each arch.
+            left, right, axle = well
+            radius = (right - left) * .5
+            lo, hi = (acos(clamp((axle - z) / radius, -1, 1)) for z in (a, b))
+            pieces = 6 if distant else 11
+            # With high ground clearance the arch starts inside the rounded
+            # rocker. Sample its short turn at the same scale as the return.
+            if not distant and g.spec["radius"] - g.sill < .04 and (a == left or b == right):
+                pieces = 48
+            angles = samples(lo, hi, pi / pieces)
+            stations.extend(axle - radius * cos(t) for t in angles[1:-1])
         else:
-            pieces = 8 if distant else 24
-            zs = [axle - arch * cos(pi * j / pieces) for j in range(pieces + 1)]
+            step = .073 if a < g.front + .3 or b > g.rear - .3 else .117
+            # Low bus steps and exposed chassis have short, steep transitions.
+            span = max(b - a, *(abs(x - y) for x, y in zip(g.body(a), g.body(b))))
+            count = ceil(span / (.50 if distant else step))
+            stations.extend(lerp(a, b, i / count) for i in range(1, count))
+        stations.append(b)
+    return stations
 
-        def lower(z):
-            return g.sill if axle is None else r + sqrt(max(0, arch * arch - (z - axle) ** 2))
 
-        for side in (-1, 1):
-            grid = []
-            liner = []
-            inner = side * (g.track * 0.5 - spec["tire"] * 0.5 - 0.048)
-            for z in zs:
-                shoulder = g.body(z)[1]
-                low = lower(z)
-                edge = g.side_point(z, low, side)
-                liner.append((edge, (inner, low, edge[2]), (inner, g.sill, edge[2])))
-                row = []
-                for t in bands:
-                    y = max(low, lerp(g.sill, shoulder, t))
-                    p = g.side_point(z, y, side)
-                    dz = sub(g.side_point(z + 0.001, y, side), g.side_point(z - 0.001, y, side))
-                    dy = sub(g.side_point(z, y + 0.001, side), g.side_point(z, y - 0.001, side))
-                    row.append((p, oriented_normal(dz, dy, (side, 0, 0))))
-                grid.append(row)
-            g.sheet("paint", grid, (side, 0, 0))
-            for a, b in zip(liner, liner[1:]):
-                if axle is not None:
-                    toward = (0, r - (a[0][1] + b[0][1]) * 0.5, axle - (a[0][2] + b[0][2]) * 0.5)
-                else:
-                    toward = (0, -1, 0)
-                g.quad("rubber", a[0], a[1], b[1], b[0], toward)
-                if axle is not None:
-                    g.quad("dark", a[1], a[2], b[2], b[1], (side, 0, 0))
-            if axle is not None:
-                for j, depth in ((0, 1), (-1, -1)):
-                    p, q, floor = liner[j]
-                    g.quad("rubber", p, q, floor, g.side_point(zs[j], g.sill, side), (0, 0, depth))
-                if not distant:
-                    # The turned arch flange catches a continuous line of sky.
-                    def lip(theta, width):
-                        rad = arch + width
-                        z, y = axle - rad * cos(theta), r + rad * sin(theta)
-                        return g.side_point(z, y, side, gap=0.003 + 0.005 * sin(pi * width / 0.024))
-                    parametric(g, lips, samples(0, pi, pi / 24), [0, 0.012, 0.024], lip, (side, 0, 0))
+def _side_normal(g, z, t, side):
+    def point(z, t):
+        return g.side_point(z, lerp(g.sill, g.body(z)[1], t), side)
 
-    inner = g.track * 0.5 - spec["tire"] * 0.5 - 0.048
-    g.quad("dark", (-inner, g.sill, g.front + 0.02), (inner, g.sill, g.front + 0.02),
-           (inner, g.sill, g.rear - 0.02), (-inner, g.sill, g.rear - 0.02), (0, -1, 0))
+    dz = sub(point(min(g.rear, z + .0007), t), point(max(g.front, z - .0007), t))
+    dy = sub(point(z, min(1., t + .0007)), point(z, max(0., t - .0007)))
+    return oriented_normal(dz, dy, (side, 0, 0))
+
+
+def _end_normal(g, end, p):
+    x, y, _ = p
+    dx = sub(g.end_point(end, x + .0007, y), g.end_point(end, x - .0007, y))
+    dy = sub(g.end_point(end, x, y + .0007), g.end_point(end, x, y - .0007))
+    return oriented_normal(dx, dy, (0, 0, end))
+
+
+def _deck_normal(g, z, u):
+    def point(z, u):
+        return g.deck_point(z, .94 * g.body(z)[0] * u)
+
+    dz = sub(point(min(g.rear, z + .0007), u), point(max(g.front, z - .0007), u))
+    dx = sub(point(z, min(1., u + .0007)), point(z, max(-1., u - .0007)))
+    return oriented_normal(dz, dx, (0, 1, 0))
+
+
+def shoulder_normal(g, z, side):
+    n = add(_side_normal(g, z, 1., side), _deck_normal(g, z, side))
+    if z == g.front or z == g.rear:
+        end = -1 if z == g.front else 1
+        n = add(n, _end_normal(g, end, g.side_point(z, g.body(z)[1], side)))
+    return unit(n)
+
+
+def deck_end_normal(g, end, u):
+    z = g.front if end < 0 else g.rear
+    if abs(u) == 1:
+        return shoulder_normal(g, z, u)
+    p = g.deck_point(z, u * .94 * g.body(z)[0])
+    return unit(add(_deck_normal(g, z, u), _end_normal(g, end, p)))
+
+
+def _flank_bands(g, z, low, distant):
+    """Keep the original height of a crease when a wheel interrupts it."""
+    top = g.body(z)[1]
+    start = (low - g.sill) / (top - g.sill)
+    keys = (.025, .055, .105, .16, .29, .41, .5, .61, .68, .745, .8, .85, .89, .94, .972, .99)
+    if distant:
+        short = ((z - g.front < .38 and g.spec["axles"][0] - g.arch - g.front < .25) or
+                 (g.rear - z < .38 and g.rear - g.spec["axles"][-1] - g.arch < .25))
+        keys = (.16, .34, .50, .68, .83) if short else (.16, .80)
+    # At a dropped boarding sill the shoulder turns almost vertically.
+    # Give its rounded crest support on both sides of the tangent.
+    if abs(g.body(z + .035)[1] - g.body(z - .035)[1]) > .12:
+        keys = sorted((*keys, .78, .79, .795, .81, .825))
+    bands = [start, *(t for t in keys if t > start + (.035 if distant else .012)), 1.]
+    if distant:
+        return bands
+
+    # Resolve each design's shoulder lines and concave door pressings to a
+    # chord error in metres. Flat parts of a van don't need sports-car rows.
+    def width(t):
+        return g.side_point(z, lerp(g.sill, top, t))[0]
+
+    result = [start]
+
+    def refine(a, b, x0, x1):
+        if b - a > .03:
+            mid = (a + b) * .5
+            xm = width(mid)
+            if abs(xm - (x0 + x1) * .5) > .00135:
+                refine(a, mid, x0, xm)
+                refine(mid, b, xm, x1)
+                return
+        result.append(b)
+
+    x0 = width(start)
+    for a, b in zip(bands, bands[1:]):
+        x1 = width(b)
+        refine(a, b, x0, x1)
+        x0 = x1
+    return result
+
+
+def _side_vertex(g, z, t, side):
+    if t == 1.:
+        return g.side_point(z, g.body(z)[1], side), shoulder_normal(g, z, side)
+    p = g.side_point(z, lerp(g.sill, g.body(z)[1], t), side)
+    n = _side_normal(g, z, t, side)
+    if z == g.front or z == g.rear:
+        n = unit(add(n, _end_normal(g, -1 if z == g.front else 1, p)))
+    return p, n
+
+
+def stitch_rows(g, mat, outward, a, b):
+    """Join two ordered (parameter, point, normal) strips by band midpoint."""
+    i = j = 0
+    while i + 1 < len(a) or j + 1 < len(b):
+        va, vb = a[i], b[j]
+        if j + 1 == len(b) or (i + 1 < len(a) and va[0] + a[i + 1][0] <= vb[0] + b[j + 1][0]):
+            i += 1
+            vc = a[i]
+        else:
+            j += 1
+            vc = b[j]
+        g.tri(mat, va[1], vb[1], vc[1], outward, (va[2], vb[2], vc[2]))
+
+
+def _wheel_well(g, side, axle, path, distant):
+    """Continue the paint into a rolled bead, rubber return and inner wall."""
+    r = g.spec["radius"]
+    inner = side * (g.track * .5 - g.spec["tire"] * .5 - .048)
+    facing = (side, 0, 0)
+    # Radial width and stand-off, from the tyre out to the shared skin.
+    section = ((0, -.004), (.0025, .001), (.007, .0035), (.012, .004),
+               (.019, .001), (.024, 0))
+    if distant:
+        rings = [[v[0]] for _, v in path]
+    else:
+        # A narrow bridging strip lets the lip follow the wheel at finer
+        # resolution without transmitting its extra stations up to the roof.
+        rings, lip, skin = [], [], []
+        for i, (z, vertex) in enumerate(path):
+            skin.append((i, *vertex))
+            y = vertex[0][1]
+            zz, next_vertex = path[min(i + 1, len(path) - 1)]
+            yy = next_vertex[0][1]
+            count = max(1, ceil(sqrt((zz - z) ** 2 + (yy - y) ** 2) / .046))
+            for j in range(count):
+                dz = lerp(z, zz, j / count) - axle
+                h = lerp(y, yy, j / count)
+                dy = max(0, h - r)
+                radius = sqrt(dz * dz + dy * dy)
+                ring = [g.side_point(axle + (g.arch + w) * dz / radius,
+                                     min(r, h) + (g.arch + w) * dy / radius, side, gap)
+                        for w, gap in section]
+                rings.append(ring)
+                station = axle + (g.arch + .024) * dz / radius
+                t = (ring[-1][1] - g.sill) / (g.body(station)[1] - g.sill)
+                lip.append((i + j / count, ring[-1], _side_normal(g, station, t, side)))
+        stitch_rows(g, "paint", facing, lip, skin)
+        grid = []
+        for i, ring in enumerate(rings):
+            before, after = rings[max(0, i - 1)], rings[min(len(rings) - 1, i + 1)]
+            row = []
+            for j, p in enumerate(ring[:-1]):
+                along = sub(after[j], before[j])
+                across = sub(ring[j + 1], ring[max(0, j - 1)])
+                row.append((p, oriented_normal(along, across, facing)))
+            grid.append(row + [lip[i][1:]])
+        g.sheet(g.spec.get("arch_material", "paint"), grid, facing)
+
+    tub = []
+    for i, ring in enumerate(rings):
+        p = ring[0]
+        tangent = sub(rings[min(len(rings) - 1, i + 1)][0], rings[max(0, i - 1)][0])
+        n = unit((0, -tangent[2], tangent[1]))
+        # A small draft on the inward return keeps its two bottom corners
+        # distinct on the undertray as well.
+        tub.append((p, (inner, p[1], lerp(p[2], axle, .007)), n))
+    center = (inner, g.sill, axle)
+    for (a, b, n), (c, d, m) in zip(tub, tub[1:]):
+        g.quad("rubber", a, b, d, c, add(n, m), (n, n, m, m))
+        g.tri("dark", b, d, center, facing)
+    floor = rings[0][::-1] + [tub[0][1], center, tub[-1][1]] + rings[-1]
+    return floor if distant else [path[0][1][0], *floor, path[-1][1][0]]
+
+
+def build_fenders(g, distant=False):
+    zs = body_stations(g, distant)
+    r = g.spec["radius"]
+    wells = _wells(g, distant)
+    for side in (-1, 1):
+        previous = None
+        sill = []
+        for index, z in enumerate(zs):
+            well = next((w for w in wells if w[0] <= z <= w[1]), None)
+            low = g.sill
+            if well:
+                left, right, axle = well
+                low = r + sqrt((z - left) * (right - z))
+
+            bands = _flank_bands(g, z, low, distant)
+            row = [(t, *_side_vertex(g, z, t, side)) for t in bands]
+            before = after = row
+            if well:
+                # The upright leg shares every vertex with the surrounding
+                # rocker. The circular portion starts exactly at axle height.
+                if z == left or z == right:
+                    stem = [t for t in _flank_bands(g, z, g.sill, distant)
+                            if t == 0. or t < bands[0] - (.07 if distant else .012)]
+                    leg = [(t, *_side_vertex(g, z, t, side)) for t in stem]
+                    # Hand the near-vertical first arc segment to the wider
+                    # outside bay. Otherwise the upright gets a tall sliver
+                    # where the first angular step barely advances in Z.
+                    direction = 1 if z == left else -1
+                    adjacent = zs[index + direction]
+                    h = r + sqrt((adjacent - left) * (right - adjacent))
+                    t = (h - g.sill) / (g.body(adjacent)[1] - g.sill)
+                    upper = [v for v in row if v[1][1] > h + .006]
+                    if not distant and upper and abs(zs[index - direction] - z) > abs(adjacent - z):
+                        outer = leg + [row[0], (t, *_side_vertex(g, adjacent, t, side))] + upper
+                    else:
+                        upper = row
+                        outer = leg + row
+                if z == left:
+                    path = [(z, vertex[1:]) for vertex in leg]
+                    before, after = outer, upper
+                path.append((z, row[0][1:]))
+                if z == right:
+                    before, after = upper, outer
+                    path.extend((z, vertex[1:]) for vertex in reversed(leg))
+                    sill.extend(_wheel_well(g, side, axle, path, distant))
+            else:
+                sill.append(row[0][1])
+            if previous:
+                stitch_rows(g, "paint", (side, 0, 0), previous, before)
+            previous = after
+
+        # A continuous floor follows the actual rocker, both wheel wells
+        # and the bowed lower edge of each fascia.
+        for a, b in zip(sill, sill[1:]):
+            g.quad("dark", a, (0, g.sill, a[2]), (0, g.sill, b[2]), b, (0, -1, 0))
 
 
 def build_ends(g, distant=False):
     for end, z in ((-1, g.front), (1, g.rear)):
-        w, shoulder, _ = g.body(z)
-
-        def point(u, v):
-            side_y = lerp(g.sill, shoulder, v)
-            width = g.side_point(z, side_y)[0]
-            rise = g.deck_point(z, u * w * 0.94)[1] - shoulder
-            return g.end_point(end, u * width, side_y + rise * v * v)
-
-        us = [-1, -0.75, -0.4, 0, 0.4, 0.75, 1] if distant else samples(-1, 1, 0.125)
-        vs = [0, 0.16, 0.68, 0.83, 1] if distant else [0, 0.055, 0.16, 0.29, 0.45, 0.68, 0.80, 0.91, 1]
-        parametric(g, "paint", us, vs, point, (0, 0, end))
+        edge, shoulder, _ = g.body(z)
+        vs = _flank_bands(g, z, g.sill, distant)
+        for side in (-1, 1):
+            grid = []
+            for band in deck_bands(distant):
+                u = side * band
+                top = g.deck_point(z, u * .94 * edge)
+                row = []
+                for v in vs:
+                    if band == 1.:
+                        row.append(_side_vertex(g, z, v, side))
+                    elif v == 1.:
+                        row.append((top, deck_end_normal(g, end, u)))
+                    else:
+                        y = lerp(g.sill, shoulder, v)
+                        width = g.side_point(z, y)[0]
+                        p = g.end_point(end, u * width, y + (top[1] - shoulder) * v * v)
+                        row.append((p, _end_normal(g, end, p)))
+                grid.append(row)
+            g.sheet("paint", grid, (0, 0, end))
+            center = (0, g.sill, grid[-1][0][0][2])
+            for a, b in zip(grid, grid[1:]):
+                g.tri("dark", center, a[0][0], b[0][0], (0, -1, 0))
 
 
 def passenger_lining(g, zs, lip, side):
@@ -451,12 +773,9 @@ def passenger_lining(g, zs, lip, side):
         # The upper flange meets the actual cowl or luggage deck. Keep the
         # bulkhead on the cabin side of any separate cargo bed or step opening.
         sill = ring[0]
-        outer_deck = g.deck_point(z, sill[0])
         previous = None
-        for u in (0, .25, .50, .75, 1):
-            x, y, depth = g.deck_point(z, sill[0] * u)
-            cross_section = [(x, y + (sill[1] - outer_deck[1]) * u * u,
-                              depth + (sill[2] - outer_deck[2]) * u * u)]
+        for u in _glass_bands(False):
+            cross_section = [_apron(g, z, sill, u)]
             cross_section.extend((p[0] * u, p[1], lerp(z, p[2], u)) for p in ring[1:])
             if previous:
                 for i in range(len(ring) - 1):
@@ -465,84 +784,154 @@ def passenger_lining(g, zs, lip, side):
             previous = cross_section
 
 
+def deck_bands(distant=False):
+    """Half a bonnet, including the narrow outer shoulder shared by both caps."""
+    if distant:
+        return (0., .4, .75, 1.)
+    return (0., .11, .215, .315, .41, .50, .585, .665, .74, .81, .87, .92, .96, .987, 1.)
+
+
+def _deck_skin(g, z, t, side, cabin, cut):
+    edge = g.body(z)[0] * .94
+    sill = g.cabin_side(z, 0, side) if cabin else None
+    inner = min(edge - .004, max(cut, abs(sill[0]) if cabin else 0))
+    x = side * lerp(inner, edge, t)
+    p = g.deck_point(z, x)
+    if cabin and abs(sill[0]) >= cut and t < 1:
+        if t == 0:
+            return sill
+        foot = g.deck_point(z, side * inner)
+        return add(p, mul(sub(sill, foot), 1 - smooth(0, 1, t)))
+    return p
+
+
+def _deck_row(g, z, side, cabin, cut, distant):
+    """Match the shoulder and end caps even where the width of the deck changes."""
+    edge = g.body(z)[0] * .94
+    end = -1 if z == g.front else 1 if z == g.rear else 0
+
+    def point(z, t):
+        return _deck_skin(g, z, t, side, cabin, cut)
+
+    span = edge - abs(point(z, 0)[0])
+    bands = deck_bands(distant)
+    if not end and cabin:
+        count = (1 if distant else 3) + int(span / (.26 if distant else .085))
+        bands = [i / count for i in range(count + 1)]
+    elif not end and cut:
+        bands = [t for t in bands if t > 1 - span / edge]
+        bands = [0] + [(t - 1) * edge / span + 1 for t in bands]
+    elif not distant and g.bonnet and g.bonnet.start <= z <= g.bonnet.end:
+        bands = g.bonnet.columns(z, edge)
+
+    row = []
+    for t in bands:
+        p = point(z, t)
+        u = p[0] / edge
+        if t == 1:
+            normal = shoulder_normal(g, z, side)
+        elif end:
+            normal = deck_end_normal(g, end, side * t)
+        elif cabin:
+            dz = sub(point(min(g.tailglass, z + .0007), t), point(max(g.cowl, z - .0007), t))
+            dx = sub(point(z, min(1., t + .0007)), point(z, max(0., t - .0007)))
+            normal = oriented_normal(dz, dx, (0, 1, 0))
+        else:
+            normal = _deck_normal(g, z, u)
+        row.append((abs(u), p, normal))
+    return row
+
+
+def _apron(g, z, lip, u):
+    x, y, depth = g.deck_point(z, lip[0] * u)
+    edge = g.deck_point(z, lip[0])
+    return x, y + (lip[1] - edge[1]) * u * u, depth + (lip[2] - edge[2]) * u * u
+
+
+def _window_heights(distant):
+    if distant:
+        return (0., .91, 1.)
+    return (0., .045, .23, .42, .60, .77, .91, .947, 1.)
+
+
+def _join_screen(g, z, side, lip, bands, distant):
+    """Close the swept foot of the screen and both ends of a passenger tub."""
+    facing = -1 if z == g.cowl else 1
+    open_end = g.spec.get("roof") == "open" and facing > 0
+    prev = None
+    for u in bands:
+        low = _apron(g, z, lip, u)
+        high = (lip[0] * u, lip[1], lip[2]) if open_end else g.cabin_top(z, side * u)
+        if prev:
+            a, b = prev
+            # The seal turns down under the swept lower lip. Keep a single
+            # winding through the turn even as its upward projection vanishes.
+            edge = [low, high]
+            if u == 1 and not g.exposed_windscreen and not open_end:
+                edge = [g.cabin_side(z, t, side) for t in _window_heights(distant)]
+            for q, r in zip(edge, edge[1:] + [b]):
+                p = a
+                outward = mul(cross(sub(q, p), sub(r, p)), facing * side)
+                g.tri("dark", p, q, r, outward)
+        prev = low, high
+
+
 def build_deck(g, distant=False):
     holes = g.spec.get("deck_open", [])
+    all_z = body_stations(g, distant)
     bounds = {g.front, g.rear, g.cowl, g.tailglass}
     for a, b, _ in holes:
         bounds.update((max(g.front, a), min(g.rear, b)))
     bounds = sorted(z for z in bounds if g.front <= z <= g.rear)
     for start, end in zip(bounds, bounds[1:]):
+        if end - start < .0001:
+            continue
         mid = (start + end) / 2
         cabin = g.cowl <= mid <= g.tailglass
-        cut = max((hw for a, b, hw in holes if a <= mid <= b), default=0.0)
-        if end - start < 0.0001:
-            continue
-        zs = divisions([start, end] + [z for z in g.body.z + g.cabin.z if start < z < end],
-                       0.59 if distant else 0.16)
+        cut = max((hw for a, b, hw in holes if a <= mid <= b), default=0.)
+        zs = [z for z in all_z if start <= z <= end]
         for side in (-1, 1):
-            def deck(z, t):
-                edge = g.body(z)[0] * 0.94
-                base, _, low_w, _ = g.cabin(z)
-                opening = min(edge - 0.004, max(cut, low_w if cabin else 0))
-                x = lerp(opening, edge, t)
-                p = g.deck_point(z, side * x)
-                if cabin and low_w >= cut and t < 1:
-                    sill_rise = base - g.deck_point(z, side * opening)[1]
-                    return p[0], p[1] + sill_rise * (1 - smooth(0, 1, t)), p[2]
-                return p
-            ts = [0, 0.5, 1] if distant or cabin else [0, 0.33, 0.62, 0.81, 0.94, 1]
-            parametric(g, "paint", zs, ts, deck, (0, 1, 0))
-            if cabin or cut:
-                lip = [deck(z, 0) for z in zs]
-                # An explicit open deck is artist-finished (cockpit, boarding
-                # steps, pickup bed or intake). Its opening receives a hem.
-                if cabin and not cut and not distant and g.spec["seats"]:
-                    passenger_lining(g, zs, lip, side)
-                    continue
+            prev = None
+            lip = []
+            for z in zs:
+                # The last full row uses exactly the same outer vertices as
+                # the first partial row. The centre meets the swept cowl.
+                screen = z == g.cowl or z == g.tailglass
+                opening = max((hw for a, b, hw in holes if a <= z <= b), default=0.)
+                row = _deck_row(g, z, side, cabin or screen, opening, distant)
+                rim = row[0][1]
+                lip.append(rim)
+                if not cabin and not cut and (screen or opening):
+                    bands = _glass_bands(distant)
+                    if screen:
+                        _join_screen(g, z, side, rim, bands, distant)
+                    edge = g.body(z)[0] * .94
+                    inner = []
+                    for t in bands[:-1]:
+                        p = _apron(g, z, rim, t)
+                        u = p[0] / edge
+                        inner.append((abs(u), p, _deck_normal(g, z, u)))
+                    row = inner + row
+                if prev:
+                    stitch_rows(g, "paint", (0, 1, 0), prev, row)
+                prev = row
+            if cabin and not cut and not distant and g.spec["seats"]:
+                passenger_lining(g, zs, lip, side)
+            elif cut or (cabin and not g.spec["seats"]):
+                # Artist-finished pickup beds, cockpits and intakes get a hem.
                 for a, b in zip(lip, lip[1:]):
-                    depth = 0.11 if cabin else 0.18
-                    ai = (a[0] - side * 0.024, a[1] - depth, a[2])
-                    bi = (b[0] - side * 0.024, b[1] - depth, b[2])
+                    depth = .11 if cabin else .18
+                    ai = (a[0] - side * .024, a[1] - depth, a[2])
+                    bi = (b[0] - side * .024, b[1] - depth, b[2])
                     g.quad("dark", a, b, bi, ai, (-side, 0, 0))
-    # Windscreen and backlight lower edges are swept in plan. Connect the
-    # actual lower rail to the cowl, including the end walls of an open cabin.
-    for z, facing in ((g.cowl, -1), (g.tailglass, 1)):
-        base, _, low_w, _ = g.cabin(z)
-        us = samples(-1, 1, 0.16 if not distant else 0.5)
-        for a, b in zip(us, us[1:]):
-            pa, pb = g.deck_point(z, a * low_w), g.deck_point(z, b * low_w)
-            ca, cb = g.cabin_top(z, a), g.cabin_top(z, b)
-            if g.spec.get("roof") == "open" and facing > 0:
-                ca, cb = (a * low_w, base, z), (b * low_w, base, z)
-            g.quad("dark", pa, pb, cb, ca, (0, 0.7, facing * 0.5))
 
 
-def canopy_top(g, a, b, glazing, distant):
-    if b - a < 0.0001:
-        return
-    span = b - a
-    edge = min(0.030, span * 0.09)
-    zb = [a, a + edge, b - edge, b] if glazing else [a, b]
-    ub = [-1, -0.944, -0.918, 0.918, 0.944, 1] if glazing and not distant else [-1, 1]
-    for i, (start, end) in enumerate(zip(zb, zb[1:])):
-        zs = divisions([start, end] + [z for z in g.cabin.z if start < z < end],
-                       0.35 if distant else 0.105)
-        for left, right in zip(ub, ub[1:]):
-            mat = "paint"
-            if glazing:
-                outer = abs((left + right) * 0.5)
-                if outer < 0.944:
-                    mat = "dark" if outer > 0.918 or i != 1 else "glass"
-            us = samples(left, right, 0.5 if distant else 0.20)
-            parametric(g, mat, zs, us, g.cabin_top, (0, 1, 0))
-
-
-def canopy_flank(g, side, distant):
+def _window_edges(g):
     open_top = g.spec.get("roof") == "open"
     z1 = g.header if open_top else g.tailglass
     z0 = g.cowl
     if z1 - z0 < 0.01:
-        return
+        return []
     # Each ribbon has a base and a roof station, so a pillar may rake.
     edges = [((z0, z0), None)]
 
@@ -566,26 +955,136 @@ def canopy_flank(g, side, distant):
             w = g.spec.get("pillar_halfwidth", 0.036)
             ribbon(p - w, p - w + 0.055, "glass")
             ribbon(p + w, p + w + 0.055, "dark")
-        ribbon(side_cut, min(z1 - 0.035, side_cut + 0.17), "glass")
-        ribbon(side_cut + 0.020, min(z1 - 0.015, side_cut + 0.19), "dark")
+        # A raked post must stop before the sharp drop of a van's backlight.
+        stop = z1 - .035
+        if z1 - g.backlight < .18:
+            stop = min(stop, max(side_cut, g.backlight - .025))
+        post = min(stop, side_cut + .17)
+        ribbon(side_cut, post, "glass")
+        ribbon(side_cut + .020, post + .020, "dark")
         ribbon(z1, z1, "paint")
     else:
         ribbon(z1, z1, "glass")
+    return edges
 
-    for ((start, _), (end, material)) in zip(edges, edges[1:]):
-        for t0, t1, border in ((0, 0.045, "dark"), (0.045, 0.91, None),
-                               (0.91, 0.947, "dark"), (0.947, 1, "paint")):
-            mat = border if material == "glass" and border is not None else material
-            if open_top and material == "glass" and t0 < 0.91:
-                # Frameless doors have no freestanding vertical triangular pane.
+
+def _roof_stations(g, distant):
+    """Include the ends of raked pillars and the exact edges of both seals."""
+    open_top = g.spec.get("roof") == "open"
+    end = g.header if open_top else g.tailglass
+    keys = {g.cowl, g.header, end, *(z for z in g.cabin.z if z < end)}
+    keys.update(edge[1] for edge, _ in _window_edges(g))
+    panes = [(g.cowl, g.header)]
+    if not open_top:
+        keys.add(g.backlight)
+        panes.append((g.backlight, g.tailglass))
+    for a, b in panes:
+        rim = min(.030, (b - a) * .09)
+        keys.update((a + rim, b - rim))
+
+    # A nearly vertical van screen can change height by more than half a
+    # metre in 5 cm of run. Bound chord error instead of assuming constant rake.
+    def subdivide(a, b):
+        mid = (a + b) * .5
+        if b - a > .006:
+            left, middle, right = g.cabin(a), g.cabin(mid), g.cabin(b)
+            error = max(abs(m - (l + r) * .5) for l, m, r in zip(left, middle, right))
+            if (error > (.025 if distant else .0012) or b - a > (.45 if distant else .155)
+                    or abs(right[1] - left[1]) > (.22 if distant else .16)):
+                subdivide(a, mid)
+                subdivide(mid, b)
+                return
+        zs.append(b)
+
+    zs = [g.cowl]
+    keys = sorted(keys)
+    for a, b in zip(keys, keys[1:]):
+        subdivide(a, b)
+    return zs
+
+
+def _glass_bands(distant):
+    if distant:
+        return (0., .5, 1.)
+    return (0., .153, .306, .459, .612, .765, .855, .918, .944, .98, 1.)
+
+
+def _roof_facing(g, z):
+    a = max(g.cowl, z - .0007)
+    b = min(g.tailglass, z + .0007)
+    return 0, b - a, g.cabin(a)[1] - g.cabin(b)[1]
+
+
+def _roof_normal(g, z, u):
+    dz = sub(g.cabin_top(min(g.tailglass, z + .0007), u),
+             g.cabin_top(max(g.cowl, z - .0007), u))
+    dx = sub(g.cabin_top(z, min(1., u + .0007)), g.cabin_top(z, max(-1., u - .0007)))
+    n = oriented_normal(dz, dx, _roof_facing(g, z))
+    if abs(u) == 1:
+        n = unit(add(n, _window_normal(g, z, 1., u)))
+    return n
+
+
+def _window_normal(g, z, t, side):
+    dz = sub(g.cabin_side(min(g.tailglass, z + .0007), t, side),
+             g.cabin_side(max(g.cowl, z - .0007), t, side))
+    dy = sub(g.cabin_side(z, min(1., t + .0007), side),
+             g.cabin_side(z, max(0., t - .0007), side))
+    return oriented_normal(dz, dy, (side, 0, 0))
+
+
+def canopy_top(g, zs, distant):
+    us = _glass_bands(distant)
+    us = [-u for u in us[:0:-1]] + list(us)
+    prev = None
+    for z in zs:
+        row = [(g.cabin_top(z, u), _roof_normal(g, z, u)) for u in us]
+        if prev:
+            mid = (last + z) * .5
+            a, b = (g.cowl, g.header) if mid < g.header else (g.backlight, g.tailglass)
+            rim = min(.030, (b - a) * .09)
+            facing = _roof_facing(g, mid)
+            for i, (l, r) in enumerate(zip(us, us[1:])):
+                outside = abs((l + r) * .5)
+                # Carry a contrasting roof on the structural sheet. Two
+                # overlaid skins can cross when their LODs change separately.
+                mat = g.spec.get("roof_material", "paint") if g.header <= mid <= g.backlight else "paint"
+                if a < mid < b and outside < .944:
+                    mat = "glass" if a + rim < mid < b - rim and outside < .918 else "dark"
+                points, normals = zip(prev[i], row[i], row[i+1], prev[i+1])
+                g.quad(mat, *points, facing, normals)
+        prev, last = row, z
+
+
+def canopy_flank(g, side, zs, distant):
+    # Clip horizontal rows at the pillar lines. The first and last rows
+    # use the exact deck and roof vertices, even through abrupt rake changes.
+    edges = _window_edges(g)
+    lower = body_stations(g, distant)
+    heights = _window_heights(distant)
+    for (start, _), (end, material) in zip(edges, edges[1:]):
+        prev = None
+        for t in heights:
+            if g.spec.get("roof") == "open" and material == "glass" and t < .91:
                 continue
-            def pt(v, t):
-                za, zb = lerp(*start, t), lerp(*end, t)
-                return g.cabin_side(lerp(za, zb, v), t, side)
-            longest = max(end[0] - start[0], end[1] - start[1])
-            vs = samples(0, 1, (0.36 if distant else 0.10) / max(0.02, longest))
-            ts = [t0, t1] if distant or t1 - t0 < 0.2 else [t0, (t0 + t1) * 0.5, t1]
-            parametric(g, mat, vs, ts, pt, (side, 0, 0))
+            left, right = lerp(*start, t), lerp(*end, t)
+            axis = lower if t <= .045 else zs
+            stations = [left] + [z for z in axis if left + 1e-8 < z < right - 1e-8]
+            if right > left + 1e-8:
+                stations.append(right)
+            row = []
+            for z in stations:
+                normal = _roof_normal(g, z, side) if t == 1 else _window_normal(g, z, t, side)
+                row.append((z, g.cabin_side(z, t, side), normal))
+            if prev:
+                mat = material
+                if material == "glass":
+                    if t == 1:
+                        mat = "paint"
+                    elif t <= .045 or t > .91:
+                        mat = "dark"
+                stitch_rows(g, mat, (side, 0, 0), prev, row)
+            prev = row
 
 
 def exposed_windscreen(g, distant):
@@ -655,12 +1154,10 @@ def build_canopy(g, distant=False):
     if g.exposed_windscreen:
         exposed_windscreen(g, distant)
         return
-    canopy_top(g, g.cowl, g.header, True, distant)
-    if g.spec.get("roof") != "open":
-        canopy_top(g, g.header, g.backlight, False, distant)
-        canopy_top(g, g.backlight, g.tailglass, True, distant)
+    zs = _roof_stations(g, distant)
+    canopy_top(g, zs, distant)
     for side in (-1, 1):
-        canopy_flank(g, side, distant)
+        canopy_flank(g, side, zs, distant)
 
 
 def build_body(g, distant=False):

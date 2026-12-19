@@ -2,9 +2,9 @@
 from copy import copy
 from math import sin
 
-from coachwork import end_inset, end_surface, patch, side_surface, stripe
+from coachwork import ellipse, end_inset, end_surface, patch, side_surface, stripe
 from fittings import _plate
-from geometry import divisions, lerp, samples, smooth
+from geometry import _glass_bands, _roof_stations, lerp, samples, smooth
 
 
 SPEC = dict(
@@ -12,7 +12,7 @@ SPEC = dict(
     length=6.00, width=2.10, height=2.35, radius=.372, tire=.218,
     axles=(-1.984, 1.572), track=1.740, clearance=.329, arch_radius=.430,
     rim=(7, .647, "steel"), rim_color="#acada3", arch_material="dark",
-    paint="#a74e39", accent="#e6d9ba", trim="#627271",
+    paint="#a74e39", accent="#e6d9ba", trim="#627271", roof_material="accent",
     seats=(-1.813,), doors=(-2.712, -1.337), pillars=(), side_glass_end=-1.433,
     windshield_end=-2.537, rear_glass_start=-1.295,
     plates=False, plate_text="TDL352",
@@ -374,28 +374,21 @@ def flank(z, t):
 
 
 def _roof(g):
-    us = samples(-1, 1, .125)
-    zs = divisions([g.header, g.backlight] + [z for z in g.cabin.z if g.header < z < g.backlight], .11)
-    last = None
-    for z in zs:
-        row = [g.cabin_top(z, u, .008) for u in us]
-        if last:
-            for j in range(len(row)-1):
-                g.quad("accent", last[j], row[j], row[j+1], last[j+1], Y)
-        last = row
+    zs = [z for z in _roof_stations(g, distant=False) if g.header <= z <= g.backlight]
     for side in (-1, 1):
         last = None
         for z in zs:
             x, y, zz = g.cabin_top(z, side)
             row = [(x+side*d, y+dy, zz) for d, dy in
-                   ((0, .008), (.020, .006), (.026, -.002), (.023, -.015), (-.002, -.012))]
+                   ((0, 0), (.020, -.002), (.026, -.010), (.023, -.023), (-.002, -.020))]
             if last:
                 for j, mat in enumerate(("accent", "accent", GALV, CHANNEL)):
                     g.quad(mat, last[j], row[j], row[j+1], last[j+1], (side, .60-j*.32, 0))
             last = row
     last = None
-    for u in us:
-        x, y, z = g.cabin_top(g.header, u, .008)
+    bands = _glass_bands(distant=False)
+    for u in (*(-v for v in reversed(bands[1:])), *bands):
+        x, y, z = g.cabin_top(g.header, u)
         reach = .027+.035*(1-u*u)
         row = [(x, y, z), (x, y-.001, z-reach*.72), (x, y-.009, z-reach),
                (x, y-.020, z-reach+.002), (x, y-.013, z)]
@@ -403,10 +396,21 @@ def _roof(g):
             for j, mat in enumerate(("accent", "accent", GALV, IRON)):
                 g.quad(mat, last[j], row[j], row[j+1], last[j+1], (0, .97-j*.57, -.52))
         last = row
+    marker_z = g.header + .071
+    half_width = g.cabin_top(marker_z, 1)[0]
+    footprint = ellipse(.050/half_width, .061, 12)
     for u in (-.82, -.19, 0, .19, .82):
-        x, y, z = g.cabin_top(-2.493, u, .008)
-        g.ellipsoid("dark", (x, y+.004, z), (.050, .019, .064), 12, 5)
-        g.ellipsoid("amber", (x, y+.013, z-.010), (.043, .020, .049), 12, 5)
+        last = [g.cabin_top(marker_z+dz, u+du, -.002) for du, dz in footprint]
+        for scale, height, mat in ((1, .006, "dark"), (.85, .011, "dark"),
+                                   (.76, .021, "amber"), (.44, .029, "amber")):
+            row = [g.cabin_top(marker_z+dz*scale, u+du*scale, height) for du, dz in footprint]
+            for i, (du, dz) in enumerate(footprint):
+                j = (i+1) % len(row)
+                g.quad(mat, last[i], last[j], row[j], row[i], (du, .04, dz))
+            last = row
+        top = g.cabin_top(marker_z, u, .032)
+        for i, point in enumerate(last):
+            g.tri("amber", point, last[(i+1) % len(last)], top, Y)
 
 
 def _cab_side(g, side):

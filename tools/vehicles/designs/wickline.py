@@ -1,9 +1,10 @@
 """Wickline Step Van, a walk-in bread wagon carrying the Lark Bread livery."""
 
-from math import sin, pi
+from math import asin, cos, hypot, pi, sin, sqrt
 
 from coachwork import ellipse, end_inset, end_surface, patch, side_surface, stripe
-from geometry import Profile, clamp, divisions, lerp, smooth
+from geometry import (Profile, _glass_bands, _roof_stations, add, clamp, cross, divisions,
+                      lerp, mul, oriented_normal, parametric, samples, smooth, stitch_rows, sub, unit)
 
 
 ENTRY_FRONT, ENTRY_REAR = -1.50, -.53
@@ -40,25 +41,46 @@ SPEC = dict(
 # The wagon has a single folded roof over the cab and the cargo floor.
 # Half-width, crown height, and the drop to the rain gutter.
 CROWN = Profile([
-    (HEADER, .969, 2.409, .063), (-2.699, 1.002, 2.572, .089),
-    (-2.660, 1.048, 2.713, .104), (-2.57, 1.072, 2.806, .119),
     (-2.39, 1.075, 2.839, .120), (2.65, 1.075, 2.839, .120),
     (2.93, 1.069, 2.823, .116), (3.08, 1.042, 2.784, .109),
 ])
 RIBS = (1.261, 1.380, 1.499, 1.618, 2.390, 2.505, 2.620)
 
 
-def _plan_z(g, z, x, y):
-    bow = g.cabin_top(HEADER, clamp(x / .969, -1, 1))[2] - HEADER
-    wrap = g.end_point(1, x, y)[2] - g.rear
-    return z + bow * (1 - smooth(HEADER, -2.46, z)) + wrap * smooth(2.77, g.rear, z)
+def _cap_section(z):
+    """The elliptical forehead is tangent to the flat roof above the load."""
+    if z >= -2.39:
+        return (*CROWN(z), (0, 1, 0))
+    start = .11
+    c = sqrt(1 - start * start) * (-2.39 - z) / (-2.39 - HEADER)
+    s = sqrt(1 - c * c)
+    rise = (s - start) / (1 - start)
+    width = 1.075 - .106 * (1 - rise) ** 2
+    slope = .430 * sqrt(1 - start * start) * c / ((-2.39 - HEADER) * (1 - start) * s)
+    length = hypot(1, slope)
+    return width, 2.409 + .430 * rise, .063 + .057 * rise, (0, 1 / length, -slope / length)
 
 
 def _roof(g, z, u):
-    width, peak, drop = CROWN(z)
-    power = lerp(2.6, 8, smooth(HEADER, -2.46, z))
-    x, y = width * u, peak - drop * abs(u) ** power
-    return x, y, _plan_z(g, z, x, y)
+    """From the broad roof panel (|u| <= 1) around the eave (1 < |u| <= 2)."""
+    if z == HEADER:
+        return g.cabin_top(HEADER, clamp(u, -1, 1))
+    width, peak, drop, outward = _cap_section(z)
+    roll = smooth(2.409, 2.77, peak)
+    radius_x, radius_out = .148 * roll, (drop - .019) * roll
+    angle = clamp(abs(u) - 1) * pi * .5
+    x = min(abs(u), 1.) * (width - radius_x) + radius_x * sin(angle)
+    fraction = (x if u >= 0 else -x) / width
+    y = peak - (drop - radius_out) * abs(fraction) ** 2.6
+    point = (fraction * width, y, z)
+    if z < -2.46:
+        root = g.cabin_top(HEADER, fraction)
+        reference = (.969 * fraction, 2.409 - .063 * abs(fraction) ** 2.6, HEADER)
+        point = add(point, mul(sub(root, reference), 1 - smooth(HEADER, -2.46, z)))
+    elif z > 2.77:
+        point = (point[0], y, z + (g.end_point(1, point[0], y)[2] - g.rear)
+                 * smooth(2.77, g.rear, z))
+    return sub(point, mul(outward, radius_out * (1 - cos(angle))))
 
 
 def _eave(z):
@@ -71,13 +93,49 @@ def _wall(g, side, z, y, gap=0):
     root = g.side_point(z, shoulder)[0]
     width = CROWN(z)[0]
     rise = clamp((y - shoulder) / (_eave(z) - shoulder))
-    x = lerp(root, width, smooth(0, .145, rise)) + .008 * sin(pi * rise)
+    x = lerp(root, width, smooth(0, .145, rise)) + .008 * sin(pi * rise) ** 2
     if z >= ENTRY_REAR:
         run = smooth(ENTRY_REAR + .03, ENTRY_REAR + .19, z) * (1 - smooth(2.79, 3.02, z))
         distance = min(abs(y - rib) for rib in RIBS)
         if distance < .038:
             x += .017 * run * (1 - (distance / .038) ** 2) ** 2
-    return side * (x + gap), y, _plan_z(g, z, x, y)
+    depth = z + (g.end_point(1, x, y)[2] - g.rear) * smooth(2.77, g.rear, z)
+    return side * (x + gap), y, depth
+
+
+def _cab_width(g, root, base, width, eave, y):
+    # Carry the cantrail straight across the short, steep back of the window.
+    # The opaque return below it tapers to the actual jamb on the deck.
+    rail = max(2.35, base)
+    rail_x = lerp(root, g.cabin_side(g.backlight, 1)[0], smooth(0, .18, rail - base))
+    if y < rail:
+        return lerp(root, rail_x, smooth(base, rail, y))
+    return lerp(rail_x, width, smooth(rail, eave, y))
+
+
+def _cab_panel(g, z, v, side):
+    if z <= g.tailglass:
+        low = g.cabin_side(z, 1, side)
+    else:
+        # Follow the deck the last five centimetres from the window frame to the door.
+        joint = g.cabin_side(g.tailglass, 1, side)
+        jamb = g.side_point(ENTRY_FRONT, g.body(ENTRY_FRONT)[1], side)
+        t = smooth(g.tailglass, ENTRY_FRONT, z)
+        low = g.deck_point(z, lerp(joint[0], jamb[0], t))
+        rise = joint[1] - g.deck_point(g.tailglass, joint[0])[1]
+        low = add(low, (0, rise * (1 - t), 0))
+    edge = _roof(g, z, 2 * side)
+    if z >= -2.39:
+        y = lerp(low[1], edge[1], v)
+        x = _cab_width(g, abs(low[0]), low[1], abs(edge[0]), edge[1], y)
+        return side * x, y, lerp(low[2], edge[2], v)
+    height = edge[1] - low[1]
+    lower = add(low, (0, height / 3, 0))
+    outward = _cap_section(z)[3]
+    upper = sub(edge, mul(outward, height / 3 * (.25 + .75 * outward[1] ** 2)))
+    t = 1 - v
+    return tuple(t**3 * a + 3*t*t*v * b + 3*t*v*v * c + v**3 * d
+                 for a, b, c, d in zip(low, lower, upper, edge))
 
 
 def _entry_x(g, z, y):
@@ -87,55 +145,87 @@ def _entry_x(g, z, y):
         if y <= shoulder:
             ends.append(g.side_point(jamb, y)[0])
         elif jamb == ENTRY_FRONT:
-            t = clamp((y - shoulder) / (_eave(jamb) - shoulder))
-            ends.append(lerp(g.side_point(jamb, shoulder)[0], CROWN(jamb)[0], t))
+            ends.append(_cab_width(g, g.side_point(jamb, shoulder)[0], shoulder,
+                                   CROWN(jamb)[0], _eave(jamb), y))
         else:
             ends.append(_wall(g, 1, jamb, y)[0])
     return lerp(*ends, (z - ENTRY_FRONT) / (ENTRY_REAR - ENTRY_FRONT))
 
 
+def _roof_normal(g, z, u):
+    # The fillet runs out at the corners of the windscreen. Its collapsed
+    # vertices share one normal, taken from the first formed metal above it.
+    if z == HEADER and abs(u) >= 1:
+        z, u = z + .001, 1.65 if u > 0 else -1.65
+    dz = sub(_roof(g, min(g.rear, z + .0002), u), _roof(g, max(HEADER, z - .0002), u))
+    du = sub(_roof(g, z, min(2, u + .0002)), _roof(g, z, max(-2, u - .0002)))
+    return unit(cross(dz, du))
+
+
 def _envelope(g):
-    us = (-1, -.964, -.916, -.84, -.70, -.46, 0, .46, .70, .84, .916, .964, 1)
-    last = None
-    for z in divisions(CROWN.z, .57):
-        row = [_roof(g, z, u) for u in us]
-        if last:
-            for a, b, c, d in zip(last, last[1:], row[1:], row):
-                g.quad("paint", a, b, c, d, (0, 1, 0))
-        last = row
+    # All header vertices meet the shared windscreen; the long flat roof needs
+    # only a few sections. Extra rings follow the short radius above the cab.
+    half = [0, .23, .46, .69, .85, 1] + samples(1, 2, 1/7)[1:]
+    us = [-u for u in reversed(half[1:])] + half
+    shared = [z for z in _roof_stations(g, False) if z >= HEADER]
+    start = asin(.11)
+    nose = [HEADER + (-2.39 - HEADER) * (1 - cos(a) / cos(start))
+            for a in samples(start, pi/2, .085)[1:-1]]
+    zs = sorted({*nose, *(z for z in shared if HEADER < z < -2.39), -2.39,
+                 ENTRY_FRONT, ENTRY_REAR, .64, 1.842, 2.65, 2.77, 2.83, 2.93, 3.005, g.rear})
+    cab_stations = sorted({*shared, *(z for z in zs if z <= ENTRY_FRONT), -1.53})
     for side in (-1, 1):
         normal = (side, 0, 0)
-        last = None
-        cab_stations = [z for z in CROWN.z + g.cabin.z if HEADER <= z <= ENTRY_FRONT]
-        for z in divisions(cab_stations + [ENTRY_FRONT], .32):
-            low = (g.cabin_side(z, 1, side) if z <= g.tailglass else
-                   g.side_point(z, g.body(z)[1], side))
-            row = (low, _roof(g, z, side))
-            if last:
-                g.quad("paint", *last, row[1], row[0], normal)
-            last = row
+        first = [(u, _roof(g, HEADER, side * u), _roof_normal(g, HEADER, side * u))
+                 for u in _glass_bands(False)]
+        roof = [[(_roof(g, z, side * u), _roof_normal(g, z, side * u)) for u in half] for z in zs]
+        stitch_rows(g, "paint", (side, 1, -1), first, [(u, *v) for u, v in zip(half, roof[0])])
+        g.sheet("paint", roof, lambda p: (side, 1, -1 if p[2] < -2.39 else 0))
+        cab_strip = []
+        for z in cab_stations:
+            row = []
+            for v in (0, .18, .4, .64, .77, .87, .945, 1):
+                p = _cab_panel(g, z, v, side)
+                if v == 1 or z == HEADER:
+                    n = _roof_normal(g, z, 2 * side)
+                else:
+                    dz = sub(_cab_panel(g, min(ENTRY_FRONT, z + .0002), v, side),
+                             _cab_panel(g, max(HEADER, z - .0002), v, side))
+                    dv = sub(_cab_panel(g, z, min(1, v + .0002), side),
+                             _cab_panel(g, z, max(0, v - .0002), side))
+                    n = oriented_normal(dz, dv, normal)
+                row.append((p, n))
+            cab_strip.append(row)
+        g.sheet("paint", cab_strip, normal)
         # The left skirt is continuous. The curb side carries just the door header.
-        ys = ((g.sill, .40, .78, 1.05, 1.21, 1.35, 1.56, 2.05, 2.43, _eave(0))
-              if side < 0 else (2.43, 2.52, _eave(0)))
-        for a, b in zip(ys, ys[1:]):
-            def at(z, y):
-                return side * _entry_x(g, z, y), y, z
-            g.quad("paint", at(ENTRY_FRONT, a), at(ENTRY_REAR, a),
-                   at(ENTRY_REAR, b), at(ENTRY_FRONT, b), normal)
+        ys = ((g.sill, .40, .78, 1.05, 1.21, 1.35, 1.56, 2.05, 2.35) if side < 0 else ())
+        ys += (2.43, 2.52, 2.62, _eave(0))
+        def at(z, y):
+            return side * _entry_x(g, z, y), y, z
+        parametric(g, "paint", [ENTRY_FRONT, ENTRY_REAR], ys, at, normal)
 
         # These are the corrugated sheets themselves. Both ends of every bead
         # flatten out where the folded skin is riveted to the corner posts.
         levels = [1.171, 1.197, 1.74, 2.05, 2.29]
         levels += [rib + offset for rib in RIBS for offset in (-.038, -.018, 0, .018, .038)]
-        last = None
-        for z in divisions([ENTRY_REAR, -.46, -.34, .64, 1.842, 2.67, 2.79, 2.90, 3.02, g.rear], .48):
-            ys = [g.body(z)[1], *sorted(levels), _eave(z)]
-            row = [_wall(g, side, z, y) for y in ys]
-            if last:
-                for a, b, c, d in zip(last, last[1:], row[1:], row):
-                    g.quad("paint", a, b, c, d, normal)
-            last = row
+        wall = []
+        sheets = divisions([z for z in zs if z >= ENTRY_REAR] + [-.46, -.34, 2.79, 2.90, 3.02], .65)
+        for z in sheets:
+            row = []
+            for y in [g.body(z)[1], *sorted(levels), _eave(z)]:
+                p = _wall(g, side, z, y)
+                if y == _eave(z):
+                    n = _roof_normal(g, z, 2 * side)
+                else:
+                    dz = sub(_wall(g, side, min(g.rear, z + .0002), y),
+                             _wall(g, side, max(ENTRY_REAR, z - .0002), y))
+                    dy = sub(_wall(g, side, z, y + .0002), _wall(g, side, z, y - .0002))
+                    n = oriented_normal(dz, dy, normal)
+                row.append((p, n))
+            wall.append(row)
+        g.sheet("paint", wall, normal)
         # Turn the side around the rear frame and close up to the rolled eave.
+        last = [p for p, _ in wall[-1]]
         for a, b in zip(last, last[1:]):
             mid_a, mid_b = g.end_point(1, 0, a[1]), g.end_point(1, 0, b[1])
             g.quad("paint", mid_a, a, b, mid_b, (0, 0, 1))
@@ -293,10 +383,41 @@ def _windscreen(g):
         for t in (0, .975):
             a, b = g.cabin_side(-2.23, t, s, .004), g.cabin_side(-2.23, .50, s, .009)
             g.beam("metal", a, b, .011)
-    for u in (-.82, -.17, 0, .17, .82):
-        x, y, z = _roof(g, -2.678, u)
-        g.ellipsoid("metal", (x, y, z - .007), (.060, .032, .022), 12, 5)
-        g.ellipsoid("amber", (x, y, z - .026), (.050, .022, .018), 12, 5)
+    for u in (-.91, -.19, 0, .19, .91):
+        _clearance_lamp(g, u)
+
+
+def _clearance_lamp(g, u):
+    # Each oval seats along the local radius of the brow. The lens continues
+    # out of its rolled bezel, including on the two swept outer corners.
+    z = -2.678
+    outward = _roof_normal(g, z, u)
+    du = .060 * .0004 / hypot(*sub(_roof(g, z, u + .0002), _roof(g, z, u - .0002)))
+    dz = .032 * .0004 / hypot(*sub(_roof(g, z + .0002, u), _roof(g, z - .0002, u)))
+
+    def point(a, theta):
+        scale = cos(a)
+        skin = _roof(g, z + dz * scale * sin(theta), u + du * scale * cos(theta))
+        return add(skin, mul(outward, .036 * sin(a) - .007))
+
+    previous = None
+    for a, mat in ((.13, "rubber"), (.28, "rubber"), (.50, "metal"), (.64, "chrome"),
+                   (.71, "rubber"), (.87, "amber"), (1.11, "amber"), (1.35, "amber"), (pi/2, "amber")):
+        row = []
+        for j in range(24):
+            theta = j * pi/12
+            n = outward
+            if a < pi/2:
+                da = sub(point(a + .0002, theta), point(a - .0002, theta))
+                dt = sub(point(a, theta + .0002), point(a, theta - .0002))
+                n = unit(cross(da, dt))
+            row.append((point(a, theta), n))
+        if previous:
+            for j in range(len(row)):
+                k = (j + 1) % len(row)
+                points, normals = zip(previous[j], row[j], row[k], previous[k])
+                g.quad(mat, *points, add(normals[0], normals[2]), normals)
+        previous = row
 
 
 def _tail(g):

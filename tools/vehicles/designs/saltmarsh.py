@@ -14,6 +14,12 @@ SPEC = dict(
     seats=(-.205, .752), doors=(-.934, .217, 1.174), pillars=(.217, 1.174),
     pillar_halfwidth=.040, windshield_end=-.461, rear_glass_start=1.879,
     side_glass_end=1.921, plate_text="SLT728", front_plate_y=.632, rear_plate_y=.780,
+    bonnet=(
+        ((-2.389, 0, .380, 0), (-2.261, 0, .454, .016), (-2.028, 0, .528, .030),
+         (-1.782, 0, .590, .036), (-1.526, 0, .619, .040), (-1.272, 0, .649, .027),
+         (-1.218, 0, .653, 0)),
+        ((0, .44), (.56, .30), (.77, .44), (.85, 1), (.90, .94), (.96, .18), (1, 0)),
+    ),
     body=[
         (-2.425, .858, .874, .871), (-2.288, .897, .951, .907),
         (-1.909, .923, .985, .933), (-1.475, .937, 1.005, .976),
@@ -139,21 +145,6 @@ def _rocker(g, side):
             for i, mat in enumerate(("rubber", CAPPING, "dark", CAPPING, "rubber")):
                 g.quad(mat, old[i], rows[i], rows[i + 1], old[i + 1], (side, 0, 0))
         old = rows
-
-
-def _bonnet(g):
-    ribs = ((0, .44), (.56, .30), (.77, .44), (.85, 1), (.90, .94), (.96, .18), (1, 0))
-    sections = ((-2.389, .380, .004), (-2.261, .454, .016), (-2.028, .528, .030),
-                (-1.782, .590, .036), (-1.526, .619, .040), (-1.272, .649, .027),
-                (-1.218, .653, .005))
-    for side in (-1, 1):
-        old = None
-        for z, width, lift in sections:
-            row = [g.deck_point(z, side * width * u, .002 + lift * h) for u, h in ribs]
-            if old:
-                for a, b, c, d in zip(old, old[1:], row[1:], row):
-                    g.quad("paint", a, b, c, d, (0, 1, 0))
-            old = row
 
 
 def _front(g):
@@ -340,7 +331,6 @@ def detail(g):
         for axle in SPEC["axles"]:
             _arch(g, axle, side)
         _rocker(g, side)
-    _bonnet(g)
     _front(g)
     _guard(g)
     _tail(g)
