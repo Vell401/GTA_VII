@@ -47,7 +47,10 @@ func _run() -> void:
 			_check(starter.loop_mode == AudioStreamWAV.LOOP_FORWARD and idle_at > key.catch
 					and starter.get_length() > idle_at + .75, id + " loops after ignition")
 			var launch := Sounds.clip("launch_" + engine.pipe) as AudioStreamWAV
+			var gentle := Sounds.clip("depart_" + engine.pipe) as AudioStreamWAV
 			_check(launch.loop_mode == AudioStreamWAV.LOOP_DISABLED, id + " throttle attack ends")
+			_check(gentle.loop_mode == AudioStreamWAV.LOOP_DISABLED and gentle != launch
+					and gentle.get_length() > 1.8, id + " independent gentle pull-away")
 	for key in ["road", "rubber", "wake", "track", "wind", "passby", "reverse",
 			"fountain", "wheel", "waterline", "loose", "scrub", "air_car", "ev_approach", "hydraulic"]:
 		_loop(key)
@@ -57,6 +60,7 @@ func _run() -> void:
 		_check(transient.loop_mode == AudioStreamWAV.LOOP_DISABLED, one + " stops")
 	_check(Sounds.clip("rubber").get_length() >= 7.0, "Sustained tyre slip has no short repeat")
 	_check_driving(fleet)
+	_check_first_gear(fleet)
 	for id in Sounds.STEREO:
 		var bed := Sounds.clip(id) as AudioStreamOggVorbis
 		_check(bed.loop and bed.get_length() > 10, id)
@@ -287,6 +291,35 @@ func _check_driving(fleet: Fleet) -> void:
 			"Electric traction never changes gear or plays exhaust")
 	ev.set_driver(false)
 	ev.free()
+
+
+func _check_first_gear(fleet: Fleet) -> void:
+	var car := fleet.create("alta_rally", Transform3D.IDENTITY) as Fleet.Car
+	root.add_child(car)
+	for pedal: float in [.49, 1.0]:
+		car.set_driver(true)
+		var motor := car._audio
+		for i in 140:
+			motor.update(1.0 / 60, car, 0, 0, 0, 0, false)
+		_check(not motor._launch.playing, "Idling never triggers departure")
+		for i in 36:
+			motor.update(1.0 / 60, car, .04, pedal, pedal, 0, false)
+		var clip := "launch_boxer" if pedal > .73 else "depart_boxer"
+		_check(motor._launch.playing and motor._launch.stream == Sounds.clip(clip),
+				"First gear uses " + clip)
+		car.linear_velocity = Vector3.FORWARD * (23.0 / 3.6)
+		for i in 68:
+			motor.update(1.0 / 60, car, car.linear_velocity.length() / car.handling.top_speed,
+					pedal, pedal, 0, false)
+		_check(motor._gear == 0 and motor._mid.pitch_scale > .8 and motor._exhaust.pitch_scale > .78,
+				"Running takes stay near recorded speed at 23 km/h")
+		if pedal < .73:
+			_check(motor._launch.volume_linear > .12, "Real pull-away still audible at 23 km/h")
+		for i in 45:
+			motor.update(1.0 / 60, car, .12, 0, 0, 0, false)
+		_check(not motor._launch.playing, "Lift silences the pull-away")
+		car.set_driver(false)
+	car.free()
 
 
 func _loop(id: String) -> void:

@@ -33,7 +33,7 @@ func configure(actor: Actor, profile: String, rng: RandomNumberGenerator) -> voi
 		var engine: Dictionary = Sounds.Profiles.ENGINES[profile]
 		_load = _start("load_" + profile, rng)
 		_tail = _start("exhaust_" + engine.pipe, rng)
-		_pipe_rate = float(engine.hz) / Sounds.Profiles.EXHAUST_HZ[engine.pipe]
+		_pipe_rate = clampf(float(engine.hz) / Sounds.Profiles.EXHAUST_HZ[engine.pipe], .9, 1.08)
 
 
 func _start(id: String, rng: RandomNumberGenerator) -> AudioStreamPlayer3D:
@@ -78,11 +78,11 @@ func follow(actor: Actor, eye: Vector3, dt: float, inside: bool) -> void:
 		while _gear > 0 and speed < .72 * SHIFT_AT[_gear - 1]:
 			_gear -= 1
 		var ratio := minf(1.13, speed / float(SHIFT_AT[_gear]))
-		var rpm := .38 + .68 * ratio + .21 * throttle
+		var rpm := .83 + .25 * ratio + .12 * throttle
 		var rear := .5 + .5 * actor.forward.dot(eye.direction_to(position))
 		var amount := (.058 + .117 * throttle) * smoothstep(.18, 5, speed)
 		_apply(_load, gain * amount * (1.0 - .34 * rear), rpm * doppler, blend)
-		_apply(_tail, gain * amount * (.52 + .74 * rear), rpm * _pipe_rate * doppler, blend)
+		_apply(_tail, gain * amount * (.52 + .74 * rear), maxf(.82, rpm * _pipe_rate) * doppler, blend)
 	_apply(_engine, gain * engine, pitch * doppler, blend)
 	_apply(_roll, gain * .156 * rolling, (.75 + .34 * rolling) * doppler, blend)
 	if actor.mode == "bus":

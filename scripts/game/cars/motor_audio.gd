@@ -6,8 +6,6 @@ const Sounds := preload("res://scripts/audio/sounds.gd")
 const Tyres := preload("res://scripts/game/cars/tyre_audio.gd")
 const GEARS := [.268, .438, .613, .793, .959, 1.14]
 const IDLE := .16
-const LOAD_RPM := .54
-const PULL_RPM := .891
 var _profile: String
 var _motor: AudioStreamPlayer
 var _mid: AudioStreamPlayer
@@ -22,6 +20,8 @@ var _enclosed := false
 var _manifold := 0.0
 var _blip := 0.0
 var _launch: AudioStreamPlayer
+var _gentle: AudioStream
+var _hard: AudioStream
 var _launch_ready := false
 var _launch_time := 0.0
 var _launch_gain := 0.0
@@ -77,10 +77,12 @@ func _init(car: RigidBody3D, model_id: String) -> void:
 		var engine: Dictionary = Sounds.Profiles.ENGINES[_profile]
 		_exhaust = Sounds.voice(car, "exhaust_" + engine.pipe, Sounds.CABIN)
 		_intake = Sounds.voice(car, "intake_" + engine.pipe, Sounds.CABIN)
-		_launch = Sounds.voice(car, "launch_" + engine.pipe, Sounds.CABIN)
+		_launch = Sounds.voice(car, "depart_" + engine.pipe, Sounds.CABIN)
+		_gentle = _launch.stream
+		_hard = Sounds.clip("launch_" + engine.pipe)
 		_coast = Sounds.voice(car, "coast_" + engine.coast, Sounds.CABIN)
-		_pipe_rate = float(engine.hz) / Sounds.Profiles.EXHAUST_HZ[engine.pipe]
-		_coast_rate = float(engine.hz) / Sounds.Profiles.COAST_HZ[engine.coast]
+		_pipe_rate = clampf(float(engine.hz) / Sounds.Profiles.EXHAUST_HZ[engine.pipe], .9, 1.08)
+		_coast_rate = clampf(float(engine.hz) / Sounds.Profiles.COAST_HZ[engine.coast], .9, 1.1)
 	else:
 		_motor = Sounds.voice(car, "motor_" + _profile, Sounds.CABIN)
 		_approach = Sounds.voice(car, "ev_approach", Sounds.CABIN)
@@ -218,33 +220,42 @@ func _start_gain(dt: float, drive: float) -> float:
 	return 1.0 - smoothstep(0, .09, _ignition)
 
 
-func _take_up(dt: float, mps: float, power: float, running: float, backwards: bool) -> float:
-	# Play the actual first throttle opening once per standing start. Neither
-	# a shift nor tapping the pedal at speed can restart the attack.
+func _take_up(dt: float, mps: float, pedal: float, running: float, backwards: bool) -> float:
+	# A complete pull-away recorded under the corresponding load owns the
+	# first part of first gear. Never replay it at speed, in reverse or on lift.
 	if mps < .68 and _throttle < .05 and not _launch.playing:
 		_launch_ready = true
-	if backwards:
-		if _launch.playing:
-			_launch.stop()
-		return 0.0
-	if _launch_ready and mps > 4.0:
+	if mps > 4.0 or (backwards and pedal > .11):
 		_launch_ready = false
-	if _launch_ready and _gear == 0 and power > .18 and running > .84:
+	if _launch_ready and _gear == 0 and pedal > .11 and running > .84:
 		_launch_ready = false
 		_launch_time = 0.0
 		_launch_gain = 0.0
-		_launch.pitch_scale = _idle_rate * (.92 + .12 * power + .018 * sin(_cursor * 3.2))
+		_launch.stream = _hard if pedal >= .73 else _gentle
+		_launch.pitch_scale = _idle_rate
 		_launch.volume_db = -70
 		_launch.play()
 	if not _launch.playing:
 		return 0.0
+
+	# Keep the recorded firing rhythm near its native speed. Transfer to
+	# RPM-driven playback as the driver changes input or approaches a shift.
+	var hard := _launch.stream == _hard
+	var demand := pedal - (.92 if hard else .48)
+	var rate := _idle_rate * clampf(1.0 + .22 * demand, .92, 1.09)
+	_launch.pitch_scale = lerpf(_launch.pitch_scale, rate, 1.0 - exp(-dt * 8.0))
 	_launch_time += dt * _launch.pitch_scale
-	var duration := _launch.stream.get_length()
-	var near_end := smoothstep(duration * .29, duration * .91, _launch_time)
-	var weight := smoothstep(.08, .74, power) * (1.0 - near_end) * (1.0 - smoothstep(.39, .64, _rpm))
-	_launch_gain = lerpf(_launch_gain, weight, 1.0 - exp(-dt * 13.0))
-	_launch.volume_linear = maxf(.0001, (.115 if _heavy else .138) * _launch_gain)
-	if _launch_time >= duration or (_launch_gain < .003 and weight < .003):
+	var fraction := _launch_time / _launch.stream.get_length()
+	var attack := smoothstep(.0, .13 if hard else .34, _launch_time)
+	var weight := attack * smoothstep(.055, .39, pedal) * (1.0 - smoothstep(.58, .92, fraction))
+	weight *= 1.0 - smoothstep(.53, .78, _rpm)
+	if backwards or _gear != 0 or pedal < .07 or (hard and pedal < .44):
+		weight = 0.0
+	elif not hard:
+		weight *= 1.0 - smoothstep(.68, .97, pedal)
+	_launch_gain = lerpf(_launch_gain, weight, 1.0 - exp(-dt * (14.0 if weight > _launch_gain else 10.0)))
+	_launch.volume_linear = maxf(.0001, (.161 + .132 * _throttle) * _launch_gain)
+	if fraction >= 1.0 or (_launch_time > .14 and _launch_gain < .008 and weight < .008):
 		_launch.stop()
 		return 0.0
 	return _launch_gain
@@ -260,16 +271,16 @@ func _combustion(dt: float, drive: float, mps: float, backwards: bool) -> void:
 	var opening := maxf(power - _manifold, 0.0)
 	var closing := maxf(_manifold - power, 0.0)
 	_manifold = lerpf(_manifold, power, 1.0 - exp(-dt * (4.4 if _heavy else 6.8)))
-	var attack := _take_up(dt, mps, power, running, backwards)
+	var attack := _take_up(dt, mps, drive, running, backwards)
 	var moving := smoothstep(.188, .357, _rpm)
-	var high := smoothstep(.555, .841, _rpm)
-	var idle := lerpf(.226, .177, running) * sqrt(1.0 - moving * running) * (1.0 - .18 * attack)
-	var load := sqrt(moving) * (.062 + (.188 if _sport else .171) * power + .051 * _manifold)
+	var high := smoothstep(.47, .86, _rpm)
+	var idle := lerpf(.226, .177, running) * sqrt(1.0 - moving * running) * (1.0 - .78 * attack)
+	var load := sqrt(moving) * (.067 + (.213 if _sport else .193) * power + .049 * _manifold)
 	var closed := (1.0 - _throttle) * (1.0 - _throttle) * (1.0 - smoothstep(.01, .19, power))
 	var coast := moving * ((.127 + .079 * _rpm) * closed + .108 * closing + .043 * cut)
-	var intake := .094 * power * power + .162 * opening + .067 * _blip
+	var intake := .072 * power * power + .128 * opening + .057 * _blip
 	intake *= smoothstep(.135, .315, _rpm) * lerpf(.76, 1.17, high)
-	var pipe := .058 + (.175 if _sport else .147) * power + .05 * _manifold
+	var pipe := .044 + (.133 if _sport else .107) * power + .038 * _manifold
 	pipe = (pipe + .057 * _blip) * smoothstep(.183, .39, _rpm)
 	if cabin:
 		pipe *= .48 if _enclosed else .86
@@ -279,15 +290,16 @@ func _combustion(dt: float, drive: float, mps: float, backwards: bool) -> void:
 	# beyond the non-looping intro so ignition cannot replay at a stop.
 	var idle_speed := _idle_rate * (1.0 + .148 * moving * running)
 	Sounds.layer(_motor, idle, idle_speed, dt, .071, .091, _idle_at)
-	# Keep mechanical and induction noise close to recorded speed. Only the
-	# pipe and the core have a wide pitch excursion through a gear.
-	var rate := _rpm / LOAD_RPM
-	var weight := running * (1.0 - .14 * attack)
-	_layer(_mid, load * sqrt(1.0 - high) * weight, rate, dt)
-	_layer(_pull, load * sqrt(high) * weight, _rpm / PULL_RPM, dt)
-	_layer(_exhaust, pipe * weight, rate * _pipe_rate, dt)
-	_layer(_intake, intake * weight, .79 + .23 * rate * _pipe_rate, dt)
-	_layer(_coast, coast * running, .24 + .76 * rate * _coast_rate / 1.21, dt)
+	# Separate ranges keep a low-speed petrol engine from sounding like a
+	# half-speed idle. Preserve the upper airbox and rolling frequencies.
+	var mid_rate := .82 + .48 * smoothstep(.19, .84, _rpm)
+	var top_rate := .84 + .33 * smoothstep(.55, 1.03, _rpm)
+	var weight := running * sqrt(maxf(0.0, 1.0 - .965 * attack * attack))
+	_layer(_mid, load * sqrt(1.0 - high) * weight, mid_rate, dt)
+	_layer(_pull, load * sqrt(high) * weight, top_rate, dt)
+	_layer(_exhaust, pipe * weight, maxf(.82, mid_rate * _pipe_rate), dt)
+	_layer(_intake, intake * running * (1.0 - .66 * attack), .84 + .33 * _rpm, dt)
+	_layer(_coast, coast * running, maxf(.82, mid_rate * _coast_rate), dt)
 	if _sport:
 		_overrun(dt, drive, power)
 

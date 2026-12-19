@@ -21,24 +21,24 @@ const STARTERS := {
 	"sweeper": {"clip": "service_key", "catch": .74},
 }
 
-## Nominal playback anchors in Hz at 54% of redline. The exhaust retains
-## the irregular firing and small pitch changes of the original vehicles.
-const EXHAUST_HZ := {"four": 102, "boxer": 116, "six": 151, "twelve": 200,
-	"eight": 140, "work": 81, "freight": 65}
-const COAST_HZ := {"light": 104, "deep": 142, "sport": 194, "heavy": 75}
+## Measured centre frequencies of the steady driving takes. Firing rate
+## changes within each recording, so only apply small tuning corrections.
+const EXHAUST_HZ := {"four": 121, "boxer": 143, "six": 200, "twelve": 245,
+	"eight": 172, "work": 101, "freight": 98}
+const COAST_HZ := {"light": 119, "deep": 178, "sport": 232, "heavy": 79}
 const ENGINES := {
-	"compact": {"pipe": "four", "coast": "light", "hz": 104},
-	"sedan": {"pipe": "four", "coast": "light", "hz": 96},
-	"rally": {"pipe": "boxer", "coast": "light", "hz": 116},
-	"sport": {"pipe": "six", "coast": "deep", "hz": 151},
-	"super": {"pipe": "twelve", "coast": "sport", "hz": 200},
-	"heritage": {"pipe": "eight", "coast": "deep", "hz": 149},
-	"ute": {"pipe": "eight", "coast": "deep", "hz": 117},
-	"van": {"pipe": "work", "coast": "heavy", "hz": 93},
-	"mesa": {"pipe": "work", "coast": "heavy", "hz": 87},
-	"bus": {"pipe": "freight", "coast": "heavy", "hz": 67},
-	"diesel": {"pipe": "freight", "coast": "heavy", "hz": 65},
-	"sweeper": {"pipe": "work", "coast": "heavy", "hz": 81},
+	"compact": {"pipe": "four", "coast": "light", "hz": 92},
+	"sedan": {"pipe": "four", "coast": "light", "hz": 112},
+	"rally": {"pipe": "boxer", "coast": "light", "hz": 129},
+	"sport": {"pipe": "six", "coast": "deep", "hz": 186},
+	"super": {"pipe": "twelve", "coast": "sport", "hz": 216},
+	"heritage": {"pipe": "eight", "coast": "deep", "hz": 156},
+	"ute": {"pipe": "eight", "coast": "deep", "hz": 125},
+	"van": {"pipe": "work", "coast": "heavy", "hz": 108},
+	"mesa": {"pipe": "work", "coast": "heavy", "hz": 79},
+	"bus": {"pipe": "freight", "coast": "heavy", "hz": 77},
+	"diesel": {"pipe": "freight", "coast": "heavy", "hz": 83},
+	"sweeper": {"pipe": "work", "coast": "heavy", "hz": 78},
 }
 
 

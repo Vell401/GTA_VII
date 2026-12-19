@@ -81,6 +81,7 @@ func _vehicle(model: String, driver: bool) -> void:
 	_request("coast_" + engine.coast)
 	_request("shift")
 	_request("launch_" + engine.pipe)
+	_request("depart_" + engine.pipe)
 	_request(Sounds.Profiles.STARTERS[profile].clip)
 	if profile in ["rally", "sport"]:
 		_request("spill")

@@ -46,7 +46,8 @@ func _run() -> void:
 	for model in ["arcflash", "corona", "alta_rally"]:
 		prepared._vehicle(model, true)
 	for id in ["ev_approach", "intake_twelve", "coast_sport", "super_key", "exhaust_boxer",
-			"intake_boxer", "coast_light", "rally_key", "vent", "contactor", "launch_boxer", "launch_twelve"]:
+			"intake_boxer", "coast_light", "rally_key", "vent", "contactor", "launch_boxer",
+			"launch_twelve", "depart_boxer", "depart_twelve"]:
 		_check(prepared._pending.has(id), "Driver sound ready for loading " + id)
 	prepared.finish()
 	_check(prepared._pending.is_empty(), "Finish vehicle requests")
