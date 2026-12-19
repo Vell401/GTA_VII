@@ -10,6 +10,7 @@ const Fleet := preload("res://scripts/game/session/fleet.gd")
 const Player := preload("res://scripts/game/player/player.gd")
 const Ports := preload("res://scripts/game/transit/ports.gd")
 const Lighting := preload("res://scripts/world/coastal_lighting.gd")
+const Clock := preload("res://scripts/world/time_of_day.gd")
 const Overlay := preload("res://scripts/game/session/overlay.gd")
 const Soundscape := preload("res://scripts/audio/soundscape.gd")
 const WALK := "WASD • ходьба    Shift • бег    Пробел • прыжок"
@@ -18,6 +19,9 @@ const DRIVE := "W/S • газ / тормоз    A/D • руль    Пробе�
 var player: Player
 var district: District
 var lighting: Lighting
+var time_minutes: int:
+	get:
+		return lighting.time_minutes if lighting else _initial_time_minutes
 var ui: Overlay
 var fleet := Fleet.new()
 var ports: Ports
@@ -25,7 +29,7 @@ var _port_group := ""
 var _world: Node3D
 var _soundscape: Soundscape
 var _loan: Node3D
-var _initial_evening := false
+var _initial_time_minutes := Clock.DAY_MINUTES
 var _initial_taa := false
 var _initial_pause := false
 var _playing := false
@@ -36,12 +40,14 @@ var _notice_left := 0.0
 var _commands: Dictionary[String, String] = {}
 
 
-func start(plan: Document, evening: bool, fps_counter: Overlay.FpsCounter = null) -> Error:
+func start(plan: Document, evening: bool, fps_counter: Overlay.FpsCounter = null,
+		initial_time_minutes := -1) -> Error:
 	if not is_inside_tree() or _world:
 		return ERR_UNCONFIGURED
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_initial_taa = get_viewport().use_taa
-	_initial_evening = evening
+	_initial_time_minutes = initial_time_minutes if initial_time_minutes >= 0 else (
+			Clock.EVENING_MINUTES if evening else Clock.DAY_MINUTES)
 	_initial_pause = get_tree().paused
 	_playing = true
 	_world = Node3D.new()
@@ -64,11 +70,14 @@ func start(plan: Document, evening: bool, fps_counter: Overlay.FpsCounter = null
 	_soundscape = Soundscape.new()
 	_world.add_child(_soundscape)
 	_soundscape.configure(district.plan)
-	lighting.set_evening(evening)
+	lighting.set_time_minutes(_initial_time_minutes)
 	lighting.follow(player.camera, [], district, district.fixtures)
 	ui = Overlay.new()
 	add_child(ui)
 	ui.configure(fleet, fps_counter)
+	ui.minimap.configure(district.plan, district.home.origin)
+	ui.set_time_minutes(time_minutes)
+	ui.time_slider.time_changed.connect(set_time_minutes)
 	ui.resume_requested.connect(resume)
 	ui.return_button.pressed.connect(request_return)
 	ui.home_requested.connect(return_home)
@@ -95,7 +104,7 @@ func _restore_host() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	get_tree().paused = _initial_pause
 	get_viewport().use_taa = _initial_taa
-	RenderingServer.global_shader_parameter_set("city_twilight", 1.0 if _initial_evening else 0.0)
+	RenderingServer.global_shader_parameter_set("city_twilight", Clock.twilight(_initial_time_minutes))
 
 
 func request_return() -> void:
@@ -112,7 +121,15 @@ func _input(event: InputEvent) -> void:
 	if not _playing or not ui or not event is InputEventKey or not event.pressed or event.echo:
 		return
 	var key: Key = event.physical_keycode if event.physical_keycode else event.keycode
-	if key == KEY_ESCAPE:
+	if ui.minimap.expanded:
+		match key:
+			KEY_M, KEY_ESCAPE:
+				resume()
+			KEY_SPACE:
+				ui.minimap.center_on_player()
+			KEY_TAB:
+				open_transport()
+	elif key == KEY_ESCAPE:
 		_back()
 	elif key == KEY_TAB:
 		if ui.transport_menu.visible:
@@ -126,6 +143,11 @@ func _input(event: InputEvent) -> void:
 		toggle_evening()
 	elif not player.enabled:
 		return
+	elif key == KEY_M:
+		ui.sounds.cue("open")
+		ui.minimap.track(player, ports, 0.0)
+		_pause()
+		ui.open_map()
 	elif key == KEY_R:
 		reset_active()
 	elif key == KEY_F:
@@ -167,7 +189,7 @@ func _pause() -> void:
 func pause_game() -> void:
 	ui.sounds.cue("close" if ui.transport_menu.visible else "open")
 	_pause()
-	ui.open_pause(_location(), lighting.evening)
+	ui.open_pause(_location(), time_minutes)
 
 
 func open_transport() -> void:
@@ -181,21 +203,26 @@ func open_transport() -> void:
 func resume(confirmed := false) -> void:
 	if confirmed:
 		ui.sounds.cue("accept")
-	elif ui.pause_menu.visible or ui.transport_menu.visible:
+	elif ui.pause_menu.visible or ui.transport_menu.visible or ui.minimap.expanded:
 		ui.sounds.cue("close")
 	ui.close_menus()
 	get_tree().paused = false
 	player.enabled = true
 	_notice_left = 0.0
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	ui.minimap.track(player, ports, 0.0)
 	_update_hud()
 
 
+func set_time_minutes(minutes: int) -> void:
+	lighting.set_time_minutes(minutes)
+	ui.set_time_minutes(time_minutes)
+
+
 func toggle_evening() -> void:
-	lighting.toggle_evening()
+	set_time_minutes(Clock.DAY_MINUTES if lighting.evening else Clock.EVENING_MINUTES)
 	if ui.pause_menu.visible:
 		ui.sounds.cue("browse")
-		ui.open_pause(_location(), lighting.evening)
 
 
 func _spawn_home() -> void:
@@ -293,12 +320,16 @@ func reset_active() -> void:
 	target.reset_at(pose)
 	player.board(target)
 	_notice_left = 0.0
+	ui.minimap.track(player, ports, 0.0)
 	_update_hud()
 
 
-func _process(_delta: float) -> void:
-	# The horizon follows the camera frame rate, independently of the text.
-	if _playing and player.enabled and player.vehicle is Fleet.Aircraft:
+func _process(delta: float) -> void:
+	if not _playing or not player.enabled:
+		return
+	# Navigation and attitude follow the camera, independently of the text.
+	ui.minimap.track(player, ports, delta)
+	if player.vehicle is Fleet.Aircraft:
 		ui.flight.horizon.set_attitude(player.vehicle.global_basis)
 
 

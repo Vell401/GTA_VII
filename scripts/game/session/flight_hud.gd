@@ -103,8 +103,6 @@ func _ready() -> void:
 	_tip_panel = S.panel(self, S.GLASS, 14, 8)
 	_tip_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	_tip_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_tip_panel.offset_left = 26
-	_tip_panel.offset_bottom = -67
 	var advice := S.row(_tip_panel)
 	_phase = S.label(advice, "", 15, S.TEAL, true)
 	_advice = S.label(advice, "", 15)
@@ -115,6 +113,11 @@ func _ready() -> void:
 	alert.offset_top = 22
 	alert.offset_right = -26
 	_boundary = S.label(alert, "", 17, S.SUN, true)
+
+
+func reserve_map_space(rect: Rect2) -> void:
+	_tip_panel.offset_left = rect.position.x
+	_tip_panel.offset_bottom = rect.position.y - size.y - 12.0
 
 
 func _meter(parent: Control, heading: String, units: String, width: int) -> Label:

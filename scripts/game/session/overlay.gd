@@ -12,11 +12,17 @@ const S := preload("res://scripts/game/session/style.gd")
 const Garage := preload("res://scripts/game/session/garage.gd")
 const FlightHud := preload("res://scripts/game/session/flight_hud.gd")
 const FpsCounter := preload("res://scripts/game/fps_counter.gd")
+const TimeSlider := preload("res://scripts/world/time_slider.gd")
+const Clock := preload("res://scripts/world/time_of_day.gd")
+const Minimap := preload("res://scripts/game/session/minimap.gd")
+const BAR_CLEARANCE := 43
 
 var sounds := preload("res://scripts/audio/menu_sounds.gd").new()
 var pause_menu := Control.new()
 var transport_menu := Garage.new()
 var return_button: Button
+var time_slider := TimeSlider.new(S.SUN, S.SALT, 20)
+var minimap := Minimap.new()
 var hud := Control.new()
 var flight := FlightHud.new()
 var fps_counter: FpsCounter
@@ -66,7 +72,10 @@ func configure(fleet: Fleet, counter: FpsCounter = null) -> void:
 	fps_counter.attach(_root)
 	fps_counter.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 26)
 	fps_counter.position.y = 76
+	_root.add_child(minimap)
+	minimap.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	close_menus()
+	flight.reserve_map_space(minimap.hud_rect())
 
 
 func _resize() -> void:
@@ -114,6 +123,10 @@ func _build_hud() -> void:
 	var center := CenterContainer.new()
 	hud.add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	# Let a second line grow upward, away from the bottom controls.
+	center.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	center.offset_left = minimap.hud_rect().end.x + 12.0
+	center.offset_right = -center.offset_left
 	center.offset_top = -129
 	center.offset_bottom = -68
 	_interaction = S.panel(center, S.GLASS, 14, 8)
@@ -121,6 +134,7 @@ func _build_hud() -> void:
 	S.keycap(action, "F", true)
 	_key = action.get_child(0)
 	_prompt = S.label(action, "", 17, S.PAPER, true)
+	_prompt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
 func _key_hints(parent: Control, commands: String) -> void:
@@ -155,7 +169,8 @@ func _build_pause() -> void:
 	S.button(stack, "К началу маршрута пешком", home_requested.emit)
 	return_button = S.button(stack, "В редактор", Callable())
 	S.label(stack, "Настройки", 16, S.TEAL, true)
-	var settings := S.panel(stack, S.FIELD, 10, 5, 7)
+	var settings := S.column(S.panel(stack, S.FIELD, 10, 5, 7), 8)
+	settings.add_child(time_slider)
 	fps_toggle.text = FpsCounter.CAPTION
 	fps_toggle.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	fps_toggle.set_pressed_no_signal(fps_counter.visible)
@@ -176,7 +191,13 @@ func update_hud(location: String, model: Dictionary, speed: float, hint: String,
 		_speed.text = str(roundi(speed))
 	_interaction.visible = not hint.is_empty()
 	_key.visible = hint.begins_with("F  ")
-	_prompt.text = hint.trim_prefix("F  ")
+	var text := hint.trim_prefix("F  ")
+	if _prompt.text != text:
+		# The 1280-wide canvas leaves 756 px between margins, including the F key and padding.
+		var font := _prompt.get_theme_font("font")
+		var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, _prompt.get_theme_font_size("font_size")).x
+		_prompt.custom_minimum_size.x = minf(ceilf(width), 680.0)
+		_prompt.text = text
 	if commands != _commands:
 		_commands = commands
 		for child in _movement.get_children():
@@ -184,17 +205,32 @@ func update_hud(location: String, model: Dictionary, speed: float, hint: String,
 		_key_hints(_movement, commands)
 
 
-func open_pause(location: String, evening: bool) -> void:
+func set_time_minutes(minutes: int) -> void:
+	time_slider.set_time_minutes(minutes)
+	_time.text = "Включить день    L" if Clock.is_evening(minutes) else "Включить вечер    L"
+
+
+func open_map() -> void:
 	hud.hide()
+	minimap.offset_bottom = 0
+	minimap.expanded = true
+
+
+func open_pause(location: String, minutes: int) -> void:
+	hud.hide()
+	minimap.expanded = false
+	minimap.hide()
 	transport_menu.close()
 	_transport_dim.hide()
 	_paused_at.text = location.left(32)
-	_time.text = "Включить день    L" if evening else "Включить вечер    L"
+	set_time_minutes(minutes)
 	pause_menu.show()
 
 
 func open_transport(id: String, city: String) -> void:
 	hud.hide()
+	minimap.expanded = false
+	minimap.hide()
 	pause_menu.hide()
 	_transport_dim.show()
 	transport_menu.open(id, city)
@@ -204,6 +240,9 @@ func close_menus() -> void:
 	pause_menu.hide()
 	transport_menu.close()
 	_transport_dim.hide()
+	minimap.expanded = false
+	minimap.offset_bottom = -BAR_CLEARANCE
+	minimap.show()
 	hud.show()
 
 

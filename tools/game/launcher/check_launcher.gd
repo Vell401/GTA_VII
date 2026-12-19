@@ -3,6 +3,7 @@ extends SceneTree
 const Editor := preload("res://tools/city_editor/city_editor.gd")
 const SCENE := preload("res://scenes/city_editor.tscn")
 const BENCH := Vector3(412, 0, 85)
+const EDITOR_MINUTES := 21 * 60 + 17
 var app: Editor
 var errors: Array[String] = []
 var checks := 0
@@ -54,7 +55,7 @@ func _run() -> void:
 	app.command("frame")
 	app.command("move")
 	app.command("inspector")
-	if not app.evening: app.command("evening")
+	app.set_time_minutes(EDITOR_MINUTES)
 	await _settle()
 	_pose = app.camera.global_transform
 	_title = root.title
@@ -146,8 +147,9 @@ func _returned(id: String) -> void:
 	_check(app.doc.dirty and app.doc.can_undo() and app.doc.can_redo() and app.doc.file_path.is_empty()
 			and app.doc.selection == {"kind": "object", "index": 0} and app.doc.node_for("object", 0) == _object,
 			"Keep live unsaved selection and history after " + id)
-	_check(app.evening and app.lighting.evening and app.shell.mode_buttons.sun.button_pressed,
-			"Restore evening after " + id)
+	_check(app.evening and app.lighting.evening and app.shell.mode_buttons.sun.button_pressed
+			and app.time_minutes == EDITOR_MINUTES and app.panels.time_slider.slider.value == EDITOR_MINUTES,
+			"Restore the editor's exact time after " + id)
 	_check(Input.mouse_mode == Input.MOUSE_MODE_VISIBLE and root.gui_get_focus_owner() == app.canvas, "Restore focus after " + id)
 
 
@@ -166,9 +168,13 @@ func _play(id: String, close_window := false) -> void:
 	else:
 		_check(game.district.plan.objects == app.doc.objects and game.player.position.distance_to(BENCH) < 20.0,
 				"Play on the current unsaved plan")
-	_check(game.lighting.evening and not paused, "Game inherits editor evening")
+	_check(game.lighting.evening and game.time_minutes == EDITOR_MINUTES and not paused,
+			"Game inherits the editor's exact time in " + id)
+	_check(game.ui.minimap.is_visible_in_tree() and not game.ui.minimap.expanded,
+			"Start with the corner map in " + id)
 	_key(KEY_L)
-	_check(not game.lighting.evening and app.evening, "Game lighting is independent")
+	_check(not game.lighting.evening and app.evening and app.time_minutes == EDITOR_MINUTES,
+			"Game lighting is independent")
 	_key(KEY_TAB)
 	_check(game.ui.transport_menu.visible and not app.shell.focus_view and paused, "Transport menu owns Tab")
 	_key(KEY_ESCAPE)

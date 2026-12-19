@@ -72,7 +72,7 @@ func open(id: String) -> void:
 	window.add_child(current)
 	if game:
 		var error: Error = current.start(editor.doc if id == "play_plan" else null, editor.evening,
-				editor.shell.fps_counter)
+				editor.shell.fps_counter, editor.time_minutes)
 		if error != OK:
 			_restore()
 			editor.notice("Не удалось запустить игру. %s" % error_string(error))
@@ -175,7 +175,7 @@ func _restore(quit := false) -> void:
 	window.use_taa = _taa
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	editor.process_mode = Node.PROCESS_MODE_INHERIT
-	editor.lighting.set_evening(editor.evening)
+	editor.lighting.set_time_minutes(editor.time_minutes)
 	editor.viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	editor.show()
 	editor.navigation.set_enabled(true)
