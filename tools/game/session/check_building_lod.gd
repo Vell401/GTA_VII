@@ -182,13 +182,19 @@ func _windows(lod: Lod) -> void:
 	host.add_child(building)
 	lod.attach(building)
 	var windows = (load(WINDOWS) as Script).new()
+	if windows.has_method(&"set_sun_height"):
+		windows.set_sun_height(1.0, 0.0)
 	windows.display(building, host)
-	_check(not building.has_node("OccupiedWindows"), "No window pass before evening")
+	_check(not building.has_node("OccupiedWindows"), "No window pass at noon")
 	host.evening = true
+	if windows.has_method(&"set_sun_height"):
+		windows.set_sun_height(-.1, 1.0)
 	windows.display(building, host)
 	var lit := building.get_node_or_null("OccupiedWindows") as Node3D
 	_check(lit and lit.visible and lit.get_child_count() == 1, "The original bookshop lights exactly once")
 	host.evening = false
+	if windows.has_method(&"set_sun_height"):
+		windows.set_sun_height(1.0, 0.0)
 	windows.display(building, host)
 	var street := building.find_child("StreetBuilding", true, false) as MeshInstance3D
 	_check(lit and not lit.visible and street and _batches(street.mesh) == 1,
@@ -246,11 +252,12 @@ func _fallbacks(lod: Lod) -> void:
 	var single := preload("res://assets/architecture/suncrest_exchange.glb").instantiate()
 	lod.attach(single)
 	var middle := single.find_child("StreetBuilding", true, false) as MeshInstance3D
+	var shadow := single.find_child("NearShadows", true, false) as MeshInstance3D
 	var source := _original(single).mesh
 	var untouched := false
 	for i in source.get_surface_count():
 		if source.surface_get_material(i).resource_name.begins_with("Sign "):
-			untouched = middle and _retained(middle.mesh, source, i)
+			untouched = middle and shadow and _retained(middle.mesh, source, i) and _retained(shadow.mesh, source, i)
 	_check(untouched and _batches(middle.mesh) == 0, "A single sign keeps its authored material")
 	single.free()
 	var altered := Bookshop.instantiate()
@@ -265,6 +272,9 @@ func _fallbacks(lod: Lod) -> void:
 		custom.mesh.surface_set_material(i, changed)
 		lod.attach(altered)
 		var street := altered.find_child("StreetBuilding", true, false) as MeshInstance3D
+		var caster := altered.find_child("NearShadows", true, false) as MeshInstance3D
+		_check(caster and _retained(caster.mesh, custom.mesh, i) and _batches(caster.mesh) == 0,
+				"Keep custom UV transforms in the shadow pass")
 		_check(street and _retained(street.mesh, custom.mesh, i) and _batches(street.mesh) == 1,
 				"Keep a material with a custom UV transform while grouping its compatible neighbours")
 		break
