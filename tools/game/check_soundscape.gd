@@ -134,16 +134,29 @@ func _check_driving(fleet: Fleet) -> void:
 	for i in 12:
 		tyres.update(1.0 / 60, car.wheels, 15, 0, false)
 	_check(tyres._road.playing and not tyres._squeal.playing, "No squeal on a gentle turn")
+	for wheel in car.wheels:
+		wheel.lateral_speed = 2.8
+	for i in 12:
+		tyres.update(1.0 / 60, car.wheels, 15, 0, false)
+	_check(tyres._scrub.playing and not tyres._squeal.playing and not tyres._right.playing,
+			"Tread scuffs before a slide develops")
 	tyres.update(.1, car.wheels, 2.8, 1, false)
 	_check(not tyres._squeal.playing, "No squeal at parking speed")
 	tyres.update(.1, car.wheels, 15, 1, false)
 	_check(tyres._squeal.playing and tyres._scrub.playing, "Rear wheels locked on asphalt")
+	var left := tyres._squeal.stream as AudioStreamWAV
+	var right := tyres._right.stream as AudioStreamWAV
+	_check(tyres._right.playing and left.stereo and right.stereo and left.loop_end < right.loop_begin,
+			"Left and right tyres sustain on separate stereo takes")
 	var offset := tyres._offset
 	for wheel in car.wheels:
 		wheel.lateral_speed = 12.0
 	for i in 65:
 		tyres.update(1.0 / 60, car.wheels, 15, 0, false)
 	_check(not tyres._released and tyres._offset == offset, "Slide sustains without triggering again")
+	var tone := Vector2(tyres._squeal.volume_linear, tyres._right.volume_linear).length()
+	_check(tone > .03 and tone < .65 * tyres._scrub.volume_linear,
+			"Friction outlasts the sharper tone during a sustained skid")
 	for wheel in car.wheels:
 		wheel.grounded = false
 	for i in 48:

@@ -4,7 +4,7 @@
 
 [Профили транспорта](../../scripts/audio/profiles.gd) сопоставляют ID модели с базовым звуком `motor_`. У автомобилей с ДВС `load_` и `pull_` отвечают за средние и высокие обороты. В записях разгона оценена частота вспышек, затем выровнены обороты и совмещены короткие фрагменты с близкой фазой. На сбросе газа слышен отдельный слой `coast_`. Громкость ходьбы, бега, приземления и шагов прохожих настраивается в [footsteps.gd](../../scripts/game/player/footsteps.gd). Уровни щелчков меню — в [menu_sounds.gd](../../scripts/audio/menu_sounds.gd).
 
-[Звук шин](../../scripts/game/cars/tyre_audio.gd) смешивает качение, шорох бокового скольжения и более высокий тон при потере сцепления. На гравии и траве контакт с мягкой поверхностью заменяет визг. На асфальте отдельный короткий акцент возможен только после восстановления сцепления. Уровень определяется по нагрузке на каждое колесо, продольной и поперечной скорости.
+[Звук шин](../../scripts/game/cars/tyre_audio.gd) смешивает качение, шорох бокового скольжения и более высокий тон при потере сцепления. На гравии и траве контакт с мягкой поверхностью заменяет визг. Файл `rubber.wav` содержит две равные стереопетли для левых и правых колёс. Их уровни зависят от нагрузки и скольжения каждой стороны. Начальная точка зависит от модели и пройденного расстояния. Короткий акцент `bite` звучит при резком срыве, его хвост может повториться при восстановлении сцепления на асфальте.
 
 Методический ориентир для транспортного звука — [интервью аудиокоманды Rockstar об устройстве звука GTA V](https://www.audiotechnology.com/features/grand-theft-audio). Звуковые файлы из GTA в проект не входят.
 
@@ -16,10 +16,9 @@
 | --- | --- | --- |
 | csproductions | [click-seatbelt-3-cs.wav](https://freesound.org/people/csproductions/sounds/36840/) | `doors_close`, `doors_open`, `drawer_slide`, `drawer_stop`, `needle`, `radio_tune`, `stairs`, `tap_close`, `tap_open`, `ui_accept`, `ui_browse`, `ui_close`, `ui_open`, `ui_place`, `ui_save`, `ui_undo` |
 | audible-edge | [Chrysler LHS tire squeal 04 (04-25-2009).wav](https://freesound.org/people/audible-edge/sounds/71739/) | `rubber` |
-| audible-edge | [Nissan Maxima burnout (04-25-2009).wav](https://freesound.org/people/audible-edge/sounds/71740/) | `rubber` |
-| audible-edge | [AE0090 Volvo 740 GLE handbrake turn 01.flac](https://freesound.org/people/audible-edge/sounds/76804/) | `bite` |
+| audible-edge | [AE0090 Volvo 740 GLE handbrake turn 01.flac](https://freesound.org/people/audible-edge/sounds/76804/) | `bite`, `rubber`, `scrub` |
 | audible-edge | [AE0091 Volvo 740 GLE handbrake turn 02.flac](https://freesound.org/people/audible-edge/sounds/76805/) | `impact`, `touch` |
-| audible-edge | [AE0092 Volvo 740 GLE handbrake turn 03.flac](https://freesound.org/people/audible-edge/sounds/76806/) | `scrub` |
+| audible-edge | [AE0092 Volvo 740 GLE handbrake turn 03.flac](https://freesound.org/people/audible-edge/sounds/76806/) | `bite`, `rubber`, `scrub` |
 | jpnien | [Jet interior ambience JPN.wav](https://freesound.org/people/jpnien/sounds/97395/) | `wind` |
 | ftpalad | [Footsteps Sandals on Concrete.aif](https://freesound.org/people/ftpalad/sounds/119912/) | `step_sandal0`, `step_sandal1`, `step_sandal2`, `step_sandal3`, `step_stone0`, `step_stone1`, `step_stone2`, `step_stone3` |
 | Flylab | [metro_open_doors.wav](https://freesound.org/people/Flylab/sounds/121878/) | `doors_open` |
@@ -81,7 +80,7 @@
 | myeclecticself | [Car Engine: Maserati GranTurismo Drive By 2](https://freesound.org/people/myeclecticself/sounds/585214/) | `pull_heritage`, `pull_sport` |
 | myeclecticself | [Car Engine: Maserati GranTurismo Switch to Sport Mode and Launch](https://freesound.org/people/myeclecticself/sounds/585215/) | `coast_deep`, `load_heritage`, `load_super`, `load_ute`, `motor_super`, `pull_super`, `pull_ute` |
 | SamsterBirdies | [Scrap metal dropping / crashing](https://freesound.org/people/SamsterBirdies/sounds/587443/) | `crash`, `impact`, `shock` |
-| orlandorizo | [Car rolling on asphalt .wav](https://freesound.org/people/orlandorizo/sounds/591079/) | `impact`, `road`, `scrub`, `shock`, `touch`, `track` |
+| orlandorizo | [Car rolling on asphalt .wav](https://freesound.org/people/orlandorizo/sounds/591079/) | `bite`, `impact`, `road`, `scrub`, `shock`, `touch`, `track` |
 | mrrap4food | [high performance car start and idle.mp3](https://freesound.org/people/mrrap4food/sounds/619046/) | `motor_heritage` |
 | monosfera | [palenie_opon.wav](https://freesound.org/people/monosfera/sounds/628044/) | `rubber` |
 | Kimskell | [Sparrows01.wav](https://freesound.org/people/Kimskell/sounds/628949/) | `bird` |
