@@ -9,6 +9,7 @@ var camera: Dictionary
 var entries: Array[Vector3] = []
 var aisle: Array[Vector3] = []
 var wheels: Array[MeshInstance3D] = []
+var visuals: Node3D
 var hub: Vector3
 var half_size: Vector3
 var _hull := CollisionShape3D.new()
@@ -27,14 +28,22 @@ static var _clear: StandardMaterial3D
 
 
 func _init(car: RigidBody3D, model: Dictionary) -> void:
-	Catalogue.instantiate_model(car, model)
+	# Only the body and wheels can be sampled between physics ticks. The
+	# hull and the coach's walkable cabin stay in the physics hierarchy.
+	var parent: Node3D = car
+	if not model.has("parts"):
+		visuals = Node3D.new()
+		visuals.name = "BodyAndWheels"
+		car.add_child(visuals)
+		parent = visuals
+	Catalogue.instantiate_model(parent, model)
 	for mesh: MeshInstance3D in car.find_children("*", "MeshInstance3D", true, false):
 		if mesh.mesh == model.body:
 			_body = mesh
 		elif mesh.mesh == model.wheel:
-			if mesh.get_parent() != car:
+			if mesh.get_parent() != parent:
 				mesh.owner = null
-				mesh.reparent(car, false)
+				mesh.reparent(parent, false)
 			mesh.position = model.wheel_positions[wheels.size()]
 			wheels.append(mesh)
 	for i in _body.mesh.get_surface_count():
@@ -158,6 +167,9 @@ func cockpit(enabled: bool) -> void:
 
 
 func instruments(steering: float, braking: bool, reverse: bool) -> void:
+	# A fresh tick, dismount or teleport supersedes the last visible pose.
+	if visuals:
+		visuals.transform = Transform3D.IDENTITY
 	_moving.set_shader_parameter("turn", -steering * 1.65)
 	_moving.set_shader_parameter("braking", braking)
 	_moving.set_shader_parameter("reversing", reverse)

@@ -149,6 +149,7 @@ if ($Check) {
         'tools/game/player/check_native_contacts.gd' = 'NATIVE_CONTACT_CHECK'
         'tools/game/check_traffic_contacts.gd' = 'TRAFFIC_CONTACTS'
         'tools/game/player/check_player.gd' = 'GAME_PLAYER_CHECK'
+        'tools/game/player/check_drive_presentation.gd' = 'DRIVE_PRESENTATION_CHECK'
         'tools/game/player/check_pilot.gd' = 'PILOT_INPUT_CHECK'
         'tools/game/player/check_chase.gd' = 'CAR_CAMERA_CHECK'
         'tools/game/transit/check_drive.gd' = 'TRANSIT_DRIVE_CHECK'
@@ -201,7 +202,9 @@ if ($Check) {
     }
     foreach ($entry in $checks.GetEnumerator()) {
         $testLog = Join-Path $logDir ($entry.Value.ToLowerInvariant() + '.log')
-        & $GodotPath @engineArgs --headless --fixed-fps 60 --log-file $testLog --script ('res://' + $entry.Key)
+        # Exercise rendered poses between 60 Hz physics ticks in the driver test.
+        $frameRate = if ($entry.Value -eq 'DRIVE_PRESENTATION_CHECK') { 165 } else { 60 }
+        & $GodotPath @engineArgs --headless --fixed-fps $frameRate --log-file $testLog --script ('res://' + $entry.Key)
         $testResult = $LASTEXITCODE
         $log = Get-Content -LiteralPath $testLog -Raw
         if ($testResult -ne 0 -or $log -notmatch ('(?m)^' + $entry.Value) -or $log -match '(?m)^(SCRIPT ERROR|SHADER ERROR|ERROR):') {

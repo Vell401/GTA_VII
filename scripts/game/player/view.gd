@@ -87,7 +87,7 @@ func ride(vehicle: Node3D, first_person: bool, delta: float) -> void:
 		_fly(vehicle, frame, info, first_person, delta)
 		return
 	if vehicle is Car:
-		_drive(vehicle, frame, info, first_person, delta)
+		_drive(vehicle, vehicle.global_transform, info, first_person, delta)
 		return
 	var reverse: bool = info.get("reverse", false)
 	if reverse:
@@ -114,7 +114,34 @@ func ride(vehicle: Node3D, first_person: bool, delta: float) -> void:
 		_chase(vehicle.to_global(info.target), facing, Vector3.BACK * offset.length(), delta)
 
 
-func _drive(car: Car, frame: Basis, info: Dictionary, first_person: bool, delta: float) -> void:
+## Evaluate the usual cockpit or chase view at a fractional tick. Keep the
+## pose, lens and collision sweep, but only full ticks advance the filters.
+func present_car(car: Car, pose: Transform3D, first_person: bool, delta: float) -> void:
+	var yaw := heading
+	var pitch := _pitch
+	var orbit := _orbit
+	var delay := _return_delay
+	var arm := _arm
+	var road := _road_yaw
+	var bend := _bend
+	var height := _road_height
+	var pace := _pace
+	var tilt := _cab_tilt
+	_drive(car, pose, car.camera_info(), first_person, delta)
+	heading = yaw
+	_pitch = pitch
+	_orbit = orbit
+	_return_delay = delay
+	_arm = arm
+	_road_yaw = road
+	_bend = bend
+	_road_height = height
+	_pace = pace
+	_cab_tilt = tilt
+
+
+func _drive(car: Car, pose: Transform3D, info: Dictionary, first_person: bool, delta: float) -> void:
+	var frame := pose.basis.orthonormalized()
 	var motion := Vector2(car.linear_velocity.x, car.linear_velocity.z)
 	var nose := Vector2(-frame.z.x, -frame.z.z)
 	var course := atan2(-nose.x, -nose.y) if nose.length_squared() > 0.01 else heading
@@ -156,7 +183,7 @@ func _drive(car: Car, frame: Basis, info: Dictionary, first_person: bool, delta:
 
 	# Track translation immediately in the road plane. Isolate suspension
 	# travel on Y only, with much less freedom inside the driver's seat.
-	var anchor := car.to_global(info.eye if first_person else info.target)
+	var anchor := pose * Vector3(info.eye if first_person else info.target)
 	var travel := 0.024 if first_person else 0.24
 	var response := lerpf(18.0, 6.0, _pace)
 	if delta > 0.0:
@@ -173,7 +200,7 @@ func _drive(car: Car, frame: Basis, info: Dictionary, first_person: bool, delta:
 		global_transform = Transform3D(facing * Basis(Vector3.RIGHT, _pitch - 0.072), anchor)
 	else:
 		var offset := Vector2(info.distance, info.height)
-		var room := anchor.y - car.global_position.y - 0.24
+		var room := anchor.y - pose.origin.y - 0.24
 		var limit := asin(clampf(room / offset.length(), 0.0, 0.75)) if car.contacts >= 2 else 0.75
 		_vehicle_chase(anchor, offset.length(), offset.angle(), limit, _pace * 0.04, delta)
 

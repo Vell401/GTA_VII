@@ -2,6 +2,7 @@ extends CharacterBody3D
 
 signal piloting_changed(active: bool)
 
+const CarPresentation := preload("res://scripts/game/cars/car_presentation.gd")
 const View := preload("res://scripts/game/player/view.gd")
 const Avatar := preload("res://scripts/game/player/avatar.gd")
 const Access := preload("res://scripts/game/player/access.gd")
@@ -23,6 +24,7 @@ var enabled := true:
 			_jump = 0.0
 			_pilot_keys.clear()
 
+var _presentation := CarPresentation.new()
 var _capsule := CollisionShape3D.new()
 var _avatar := Avatar.new()
 var _reaction := Reaction.new()
@@ -280,6 +282,11 @@ func _pilot_input() -> Dictionary:
 	for code in _pilot_keys:
 		_pilot_keys[code] = false
 	return controls
+
+
+func _process(_delta: float) -> void:
+	if enabled and is_physics_processing() and is_instance_valid(vehicle) and vehicle is View.Car and camera.current:
+		_presentation.show_frame(vehicle, camera, first_person)
 
 
 func _physics_process(delta: float) -> void:
