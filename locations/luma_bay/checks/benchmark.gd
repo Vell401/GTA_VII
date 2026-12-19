@@ -242,6 +242,12 @@ func _travel(game: Session, driving: bool, braking := false) -> bool:
 	key.keycode = KEY_W
 	key.physical_keycode = KEY_W
 	key.pressed = true
+	# Start at a full frame boundary. The usual warmup otherwise hides
+	# the very first acceleration, including work triggered by the input.
+	var launch_at := 0
+	if driving and "--launch" in OS.get_cmdline_user_args():
+		await process_frame
+		launch_at = Time.get_ticks_usec()
 	Input.parse_input_event(key)
 	var brake := InputEventKey.new()
 	brake.keycode = KEY_SPACE
@@ -258,7 +264,7 @@ func _travel(game: Session, driving: bool, braking := false) -> bool:
 			Input.parse_input_event(brake)
 	if braking:
 		physics_frame.connect(manoeuvre)
-	await _measure("brake" if braking else ("drive" if driving else "walk"))
+	await _measure("brake" if braking else ("drive" if driving else "walk"), root, launch_at)
 	if braking:
 		physics_frame.disconnect(manoeuvre)
 		brake.pressed = false
@@ -286,31 +292,38 @@ func _travel(game: Session, driving: bool, braking := false) -> bool:
 	return distance > 1.0 and not game.player.vehicle
 
 
-func _measure(label: String, target: Viewport = root) -> void:
+func _measure(label: String, target: Viewport = root, launch_at := 0) -> void:
 	var viewport := target.get_viewport_rid()
 	RenderingServer.viewport_set_measure_render_time(viewport, true)
-	var warmup := Time.get_ticks_usec()
-	var frames := 0
-	while Time.get_ticks_usec() - warmup < WARMUP_US or frames < 20:
+	var warm_ms := 0
+	if not launch_at:
+		var warmup := Time.get_ticks_usec()
+		var frames := 0
+		while Time.get_ticks_usec() - warmup < WARMUP_US or frames < 20:
+			await process_frame
+			frames += 1
+		warm_ms = (Time.get_ticks_usec() - warmup) / 1000
 		await process_frame
-		frames += 1
-	var warm_ms := (Time.get_ticks_usec() - warmup) / 1000
 	var times := PackedFloat64Array()
 	var cpu := PackedFloat64Array()
 	var gpu := PackedFloat64Array()
 	var steps := PackedInt32Array()
 	var spans := PackedInt64Array()
-	await process_frame
-	var start := Time.get_ticks_usec()
+	var start := launch_at if launch_at else Time.get_ticks_usec()
 	var last := start
 	var previous_ticks := _ticks
 	var first_render := _renders
 	_physics_start = 0
 	var duration := SAMPLE_US * (3 if "--long" in OS.get_cmdline_user_args() else 1)
+	if launch_at:
+		duration += WARMUP_US
+	var launch_frames := 0
 	while last - start < duration or times.size() < 30:
 		await process_frame
 		var now := Time.get_ticks_usec()
 		times.append((now - last) * .001)
+		if launch_at and last - start < WARMUP_US:
+			launch_frames += 1
 		if _trace:
 			# One interval runs from process_frame to the next. The trailing
 			# physics work belongs to the next tick, after the previous draw.
@@ -329,7 +342,10 @@ func _measure(label: String, target: Viewport = root) -> void:
 	var late_with_physics := 0
 	var physics_frames := 0
 	var over_16 := 0
+	var launch_max_ms := 0.0
 	for i in times.size():
+		if i < launch_frames:
+			launch_max_ms = maxf(launch_max_ms, times[i])
 		physics_frames += int(steps[i] > 0)
 		if times[i] > BUDGET_MS:
 			late += 1
@@ -364,6 +380,7 @@ func _measure(label: String, target: Viewport = root) -> void:
 		push_error("Incomplete rendering in %s (%d draws for %d frames)" % [label, rendered, times.size()])
 	print("ISLAND_VIEW ", JSON.stringify({
 		"view": label, "warm_ms": warm_ms, "frames": times.size(),
+		"launch_frames": launch_frames, "launch_max_ms": launch_max_ms,
 		"rendered": rendered, "valid": valid,
 		"target_fps": TARGET_FPS, "over_budget": late, "over_60hz": over_16,
 		"physics_frames": physics_frames, "late_with_physics": late_with_physics,
