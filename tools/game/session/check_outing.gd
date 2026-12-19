@@ -128,6 +128,7 @@ func _run() -> void:
 			DirAccess.remove_absolute(file)
 	if DirAccess.dir_exists_absolute(folder):
 		DirAccess.remove_absolute(folder)
+	await preload("res://tools/game/finish_audio.gd").drain(self)
 	print("OUTING_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))
 	quit(0 if errors.is_empty() else 1)
 

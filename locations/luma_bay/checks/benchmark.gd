@@ -86,6 +86,15 @@ func _stage(label: String, start: int) -> void:
 			"nodes": get_node_count(), "static_mib": OS.get_static_memory_usage() >> 20}))
 
 
+func _ready_to_measure(plan: Document, motion: Document.CityMotion) -> bool:
+	# A missing import can leave the plan title intact and the world empty.
+	# Reject a partial build before sampling any of its cameras.
+	if not plan or not plan.layout or plan.layout.pieces.is_empty() or not motion or motion.rail_services.size() != 2:
+		push_error("Island roads or rail services missing. Check the Godot import log.")
+		return false
+	return true
+
+
 func _editor() -> bool:
 	var app := (load("res://scenes/city_editor.tscn") as PackedScene).instantiate()
 	app.remember_panels = false
@@ -101,6 +110,9 @@ func _editor() -> bool:
 		return false
 	for i in 20:
 		await process_frame
+	if not _ready_to_measure(app.doc, app.motion):
+		app.free()
+		return false
 	if DisplayServer.get_name() != "headless":
 		await _measure("editor", app.viewport)
 		if "--editor-motion" in OS.get_cmdline_user_args():
@@ -121,7 +133,7 @@ func _editor() -> bool:
 	app.modes.open("play_plan")
 	_stage("play", start)
 	var game := app.modes.current as Session
-	if not game:
+	if not game or not game.district or not _ready_to_measure(game.district.plan, game.district.motion):
 		app.free()
 		return false
 	var completed := true
@@ -163,6 +175,9 @@ func _game() -> bool:
 		game.free()
 		return false
 	_stage("build", start)
+	if not game.district or not _ready_to_measure(game.district.plan, game.district.motion):
+		game.free()
+		return false
 	var ok := await _views(game)
 	game.free()
 	return ok
