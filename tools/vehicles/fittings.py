@@ -3,7 +3,7 @@
 from math import cos, hypot, sin, sqrt, tau
 
 from coachwork import side_surface, stripe
-from geometry import _roof_stations, divisions, parametric
+from geometry import _roof_stations, add, cross, divisions, mul, parametric, sub, unit
 
 
 def _mix(a, b, amount):
@@ -314,37 +314,138 @@ def _interior(g, spec):
                    (ax - side * .055, ay + .045, z - .094), .009)
 
 
-def _mirror(g, spec, side):
-    front_z = spec["cabin"][0][0]
-    mz = _mix(front_z, g.header, .63)
-    mount = g.cabin_side(mz + .076, .105, side)
-    x = max(spec["width"] * .5 + .040, abs(mount[0]) + .140)
-    y = mount[1] + .049
-    large = spec["height"] > 1.90
-    w, h = (.122, .078) if large else (.116, .051)
-    g.beam("dark", mount, (side * (x - .048), y - .021, mz + .008), .019)
-    g.beam("paint", (side * (abs(mount[0]) + .024), mount[1] + .007, mount[2] - .014),
-           (side * (x - .052), y - .008, mz + .005), .014)
-    contour = ((-.91, -.52), (-1, .16), (-.78, .77), (-.12, 1),
-               (.73, .79), (1, .29), (.98, -.32), (.65, -.73), (-.28, -.88))
+def _mirror_base(g, z, side=1, rise=0, gap=0):
+    drop = .034 if g.spec["category"] == "classic" else .043
+    return g.side_point(z, g.body(z)[1] - drop + rise, side, gap)
 
-    def ring(z, sx, sy):
-        return [(side * (x + u * w * sx), y + v * h * sy,
-                 mz + z + .018 * u * sx) for u, v in contour]
 
-    rings = [ring(-.123, .16, .30), ring(-.072, .80, .83), ring(-.014, 1, 1),
-             ring(.045, .93, .90), ring(.048, .80, .72)]
-    for k in range(len(rings) - 1):
-        a, b = rings[k:k + 2]
-        for i, (u, v) in enumerate(contour):
+def _mirror_layout(g):
+    """Door mounting point, housing centre and half sizes, measured on the right."""
+    spec = g.spec
+    category = spec["category"]
+    if category == "transit":
+        w, h = .103, .142
+    elif category in ("service", "utility") or spec["height"] > 2.1:
+        w, h = .111, .088
+    elif category in ("suv", "pickup", "van"):
+        w, h = .115, .074
+    elif category in ("supercar", "sport"):
+        w, h = .097, .048
+    elif category == "classic":
+        w, h = .092, .059
+    else:
+        w, h = .105, .059
+
+    # Keep the entire footprint behind the door shut, even on a cab-over.
+    # Sample the pressing below its rolled shoulder, never the glazing.
+    z = max(g.cowl + .176, _mix(g.cowl, g.header, .45))
+    if spec["doors"]:
+        z = max(z, spec["doors"][0] + .111)
+    foot = _mirror_base(g, z)
+    # Allow for flared wings without extending to the tips of service tools.
+    x = max(foot[0] + w + .020, min(spec["width"] * .5 + .040, foot[0] + .194))
+    y = max(g.body(z)[1], g.cabin_side(z, 0)[1]) + h + .033
+    return z, (x, y, foot[2] + .033), w, h
+
+
+def mirror_center(g, side):
+    """Anchor for extra steady bars on truck mirrors."""
+    _, (x, y, z), _, _ = _mirror_layout(g)
+    return side * x, y, z
+
+
+def mirror_stay(g, side, z, y, finish, radius):
+    """Brace a truck's lower mirror to a second boss on the door."""
+    mx, my, mz = mirror_center(g, side)
+    g.cylinder("dark", g.side_point(z, y, side, -.008), g.side_point(z, y, side, .013),
+               2.15 * radius, 8)
+    g.beam(finish, g.side_point(z, y, side, .006),
+           (mx - side * .023, my - .045, mz - .012), radius)
+
+
+def _mirror_arm(g, side, station, center, w, h):
+    x, y, z = _mirror_base(g, station)
+    mx, my, mz = center
+    if g.spec["category"] == "classic":
+        # A low oval gasket clears the painted coachline on the door.
+        section = [(-cos(i * tau / 8), sin(i * tau / 8)) for i in range(8)]
+        length, height, finish = .048, .022, "metal"
+    else:
+        section = ((-1, .06), (-.77, .77), (.48, 1), (.94, .72),
+                   (1, .29), (.16, -.84), (-.53, -1), (-.90, -.59))
+        length, height, finish = .060, .029, "dark"
+
+    def pad(scale, gap):
+        return [_mirror_base(g, station + u * length * scale, side, v * height * scale, gap)
+                for u, v in section]
+
+    # Rotate the section as the arm turns up into the underside of the cap.
+    def neck(cx, cy, cz, dx, dy, depth):
+        return [(side * (cx - dx * v), cy + dy * v, cz + depth * u) for u, v in section]
+
+    pivot = mx - .46 * w
+    rows = [pad(1, -.006), pad(.97, .010),
+            neck(x + .035, y + .011, z, .011, .015, .034),
+            neck(_mix(x, pivot, .76), _mix(y, my - .52 * h, .60), mz - .030, .014, .009, .023),
+            neck(pivot, my - .52 * h, mz - .025, .019, .008, .024)]
+    for k, (a, b) in enumerate(zip(rows, rows[1:])):
+        for i in range(len(section)):
+            j = (i + 1) % len(section)
+            outward = mul(cross(sub(a[j], a[i]), sub(b[i], a[i])), side)
+            g.quad("rubber" if not k else finish, a[i], a[j], b[j], b[i], outward)
+
+
+def mirror_housing(g, side, center, w, h, cap="paint"):
+    """Swept clamshell with a return lip and recessed reflective face."""
+    x, y, z = center
+    if g.spec["category"] == "classic":
+        contour = [(cos(i * tau / 12), sin(i * tau / 12)) for i in range(12)]
+    elif h >= .07:
+        contour = ((1, .45), (.91, .81), (.65, .97), (-.58, 1), (-.88, .91), (-1, .62),
+                   (-1, -.61), (-.90, -.91), (-.64, -1), (.63, -.98), (.91, -.85), (1, -.57))
+    else:
+        contour = ((1, .03), (.94, .42), (.65, .79), (.08, 1), (-.60, .95), (-.91, .73),
+                   (-1, .24), (-.98, -.40), (-.80, -.82), (-.41, -.94), (.47, -.89), (.86, -.63))
+
+    # Sweep the outer edge back and tilt the glass up toward the driver's eye.
+    def ring(depth, scale, tilt):
+        return [(x + side * u * w * scale, y + v * h * scale,
+                 z + depth + (.30 * u * w - .085 * v * h) * scale * tilt) for u, v in contour]
+
+    rings = [ring(-.083, .26, 0), ring(-.061, .76, .25), ring(-.022, .98, .70),
+             ring(.014, 1, 1), ring(.035, .95, 1), ring(.031, .85, 1)]
+    nose = (x, y, z - .086)
+
+    def normal(k, i):
+        row = rings[k]
+        tangent = sub(row[(i + 1) % len(row)], row[i - 1])
+        sweep = sub(rings[k + 1][i], rings[k - 1][i] if k else nose)
+        return mul(unit(cross(tangent, sweep)), side)
+
+    # Continuous highlights across the cap, sharp edges at the recessed glass.
+    normals = [[normal(k, i) for i in range(len(contour))] for k in range(len(rings) - 1)]
+    for k, (a, b) in enumerate(zip(rings, rings[1:])):
+        for i, (_, v) in enumerate(contour):
             j = (i + 1) % len(a)
-            normal = (side * (u + contour[j][0]), v + contour[j][1],
-                      -1 if k < 2 else 1)
-            material = "dark" if k == 3 or v + contour[j][1] < -.75 else "paint"
-            g.quad(material, a[i], a[j], b[j], b[i], normal)
+            if k == 4:
+                g.quad("dark", a[i], a[j], b[j], b[i], (0, 0, 1))
+                continue
+            face = (normals[k][i], normals[k][j], normals[k + 1][j], normals[k + 1][i])
+            material = "dark" if k == 3 or v + contour[j][1] < -1.32 else cap
+            g.quad(material, a[i], a[j], b[j], b[i], add(face[0], face[2]), normals=face)
+    for i, point in enumerate(rings[0]):
+        g.tri(cap, nose, rings[0][i - 1], point, (0, 0, -1),
+              ((0, 0, -1), normals[0][i - 1], normals[0][i]))
     for i in range(1, len(contour) - 1):
-        g.tri("paint", rings[0][0], rings[0][i], rings[0][i + 1], (0, 0, -1))
-        g.tri("chrome", rings[-1][0], rings[-1][i], rings[-1][i + 1], (-side * .14, 0, 1))
+        g.tri("chrome", rings[-1][0], rings[-1][i], rings[-1][i + 1], (0, 0, 1))
+
+
+def _mirror(g, spec, side):
+    station, center, w, h = _mirror_layout(g)
+    _mirror_arm(g, side, station, center, w, h)
+    x, y, z = center
+    cap = "metal" if spec["category"] == "classic" else "paint"
+    mirror_housing(g, side, (side * x, y, z), w, h, cap)
 
 
 def _arch_floor(spec, z):

@@ -1,8 +1,8 @@
 """Nacre Barchetta, a front-engined coastal speedster with individual flyscreens."""
-from math import cos, exp, pi, sin, sqrt, tau
+from math import asin, cos, exp, pi, sin, sqrt, tau
 
 from coachwork import deck_surface, ellipse, end_inset, end_surface, patch, side_surface, stripe
-from geometry import Profile, add, cross, divisions, lerp, mul, parametric, samples, sub, unit
+from geometry import Profile, add, clamp, cross, divisions, lerp, mul, parametric, samples, sub, unit
 
 
 SPEC = dict(
@@ -146,11 +146,16 @@ def _projector(g, side):
         u, v = width * cos(angle), radius * sin(angle)
         return g.deck_point(z + pitch * v + .135 * u, side * (cx + u), height + v)
 
-    angles = samples(0, tau, tau / 24)
+    angles = samples(-pi / 2, 3 * pi / 2, tau / 24)
     previous = None
     for z in divisions(form.z, .11):
+        # Return the pod 4 mm into the bonnet skin around its exposed contour.
+        # A complete elliptical tube would hang below the wheel-well liner.
+        _, _, height, radius, _ = form(z)
+        edge = asin(clamp((-.004 - height) / radius, -1, 1))
         row = []
-        for a in angles:
+        for angle in angles:
+            a = clamp(angle, edge, pi - edge)
             da = sub(rounded(z, a + .001), rounded(z, a - .001))
             dz = sub(rounded(z + .001, a), rounded(z - .001, a))
             row.append((rounded(z, a), unit(mul(cross(da, dz), side))))

@@ -1,12 +1,13 @@
 """Alta R4, a short three-door homologation hatch with pressed box wings."""
 
-from math import atan2, cos, pi, sin
+from math import cos, pi, sin
 
 from coachwork import deck_surface, ellipse, end_inset, end_surface, patch, side_surface, stripe
-from geometry import lerp, samples, smooth
+from geometry import add, cross, lerp, mul, samples, smooth, sub, unit
 
 
 SPEC = dict(
+    external_fenders=True,
     id="alta_rally", name="Alta R4", category="sport",
     length=3.76, width=1.82, height=1.423, radius=.302, tire=.208,
     axles=(-1.160, 1.184), track=1.496, clearance=.163, arch_radius=.350,
@@ -44,33 +45,55 @@ def flank(z, t):
 
 
 def _box_wing(g, axle, side):
-    # The circular turned lip opens into a flat-topped pressing with two mitres.
-    half, rise, diagonal = .503, .467, .775
-    corners = [atan2(diagonal - half, half), atan2(rise, diagonal - rise)]
-    angles = sorted(set(samples(0, pi, pi / 24) + corners + [pi - a for a in corners]))
-    section = [(0, .006), (.085, .047), (.22, .066), (.65, .063), (.94, .012), (1, .003)]
     radius = SPEC["radius"]
+    front = axle == SPEC["axles"][0]
+    rise = .452 if front else .468
+    stem = (radius - g.sill - .004) / g.arch
+    stations = [-stem, -.68 * stem, -.31 * stem, *samples(0, pi, pi / 28),
+                pi + .31 * stem, pi + .68 * stem, pi + stem]
 
-    def row(angle, y_offset=0):
-        xdir, ydir = -cos(angle), sin(angle)
-        edge = min(half / max(.001, abs(xdir)), rise / max(.001, ydir),
-                   diagonal / (abs(xdir) + ydir))
-        points = []
-        for t, depth in section:
-            length = lerp(g.arch + .003, edge, t)
-            points.append(g.side_point(axle + length * xdir, radius + length * ydir + y_offset,
-                                       side, depth))
-        return points
+    def ring(station):
+        angle = min(pi, max(0, station))
+        dz, dy = -cos(angle), sin(angle)
+        hub_y = radius - abs(station - angle) * g.arch
+        leg = smooth(g.sill + .012, radius + .054, hub_y + g.arch * dy)
+        # A fourth-power section keeps a broad, nearly level crown. The rear
+        # shoulder of the front wing has to end ahead of the long door.
+        half = lerp(.493, .398, smooth(.18, .95, dz)) if front else .493
+        edge = ((dz / half) ** 4 + (dy / rise) ** 4) ** -.25
+        mouth = g.arch + lerp(.008, -.009, leg)
+        band = lerp(.053, edge - mouth, leg)
+        skin = abs(g.side_point(axle + mouth * dz, hub_y + mouth * dy, side)[0])
+        stand = .052 + .30 * (g.body(axle)[0] - skin)
+        # The return starts inside the tub, rolls around the mouth and carries
+        # a short flat face before the pressing turns back into the quarter.
+        roll = lerp(.36, 1, leg)
+        section = ((.016 * roll, -.015), (.0015 * roll, .61 * stand), (0, .80 * stand),
+                   (.0045 * roll, .935 * stand), (.23 * band, stand), (.50 * band, .92 * stand),
+                   (.81 * band, .22 * stand), (.94 * band, .035 * stand), (band, -.004))
+        # Carry the rolled section into the rocker intact so the edge keeps
+        # its thickness while the stamping disappears under the sill skin.
+        inset = -(1 - leg) * (.36 * stand + .010)
+        return [g.side_point(axle + (mouth + offset) * dz, hub_y + (mouth + offset) * dy,
+                             side, inset + roll * gap) for offset, gap in section]
 
-    rings = [row(0, g.sill + .014 - radius), *[row(a) for a in angles],
-             row(pi, g.sill + .014 - radius)]
-    for a, b in zip(rings, rings[1:]):
-        for i in range(len(section) - 1):
-            g.quad("paint", a[i], b[i], b[i + 1], a[i + 1], (side, 0, 0))
-    for ring in (rings[0], rings[-1]):
-        for a, b in zip(ring, ring[1:]):
-            g.quad("dark", a, b, (b[0] - side * .065, b[1], b[2]),
-                   (a[0] - side * .065, a[1], a[2]), (0, -1, 0))
+    rings = [ring(station) for station in stations]
+    previous = None
+    for k, points in enumerate(rings):
+        before = rings[max(0, k - 1)]
+        after = rings[min(len(rings) - 1, k + 1)]
+        edges = [unit(sub(b, a)) for a, b in zip(points, points[1:])]
+        normals = []
+        for i, (a, b) in enumerate(zip(before, after)):
+            across = add(edges[max(0, i - 1)], edges[min(i, len(edges) - 1)])
+            normals.append(mul(unit(cross(sub(b, a), across)), -side))
+        if previous:
+            last, last_normals = previous
+            for i in range(len(edges)):
+                ns = last_normals[i], normals[i], normals[i + 1], last_normals[i + 1]
+                g.quad("paint", last[i], points[i], points[i + 1], last[i + 1],
+                       add(ns[0], ns[2]), ns)
+        previous = points, normals
 
 
 def _flank_graphic(g, side):

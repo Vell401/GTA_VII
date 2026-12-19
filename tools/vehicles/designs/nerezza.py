@@ -251,12 +251,29 @@ def _door(g, side):
             return port(u, v, lift)
         parametric(g, "carbon", samples(0, 1, .10), [-1, -.55, 0, .55, 1], vane, lateral)
 
+    front_tip, front_full, rear_full, rear_tip = -.969, -.746, .720, .948
     def rocker(z, t):
         rise = smooth(-.18, .94, z)
-        y = .150 + .023 * rise + (.085 + .031 * rise) * t
-        extent = smooth(-.969, -.746, z) * (1 - smooth(.720, .955, z))
-        return g.side_point(z, y, side, -.003 + extent * ROCKER(t)[0])
-    parametric(g, "carbon", samples(-.969, .955, .080), ROCKER.z, rocker, lateral)
+        height = .085 + .031 * rise
+        tip_height = .09 * height
+        front = smooth(front_tip, front_full, z)
+        rear = 1 - smooth(rear_full, rear_tip, z)
+        extent = front * rear
+        y = .150 + .023 * rise + .43 * height + (t - .43) * lerp(tip_height, height, extent)
+        # Round the narrow ends in side view and keep the exposed lip clear of the paint.
+        tip = tip_height * (front - rear) * (t * (1 - t)) ** .5
+        return g.side_point(z + tip, y, side, .004 + extent * ROCKER(t)[0])
+
+    zs = divisions([front_tip, front_full, rear_full, rear_tip], .039)
+    parametric(g, "carbon", zs, ROCKER.z, rocker, lateral)
+    # Fold all four edges back to the panel, including the small returns beside the arches.
+    ends = ROCKER.z[1:-1]
+    rim = ([rocker(z, 0) for z in zs] + [rocker(zs[-1], t) for t in ends]
+           + [rocker(z, 1) for z in reversed(zs)] + [rocker(zs[0], t) for t in reversed(ends)])
+    for a, b in zip(rim, rim[1:] + rim[:1]):
+        normal = (0, a[2] - b[2], b[1] - a[1])
+        g.quad("carbon", a, b, (b[0] - side * .008, b[1], b[2]),
+               (a[0] - side * .008, a[1], a[2]), normal)
 
 
 def _engine_cover(g):

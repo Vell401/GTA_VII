@@ -1,9 +1,9 @@
 """Tideline Dropside. Forward-control builder's lorry with split timber dropsides."""
 from copy import copy
-from math import sin
+from math import cos, hypot, pi, sin
 
 from coachwork import ellipse, end_inset, end_surface, patch, side_surface, stripe
-from fittings import _plate
+from fittings import _plate, mirror_stay
 from geometry import _glass_bands, _roof_stations, lerp, samples, smooth
 
 
@@ -173,34 +173,88 @@ def _frame(g):
         g.beam(CHANNEL, (.944, .731, z-.019), (.944, .731, z+.019), .008)
 
 
+def _guard_station(angle):
+    """Broad crown of a rolled mudguard and its outward normal in the YZ plane."""
+    s, c = sin(angle), cos(angle)
+    crown = 1 + .32*s*s
+    y, dz = .425 + .408*c*crown, .468*s
+    ny, nz = .468*c, .408*s*(crown - .64*c*c)
+    length = hypot(ny, nz)
+    return y, dz, ny/length, nz/length
+
+
+def _guard_shell(g, side, axle):
+    # Offsets follow the bend, preserving the sheet and its folded edges even
+    # where the front and rear skirts turn vertical.
+    section = ((.708,-.034,CHANNEL), (.708,-.007,IRON), (.716,.002,IRON),
+               (.734,.007,IRON), (.978,.009,IRON), (.998,.006,GALV),
+               (1.013,.001,GALV), (1.022,-.009,IRON), (1.022,-.028,CHANNEL),
+               (1.017,-.036,CHANNEL), (1.011,-.033,CHANNEL), (1.011,-.015,CHANNEL),
+               (.982,-.004,CHANNEL), (.732,-.006,CHANNEL), (.719,-.012,CHANNEL),
+               (.719,-.034,CHANNEL))
+    path = [(.348, -.468, 0, -1)]
+    path.extend(_guard_station(i*pi/32) for i in range(-16, 17))
+    path.append((.390, .468, 0, 1))
+
+    for (x0, d0, mat), (x1, d1, _) in zip(section, section[1:]+section[:1]):
+        width = hypot(x1-x0, d1-d0)
+        nx, radial = side*(d0-d1)/width, (x1-x0)/width
+        last = None
+        for y, dz, ny, nz in path:
+            a = (side*x0, y+d0*ny, axle+dz+d0*nz)
+            b = (side*x1, y+d1*ny, axle+dz+d1*nz)
+            n = (nx, radial*ny, radial*nz)
+            if last:
+                prev_a, prev_b, prev_n = last
+                g.quad(mat, prev_a, prev_b, b, a, n, (prev_n, prev_n, n, n))
+            last = a, b, n
+    outline = [(x, d) for x, d, _ in section]
+    for y, dz, _, nz in (path[0], path[-1]):
+        def cut_end(x, d, gap):
+            return side*x, y-gap, axle+dz+d*nz
+        patch(g, IRON, outline, cut_end, 0, (0, -1, 0), max_step=.36)
+
+
+def _guard_mounts(g, side, axle):
+    # Each stay seats in the inboard fold. Its collar lies below the crown.
+    for angle in (-7*pi/32, 7*pi/32):
+        y, dz, ny, nz = _guard_station(angle)
+        y, z = y-.023*ny, axle+dz-.023*nz
+        g.box(IRON, (side*.550, y-.018, z), (.018, .080, .095), .004)
+        for off in (-.031, .031):
+            g.cylinder(GALV, (side*.558, y-.018, z+off),
+                       (side*.565, y-.018, z+off), .008, 6)
+        g.beam(CHANNEL, (side*.555, y-.025, z), (side*.692, y, z), .012)
+        g.cylinder(IRON, (side*.686, y, z), (side*.714, y, z), .016, 12)
+
+
+def _mudflap(g, side, axle):
+    # The apron laps inside the metal skirt and kicks back slightly at the foot.
+    last = None
+    for y, dz, inset in ((.423, .465, .007), (.405, .465, 0), (.390, .465, 0),
+                         (.218, .477, 0), (.193, .479, 0), (.180, .480, .012)):
+        left, right = side*(.731+inset), side*(.995-inset)
+        z = axle + dz
+        row = [(left, y, z), (right, y, z), (right, y, z-.016), (left, y, z-.016)]
+        if last:
+            for j, normal in enumerate((Z, (side, 0, 0), (0, 0, -1), (-side, 0, 0))):
+                k = (j+1) % len(row)
+                g.quad("rubber", last[j], last[k], row[k], row[j], normal)
+        else:
+            g.quad("rubber", *row, Y)
+        last = row
+    g.quad("rubber", *last, (0, -1, 0))
+    g.box(IRON, (side*.863, .408, axle+.482), (.228, .026, .020), .003)
+    for x in (.784, .942):
+        g.cylinder(GALV, (side*x, .408, axle+.491), (side*x, .408, axle+.497), .0075, 6)
+    g.box("#868f8c", (side*.863, .208, axle+.484), (.220, .022, .017), .003)
+
+
 def _wheel_guard(g, side):
     axle = SPEC["axles"][1]
-    profile = ((-.465, .351), (-.465, .469), (-.412, .627), (-.288, .774),
-               (-.148, .833), (.145, .833), (.296, .777), (.418, .631),
-               (.473, .461), (.473, .347))
-    last = None
-    for dz, y in profile:
-        row = [(side*x, y+dy, axle+dz) for x, dy in
-               ((.717, -.027), (.715, -.006), (.729, .006), (.983, .011),
-                (1.009, .004), (1.025, -.011), (1.025, -.042), (1.005, -.044))]
-        if last:
-            depth = max(-1, min(1, dz/.28))
-            for j, (mat, normal) in enumerate((
-                (CHANNEL, (-side, .12, depth)), (IRON, (-side*.4, 1, depth)),
-                (IRON, (0, 1, depth)), (IRON, (side*.4, 1, depth)),
-                (GALV, (side*.7, 1, depth)), (CHANNEL, (side, .1, depth)),
-                (CHANNEL, (0, -1, -depth)),
-            )):
-                g.quad(mat, last[j], row[j], row[j+1], last[j+1], normal)
-            g.quad(CHANNEL, last[-1], row[-1], row[0], last[0], (0, -1, -depth))
-        last = row
-    for dz in (-.316, .316):
-        g.beam(CHANNEL, (side*.546, .723, axle+dz*.74),
-               (side*.886, .760, axle+dz), .020)
-    flap_z = axle + .474
-    g.box("rubber", (side*.876, .317, flap_z), (.279, .278, .024), .012)
-    g.box(IRON, (side*.876, .434, flap_z+.015), (.260, .033, .011))
-    g.box("#868f8c", (side*.876, .204, flap_z+.014), (.238, .021, .009))
+    _guard_shell(g, side, axle)
+    _guard_mounts(g, side, axle)
+    _mudflap(g, side, axle)
 
 
 def _bed_fittings(g, side):
@@ -443,11 +497,7 @@ def _cab_side(g, side):
             ((1.084, .004), (1.101, .046), (1.123, .052), (1.300, .048), (1.328, .005))]
     for a, b in zip(rail, rail[1:]):
         g.beam(GALV, a, b, .011)
-    mirror_z = lerp(g.cowl, g.header, .63)
-    mount = g.cabin_side(mirror_z+.076, .105, side)
-    mirror_x = max(SPEC["width"]/2+.040, abs(mount[0])+.140)
-    g.beam(IRON, face(-2.598, 1.306, .005),
-           (side*(mirror_x-.059), mount[1]+.027, mirror_z+.006), .011)
+    mirror_stay(g, side, -2.482, 1.326, IRON, .011)
 
 
 def detail(g):

@@ -2,6 +2,7 @@
 from math import cos, pi, sin, tau
 
 from coachwork import ellipse, end_inset, end_surface, patch, side_surface, stripe
+from fittings import mirror_center, mirror_housing
 
 
 SPEC = dict(
@@ -408,13 +409,15 @@ def _cab(g):
             g.box("metal", (side * x, y, z), (.134, .048, depth), .008)
             for dx in (.018, .046):
                 g.box("dark", (side * (x + dx), y + .025, z), (.012, .006, depth - .031))
-        # A braced upright mirror shares the lower wide-angle mirror's arm.
-        mz = g.cowl + (g.header - g.cowl) * .63
-        mx = side * (SPEC["width"] / 2 + .040)
-        g.beam("dark", (mx, 1.735, mz), (mx, 2.081, mz), .017)
-        g.beam("dark", g.cabin_side(mz + .076, .737, side), (mx, 2.065, mz), .017)
-        g.box("dark", (mx, 1.923, mz - .010), (.180, .263, .111), .030)
-        g.box("chrome", (mx, 1.924, mz + .048), (.153, .230, .011), .005)
+        # The upper brace bolts to the painted rail above the side glass.
+        mx, my, mz = mirror_center(g, side)
+        rail = g.header + .038
+        boss = g.cabin_side(rail, .973, side, .020)
+        g.cylinder("dark", g.cabin_side(rail, .973, side, -.008), boss, .020, 10)
+        elbow = (mx, my + .422, mz - .012)
+        g.beam("dark", (mx, my + .060, mz - .012), elbow, .017)
+        g.beam("dark", boss, elbow, .016)
+        mirror_housing(g, side, (mx, my + .251, mz), .094, .133, "dark")
     _registration(g, -1, .634, front(0, .634, .077)[2])
 
 

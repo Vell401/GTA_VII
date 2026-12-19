@@ -1,15 +1,16 @@
 """Agave LX, a long-wheelbase three-row SUV in pearl plum."""
 
-from math import exp
+from math import cos, exp, hypot, pi, sin
 
 from coachwork import end_inset, end_surface, patch, side_surface, stripe
-from geometry import lerp
+from geometry import add, cross, lerp, mul, smooth, sub, unit
 
 
 SPEC = dict(
+    external_fenders=True,
     id="agave_lx", name="Agave LX", category="suv",
     length=5.32, width=2.075, height=1.95, radius=.413, tire=.278, track=1.736,
-    axles=(-1.563, 1.567), clearance=.274, arch_radius=.584, arch_material="rubber",
+    axles=(-1.563, 1.567), clearance=.274, arch_radius=.536, arch_material="rubber",
     paint="#603a56", trim="#a28570", accent="#cbb89c", caliper="#72665c",
     rim=(9, .696, "split"), rim_color="metal",
     seats=(-.345, .635, 1.586), doors=(-1.027, .213, 1.242),
@@ -136,34 +137,57 @@ def _headlamp(g, side):
 
 
 def _arch(g, axle, side):
-    # The common wheel tub sits behind the flat-topped opening. This outer panel
-    # spans the round tub and turns inwards along the actual polygonal cut edge.
-    half_inner = [(.476, .274), (.476, .540), (.457, .641), (.411, .753),
-                  (.332, .865), (.278, .906), (.231, .916), (0, .916)]
-    half_outer = [(.616, .274), (.609, .565), (.585, .679), (.523, .820),
-                  (.397, .976), (.325, 1.019), (.269, 1.031), (0, 1.032)]
-    def arch_ring(half):
-        return [(-z, y) for z, y in half] + list(reversed(half[:-1]))
+    r = g.spec["radius"]
+    knee, flat, bend_z, bend_y = r + .084, .157, .306, .371
+    # Each quarter ellipse meets the upright and the flat crown tangentially.
+    half = [(flat + bend_z, y, 1., 0.) for y in (g.sill - .003, g.sill + .040, r, knee)]
+    for i in range(1, 10):
+        a = i * pi / 18
+        nz, ny = bend_y * cos(a), bend_z * sin(a)
+        length = hypot(nz, ny)
+        half.append((flat + bend_z * cos(a), knee + bend_y * sin(a), nz / length, ny / length))
+    half.append((0., knee + bend_y, 0., 1.))
+    path = [(-z, y, -nz, ny) for z, y, nz, ny in half] + list(reversed(half[:-1]))
 
-    inner, outer = arch_ring(half_inner), arch_ring(half_outer)
-    previous = None
-    for i, ((zi, yi), (zo, yo)) in enumerate(zip(inner, outer)):
-        # Additional stations keep the flat crown seated on the curved shoulder.
-        n = 1 if i == 0 else max(1, round(max(abs(zo - outer[i-1][0]),
-                                               abs(yo - outer[i-1][1])) / .078))
-        for step in range(1, n+1):
-            t = step / n
-            iz, iy = (lerp(a, b, t) for a, b in zip(inner[max(i-1, 0)], (zi, yi)))
-            oz, oy = (lerp(a, b, t) for a, b in zip(outer[max(i-1, 0)], (zo, yo)))
-            row = [g.side_point(axle + lerp(iz, oz, u), lerp(iy, oy, u), side, gap)
-                   for u, gap in ((0, -.098), (0, .019), (.130, .035), (.226, .038),
-                                  (.670, .029), (1, .003))]
-            if previous:
-                inward = (0, min(0, SPEC["radius"] - iy), -iz)
-                g.quad("rubber", previous[0], previous[1], row[1], row[0], inward)
-                for j, mat in enumerate(("rubber", "#494147", "paint", "paint"), 1):
-                    g.quad(mat, previous[j], previous[j+1], row[j+1], row[j], (side, 0, 0))
-            previous = row
+    section = ((0., .008), (.075, .027), (.28, .036), (.69, .020), (1., .006), (1.016, -.008))
+    rows = []
+    for dz, y, nz, ny in path:
+        width = .129 - .010 * ny
+        mouth = g.side_point(axle + dz, y, side)
+        root = g.side_point(axle + dz + nz * width, y + ny * width, side)
+        tyre = (g.track + g.spec["tire"]) * .5
+        lip_x = lerp(abs(mouth[0]), tyre + .016, .72 * smooth(g.sill, r + .065, y))
+
+        # A moulded liner follows the tyre behind the square reveal and turns
+        # back up into the common wheel tub. Its outer edge shares the rolled lip.
+        height = max(0., y - r)
+        radial = hypot(dz, height)
+        row = [(side * x, min(y, r) + height * radius / radial, axle + dz * radius / radial)
+               for radius, x in ((g.arch + .010, g.track * .5 - .018), (r + .038, lip_x - .050))]
+        for u, relief in section:
+            row.append((side * (lerp(lip_x, abs(root[0]), u) + relief),
+                        lerp(y, root[1], u), lerp(mouth[2], root[2], u)))
+        rows.append(row)
+
+    def tangent(line, i):
+        if i == 0:
+            return sub(line[1], line[0])
+        if i == len(line) - 1:
+            return sub(line[i], line[i-1])
+        return add(unit(sub(line[i], line[i-1])), unit(sub(line[i+1], line[i])))
+
+    # Tangents are shared around the entire pressing, including both knees.
+    columns = list(zip(*rows))
+    normals = [[mul(unit(cross(tangent(row, j), tangent(column, i))), side)
+                for j, column in enumerate(columns)] for i, row in enumerate(rows)]
+    materials = ("rubber", "#404247", "#494147", "paint", "paint", "paint", "rubber")
+    for a, b, na, nb in zip(rows, rows[1:], normals, normals[1:]):
+        for j, mat in enumerate(materials):
+            shading = (na[j], nb[j], nb[j+1], na[j+1])
+            g.quad(mat, a[j], b[j], b[j+1], a[j+1], add(shading[0], shading[2]), shading)
+    for row in (rows[0], rows[-1]):
+        for j in range(1, len(row)-1):
+            g.tri("rubber", row[0], row[j], row[j+1], (0, -1, 0))
 
 
 def _board(g, side):

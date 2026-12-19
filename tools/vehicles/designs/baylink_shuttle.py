@@ -23,6 +23,7 @@ FRAME = "#252e32"
 SEAT = "#457e87"
 
 SPEC = dict(
+    external_fenders=True,
     id="baylink_shuttle", name="Baylink Shuttle", category="transit",
     length=7.94, width=2.108, height=3.045, radius=.418, tire=.218, track=1.790,
     axles=(-1.864, 2.300), clearance=.219, arch_radius=.475,
@@ -448,38 +449,80 @@ def _chair(g, x, z, cushion_y, driver=False):
         g.quad("metal",v(7,u,False),v(8,u,False),v(8,u,True),v(7,u,True),(-u,0,0))
 
 
+def _saloon_grade(z):
+    return .323 + .136 * clamp((z - 1.53) / .34) + .080 * clamp((z - 1.87) / .25)
+
+
+def _wheelbox_height(g, z):
+    dz = min(abs(z - axle) for axle in g.spec["axles"])
+    span = g.arch + .024
+    floor = _saloon_grade(z)
+    if dz > span + 1e-7:
+        return floor
+    radius = g.spec["radius"]
+    # Allow for tread rotation, sidewall width at steering lock and full bump.
+    crown = hypot(radius, g.spec["tire"] * .52) + .022
+    return max(floor, radius * 1.27 + crown * sqrt(max(0, 1 - (dz / span) ** 2)))
+
+
+def _saloon_floor(g):
+    front, rear = g.spec["axles"]
+    span = g.arch + .024
+    bounds = (-3.778, front - span, front + span, rear - span, rear + span, 3.824)
+    for start, end, axle in zip(bounds, bounds[1:], (None, front, None, rear, None)):
+        cuts = [start, end, *(z for z in (*g.body.z, 1.53, 1.87, 2.12) if start < z < end)]
+        if axle is not None:
+            cuts.extend(axle - span * cos(i * pi / 20) for i in range(1, 20))
+        stations = divisions(cuts, .40)
+        previous = None
+        for z in stations:
+            floor = _saloon_grade(z)
+            # The front tubs follow the steering sweep. A wider aisle opens
+            # behind them, through the wheelchair bay and between the rear tubs.
+            aisle = lerp(.485, .713, smooth(front + span, rear - span, z))
+            top = _wheelbox_height(g, z) if axle is not None else floor
+            bevel = min(.020, top - floor)
+            width = abs(g.side_point(z, top)[0]) - .022
+            cross_section = ((aisle, floor), (aisle, top - bevel), (aisle + bevel, top), (width, top))
+            rows = {side: [(side * x, y, z) for x, y in cross_section] for side in (-1, 1)}
+            if previous:
+                g.quad("#6b7270", previous[-1][0], previous[1][0], rows[1][0], rows[-1][0], (0, 1, 0))
+                for side, row in rows.items():
+                    old = previous[side]
+                    if axle is not None:
+                        g.quad("carbon", old[0], row[0], row[1], old[1], (-side, 0, 0))
+                        g.quad("carbon", old[1], row[1], row[2], old[2], (-side, 1, 0))
+                    g.quad("carbon" if axle is not None else "#6b7270",
+                           old[2], row[2], row[3], old[3], (0, 1, 0))
+            if axle is not None and z in (stations[0], stations[-1]) and top > floor:
+                facing = (0, 0, -1 if z == stations[0] else 1)
+                edge = abs(g.side_point(z, floor)[0]) - .022
+                for side, row in rows.items():
+                    heel = (side * edge, floor, z)
+                    for a, b in zip(row, row[1:]):
+                        g.tri("carbon", heel, a, b, facing)
+            previous = rows
+
+
 def _saloon(g):
-    stations = [(-3.778,.323),(1.53,.323),(1.87,.459),(2.12,.539),(3.824,.539)]
-    for (a,y0),(b,y1) in zip(stations,stations[1:]):
-        for za,zb in zip(_rows(g,a,b,.50),_rows(g,a,b,.50)[1:]):
-            ya = lerp(y0,y1,(za-a)/(b-a))
-            yb = lerp(y0,y1,(zb-a)/(b-a))
-            wa = abs(g.side_point(za,ya)[0])-.022
-            wb = abs(g.side_point(zb,yb)[0])-.022
-            g.quad("#6b7270",(-wa,ya,za),(wa,ya,za),(wb,yb,zb),(-wb,yb,zb),(0,1,0))
+    _saloon_floor(g)
     for a,b in (FRONT_DOOR,CENTER_DOOR):
         g.box("metal",(.553,.3225,(a+b)/2),(.774,.013,b-a-.096))
         for z in (a+.077,b-.077):
             g.box(GOLD,(.557,.332,z),(.734,.006,.022))
-    for axle in SPEC["axles"]:
-        for side in (-1,1):
-            for a,b in zip(samples(0,pi,.24),samples(0,pi,.24)[1:]):
-                points = [(z,y) for z,y in ((axle-.493*cos(a),.419+.493*sin(a)),
-                                             (axle-.493*cos(b),.419+.493*sin(b)))]
-                (za,ya),(zb,yb) = points
-                x0,x1 = side*.713,side*.975
-                g.quad("carbon",(x0,ya,za),(x1,ya,za),(x1,yb,zb),(x0,yb,zb),(0,1,0))
-                g.quad("carbon",(x0,.322,za),(x0,ya,za),(x0,yb,zb),(x0,.322,zb),(-side,0,0))
     for side,zrows in ((-1,(-1.956,-1.171,-.385,1.780,2.553,3.330)),
                        (1,(-1.862,-1.063,-.261,1.918,2.690,3.419))):
         for z in zrows:
-            high = z>1.49 or min(abs(z-a) for a in SPEC["axles"])<.64
-            y = .980 if high else .799
+            axle = min(g.spec["axles"], key=lambda a: abs(z - a))
+            high = z > 1.49 or abs(z - axle) < .64
+            # Mount the frame to the wheelbox where it lies under the seat.
+            top = _wheelbox_height(g, clamp(axle, z - .23, z + .26))
+            y = max(.980 if high else .799, top + .105)
             xs = (-.739,-.334) if side<0 else (.737,)
             for x in xs:
                 _chair(g,x,z,y)
             g.box("carbon",(side*.645,y-.069,z+.038),(.631 if side<0 else .459,.055,.173))
-            g.beam("metal",(side*.776,.375 if z<1.6 else .55,z+.11),(side*.521,y-.081,z+.046),.022)
+            g.beam("metal",(side*.776,_wheelbox_height(g,z+.11),z+.11),(side*.521,y-.081,z+.046),.022)
     # Folded tip-up seats leave the opposing wheelchair bay and aisle clear.
     for z in (.37,.86):
         g.box(NAVY,(-.918,.974,z),(.078,.452,.422),.031)

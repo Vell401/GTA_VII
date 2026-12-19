@@ -1,5 +1,5 @@
 """Clifftop 4×4, a short coast-road utility with a bolt-on glassfibre hardtop."""
-from math import asin, cos, exp, hypot, pi, sin, sqrt, tau
+from math import asin, copysign, cos, exp, hypot, pi, sin, sqrt, tau
 
 from coachwork import deck_surface, end_inset, end_surface, patch, side_surface, stripe
 from geometry import (Profile, add, cross, divisions, lerp, mul, oriented_normal,
@@ -7,6 +7,7 @@ from geometry import (Profile, add, cross, divisions, lerp, mul, oriented_normal
 
 
 SPEC = dict(
+    external_fenders=True,
     id="clifftop_4x4", name="Clifftop 4×4", category="suv",
     length=3.77, width=1.87, height=1.86, radius=.399, tire=.258,
     axles=(-1.113, 1.005), track=1.543, clearance=.383, arch_radius=.464,
@@ -276,21 +277,51 @@ def _bonnet(g):
 
 
 def _bumper(g, end):
+    half_width, channel_depth = .897, .138
+    wrap = .019 if end > 0 else .061
+
+    def face_z(x):
+        return g.end_point(end, x, .53, .113 - wrap * smooth(.52, .9, abs(x)))[2]
+
+    stations = [-half_width, -.847, -.690, -.438, 0, .438, .690, .847, half_width]
+    if end > 0:
+        stations = divisions([*stations, -.65, -.52, .52, .65], .055)
+    tail_half_width = g.body(g.rear)[0]
     rowset = []
-    for x in (-.897, -.847, -.690, -.438, 0, .438, .690, .847, .897):
+    for x in stations:
         tuck = smooth(.52, .9, abs(x))
         low, high = .415 + .070 * tuck, .590 + .028 * tuck
-        z = g.end_point(end, x, .53, .113 - .061 * tuck)[2]
-        rowset.append([(x, y, z + end * depth) for y, depth in
-                       ((low + .022, -.131), (low, -.085), (low, -.022), (low + .021, 0),
-                        (high - .016, 0), (high, -.019), (high, -.119), (high - .024, -.138))])
+        inner_x = x
+        if end > 0:
+            # The wheel-facing flange turns into the tail panel. The exposed
+            # face retains the full bumper width and the end plate stays planar.
+            inset = (half_width - tail_half_width) * smooth(.65, half_width, abs(x))
+            inner_x -= copysign(inset, x)
+        outer_z, inner_z = face_z(x), face_z(inner_x) - end * channel_depth
+        row = []
+        for y, depth in ((low + .022, .131), (low, .085), (low, .022), (low + .021, 0),
+                         (high - .016, 0), (high, .019), (high, .119), (high - .024, channel_depth)):
+            t = depth / channel_depth
+            row.append((lerp(x, inner_x, t), y, lerp(outer_z, inner_z, t)))
+        rowset.append(row)
     section = [("dark", (0, -1, -end)), ("dark", (0, -1, 0)), ("dark", (0, -.5, end)),
                ("#484b45", (0, 0, end)), ("#5c5f55", (0, .5, end)), ("#5c5f55", (0, 1, 0)),
                ("dark", (0, .4, -end)), ("dark", (0, 0, -end))]
-    for a, b in zip(rowset, rowset[1:]):
-        for i, (mat, normal) in enumerate(section):
-            j = (i + 1) % len(section)
-            g.quad(mat, a[i], b[i], b[j], a[j], normal)
+    for i, (mat, normal) in enumerate(section):
+        j = (i + 1) % len(section)
+        if end < 0:
+            for a, b in zip(rowset, rowset[1:]):
+                g.quad(mat, a[i], b[i], b[j], a[j], normal)
+            continue
+        # Smooth along the rear sweep while retaining the folded channel edges.
+        rail = [row[i] for row in rowset]
+        next_rail = [row[j] for row in rowset]
+        strip = []
+        for k, (a, b) in enumerate(zip(rail, next_rail)):
+            across = sub(b, a)
+            strip.append([(a, oriented_normal(_tangent(rail, k), across, normal)),
+                          (b, oriented_normal(_tangent(next_rail, k), across, normal))])
+        g.sheet(mat, strip, normal)
     for row, side in ((rowset[0], -1), (rowset[-1], 1)):
         for i in range(1, len(row) - 1):
             g.tri("dark", row[0], row[i], row[i + 1], (side, 0, 0))

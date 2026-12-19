@@ -154,6 +154,12 @@ class Geometry:
         self.arch = spec.get("arch_radius", spec["radius"] + 0.045)
         self.track = spec.get("track", spec["width"] - spec["tire"] - 0.06)
         self.front, self.rear = self.body.z[0], self.body.z[-1]
+        # A flared wing follows the local section and clears the tyre.
+        # Fitted extensions already account for this on their own panels.
+        self.external_fenders = spec.get("external_fenders", False)
+        tyre = (self.track + spec["tire"]) * .5
+        self.fenders = [(a, max(tyre + .020, self.body(a)[0]))
+                        for _, _, a in _wells(self, False)]
         self.cowl, self.tailglass = self.cabin.z[0], self.cabin.z[-1]
         lifts = [r[2] - r[1] for r in spec["cabin"]]
         header_rows = [r[0] for r, h in zip(spec["cabin"], lifts) if h >= max(lifts) * 0.76]
@@ -318,15 +324,25 @@ class Geometry:
         # A steep crown needs a more upright return or its cap folds back
         # through the side at the two upper corners.
         x = w * lerp(*FLANK_SECTION(t), smooth(.17, .39, (deck - shoulder) / height))
-        for axle in self.spec["axles"]:
-            dz, dy = z - axle, max(0, y - self.spec["radius"])
-            distance = sqrt(dz * dz + dy * dy) - self.arch
-            x += 0.016 * exp(-((distance - 0.025) / 0.078) ** 2) * sin(pi * t)
         if self.flank:
             x += self.flank(z, t) * sin(pi * t)
+        for axle, crown in self.fenders:
+            dz, dy = z - axle, y - self.spec["radius"]
+            distance = sqrt(dz * dz + max(0, dy) ** 2) - self.arch
+            if self.external_fenders:
+                x += .016 * exp(-((distance - .025) / .078) ** 2) * sin(pi * t)
+            elif distance < .35:
+                # Fair door scallops into a continuous shoulder over the tyre.
+                # The two ends tuck under with the rocker.
+                target = crown - .019 * (1 - dy / self.arch) ** 2
+                target -= .041 * (1 - smooth(-.025, .097, y - self.sill))
+                d = target - x
+                lift = .5 * (d + sqrt(d * d + .014 ** 2))
+                fade = smooth(0, .088, min(shoulder - y, z - self.front, self.rear - z))
+                x += lift * fade * exp(-(max(0, distance) / .119) ** 2)
         depth = self._bumper_z(z, x, y, w, shoulder)
         if depth != z:
-            depth = _fender_depth(self, z, y, depth, x, w, shoulder)
+            depth = _fender_depth(self, z, y, depth, shoulder)
         return side * (x + gap), y, depth
 
     def deck_point(self, z, x, gap=0):
@@ -404,20 +420,20 @@ def parametric(g, mat, axis0, axis1, point, toward):
     g.sheet(mat, grid, toward)
 
 
-def _fender_depth(g, z, y, depth, x, w, shoulder):
+def _fender_depth(g, z, y, depth, shoulder):
     """Keep the plan-view sweep of very short bumpers out of the tyre."""
     at_front = depth > z
     tip, axle = (g.front, g.spec["axles"][0]) if at_front else (g.rear, g.spec["axles"][-1])
     overhang = abs(axle - tip) - g.arch
-    if overhang >= .34 or y >= shoulder:
+    if overhang >= .34 or y >= shoulder or z == tip:
         return depth
     # Preserve the fascia and the deck exactly. Reduce the sweep along the
     # lower wing with a bounded slope so successive stations stay in order.
     r = g.spec["radius"]
-    blend = (1 - smooth(.18, .34, overhang)) * (1 - smooth(r + .16, min(shoulder, r + .47), y))
-    bow = abs(g._bumper_z(tip, x, y, w, shoulder) - tip)
-    bow = lerp(bow, .113 if at_front else .083, clamp(abs(z - tip) / .055))
-    remaining = bow - .81 * abs(z - tip)
+    blend = (1 - smooth(.18, .34, overhang)) * (1 - smooth(r + .21, min(shoulder, r + .52), y))
+    bow = abs(g.side_point(tip, y)[2] - tip)
+    bow = lerp(bow, .108 if at_front else .078, smooth(0, .085, abs(z - tip)))
+    remaining = bow - .89 * abs(z - tip)
     if abs(remaining) < .024:
         remaining = (remaining + .024) ** 2 / .096
     corrected = z + (1 if at_front else -1) * max(0, remaining)
@@ -456,6 +472,13 @@ def body_stations(g, distant=False):
         keys.update((a, b, round(axle - g.arch, 10), round(axle + g.arch, 10)))
         if not distant:
             keys.update((round(a - .045, 10), round(b + .045, 10)))
+            # Support the concave return where the front or rear door
+            # seam crosses it. A long chord can bury the panel line.
+            z = b + .116 if axle < 0 else a - .116
+            doors = g.spec.get("doors", ())
+            if (not g.external_fenders and doors and doors[0] - .18 < z < doors[-1] + .18
+                    and all(abs(z - key) > .025 for key in keys)):
+                keys.add(round(z, 10))
     keys = sorted(z for z in keys if g.front <= z <= g.rear)
     stations = [g.front]
     for a, b in zip(keys, keys[1:]):
@@ -590,64 +613,114 @@ def stitch_rows(g, mat, outward, a, b):
         g.tri(mat, va[1], vb[1], vc[1], outward, (va[2], vb[2], vc[2]))
 
 
-def _wheel_well(g, side, axle, path, distant):
-    """Continue the paint into a rolled bead, rubber return and inner wall."""
+def _arch_lip(g, side, axle, path):
+    """Stamp the lip on a uniform arc, independent of roof and door stations."""
+    from math import atan2
     r = g.spec["radius"]
-    inner = side * (g.track * .5 - g.spec["tire"] * .5 - .048)
     facing = (side, 0, 0)
-    # Radial width and stand-off, from the tyre out to the shared skin.
-    section = ((0, -.004), (.0025, .001), (.007, .0035), (.012, .004),
-               (.019, .001), (.024, 0))
+    # A shallow brow over the tread. Leave separately fitted flares at
+    # their specified radius and the opening full width at hub height.
+    drop = 0 if g.external_fenders else min(.015, .30 * (g.arch - r))
+    # Radial width and stand-off from the turned edge back onto the wing.
+    section = ((0, -.012), (.0008, -.004), (.0035, .001), (.007, .0035),
+               (.0175, .0045), (.024, 0))
+
+    # Order the outer seam and inner lip by angle, extending the arc
+    # length down each upright to share the rocker's support rows.
+    skin = []
+    for z, vertex in path:
+        h = vertex[0][1] - r
+        if h < -1e-8:
+            t = h / g.arch if z < axle else pi - h / g.arch
+        else:
+            t = atan2(max(0, h), axle - z)
+        skin.append((t, *vertex))
+    # A very short leg must turn through the whole rocker roll.
+    pieces = 48 if r - g.sill < .025 else 32
+    angles = ([t for t, *_ in skin if t < 0] + samples(0, pi, pi / pieces) +
+              [t for t, *_ in skin if t > pi])
+    rings, lip, lining = [], [], []
+    for t in angles:
+        a = clamp(t, 0, pi)
+        dz, dy = -cos(a), sin(a)
+        y = r - abs(t - a) * g.arch
+        brow = drop * dy * dy
+        ring = []
+        for width, gap in section:
+            z = axle + (g.arch + width) * dz
+            h = y + (g.arch + width) * dy - (brow if width <= .007 else 0)
+            ring.append(g.side_point(z, h, side, gap))
+        rings.append(ring)
+        f = (h - g.sill) / (g.body(z)[1] - g.sill)
+        lip.append((t, ring[-1], _side_normal(g, z, f, side)))
+        lining.append((ring[0], y + g.arch * dy))
+
+    stitch_rows(g, "paint", facing, lip, skin)
+    grid = []
+    for i, ring in enumerate(rings):
+        before, after = rings[max(0, i - 1)], rings[min(len(rings) - 1, i + 1)]
+        row = []
+        for j, p in enumerate(ring[:-1]):
+            along = sub(after[j], before[j])
+            across = unit(sub(ring[j + 1], p))
+            if j:
+                across = add(across, unit(sub(p, ring[j - 1])))
+            row.append((p, oriented_normal(along, across, facing)))
+        grid.append(row + [lip[i][1:]])
+    # Carry the matte liner round the tight inner turn. Gloss on this
+    # grazing edge breaks into bright specks as the wheel passes the camera.
+    g.sheet("rubber", [row[:3] for row in grid], facing)
+    g.sheet(g.spec.get("arch_material", "paint"), [row[2:] for row in grid], facing)
+    return lining, [path[0][1][0], *reversed(rings[0])], [*rings[-1], path[-1][1][0]]
+
+
+def _wheel_well(g, side, axle, path, distant):
+    """Turn the lip into a lined wheel housing and continue the undertray."""
+    r, half = g.spec["radius"], g.spec["tire"] * .5
+    rear_wall = g.track * .5 - half - .048
+    # Reserve the projected tread and sidewall at full steering lock.
+    # Distant wheels are fixed in the straight-ahead position.
+    front = axle < 0 and not distant
+    inner = g.track * .5 - (.75 * r + .67 * half + .012) if front else rear_wall
     if distant:
-        rings = [[v[0]] for _, v in path]
+        lining = [(v[0], v[0][1]) for _, v in path]
+        start, end = [lining[0][0]], [lining[-1][0]]
     else:
-        # A narrow bridging strip lets the lip follow the wheel at finer
-        # resolution without transmitting its extra stations up to the roof.
-        rings, lip, skin = [], [], []
-        for i, (z, vertex) in enumerate(path):
-            skin.append((i, *vertex))
-            y = vertex[0][1]
-            zz, next_vertex = path[min(i + 1, len(path) - 1)]
-            yy = next_vertex[0][1]
-            count = max(1, ceil(sqrt((zz - z) ** 2 + (yy - y) ** 2) / .046))
-            for j in range(count):
-                dz = lerp(z, zz, j / count) - axle
-                h = lerp(y, yy, j / count)
-                dy = max(0, h - r)
-                radius = sqrt(dz * dz + dy * dy)
-                ring = [g.side_point(axle + (g.arch + w) * dz / radius,
-                                     min(r, h) + (g.arch + w) * dy / radius, side, gap)
-                        for w, gap in section]
-                rings.append(ring)
-                station = axle + (g.arch + .024) * dz / radius
-                t = (ring[-1][1] - g.sill) / (g.body(station)[1] - g.sill)
-                lip.append((i + j / count, ring[-1], _side_normal(g, station, t, side)))
-        stitch_rows(g, "paint", facing, lip, skin)
-        grid = []
-        for i, ring in enumerate(rings):
-            before, after = rings[max(0, i - 1)], rings[min(len(rings) - 1, i + 1)]
-            row = []
-            for j, p in enumerate(ring[:-1]):
-                along = sub(after[j], before[j])
-                across = sub(ring[j + 1], ring[max(0, j - 1)])
-                row.append((p, oriented_normal(along, across, facing)))
-            grid.append(row + [lip[i][1:]])
-        g.sheet(g.spec.get("arch_material", "paint"), grid, facing)
+        lining, start, end = _arch_lip(g, side, axle, path)
 
     tub = []
-    for i, ring in enumerate(rings):
-        p = ring[0]
-        tangent = sub(rings[min(len(rings) - 1, i + 1)][0], rings[max(0, i - 1)][0])
+    for i, (p, y) in enumerate(lining):
+        tangent = sub(lining[min(len(lining) - 1, i + 1)][0], lining[max(0, i - 1)][0])
         n = unit((0, -tangent[2], tangent[1]))
-        # A small draft on the inward return keeps its two bottom corners
-        # distinct on the undertray as well.
-        tub.append((p, (inner, p[1], lerp(p[2], axle, .007)), n))
-    center = (inner, g.sill, axle)
-    for (a, b, n), (c, d, m) in zip(tub, tub[1:]):
+        # On low sports cars the inboard edge of the bonnet can dip below
+        # the crown of the tyre. Taper only that part of the steering pocket.
+        x = inner
+        if front and y > g.deck_point(p[2], x)[1] - .015:
+            lo, x = inner, rear_wall
+            for _ in range(7):
+                mid = .5 * (lo + x)
+                if y > g.deck_point(p[2], mid)[1] - .015:
+                    lo = mid
+                else:
+                    x = mid
+        # Turn the liner up behind the lowered brow to clear the tread
+        # on compression. Fade it into a straight return on the uprights.
+        fold = p
+        if not distant and not g.external_fenders and y > r + .14 * g.arch:
+            rise = (y - r) / g.arch
+            width = .037 * smooth(.10, .48, rise)
+            fold = (p[0] - side * width, y + .022 * smooth(.35, .9, rise), p[2])
+        tub.append((p, fold, (side * x, y, lerp(p[2], axle, .007)), n))
+
+    center = (side * inner, r, axle)
+    facing = (side, 0, 0)
+    for (p, a, b, n), (q, c, d, m) in zip(tub, tub[1:]):
+        if p != a or q != c:
+            g.quad("rubber", p, a, c, q, add(n, m), (n, n, m, m))
         g.quad("rubber", a, b, d, c, add(n, m), (n, n, m, m))
         g.tri("dark", b, d, center, facing)
-    floor = rings[0][::-1] + [tub[0][1], center, tub[-1][1]] + rings[-1]
-    return floor if distant else [path[0][1][0], *floor, path[-1][1][0]]
+    g.tri("dark", tub[-1][2], tub[0][2], center, facing)
+    return start + [tub[0][2], tub[-1][2]] + end
 
 
 def build_fenders(g, distant=False):

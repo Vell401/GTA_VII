@@ -2,10 +2,11 @@
 from math import cos, exp, pi, sin, sqrt
 
 from coachwork import end_inset, end_surface, side_surface, stripe
-from geometry import Profile, lerp, samples
+from geometry import Profile, add, cross, lerp, mul, samples, sub, unit
 
 
 SPEC = dict(
+    external_fenders=True,
     id="saltmarsh", name="Saltmarsh Trail", category="wagon",
     length=4.95, width=1.99, height=1.786, radius=.373, tire=.238,
     axles=(-1.475, 1.435), track=1.657, clearance=.285, arch_radius=.430,
@@ -42,7 +43,6 @@ SPEC = dict(
 
 CAPPING = "#414947"
 TRAY = "#4b5450"
-ARCH_ANGLES = (0, 27, 64, 116, 153, 180)
 
 
 def flank(z, t):
@@ -98,36 +98,57 @@ def _bumpers(g, end):
 
 def _arch(g, axle, side):
     radius = SPEC["radius"]
-    inner, outer = g.arch + .001, g.arch + .105
-    profile = ((0, -.009), (0, .038), (.18, .064), (.70, .062), (.91, .043), (1, .007))
-    faces = ("rubber", "dark", CAPPING, CAPPING, "rubber")
+    inner = g.arch - .003
+    leg = radius - g.sill
+    tread = (g.track + SPEC["tire"]) * .5
+    # Radial position across the moulding, then lateral rise from the wing to
+    # its broad face. The first point turns back behind the steel wheel lip.
+    section = ((.076, 0), (0, .51), (.039, .86), (.15, .983), (.44, 1),
+               (.725, .89), (.937, .35), (1, 0))
+    materials = ("rubber", "rubber", CAPPING, CAPPING, CAPPING, CAPPING, "rubber")
 
-    def row(iz, iy, oz, oy):
-        return [g.side_point(axle + lerp(iz, oz, t), lerp(iy, oy, t), side, gap)
-                for t, gap in profile]
+    def ring(angle, drop):
+        dz, dy = -cos(angle), sin(angle)
+        width = .092 + .0035 * sin(2 * angle) ** 2 - .005 * dy ** 6
+        heel = drop / leg
+        hub_y = radius - drop
+        mid = inner + .44 * width
+        wing = g.side_point(axle + mid * dz, hub_y + mid * dy, side)[0] * side
+        # A separate pressed face spans the swage in the door skin. Its feet
+        # tuck in alongside the rocker as they pass below the wheel centre.
+        face = lerp(tread + .011 + .035 * dy ** 2 - .045 * heel ** 2, wing + .046, .24)
+        row = []
+        for u, rise in section:
+            r = inner + u * width
+            y = hub_y + r * dy + heel ** 2 * (.003 + .010 * u)
+            x, _, z = g.side_point(axle + r * dz, y, side)
+            seat = side * x - (.016 if u < .10 else .006)
+            row.append((side * lerp(seat, face, rise), y, z))
+        return row
 
-    rows = [row(-inner, g.sill, -outer, g.sill + .012)]
-    for a0, a1 in zip(ARCH_ANGLES, ARCH_ANGLES[1:]):
-        a, b = a0 * pi / 180, a1 * pi / 180
-        for i in range(5):
-            t = i / 5
-            theta = lerp(a, b, t)
-            rows.append(row(-inner * cos(theta), radius + inner * sin(theta),
-                            -outer * lerp(cos(a), cos(b), t),
-                            radius + outer * lerp(sin(a), sin(b), t)))
-    rows.extend((row(inner, radius, outer, radius), row(inner, g.sill, outer, g.sill + .012)))
-    for a, b in zip(rows, rows[1:]):
-        for j, mat in enumerate(faces):
-            g.quad(mat, a[j], b[j], b[j + 1], a[j + 1],
-                   (side, (a[j][1] - radius) * .45, (a[j][2] - axle) * .45))
+    drops = (leg, .60 * leg, .25 * leg)
+    rows = ([ring(0, d) for d in drops] + [ring(a, 0) for a in samples(0, pi, pi / 24)] +
+            [ring(pi, d) for d in reversed(drops)])
+    normals = []
+    for i, row in enumerate(rows):
+        before, after = rows[max(0, i - 1)], rows[min(i + 1, len(rows) - 1)]
+        steps = [unit(sub(b, a)) for a, b in zip(row, row[1:])]
+        row_normals = []
+        for j in range(len(row)):
+            across = add(steps[max(0, j - 1)], steps[min(j, len(steps) - 1)])
+            row_normals.append(mul(unit(cross(across, sub(after[j], before[j]))), side))
+        normals.append(row_normals)
+    for i, (a, b) in enumerate(zip(rows, rows[1:])):
+        for j, mat in enumerate(materials):
+            ns = (normals[i][j], normals[i + 1][j], normals[i + 1][j + 1], normals[i][j + 1])
+            g.quad(mat, a[j], b[j], b[j + 1], a[j + 1], add(ns[0], ns[2]), ns)
     for edge in (rows[0], rows[-1]):
         for j in range(1, len(edge) - 1):
             g.tri("rubber", edge[0], edge[j], edge[j + 1], (0, -1, 0))
-    for degrees in ARCH_ANGLES[1:-1]:
-        theta = degrees * pi / 180
-        r = lerp(inner, outer, .57)
-        mount = g.side_point(axle - r * cos(theta), radius + r * sin(theta), side, .060)
-        g.cylinder("dark", mount, (mount[0] + side * .009, mount[1], mount[2]), .012, 6)
+    for index in (4, 9, 15, 20):
+        i = len(drops) + index
+        p, n = rows[i][4], normals[i][4]
+        g.cylinder("dark", add(p, mul(n, -.002)), add(p, mul(n, .0045)), .011, 6)
 
 
 def _rocker(g, side):

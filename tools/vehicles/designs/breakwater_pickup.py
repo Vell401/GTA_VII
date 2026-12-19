@@ -2,6 +2,7 @@
 from math import cos, exp, pi, sin, sqrt
 
 from coachwork import end_inset, end_surface, patch, side_surface, stripe
+from fittings import mirror_stay
 from geometry import Profile, clamp, divisions, lerp, parametric, samples, smooth
 
 
@@ -53,7 +54,16 @@ def flank(z, t):
     draw = smooth(-2.54,-2.36,z) * (1 - smooth(2.42,2.565,z))
     wheel = min(abs(z - axle) for axle in SPEC["axles"])
     blister = .018 * (1 - smooth(.34,.73,wheel)) * smooth(.32,.68,t)
-    return draw * (shoulder - hollow + blister)
+    width = draw * (shoulder - hollow + blister)
+    if .471 < z < 2.491:
+        # Form the shallow bedside swage in the same sheet as the wheel lip.
+        # Its centreline meets each straight run with zero slope and curvature.
+        q2 = ((z - REAR_AXLE) / .70) ** 2
+        arch = max(0.0, 1.0 - q2) ** 3 * (1.0 + q2)
+        center = .315 + .317 * arch
+        fade = smooth(.471, .635, z) * (1 - smooth(2.315, 2.491, z))
+        width += .011 * fade * exp(-((t - center) / .12) ** 2)
+    return width
 
 
 def _rect(w, h, corner):
@@ -354,19 +364,6 @@ def _front(g):
 
 def _side_detail(g, side):
     outward,face = (side,0,0),side_surface(g,side)
-    # An outward-drawn bedside pressing rises around the rear wheel and
-    # feathers into the vertical end pillars.
-    def pressing(z, v):
-        dz = abs(z-REAR_AXLE)/.618
-        bottom = .539 + .304*max(0,1-dz*dz)**.82
-        y = lerp(bottom,.900+.008*smooth(.7,2.3,z),v)
-        fade = smooth(.471,.551,z)*(1-smooth(2.402,2.491,z))
-        height = .030*smooth(0,.23,v)*(1-smooth(.70,1,v))
-        return face(z,y,.002+fade*height)
-    zs = divisions([.471,.510,.551,REAR_AXLE-.618,REAR_AXLE-.53,REAR_AXLE-.40,
-                    REAR_AXLE-.22,REAR_AXLE,REAR_AXLE+.22,REAR_AXLE+.4,
-                    REAR_AXLE+.53,REAR_AXLE+.618,2.402,2.446,2.491],.19)
-    parametric(g,"paint",zs,[0,.09,.19,.23,.47,.70,.84,.945,1],pressing,outward)
     # Bright aluminum moulding contains a warm enamel insert; gaps follow the
     # shut lines of both doors and the joint at the back of the cab.
     for start,end in ((-2.484,-1.077),(-1.059,.188),(.205,.366),(.435,2.466)):
@@ -396,15 +393,11 @@ def _side_detail(g, side):
         if last:
             g.quad("metal",*last,row[1],row[0],outward)
         last=row
-    mz = lerp(g.cowl,g.header,.63)
-    mount = g.cabin_side(mz+.076,.105,side)
-    mx = max(SPEC["width"]*.5+.040,abs(mount[0])+.140)
-    g.beam("metal",face(-.852,1.077,.007),
-           (side*(mx-.040),mount[1]+.021,mz-.015),.008)
+    mirror_stay(g, side, -.810, 1.077, "metal", .008)
     if side < 0:
         loop = [(z+.817,y+.841) for z,y in _rect(.083,.063,.013)]
-        stripe(g,"dark",loop,.008,face,.031,outward,closed=True)
-        stripe(g,"metal",[(.870,.844),(.883,.844)],.006,face,.034,outward)
+        stripe(g,"dark",loop,.008,face,.004,outward,closed=True,max_step=.045)
+        stripe(g,"metal",[(.870,.844),(.883,.844)],.006,face,.007,outward)
     # Flexible rear apron, riveted to the frame behind the tyre.
     g.box("rubber",(side*.853,.354,2.071),(.218,.330,.021),.008)
     g.box("metal",(side*.853,.208,2.086),(.197,.017,.014),.004)

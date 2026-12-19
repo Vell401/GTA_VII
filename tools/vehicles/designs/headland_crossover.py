@@ -7,6 +7,7 @@ from geometry import Profile, divisions, lerp, parametric, samples
 
 
 SPEC = dict(
+    external_fenders=True,
     id="headland_crossover", name="Headland Crossover", category="suv",
     length=4.38, width=1.89, height=1.71, radius=.354, tire=.225,
     axles=(-1.361, 1.359), track=1.610, clearance=.211, arch_radius=.402,

@@ -2,7 +2,7 @@
 from math import cos, exp, pi, sin, sqrt, tau
 
 from coachwork import deck_surface, ellipse, end_inset, end_surface, side_surface, stripe
-from geometry import Profile, divisions, lerp, parametric, samples
+from geometry import Profile, divisions, lerp, oriented_normal, parametric, samples, sub
 
 
 IVORY = "#f4efdf"
@@ -13,6 +13,7 @@ BED_FRONT, BED_BACK, BED_EDGE = .711, 2.500, .790
 FLOOR = .859
 
 SPEC = dict(
+    external_fenders=True,
     id="tidepool", name="Tidepool Patrol", category="service",
     length=5.34, width=2.045, height=2.304, radius=.418, tire=.265,
     axles=(-1.569, 1.588), track=1.727, clearance=.358, arch_radius=.487,
@@ -116,6 +117,40 @@ def _fascias(g):
     g.box("metal",rear(0,1.195,.033),(.151,.016,.018),.005)
 
 
+def _wheel_arch(g, axle, side):
+    radius = g.spec["radius"]
+    # Match the rolled wheel opening. Only the last 24 mm of each leg turn
+    # back into the rocker, where two support rows describe the rounded toe.
+    toe = .024
+    leg = [(g.sill + rise - radius) / g.arch for rise in (0, .006, toe)]
+    path = leg + samples(0, pi, pi / 32) + [pi - t for t in reversed(leg)]
+    section = (0, .25 * pi, .46 * pi, .65 * pi, .83 * pi, pi)
+    facing = (side, 0, 0)
+
+    def skin(t, u):
+        angle = min(pi, max(0, t))
+        stem_y = radius - g.arch * abs(t - angle)
+        height = min(1, max(0, (stem_y - g.sill) / toe))
+        roll = sqrt(height * (2 - height))
+        width = .0355 - .032 * lerp(.84, 1, roll) * cos(u)
+        lip = lerp(.001, .0025, (1 - cos(u)) * .5)
+        depth = lerp(-.002, lip + .0255 * sin(u), roll)
+        radial = g.arch + width
+        return g.side_point(axle - radial * cos(angle), stem_y + radial * sin(angle), side, depth)
+
+    # Both material joints use the same tangent across the elliptical section.
+    grid = []
+    for t in path:
+        row = []
+        for u in section:
+            along = sub(skin(min(path[-1], t + .0007), u), skin(max(path[0], t - .0007), u))
+            across = sub(skin(t, min(pi, u + .0007)), skin(t, max(0, u - .0007)))
+            row.append((skin(t, u), oriented_normal(along, across, facing)))
+        grid.append(row)
+    for material, a, b in (("dark", 0, 1), (RAIL, 1, 3), ("rubber", 3, 5)):
+        g.sheet(material, [row[a:b + 1] for row in grid], facing)
+
+
 def _bodywork(g):
     # A stepped shear stripe stays above the tires and breaks at each door seal.
     wave = Profile([(-2.486,1.050,.036),(-1.591,1.068,.060),(-1.079,1.036,.068),
@@ -141,16 +176,7 @@ def _bodywork(g):
             path = [(-.329+.087*cos(a),1.098+.087*sin(a)) for a in angles]
             stripe(g,IVORY if i%2 else "accent",path,.031,flank_surface,.012,(side,0,0))
         for axle in SPEC["axles"]:
-            profile = ((.004,.003),(.012,.024),(.046,.026),(.066,.004))
-            def eyebrow(angle, turn):
-                return [g.side_point(axle-(g.arch+w)*cos(angle),
-                                     g.sill if turn else SPEC["radius"]+(g.arch+w)*sin(angle),
-                                     side,depth) for w,depth in profile]
-            rows = [eyebrow(0,True),*[eyebrow(a,False) for a in samples(0,pi,pi/20)],
-                    eyebrow(pi,True)]
-            for left,right in zip(rows,rows[1:]):
-                for j,mat in enumerate(("dark",RAIL,"rubber")):
-                    g.quad(mat,left[j],right[j],right[j+1],left[j+1],(side,0,0))
+            _wheel_arch(g, axle, side)
 
         for z in (-.742,.267):
             g.beam("metal",(side*.841,.412,z),(side*.990,.342,z),.026)

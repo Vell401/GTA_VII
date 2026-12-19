@@ -1,11 +1,11 @@
 """Surfside Microbus, a split-screen beach coach with a rear-mounted engine."""
-from math import hypot, sqrt
+from math import acos, cos, hypot, sin, sqrt
 
 from coachwork import ellipse, end_inset, end_surface, patch, side_surface, stripe
 from fittings import build_fittings
 from geometry import (Geometry, Profile, _roof_normal, _roof_stations, _window_heights,
                       _window_normal, body_stations, build_deck, build_ends, build_fenders,
-                      canopy_top, cross, lerp, smooth, stitch_rows, sub, unit)
+                      canopy_top, cross, lerp, samples, smooth, stitch_rows, sub, unit)
 
 
 SPEC = dict(
@@ -313,12 +313,18 @@ def _saloon(g):
         g.beam("chrome", (-.546, sill + .156, z + .324), (.546, sill + .156, z + .324), .011)
 
     side = side_surface(g, 1)
-    for z in (-.458, .113):
-        stripe(g, "dark", [(z, .334), (z, .990), (z, 1.14), (z, 1.26)], .010,
-               side, .012, (1, 0, 0))
-    threshold = [(-1.055, .653), (-.978, .581), (-.899, .474), (-.848, .334),
-                 (-.790, .320), (.072, .320), (.113, .334)]
-    stripe(g, "dark", threshold, .010, side, .008, (1, 0, 0))
+    for z, foot in ((-.458, .320), (.113, .334)):
+        stripe(g, "dark", [(z, foot), (z, .990), (z, 1.14), (z, 1.26)], .006,
+               side, .0038, (1, 0, 0))
+    # Continue the cab door shutline around the aft quadrant of the front wheel.
+    axle = g.spec["axles"][0]
+    seam_radius = g.arch + .032
+    door_corner = g.spec["doors"][-1] - .037
+    start_angle = acos((door_corner - axle) / seam_radius)
+    threshold = [(axle + seam_radius * cos(t), g.spec["radius"] + seam_radius * sin(t))
+                 for t in samples(start_angle, 0., .075)]
+    threshold.extend(((-.790, .320), (.072, .320), (.113, .334)))
+    stripe(g, "dark", threshold, .006, side, .0038, (1, 0, 0))
     for z in (-.539, -.381):
         g.beam("chrome", side(z - .036, 1.019, .025), side(z + .035, 1.023, .025), .010)
         g.cylinder("metal", side(z, 1.020, .003), side(z, 1.020, .026), .015, 10)

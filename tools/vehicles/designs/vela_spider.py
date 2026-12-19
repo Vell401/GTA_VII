@@ -209,18 +209,31 @@ def _inlet(g, side):
                 return skin(u, v + lerp(a, b, t), lerp(d0, d1, t))
             parametric(g, "carbon", samples(-.24, end, .20), (0, 1), vane, outward)
 
-    # A folded, outward-flared sill joins the front sill cut to the scoop.
-    last = None
-    for z, expansion, crest in ((-.953, .008, .205), (-.864, .033, .218),
-                                (-.612, .041, .215), (-.237, .044, .218),
-                                (.138, .046, .245), (.420, .043, .283),
-                                (.690, .033, .303), (.912, .009, .254)):
-        row = [face(z, crest, .002), face(z, crest - .040, expansion * .83),
-               face(z, .160, expansion), face(z, .139, .002)]
-        if last:
-            for j, mat in enumerate(("paint", "carbon", "dark")):
-                g.quad(mat, last[j], row[j], row[j + 1], last[j + 1], outward)
-        last = row
+
+def _sill(g, side):
+    profile = Profile([(-.953, .008, .205), (-.864, .033, .218),
+                       (-.612, .041, .215), (-.237, .044, .218),
+                       (.138, .046, .245), (.420, .043, .283),
+                       (.690, .033, .303), (.912, .009, .254)])
+    start, end = profile.z[0], profile.z[-1]
+    stations = divisions([*profile.z, start + .065, end - .065], .040)
+    bands = (("paint", (0, 1)), ("paint", (0, .5, 1)),
+             ("carbon", (0, .6, 1)), ("dark", (0, 1)))
+    for band, (material, across) in enumerate(bands):
+        def skin(z, t):
+            flare, crest = profile(z)
+            # The upper return meets the body along the crest. Both ends of
+            # the moulding tuck under their wings before the wheel openings.
+            reveal = smooth(start, start + .065, z) * (1 - smooth(end - .065, end, z))
+            bottom = lerp(g.sill + .002, .139, reveal)
+            heights = (crest + .0025, crest, crest - .040, .160, bottom)
+            offsets = (-.005, .004, .83 * flare, flare, .002)
+            blend = t * t * (2 - t) if band == 1 else t
+            gap = lerp(offsets[band], offsets[band + 1], blend)
+            y = lerp(heights[band], heights[band + 1], t)
+            return g.side_point(z, y, side, gap - .018 * (1 - reveal))
+
+        parametric(g, material, stations, across, skin, (side, 0, 0))
 
 
 def _nose(g, side):
@@ -377,6 +390,7 @@ def detail(g):
         _fairing(g, side)
         _roll_hoop(g, side)
         _inlet(g, side)
+        _sill(g, side)
         _nose(g, side)
         _bonnet(g, side)
         _tail(g, side)
