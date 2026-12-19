@@ -50,6 +50,12 @@ func _run() -> void:
 			command = {"lift": 1.0} if body.flight_info().rotorcraft else {"throttle": 1.0, "pitch": 1.0}
 		for i in 240:
 			body.drive(command, 1.0 / 60.0)
+		if body is Air:
+			var turbine: AudioStreamPlayer = body.sound._compressor
+			_check(turbine and turbine.playing and turbine.bus == BUS, id + " turbine follows aircraft bus")
+			_check(turbine.stream != body.sound._detail.stream, id + " independent compressor")
+		for layer: AudioStreamPlayer in body.sound._engine.get_children():
+			_check(layer.bus == BUS, id + " extra layers routed through capture")
 		var moving := await _peak()
 		_check(moving > 0.001 and moving < 0.48, "%s level %.4f" % [id, moving])
 		paused = true
@@ -57,6 +63,8 @@ func _run() -> void:
 		_check(muted < 0.0001, "%s paused %.5f" % [id, muted])
 		paused = false
 		_check(await _peak() > 0.001, id + " resumed")
+		if body is Train:
+			_check_seams(body.sound)
 		body.set_driver(false)
 		var stopped := await _peak()
 		_check(stopped < 0.0001, "%s disembarked %.5f" % [id, stopped])
@@ -67,6 +75,21 @@ func _run() -> void:
 	AudioServer.remove_bus(bus)
 	print("TRANSIT_AUDIO_CHECK ", JSON.stringify({"checks": _checks, "errors": _failures}))
 	quit(0 if _failures.is_empty() else 1)
+
+
+func _check_seams(sound: RefCounted) -> void:
+	# Two axles 1.02 m apart traverse the first joint 23.3 m from the stop.
+	sound.track([0.0, 360.0, 820.0], Train.CAR_SPACING)
+	var voices: int = sound._engine.get_child_count()
+	var first := 23.3 - Train.CAR_SPACING - 2.8
+	for i in 12:
+		sound.mix_rail(1.0 / 60, .5, first - 1.1 + .2 * i, false)
+	_check(sound._engine.get_child_count() == voices + 2, "Two impacts for one bogie")
+	# Resetting the path or wrapping at the line boundary is silent.
+	sound.track([0.0, 360.0, 820.0], Train.CAR_SPACING)
+	sound.mix_rail(1.0 / 60, .5, 819.8, false)
+	sound.mix_rail(1.0 / 60, .5, .1, false)
+	_check(sound._engine.get_child_count() == voices + 2, "No simultaneous hits at route wrap")
 
 
 func _peak() -> float:

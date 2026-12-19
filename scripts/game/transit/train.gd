@@ -28,6 +28,7 @@ var _panels: Array[CollisionShape3D] = []
 func configure(model_id: String) -> void:
 	assert(model_id == "ocean_line_train")
 	sound = TransitAudio.new(self, "rail", model_id)
+	sound.track(STOPS, CAR_SPACING)
 	model = OceanLine.instantiate()
 	add_child(model)
 	for z: float in [-CAR_SPACING, 0.0, CAR_SPACING]:
@@ -97,8 +98,7 @@ func drive(controls: Dictionary, delta: float) -> void:
 		return
 	var throttle: float = controls.get("throttle", 0.0)
 	var brake: bool = controls.get("brake", false)
-	sound.mix_motion(delta, _speed / MAX_SPEED, 0.0)
-	sound.joint(distance)
+	sound.mix_rail(delta, _speed / MAX_SPEED, distance, _reverse)
 	if is_zero_approx(_speed):
 		if (distance == STOPS.front() and throttle < 0.0) or (distance == STOPS.back() and throttle > 0.0):
 			throttle = 0.0

@@ -171,7 +171,8 @@ func drive(controls: Dictionary, delta: float) -> void:
 		velocity = velocity.slide(normal.normalized()) * 0.62 if normal.length_squared() > 0.01 else Vector3.ZERO
 		_turn_rate *= 0.35
 	_update_trim(delta, top)
-	sound.mix_motion(delta, velocity.length() / top, 0.0 if brake else absf(throttle))
+	sound.mix_marine(delta, velocity.length() / top, 0.0 if brake else throttle,
+			_turn_rate / deg_to_rad(_hull.turn), _wave_phase)
 
 
 func _update_trim(delta: float, top: float) -> void:

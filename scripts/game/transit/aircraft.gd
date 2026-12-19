@@ -236,11 +236,14 @@ func drive(controls: Dictionary, delta: float) -> void:
 		_update_gear(dt)
 		_move(pose, dt)
 	if _gear:
-		sound.gear(_gear.moving() and not _crashed, _gear.target == 0.0)
+		sound.gear(delta, _gear.moving() and not _crashed, _gear.target == 0.0)
 	_trim_surfaces()
 	_spin(delta)
-	sound.mix_motion(delta, velocity.length() / _frame.speed, _rotor.power if _rotorcraft else _engine,
-			_engine, grounded)
+	if _rotorcraft:
+		sound.mix_rotor(delta, velocity.length() / _frame.speed, _engine, _rotor.power, _altitude, velocity.y)
+	else:
+		sound.mix_jet(delta, velocity.length() / _frame.speed, _engine, grounded,
+				velocity.dot(global_basis.x), velocity.dot(global_basis.y))
 
 
 func _target_pose(attitude: Basis, dt: float) -> Transform3D:
