@@ -5,6 +5,7 @@ extends SceneTree
 ## that same path and the default measures a standalone session.
 const Document := preload("res://tools/city_editor/document.gd")
 const Session := preload("res://scripts/game/session.gd")
+const TrafficVisibility := preload("res://locations/luma_bay/checks/traffic_visibility.gd")
 const PLAN := "res://locations/luma_bay/island.json"
 const VIEWS := [
 	["avenue", Vector3(272, 1.8, -6.8), Vector3(160, 6, -3)],
@@ -14,10 +15,40 @@ const VIEWS := [
 ]
 const WARMUP_US := 1500000
 const SAMPLE_US := 3000000
+const TARGET_FPS := 165
+const BUDGET_MS := 1000.0 / TARGET_FPS
+var _ticks := 0
+var _renders := 0
+var _valid := true
+var _observed := 0
+var _over_budget := 0
+var _trace := false
+var _pre_draw := 0
+var _post_draw := 0
+var _physics_start := 0
+var _sweep_start := 0
+var _sweep: Node
 
 
 func _initialize() -> void:
+	_trace = "--trace" in OS.get_cmdline_user_args()
+	physics_frame.connect(_tick)
+	if _trace:
+		RenderingServer.frame_pre_draw.connect(func(): _pre_draw = Time.get_ticks_usec())
+	RenderingServer.frame_post_draw.connect(_drawn)
 	_run.call_deferred()
+
+
+func _tick() -> void:
+	_ticks += 1
+	if _trace and not _physics_start:
+		_physics_start = Time.get_ticks_usec()
+
+
+func _drawn() -> void:
+	_renders += 1
+	if _trace:
+		_post_draw = Time.get_ticks_usec()
 
 
 func _run() -> void:
@@ -29,13 +60,24 @@ func _run() -> void:
 	print("ISLAND_RUN ", JSON.stringify({
 		"godot": Engine.get_version_info().string, "cpu": OS.get_processor_name(),
 		"renderer": "headless" if headless else RenderingServer.get_current_rendering_method(),
+		"driver": RenderingServer.get_current_rendering_driver_name(),
+		"worker_limit": ProjectSettings.get_setting("threading/worker_pool/max_threads"),
 		"gpu": RenderingServer.get_video_adapter_name(), "size": str(root.size),
 		"vsync": DisplayServer.window_get_vsync_mode(), "max_fps": Engine.max_fps,
 	}))
-	var from_editor := headless or "--from-editor" in OS.get_cmdline_user_args()
+	var options := OS.get_cmdline_user_args()
+	var from_editor := headless or "--from-editor" in options or "--editor-motion" in options
 	var ok: bool = await _editor() if from_editor else await _game()
+	ok = ok and _valid
+	if not headless:
+		print("ISLAND_BUDGET ", JSON.stringify({"valid": ok and _observed > 0,
+				"target_fps": TARGET_FPS, "frames": _observed, "over_budget": _over_budget,
+				"met": ok and _observed > 0 and _over_budget == 0}))
 	if not ok:
 		push_error("Island benchmark could not finish the scenario")
+	if "--require-165" in options and (_over_budget or not _observed):
+		push_error("Frame-time target was not met")
+		ok = false
 	quit(0 if ok else 1)
 
 
@@ -61,6 +103,20 @@ func _editor() -> bool:
 		await process_frame
 	if DisplayServer.get_name() != "headless":
 		await _measure("editor", app.viewport)
+		if "--editor-motion" in OS.get_cmdline_user_args():
+			# Pass the real camera updates through navigation and the editor
+			# overlays. This includes LOD changes, picking and live traffic.
+			var eye: Vector3 = app.camera.global_position
+			var focus: Vector3 = eye - app.camera.global_basis.z * 300.0
+			_sweep = app.navigation
+			_sweep_start = Time.get_ticks_usec()
+			process_frame.connect(_orbit)
+			await _measure("editor_motion", app.viewport)
+			process_frame.disconnect(_orbit)
+			_sweep = null
+			app.navigation.frame_from(eye, focus)
+			for i in 12:
+				await process_frame
 	start = Time.get_ticks_msec()
 	app.modes.open("play_plan")
 	_stage("play", start)
@@ -79,9 +135,18 @@ func _editor() -> bool:
 	for i in 10:
 		await process_frame
 	ok = ok and app.visible and not app.modes.current
+	if ok and _valid and DisplayServer.get_name() != "headless" and "--traffic" in OS.get_cmdline_user_args():
+		ok = await TrafficVisibility.new().verify(app.motion, app.camera, "editor")
 	app.free()
 	print("ISLAND_RETURN ", ok)
 	return ok and completed
+
+
+func _orbit() -> void:
+	var seconds := (Time.get_ticks_usec() - _sweep_start) * .000001
+	var focus := Vector3(130, 23, -100)
+	var radial := Vector3(216, 77, 206).rotated(Vector3.UP, sin(seconds * 1.08) * .66)
+	_sweep.frame_from(focus + radial, focus)
 
 
 func _game() -> bool:
@@ -128,7 +193,13 @@ func _views(game: Session) -> bool:
 			return false
 		if "--walk" in options:
 			game.return_home()
-			return await _travel(game, false)
+			if not await _travel(game, false):
+				return false
+	if _valid and "--traffic" in options:
+		game.return_home()
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		game.player.set_physics_process(false)
+		return await TrafficVisibility.new().verify(game.district.motion, camera, "play")
 	return true
 
 
@@ -158,7 +229,7 @@ func _travel(game: Session, driving: bool) -> bool:
 		return false
 	var distance := start.distance_to(subject.global_position)
 	var result := {"start": str(start), "end": str(subject.global_position),
-			"distance_m": distance, "chart_redraws": redraws[0]}
+			"distance_m": distance, "background_redraws": redraws[0]}
 	if driving:
 		if game.player.vehicle != subject:
 			return false
@@ -181,23 +252,76 @@ func _measure(label: String, target: Viewport = root) -> void:
 	var times := PackedFloat64Array()
 	var cpu := PackedFloat64Array()
 	var gpu := PackedFloat64Array()
+	var steps := PackedInt32Array()
+	var spans := PackedInt64Array()
 	await process_frame
 	var start := Time.get_ticks_usec()
 	var last := start
-	while last - start < SAMPLE_US or times.size() < 30:
+	var previous_ticks := _ticks
+	var first_render := _renders
+	_physics_start = 0
+	var duration := SAMPLE_US * (3 if "--long" in OS.get_cmdline_user_args() else 1)
+	while last - start < duration or times.size() < 30:
 		await process_frame
 		var now := Time.get_ticks_usec()
 		times.append((now - last) * .001)
+		if _trace:
+			# One interval runs from process_frame to the next. The trailing
+			# physics work belongs to the next tick, after the previous draw.
+			spans.append(_pre_draw - last)
+			spans.append(_post_draw - _pre_draw)
+			spans.append((_physics_start if _physics_start else now) - _post_draw)
+			spans.append(now - _physics_start if _physics_start else 0)
+			_physics_start = 0
+		steps.append(_ticks - previous_ticks)
+		previous_ticks = _ticks
 		last = now
 		if times.size() % 10 == 0:
 			cpu.append(RenderingServer.viewport_get_measured_render_time_cpu(viewport))
 			gpu.append(RenderingServer.viewport_get_measured_render_time_gpu(viewport))
+	var late := 0
+	var late_with_physics := 0
+	var physics_frames := 0
+	var over_16 := 0
+	for i in times.size():
+		physics_frames += int(steps[i] > 0)
+		if times[i] > BUDGET_MS:
+			late += 1
+			late_with_physics += int(steps[i] > 0)
+		if times[i] > 1000.0 / 60.0:
+			over_16 += 1
+	_observed += times.size()
+	_over_budget += late
+	if _trace:
+		var path := "res://.godot/luma-bay-%s.csv" % label
+		var trace := FileAccess.open(path, FileAccess.WRITE)
+		if trace:
+			trace.store_csv_line(["frame", "elapsed_us", "physics_ticks", "before_draw_us",
+					"draw_us", "after_draw_us", "physics_us"])
+			for i in times.size():
+				trace.store_csv_line([str(i), str(roundi(times[i] * 1000.0)), str(steps[i]),
+						str(spans[4*i]), str(spans[4*i+1]), str(spans[4*i+2]), str(spans[4*i+3])])
+			trace.close()
+		else:
+			push_error("Cannot write frame times to " + path)
+			_valid = false
 	times.sort()
 	cpu.sort()
 	gpu.sort()
+	# A minimized or occluded window can still run the main loop, returning
+	# stale viewport counters. Never present those iterations as rendered FPS.
+	var rendered := _renders - first_render
+	var valid := rendered == times.size() and target.get_render_info(
+			Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME) > 0
+	if not valid:
+		_valid = false
+		push_error("Incomplete rendering in %s (%d draws for %d frames)" % [label, rendered, times.size()])
 	print("ISLAND_VIEW ", JSON.stringify({
 		"view": label, "warm_ms": warm_ms, "frames": times.size(),
-		"fps": snappedf(times.size() * 1.0e6 / (last - start), .1),
+		"rendered": rendered, "valid": valid,
+		"target_fps": TARGET_FPS, "over_budget": late, "over_60hz": over_16,
+		"physics_frames": physics_frames, "late_with_physics": late_with_physics,
+		"fps": snappedf(rendered * 1.0e6 / (last - start), .1),
 		"median_ms": times[ceili(.5 * times.size()) - 1], "p95_ms": times[ceili(.95 * times.size()) - 1],
 		"p99_ms": times[ceili(.99 * times.size()) - 1], "max_ms": times[-1],
 		"viewport_cpu_ms": cpu[ceili(.5 * cpu.size()) - 1], "viewport_gpu_ms": gpu[ceili(.5 * gpu.size()) - 1],
