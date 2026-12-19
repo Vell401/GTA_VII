@@ -13,6 +13,7 @@ const MAREA_DRIVE := Vector3(-39, 0, 1.82)
 
 var _walk: Array[Transform3D] = []
 var _lanes: Array[Transform3D] = []
+var _viewpoints: Array[Transform3D] = []
 var _world: World3D
 var _center := Vector3.ZERO
 var _limit := AABB()
@@ -32,6 +33,8 @@ func _init(world: World3D, plan: Document, starter: bool, ground: Ground) -> voi
 		_minimum = minf(_minimum, piece.pose.origin.y)
 		for route: Dictionary in Layout.routes_for(piece):
 			_add_route(piece.pose, route)
+	if not starter:
+		_read_start(plan.presentation.get("pedestrian_start"))
 	for surface in plan.surfaces:
 		_walk.append(surface.pose)
 		_lanes.append(surface.pose)
@@ -65,6 +68,27 @@ func _init(world: World3D, plan: Document, starter: bool, ground: Ground) -> voi
 	for candidate in _walk:
 		_limit = _limit.expand(candidate.origin)
 	_limit = _limit.expand(_center).grow(400.0)
+
+
+## An authored starting view still goes through the normal ground, water
+## and capsule tests. If the lot changes, fall back to the parked cars.
+func _read_start(view: Variant) -> void:
+	if not view is Dictionary:
+		return
+	for xyz in [view.get("at"), view.get("look_at")]:
+		if not xyz is Array or xyz.size() != 3:
+			return
+		for v in xyz:
+			if not (v is float or v is int) or not is_finite(v) or absf(v) > 13000:
+				return
+	var origin := Layout.point(view.at)
+	var heading := (Layout.point(view.look_at) - origin).slide(Vector3.UP)
+	if heading.is_zero_approx():
+		return
+	_viewpoints.append(_pose(origin, heading))
+	# Prefer a nearby lane before considering building forecourts.
+	_lanes.sort_custom(func(a: Transform3D, b: Transform3D):
+		return a.origin.distance_squared_to(origin) < b.origin.distance_squared_to(origin))
 
 
 func _add_route(pose: Transform3D, route: Dictionary) -> void:
@@ -108,7 +132,7 @@ func _submerged(at: Vector3) -> bool:
 
 
 func pedestrian(parked: Array[Node3D], transfers: Array[Dictionary], starter: bool) -> Transform3D:
-	var options: Array[Transform3D] = []
+	var options := _viewpoints.duplicate()
 	if not starter:
 		for vehicle in parked:
 			for door: Vector3 in vehicle.access_points():
