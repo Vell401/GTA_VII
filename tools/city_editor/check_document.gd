@@ -53,11 +53,38 @@ func _run() -> void:
 	await _files()
 	_motion_settings()
 	await _layers()
+	await _fixture_selection()
 	doc.bind_stage(null)
 	stage.free()
 	summary.merge({"checks": checks, "errors": failures})
 	print("CITY_EDITOR_DOCUMENT_CHECK ", JSON.stringify(summary))
 	quit(0 if failures.is_empty() else 1)
+
+
+func _fixture_selection() -> void:
+	doc.bind_stage(null)
+	doc.new_empty()
+	for i in Catalog.Streetscape.LARGE_PLAN:
+		doc.layout.pieces.append({"id": "street_straight_32", "pose": Transform3D(Basis.IDENTITY, Vector3(i * 32, 0, 0))})
+	doc.layout.rebuild_ports()
+	var bench := doc.add_object("palisade_bench", Vector3(30, 0, 30))
+	_check(doc.bind_stage(stage) == OK, "Large plan with street furniture")
+	var rack := doc.add_object("valencia_bike_rack", Vector3(50, 0, 30), 21)
+	_check(doc.set_transform("object", bench, Vector3(40, 0, 30), 47)
+			and doc.set_object_scale(bench, 1.5), "Move and scale the compact bench")
+	_check(doc.remove("object", rack) and doc.undo(), "Restore a compact rack")
+	await physics_frame
+	await physics_frame
+	for i: int in [bench, rack]:
+		var instance := doc.node_for("object", i)
+		var body := instance.find_children("*", "StaticBody3D", true, false).front() as StaticBody3D
+		var owners := body.get_shape_owners()
+		var model: Dictionary = Catalog.Furniture.MODELS[doc.objects[i].id]
+		_check(owners.size() == model.collision_boxes and body.get_child_count() == 0,
+				"Preserve every collision box directly on the body")
+		var point := body.global_transform * body.shape_owner_get_transform(owners[0]).origin
+		var hit := _ray(point + Vector3.UP * 2, point - Vector3.UP * 2)
+		_check(hit.get("selection") == {"kind": "object", "index": i}, "Pick the transformed or restored item")
 
 
 func _ray(a: Vector3, b: Vector3, mask := 1, omit: Array[RID] = []) -> Dictionary:

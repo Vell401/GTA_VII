@@ -43,6 +43,7 @@ func _run() -> void:
 			_check(templates[model.mesh] == model.shadow_mesh and not model.shadow_instance.is_valid(),
 					"Share geometry and defer rendering until entering a world")
 	_check(templates.size() == 4, "Both lamp types, mast and extension")
+	var shapes := _fixture_shapes(stage, false)
 	var first := network.get_node("Fixtures").find_children("*", "MeshInstance3D", true, false)[0] as Shadows.Caster
 	var shared := first.shadow_mesh
 	root.add_child(stage)
@@ -71,6 +72,8 @@ func _run() -> void:
 	var exported := layout.scene_root()
 	_check(not exported.get_node("RoadLighting").has_meta(Shadows.CACHE) and _originals(exported),
 			"Export uses native lights, signals and original shadow settings")
+	_check(not shapes.is_empty() and _fixture_shapes(exported, true) == shapes
+			and _fixture_shapes(stage, false) == shapes, "Keep every exported collision shape after live rebuild")
 	exported.free()
 	layout.pieces.resize(1)
 	layout.rebuild_fixtures(stage)
@@ -81,6 +84,23 @@ func _run() -> void:
 	stage.free()
 	print("FIXTURE_SHADOWS ", JSON.stringify({"checks": checks, "instances": count, "models": templates.size(), "errors": errors}))
 	quit(0 if errors.is_empty() else 1)
+
+
+func _fixture_shapes(stage: Node3D, native_nodes: bool) -> Array:
+	var result := []
+	for path in ["RoadLighting/Fixtures", "TrafficSignals"]:
+		var branch := stage.get_node(path)
+		for body: StaticBody3D in branch.find_children("*", "StaticBody3D", true, false):
+			var owners := body.get_shape_owners()
+			_check(not owners.is_empty(), "Keep the static collider on each mast")
+			for id in owners:
+				var shape := body.shape_owner_get_shape(id, 0)
+				var owner := body.shape_owner_get_owner(id)
+				_check((owner is CollisionShape3D if native_nodes else owner == body)
+						and not body.is_shape_owner_disabled(id), "Active shape with expected owner")
+				result.append([body.shape_owner_get_shape_index(id, 0), body.shape_owner_get_transform(id),
+						shape.get_class(), PhysicsServer3D.shape_get_data(shape.get_rid())])
+	return result
 
 
 func _originals(parent: Node3D) -> bool:

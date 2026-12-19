@@ -5,6 +5,7 @@ const RoadCurve := preload("res://scripts/roads/road_curve.gd")
 const DrawnScene := preload("res://assets/roads/drawn_road.tscn")
 const RoadLights := preload("res://scripts/roads/kit_lighting.gd")
 const FixtureShadows := preload("res://scripts/roads/fixture_shadows.gd")
+const StaticShapes := preload("res://scripts/world/static_shapes.gd")
 const TrafficSignals := preload("res://scripts/mobility/traffic_signals.gd")
 const Ground := preload("res://scripts/roads/portal_ground.gd")
 const Foundations := preload("res://scripts/roads/kit_foundations.gd")
@@ -194,7 +195,8 @@ func rebuild_fixtures(parent: Node3D, scene_owner: Node = null) -> void:
 	RoadLights.rebuild(parent, pieces, routes_for, scene_owner)
 	TrafficSignals.rebuild(parent, pieces, scene_owner)
 	var shadows: FixtureShadows
-	if not scene_owner and pieces.size() >= Catalog.Streetscape.LARGE_PLAN:
+	var large_live := not scene_owner and pieces.size() >= Catalog.Streetscape.LARGE_PLAN
+	if large_live:
 		shadows = FixtureShadows.for_network(parent.get_node("RoadLighting"))
 	# The island camera sees several kilometres of road. Beyond this range
 	# the shafts are subpixel. Keep the lenses' markers, light pools, phase
@@ -202,6 +204,8 @@ func rebuild_fixtures(parent: Node3D, scene_owner: Node = null) -> void:
 	for path in ["RoadLighting/Fixtures", "TrafficSignals"]:
 		var fixtures := parent.get_node_or_null(path)
 		if fixtures:
+			if large_live:
+				StaticShapes.compact(fixtures)
 			for mesh: MeshInstance3D in fixtures.find_children("*", "MeshInstance3D", true, false):
 				mesh.visibility_range_end = 480.0
 				mesh.visibility_range_end_margin = 32.0

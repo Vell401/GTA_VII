@@ -9,6 +9,7 @@ const Layout := preload("res://scripts/roads/kit_layout.gd")
 const Catalog := preload("res://tools/city_editor/catalog.gd")
 const Starter := preload("res://tools/city_editor/starter_block.gd")
 const Paving := preload("res://scripts/world/paving_patch.gd")
+const StaticShapes := preload("res://scripts/world/static_shapes.gd")
 const Shoreline := preload("res://scripts/roads/shoreline.gd")
 const Ground := preload("res://tools/city_editor/ground.gd")
 const Terrain := preload("res://scripts/terrain/terrain.gd")
@@ -141,11 +142,14 @@ func _build_content(roads: Layout, props: Array[Dictionary], paving: Array[Dicti
 			return null
 		content.add_child(instance)
 		road_nodes.append(instance)
+	var large := roads.pieces.size() >= Catalog.Streetscape.LARGE_PLAN
 	for i in props.size():
 		var instance := _instantiate("object", i, props[i], paths)
 		if not instance:
 			content.free()
 			return null
+		if large and Catalog.Furniture.MODELS.has(props[i].id):
+			StaticShapes.compact(instance)
 		content.add_child(instance)
 		object_nodes.append(instance)
 	for i in paving.size():
@@ -617,6 +621,9 @@ func _apply_row(edit: Dictionary, forward: bool) -> bool:
 		instance = _instantiate(kind, index, after, paths)
 		if not instance:
 			return false
+		if kind == "object" and layout.pieces.size() >= Catalog.Streetscape.LARGE_PLAN \
+				and Catalog.Furniture.MODELS.has(after.id):
+			StaticShapes.compact(instance)
 	if before.is_empty():
 		rows.insert(index, after)
 		if live:
