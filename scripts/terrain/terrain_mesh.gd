@@ -32,6 +32,21 @@ func _origin(key: Vector2i) -> Vector2i:
 	return Vector2i((Vector2(key) / _span).floor()) * _span
 
 
+## Copy each block once into the play world. The mesh and collision shape
+## are immutable. Bodies, transforms and the editor's grid are world-local.
+func copy_from(source: RefCounted, parent: Node3D, material: Material) -> void:
+	_span = source._span
+	var copies := {}
+	for key: Vector2i in source.tiles:
+		var block: MeshInstance3D = source.tiles[key]
+		if not copies.has(block):
+			var copy := block.duplicate(0) as MeshInstance3D
+			copy.material_override = material
+			parent.add_child(copy)
+			copies[block] = copy
+		tiles[key] = copies[block]
+
+
 func rebuild(parent: Node3D, field: Terrain, dirty: Dictionary, clips: Dictionary, material: Material) -> bool:
 	if dirty.is_empty():
 		return false

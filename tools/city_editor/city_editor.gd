@@ -76,7 +76,7 @@ func _ready() -> void:
 	stage.add_child(lighting)
 	stage.add_child(motion)
 	lighting.follow(camera, [], motion, _storefronts)
-	doc.bind_stage(%Authored)
+	doc.bind_stage(%Authored, ground, motion)
 	add_child(navigation)
 	navigation.setup(stage, camera, canvas)
 	stage.add_child(walkers)

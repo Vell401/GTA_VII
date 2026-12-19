@@ -42,13 +42,20 @@ func height_at(x: float, z: float) -> float:
 	return _field.height_at(x, z) if _field else 0.0
 
 
-func refresh(layout: Variant, basins: Array[Transform3D] = [], terrain: Array = []) -> void:
+func refresh(layout: Variant, basins: Array[Transform3D] = [], terrain: Array = [], preview: Node3D = null) -> void:
 	var openings: Array = layout.ground_openings(LEVEL)
 	for basin: Transform3D in basins:
 		openings.append_array(HarborProfile.cuts(basin))
 	var banks := Shoreline.banks(layout, basins)
 	var field := Terrain.new(layout, terrain, basins)
-	var dirty := field.changes(_field)
+	# Seed a fresh world only. The usual edit comparison also invalidates
+	# stale blocks if the preview preceded a road, brush or shore change.
+	var previous := _field
+	if not previous and is_instance_valid(preview) and not preview._tiles.is_empty():
+		_terrain_mesh.copy_from(preview._terrain_mesh, self, material)
+		previous = preview._field
+		_cuts = preview._cuts
+	var dirty := field.changes(previous)
 	var clips := TerrainMesh.local_cuts(field.active, openings)
 	for key: Vector2i in clips:
 		if clips[key] != _cuts.get(key):
@@ -59,7 +66,7 @@ func refresh(layout: Variant, basins: Array[Transform3D] = [], terrain: Array = 
 	_cuts = clips
 	material.set_shader_parameter("sculpted_ground", not terrain.is_empty())
 	var rebuild := _holes != openings or _banks != banks
-	if _terrain_mesh.rebuild(self, field, dirty, clips, material):
+	if _terrain_mesh.rebuild(self, field, dirty, clips, material) or previous != _field:
 		rebuild = true
 	_refresh_edges(field, dirty)
 	_field = field

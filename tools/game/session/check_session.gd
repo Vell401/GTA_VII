@@ -39,6 +39,7 @@ func _run() -> void:
 	await _sparse()
 	await _landscape()
 	await _custom()
+	await _from_preview()
 	await _placed_flight()
 	await _quay()
 	await _street_modules()
@@ -387,6 +388,48 @@ func _custom() -> void:
 		"Preserve unsaved plan, selection, layout, undo history and file path")
 	_end()
 	_check(doc.undo() and doc.redo() and doc.objects == objects, "Original history remains usable")
+
+
+func _from_preview() -> void:
+	var viewport := SubViewport.new()
+	viewport.own_world_3d = true
+	root.add_child(viewport)
+	var stage := Node3D.new()
+	viewport.add_child(stage)
+	var doc := Document.new()
+	var ground := Document.Ground.new()
+	var motion := Document.CityMotion.new()
+	stage.add_child(ground)
+	stage.add_child(motion)
+	doc.add_road("avenue_straight_32", ANCHOR, 90)
+	doc.add_surface({"style": "lawn", "rect": [435, 50, 442, 56]})
+	doc.add_surface({"style": "worn_path", "strip": [[435, 51], [441, 55]], "width": 1.1})
+	doc.replace_layer("terrain", [{"op": "raise", "points": [[490, 60]], "radius": 6, "strength": 2}])
+	doc.replace_layer("routes", [{"mode": "car", "points": [[413.8, 82], [413.8, 57]]}])
+	_check(doc.bind_stage(stage, ground, motion) == OK, "Bind the editable preview")
+	ground.refresh(doc.layout, [], doc.terrain)
+	motion.refresh(doc, null, null)
+	var key := Vector2i(20, 2)
+	var original: MeshInstance3D = ground._tiles[key]
+	var grass := doc.node_for("surface", 0).get_node("ParkGrassTufts") as MultiMeshInstance3D
+	if _start(doc):
+		await _ticks()
+		var district := game.district
+		var tile: MeshInstance3D = district.ground._tiles[key]
+		_check(tile != original and tile.mesh == original.mesh and tile.get_active_material(0) == district.ground.material
+				and original.get_active_material(0) == ground.material, "Reuse terrain with separate editor grid")
+		var body := tile.get_node("GroundCollision") as StaticBody3D
+		_check(body != original.get_node("GroundCollision") and body.get_world_3d() == root.world_3d
+				and body.get_node("Surface").shape == original.get_node("GroundCollision/Surface").shape,
+				"Share collision shapes across independent physics worlds")
+		var cover := district.plan.node_for("surface", 0).get_node("ParkGrassTufts") as MultiMeshInstance3D
+		_check(cover != grass and cover.multimesh == grass.multimesh, "Reuse worn grass buffers")
+		_check(district.motion.itineraries == motion.itineraries and district.motion.actors.size() == 1
+				and district.motion.actors[0] != motion.actors[0], "Replay routes with independent drivers")
+		_end()
+		_check(is_instance_valid(original) and is_instance_valid(grass) and doc.undo() and doc.redo(),
+				"Returning from play leaves the editor content editable")
+	viewport.free()
 
 
 func _placed_flight() -> void:

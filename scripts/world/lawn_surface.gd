@@ -7,10 +7,23 @@ const Wear := preload("res://scripts/world/lawn_wear.gd")
 ## surface enters a world, including when a district is packed in headless mode.
 @export_storage var planting: Dictionary = {}
 @export_storage var footpaths: Array[Dictionary] = []
+var _prepared := false
 
 
 func _ready() -> void:
-	if not planting.is_empty(): _grow()
+	if not planting.is_empty() and not _prepared: _grow()
+
+
+## The editor and the session can draw the same immutable instance buffers.
+## Repainting or moving a path replaces the batches on that surface only.
+func use_cover(source: MeshInstance3D) -> void:
+	if not source.is_node_ready() or planting != source.planting or footpaths != source.footpaths:
+		return
+	for child in source.get_children():
+		if child.has_meta(&"lawn_vegetation"):
+			add_child(child.duplicate(0))
+	set_surface_override_material(0, source.get_surface_override_material(0))
+	_prepared = true
 
 
 func configure(host: Dictionary, paths: Array[Dictionary]) -> void:

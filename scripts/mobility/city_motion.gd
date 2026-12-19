@@ -49,7 +49,7 @@ func _ready() -> void:
 		_start()
 
 
-func refresh(doc, camera: Camera3D, player: CharacterBody3D) -> void:
+func refresh(doc, camera: Camera3D, player: CharacterBody3D, resolved: Array[Dictionary] = []) -> void:
 	_camera = camera
 	_player = player
 	_capsule = null
@@ -58,7 +58,7 @@ func refresh(doc, camera: Camera3D, player: CharacterBody3D) -> void:
 			if child is CollisionShape3D:
 				_capsule = child
 				break
-	if not _read_plan(doc):
+	if not _read_plan(doc, resolved):
 		if _crowd:
 			_crowd.explorer = player
 		return
@@ -67,8 +67,8 @@ func refresh(doc, camera: Camera3D, player: CharacterBody3D) -> void:
 		_start(doc)
 
 
-func _read_plan(doc) -> bool:
-	if not _plan.update(doc):
+func _read_plan(doc, resolved: Array[Dictionary] = []) -> bool:
+	if not _plan.update(doc, resolved):
 		return false
 	itineraries = _plan.routes
 	parking = _plan.parked

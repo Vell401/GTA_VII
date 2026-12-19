@@ -16,6 +16,16 @@ const Marea := preload("res://scripts/game/session/marea.gd")
 ## Keep Document's shared road, lighting and paving builders. Substitute
 ## drivers only in the private copy, after all support geometry exists.
 class PlayPlan extends Document:
+	var preview: Document
+
+	func _instantiate(kind: String, index: int, record: Dictionary, paths: Array[Dictionary] = []) -> Node3D:
+		var instance := super(kind, index, record, paths)
+		if preview and kind == "surface" and Paving.Styles.is_lawn(record.id):
+			var original := preview.node_for(kind, index)
+			if original is Paving.LawnSurface:
+				instance.use_cover(original)
+		return instance
+
 	# Resolve cars in the private play copy so a driver can leave a parking
 	# bay without modifying the section or creating a second parked mesh.
 	func include_roadside_cars() -> void:
@@ -83,12 +93,14 @@ func build(source: Document, fleet: Fleet, player: Player) -> Error:
 	ground.material.set_shader_parameter("show_grid", false)
 	ground.material.set_shader_parameter("coastal_ground", plan.presentation.get("coastal_ground", true))
 	var basins := plan.harbor_poses()
-	ground.refresh(plan.layout, basins, plan.terrain)
+	ground.refresh(plan.layout, basins, plan.terrain, source.preview_ground if source else null)
 	# Ground assigns its shape after entering the tree. Empty plans need it
 	# in the physics space before the first synchronous spawn query.
 	for body: StaticBody3D in ground.find_children("GroundCollision", "StaticBody3D", true, false):
 		body.force_update_transform()
+	plan.preview = source
 	var error := plan.bind_stage(self)
+	plan.preview = null
 	if error:
 		return error
 	plan.include_roadside_cars()
@@ -128,7 +140,10 @@ func build(source: Document, fleet: Fleet, player: Player) -> Error:
 		motion = CityMotion.new()
 		motion.name = "CityMotion"
 		add_child(motion)
-		motion.refresh(plan, player.camera, player)
+		var resolved: Array[Dictionary] = []
+		if source and is_instance_valid(source.preview_motion):
+			resolved = source.preview_motion.itineraries
+		motion.refresh(plan, player.camera, player, resolved)
 	return OK
 
 

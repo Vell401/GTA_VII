@@ -43,6 +43,8 @@ var surface_revision := 0
 var terrain_revision := 0
 var planting_revision := 0
 var route_revision := 0
+var preview_ground: Ground
+var preview_motion: CityMotion
 var dirty: bool:
 	get: return _cursor != _saved_cursor
 
@@ -57,7 +59,7 @@ var _cursor := 0
 var _saved_cursor := 0
 
 
-func bind_stage(stage: Node3D) -> Error:
+func bind_stage(stage: Node3D, ground: Ground = null, motion: CityMotion = null) -> Error:
 	var roads: Array[Node3D] = []
 	var props: Array[Node3D] = []
 	var patches: Array[Node3D] = []
@@ -66,6 +68,8 @@ func bind_stage(stage: Node3D) -> Error:
 		content = _build_content(layout, objects, surfaces, roads, props, patches)
 		if not content:
 			return ERR_CANT_CREATE
+	preview_ground = ground
+	preview_motion = motion
 	_swap_content(stage, content, roads, props, patches)
 	return OK
 

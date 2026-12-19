@@ -22,7 +22,7 @@ func _init() -> void:
 		_vehicle_ids[car.id] = true
 
 
-func update(doc) -> bool:
+func update(doc, resolved: Array[Dictionary] = []) -> bool:
 	# Camera movement and changes to buildings, lighting or ground need no
 	# new paths. Only road joins and bus stop signs change the graph.
 	var stops := PackedVector3Array()
@@ -51,6 +51,12 @@ func update(doc) -> bool:
 	if roads == _road_key and service == _service_key:
 		return restart
 	parked = placements
+	# The suspended editor has already resolved this exact plan. Recompute
+	# parking indices for playable roadside cars, but don't build a second
+	# graph. Leave the keys empty so a later edit builds its own network.
+	if _service_key.is_empty() and not resolved.is_empty():
+		routes = resolved.duplicate(true)
+		return true
 	_service_key = service
 	routes = []
 	if doc.layout.pieces.is_empty() or roads.is_empty():
