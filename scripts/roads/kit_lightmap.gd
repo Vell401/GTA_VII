@@ -12,6 +12,47 @@ var copies: Array[MeshInstance3D] = []
 var built := false
 
 
+## Index projected light centres once per build. A deck can receive pools
+## from other sections, including the opposite side of a junction.
+class PoolGrid:
+	const STEP := 64.0
+	var sources: Array[Dictionary]
+	var cells := {}
+	var reach := 0.0
+
+	func _init(lights: Array[Dictionary]) -> void:
+		sources = lights
+		for i in sources.size():
+			var source := sources[i]
+			cells.get_or_add(_cell(source.at), []).append(i)
+			reach = maxf(reach, source.radius)
+
+	static func _cell(point: Vector3) -> Vector2i:
+		return Vector2i(floori(point.x / STEP), floori(point.z / STEP))
+
+	func nearby(mesh: MeshInstance3D) -> Array[Dictionary]:
+		# The atlas rounds its last cell up. Pad in deck space before
+		# transforming so rotated and scaled instances keep every texel.
+		var bounds := mesh.global_transform * mesh.mesh.get_aabb().grow(reach + CELL)
+		var lo := _cell(bounds.position)
+		var hi := _cell(bounds.end)
+		if (hi.x - lo.x + 1) * (hi.y - lo.y + 1) >= sources.size():
+			return sources
+		var indices := PackedInt32Array()
+		for x in range(lo.x, hi.x + 1):
+			for z in range(lo.y, hi.y + 1):
+				var key := Vector2i(x, z)
+				if cells.has(key):
+					for i: int in cells[key]:
+						indices.append(i)
+		# Keep the original accumulation order and tie breaks at PER_CELL.
+		indices.sort()
+		var result: Array[Dictionary] = []
+		for i in indices:
+			result.append(sources[i])
+		return result
+
+
 func clear() -> void:
 	for copy in copies:
 		if is_instance_valid(copy):
@@ -44,8 +85,10 @@ func _build(network: Node3D) -> void:
 		if piece is MeshInstance3D:
 			meshes.append(piece)
 		meshes.append_array(piece.find_children("*", "MeshInstance3D", true, false))
+	var grid := PoolGrid.new(sources)
 	for mesh in meshes:
-		_apply(mesh, sources)
+		if mesh.mesh:
+			_apply(mesh, grid.nearby(mesh))
 	built = true
 
 

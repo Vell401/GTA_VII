@@ -43,17 +43,17 @@ static func scatter_cover(patch: MeshInstance3D, row: Dictionary, mesh: Mesh, de
 				var buffer := field.sample_tile(tile, gap)
 				if field.count == 0:
 					continue
-				var batch := _batch(patch, mesh, buffer, field.count)
-				# Visibility ranges use the batch's centre. Add its radius so
-				# nearby blades at the edge stay visible up to the detail range.
-				var world_bounds := pose * batch.multimesh.get_aabb()
-				batch.visibility_range_end = detail_range + .5 * world_bounds.size.length()
-				batches.append(batch)
+				batches.append(_batch(patch, mesh, buffer, field.count))
 		if batches.is_empty():
 			batches.append(_batch(patch, mesh, PackedFloat32Array(), 0))
 	else:
 		var buffer := field.sample(density, limit)
 		batches.append(_batch(patch, mesh, buffer, field.count))
+	# The shader shrinks individual blades. Stop submitting the entire batch
+	# once the nearest edge is beyond that fade, including single-batch lawns.
+	for batch in batches:
+		var world_bounds := pose * batch.multimesh.get_aabb()
+		batch.visibility_range_end = detail_range + .5 * world_bounds.size.length()
 	return batches
 
 

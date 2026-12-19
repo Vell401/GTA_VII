@@ -16,7 +16,6 @@ const LEAF_PROFILE: Array[Vector3] = [
 
 static var _sod: ShaderMaterial
 static var _tuft: ArrayMesh
-static var _tile_blades: ShaderMaterial
 static var _growth: FastNoiseLite
 
 
@@ -34,8 +33,6 @@ static func apply(patch: MeshInstance3D, row: Dictionary) -> void:
 		clusters[i].name = "ParkGrassTufts" if i == 0 else "ParkGrassTufts_%02d" % i
 		# The dark sward fills the contacts. Thin blades still receive the tree shadows.
 		clusters[i].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if clusters[i].visibility_range_end > 0.0:
-			clusters[i].material_override = _tile_blades
 
 
 static func _prepare() -> void:
@@ -52,8 +49,7 @@ static func _prepare() -> void:
 	leaves.set_shader_parameter("leaf_root", Color("#43563f"))
 	leaves.set_shader_parameter("leaf_sage", Color("#718b6b"))
 	leaves.set_shader_parameter("leaf_olive", Color("#808f6b"))
-	_tile_blades = leaves.duplicate() as ShaderMaterial
-	_tile_blades.set_shader_parameter("blade_detail_range", DETAIL_RANGE)
+	leaves.set_shader_parameter("blade_detail_range", DETAIL_RANGE)
 	_tuft = _build_tuft(leaves)
 
 	_growth = FastNoiseLite.new()

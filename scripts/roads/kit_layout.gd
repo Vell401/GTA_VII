@@ -192,6 +192,15 @@ static func has_shoulder(record: Dictionary) -> bool:
 func rebuild_fixtures(parent: Node3D, scene_owner: Node = null) -> void:
 	RoadLights.rebuild(parent, pieces, routes_for, scene_owner)
 	TrafficSignals.rebuild(parent, pieces, scene_owner)
+	# The island camera sees several kilometres of road. Beyond this range
+	# the shafts are subpixel. Keep the lenses' markers, light pools, phase
+	# controllers and static bodies alive independently of the visible meshes.
+	for path in ["RoadLighting/Fixtures", "TrafficSignals"]:
+		var fixtures := parent.get_node_or_null(path)
+		if fixtures:
+			for mesh: MeshInstance3D in fixtures.find_children("*", "MeshInstance3D", true, false):
+				mesh.visibility_range_end = 480.0
+				mesh.visibility_range_end_margin = 32.0
 	_rebuild_transitions(parent, scene_owner)
 
 

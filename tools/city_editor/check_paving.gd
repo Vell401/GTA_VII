@@ -211,6 +211,13 @@ func _has_wear(node: MeshInstance3D) -> bool:
 	return value is float and value > 0
 
 
+func _check_cover(node: MeshInstance3D, detail_range: float) -> void:
+	for batch: MultiMeshInstance3D in node.find_children("*", "MultiMeshInstance3D", true, false):
+		var bounds := batch.global_transform * batch.multimesh.get_aabb()
+		_check(is_equal_approx(batch.visibility_range_end, detail_range + bounds.size.length() * .5),
+				"Cull grass beyond the shader fade at the nearest edge of " + str(batch.name))
+
+
 func _lawn_paths() -> void:
 	var doc := app.doc
 	doc.new_empty()
@@ -228,6 +235,8 @@ func _lawn_paths() -> void:
 	var park := doc.node_for("surface", 0) as MeshInstance3D
 	var clover := doc.node_for("surface", 1) as MeshInstance3D
 	var plants := _plants(park) + _plants(clover)
+	_check_cover(park, Patch.Styles.Park.DETAIL_RANGE)
+	_check_cover(clover, Patch.Styles.Clover.DETAIL_RANGE)
 	_check(plants > 100 and app.placement.paving.form == "strip" and app.panels.paving_form.disabled,
 			"Both lawn styles grow vegetation and the trail palette selects a brush")
 	var center := Vector3(1, .15, .55)
@@ -275,6 +284,7 @@ func _lawn_paths() -> void:
 	doc.add_surface({"style":"worn_path", "strip":[[31,0],[34,1],[37,0]], "width":1.1})
 	var lot := doc.node_for("object", 0).get_node("Surface") as MeshInstance3D
 	_check(_plants(lot) > 0 and _has_wear(lot), "A rotated and scaled Marea park accepts the same brush")
+	_check_cover(lot, Patch.Styles.Park.DETAIL_RANGE)
 	var grass_batch := lot.find_children("*", "MultiMeshInstance3D", true, false).front() as MultiMeshInstance3D
 	_check(is_equal_approx(grass_batch.global_basis.x.length(), 1) and
 			is_equal_approx(lot.get_active_material(0).get_shader_parameter("worn_lawn_uv_metres"), .7),

@@ -181,6 +181,7 @@ func _exported_lights() -> void:
 	lit = _active(climate)
 	_check(lit.size() > 4 and lit.size() <= (Coastal.MAX_LAMPS if climate._forward_plus else 6), "Evening street and tunnel budget")
 	_check(network._lightmap.copies.size() == layout.pieces.size(), "Every exported road receives distant evening light")
+	_check_pool_grid(network._lightmap.copies[0].get_parent())
 	camera.position = Vector3(0, 1.65, 360)
 	climate._process(.2)
 	var soffit := false
@@ -198,3 +199,20 @@ func _exported_lights() -> void:
 		_check(not copy.visible, "Distant light switched off in daylight")
 	content.free()
 	isolated.free()
+
+
+func _check_pool_grid(deck: MeshInstance3D) -> void:
+	# Work in the rotated, translated network. Alternate between opposite
+	# ends to catch changes of order when walking the spatial buckets.
+	var box := deck.mesh.get_aabb()
+	var sources: Array[Dictionary] = []
+	for i in 200:
+		sources.append({"at": deck.to_global(Vector3(i * 32, 0, -1800)), "radius": 15.0})
+	var expected: Array[Dictionary] = []
+	for offset in [13.0, -12.0, 0.0, -9.0, 18.0]:
+		var point := box.get_center()
+		point.x = (box.end.x if offset > 0 else box.position.x) + offset
+		expected.append({"at": deck.to_global(point), "radius": 15.0})
+	sources.append_array(expected)
+	var grid := Lights.Lightmap.PoolGrid.new(sources)
+	_check(grid.nearby(deck) == expected, "Keep adjacent light pools in source order and skip distant streets")
