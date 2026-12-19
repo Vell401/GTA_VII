@@ -1,6 +1,6 @@
 extends RefCounted
 
-## One cache per playable district. Only the game copy gains LOD siblings.
+## Share derived meshes between the editor and its temporary play copy.
 ## The original GLB still supplies collision, signs and occupied window data.
 const FACADE := preload("res://scripts/game/session/facade_lod.gdshader")
 const SIGN_SHADER := preload("res://scripts/game/session/facade_signs.gdshader")
@@ -158,6 +158,14 @@ func _init(street_detail := false) -> void:
 	_glass.metallic = 0.10
 	_glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
 	_glass.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+
+func play_copy():
+	# Only a matching source ArrayMesh can hit this cache. Subsequent
+	# additions in the playable copy must not extend the editor's cache.
+	var copy := new(_street_detail)
+	copy._cache.assign(_cache)
+	return copy
 
 
 func attach(building: Node3D) -> void:

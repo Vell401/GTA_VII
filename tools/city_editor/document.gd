@@ -15,6 +15,7 @@ const Terrain := preload("res://scripts/terrain/terrain.gd")
 const Plantings := preload("res://scripts/world/plantings.gd")
 const RouteNetwork := preload("res://scripts/mobility/route_network.gd")
 const CityMotion := preload("res://scripts/mobility/city_motion.gd")
+const BuildingLod := preload("res://scripts/game/session/building_lod.gd")
 const LAYERS := {"terrain": Terrain, "plantings": Plantings, "routes": RouteNetwork}
 const FORMAT := "luma-bay-city"
 const VERSION := 3
@@ -45,6 +46,7 @@ var planting_revision := 0
 var route_revision := 0
 var preview_ground: Ground
 var preview_motion: CityMotion
+var preview_buildings: BuildingLod
 var dirty: bool:
 	get: return _cursor != _saved_cursor
 
@@ -166,6 +168,7 @@ func _swap_content(stage: Node3D, content: Node3D, roads: Array[Node3D], props: 
 		_content.free()
 	_stage = stage
 	_content = content
+	preview_buildings = null
 	_road_nodes = roads
 	_object_nodes = props
 	_surface_nodes = patches

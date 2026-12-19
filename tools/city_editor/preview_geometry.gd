@@ -14,6 +14,7 @@ var _prop_distance := 0.0
 
 
 func refresh(plan: Document) -> void:
+	plan.preview_buildings = buildings
 	if _objects != plan.object_revision:
 		_objects = plan.object_revision
 		for i in plan.objects.size():

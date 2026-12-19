@@ -52,6 +52,7 @@ func _run() -> void:
 	var item := doc.add_object("marina_streetlamp", Vector3(12, 0, 20))
 	var prop := doc.node_for("object", item).find_child("DistantProp", true, false) as MeshInstance3D
 	_check(prop != null and prop.visibility_range_end == 0, "A selected prop remains visible from the overview")
+	await _play_copy(app, book, item)
 	_check(doc.remove("object", item) and doc.undo() and doc.redo(), "Delete a selected prop and restore without stale references")
 	doc.add_surface({"style": "stone", "rect": [3, 5, 6, 8]})
 	doc.add_surface({"style": "stone", "rect": [8, 5, 12, 8]})
@@ -82,9 +83,50 @@ func _run() -> void:
 	_check(doc.undo() and not first.visible and not second.visible, "Undo restores both meshes to one group")
 	doc.select("surface", 0)
 	_check(doc.remove("surface", 0) and second.visible and doc.undo(), "Removal and undo leave the right instances")
-	_check(doc.new_empty() == OK and not is_instance_valid(app._geometry) and app.viewport.use_occlusion_culling == previous,
+	_check(doc.new_empty() == OK and not is_instance_valid(app._geometry) and doc.preview_buildings == null
+			and app.viewport.use_occlusion_culling == previous,
 			"Loading a fresh plan releases all preview resources and restores the viewport")
 	app.free()
 	await preload("res://tools/game/finish_audio.gd").drain(self)
 	print("PREVIEW_GEOMETRY_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))
 	quit(0 if errors.is_empty() else 1)
+
+
+func _play_copy(app: Editor, book: int, item: int) -> void:
+	app.modes.open("play_plan")
+	var game = app.modes.current
+	_check(game != null, "Play a large plan with a selected prop")
+	if not game:
+		return
+	var plan: Document = game.district.plan
+	for index in [book, item]:
+		var before := app.doc.node_for("object", index)
+		var after := plan.node_for("object", index)
+		var names := ["StreetBuilding", "DistantBuilding", "NearShadows"] if index == book else ["DistantProp", "NearShadows"]
+		for label: String in names:
+			var source := before.find_child(label, true, false) as MeshInstance3D
+			var copy := after.find_child(label, true, false) as MeshInstance3D
+			_check(source and copy and source != copy and source.mesh == copy.mesh,
+					"Share mesh data without sharing scene nodes for " + label)
+			if not source or not copy: continue
+			if label == "DistantProp":
+				_check(source.visibility_range_end == 0 and copy.visibility_range_end > 0,
+						"Selection in the editor cannot change the gameplay visibility range")
+			copy.hide()
+			_check(source.visible, "Hiding a gameplay node leaves its editor counterpart visible")
+	var extra := app.doc.catalog.instantiate_object("paper_nautilus")
+	var original := extra.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D
+	original.mesh = original.mesh.duplicate()
+	var local: Preview.BuildingLod = app.doc.preview_buildings.play_copy()
+	local.attach(extra)
+	var rebuilt := extra.find_child("StreetBuilding", true, false) as MeshInstance3D
+	var saved := app.doc.node_for("object", book).find_child("StreetBuilding", true, false) as MeshInstance3D
+	_check(rebuilt and saved and rebuilt.mesh != saved.mesh
+			and not app.doc.preview_buildings._cache.has(original.mesh),
+			"A different source mesh builds its own levels without expanding the editor cache")
+	extra.free()
+	game.request_return()
+	for i in 3:
+		await process_frame
+	_check(app.visible and not app.modes.current and app.doc.node_for("object", book).is_inside_tree(),
+			"Returning releases the copy and keeps the editor model")
