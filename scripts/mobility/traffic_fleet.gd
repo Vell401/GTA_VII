@@ -4,6 +4,7 @@ extends Node3D
 ## The library shaders use instance RGB for enamel and A for driver/brake state.
 const Actor := preload("res://scripts/mobility/motion_actor.gd")
 const Catalog := preload("res://scripts/vehicles/vehicle_catalog.gd")
+const BRAKE_HOLD := .18
 const PAINTS := [
 	Color("#eeeae0"), Color("#cdd2d3"), Color("#959c9f"), Color("#454d56"),
 	Color("#23282e"), Color("#254460"), Color("#55786e"), Color("#883541"),
@@ -12,9 +13,13 @@ const PAINTS := [
 
 class Batch:
 	var mesh := MultiMesh.new()
+	var actors: Array[Actor] = []
 	var used := 0
+	var _local: AABB
+	var _bounds: AABB
 
 	func _init(parent: Node3D, title: String, geometry: Mesh, count: int) -> void:
+		_local = geometry.get_aabb()
 		mesh.transform_format = MultiMesh.TRANSFORM_3D
 		mesh.use_custom_data = true
 		mesh.mesh = geometry
@@ -25,10 +30,29 @@ class Batch:
 		node.multimesh = mesh
 		parent.add_child(node)
 
+	func remove(actor: Actor) -> void:
+		# Keep a dense buffer without shifting every subsequent car into
+		# somebody else's motion-vector history when one changes LOD.
+		var index := actors.find(actor)
+		actors[index] = actors[-1]
+		actors.pop_back()
+
 	func put(pose: Transform3D, data: Color) -> void:
+		var box := pose * _local
+		_bounds = box if used == 0 else _bounds.merge(box)
 		mesh.set_instance_transform(used, pose)
 		mesh.set_instance_custom_data(used, data)
 		used += 1
+
+	func finish() -> void:
+		# Cover the new positions before exposing newly filled slots. Leave
+		# space for motion near a wall or the edge of an occlusion tile.
+		var changed := mesh.visible_instance_count != used
+		if used and (changed or not mesh.custom_aabb.encloses(_bounds)):
+			mesh.custom_aabb = _bounds.grow(1.0)
+		if changed:
+			mesh.visible_instance_count = used
+		used = 0
 
 
 class Model:
@@ -63,21 +87,36 @@ func reserve(actor: Actor) -> void:
 	_paint[actor] = paint.srgb_to_linear()
 
 
-func draw(actor: Actor, dist_sq: float) -> void:
+func retire(actor: Actor) -> void:
+	var group := _models[actor.id]
+	if group.body:
+		var batch := group.body if actor.detailed else group.distant
+		batch.remove(actor)
+	actor.brake_light_left = 0.0
+
+
+func draw(actor: Actor, dist_sq: float, delta: float) -> void:
 	if not _models.has(actor.id):
 		_models[actor.id] = Model.new(self, actor.id, _capacity[actor.id])
 	var group := _models[actor.id]
 	if not group.body:
 		return
-	var pose := Transform3D(Basis.looking_at(actor.forward), actor.at)
-	var data := _paint[actor]
-	data.a = .75 if actor.braking else .65
+	# Braking can pulse every other physics step in a slow queue. Light
+	# immediately and debounce only the release, independent of the model.
+	actor.brake_light_left = BRAKE_HOLD if actor.braking else maxf(0.0, actor.brake_light_left - delta)
 	var threshold := actor.half_length * (22.0 if actor.detailed else 20.0)
-	actor.detailed = dist_sq < threshold * threshold
-	if not actor.detailed:
-		group.distant.put(pose, data)
+	var detailed := dist_sq < threshold * threshold
+	if actor.presented and actor.detailed == detailed:
 		return
-	group.body.put(pose, data)
+	if actor.presented:
+		var old := group.body if actor.detailed else group.distant
+		old.remove(actor)
+	actor.detailed = detailed
+	var batch := group.body if detailed else group.distant
+	batch.actors.append(actor)
+
+
+func _wheels(group: Model, actor: Actor, pose: Transform3D, data: Color) -> void:
 	var ahead := actor.path.heading(actor.along + 2.5, 1.0)
 	var steering := clampf(actor.forward.signed_angle_to(ahead, Vector3.UP), -.55, .55)
 	var roll := actor.wheel_roll()
@@ -87,8 +126,17 @@ func draw(actor: Actor, dist_sq: float) -> void:
 
 
 func finish() -> void:
-	for group: Model in _models.values():
-		if group.body:
-			for batch: Batch in [group.body, group.wheels, group.distant]:
-				batch.mesh.visible_instance_count = batch.used
-				batch.used = 0
+	for id in _models:
+		var group := _models[id]
+		if not group.body:
+			continue
+		for batch: Batch in [group.body, group.distant]:
+			for actor in batch.actors:
+				var pose := Transform3D(Basis.looking_at(actor.forward), actor.at)
+				var data := _paint[actor]
+				data.a = .75 if actor.brake_light_left > 0 else .65
+				batch.put(pose, data)
+				if actor.detailed:
+					_wheels(group, actor, pose, data)
+			batch.finish()
+		group.wheels.finish()

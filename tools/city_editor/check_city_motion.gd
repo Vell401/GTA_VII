@@ -51,6 +51,7 @@ func _run() -> void:
 	_controlled_pose()
 	_promenade()
 	_paints()
+	_fleet_visibility()
 	_empty()
 	print("CITY_MOTION checks=%d failed=%d" % [checks, failed])
 	quit(1 if failed else 0)
@@ -362,3 +363,75 @@ func _paints() -> void:
 			var original: Color = fleet.Catalog.model(id).paint
 			_expect(paints.size() == 1 and paints.has(original.srgb_to_linear()), "Preserve the " + id + " livery")
 	fleet.free()
+
+
+func _fleet_visibility() -> void:
+	var city := Motion.new()
+	root.add_child(city)
+	city._fleet = Motion.Fleet.new()
+	city.add_child(city._fleet)
+	city._camera = camera
+	camera.transform = Transform3D(Basis.IDENTITY, Vector3(0, 1.8, 0))
+	var road := Motion.Course.new({"mode": "car", "loop": false, "signals": [], "stops": PackedFloat32Array(),
+			"points": PackedVector3Array([Vector3.LEFT * 100, Vector3.RIGHT * 100])})
+	var a := Actor.new()
+	var b := Actor.new()
+	for actor: Actor in [a, b]:
+		actor.vehicle_size("mistral")
+		actor.path = road
+		actor.mode = "car"
+		actor.forward = Vector3.RIGHT
+		actor.at = Vector3.FORWARD * 20
+		city.actors.append(actor)
+		city._fleet.reserve(actor)
+	b.active = true
+	city._view()
+	city._draw(0.0)
+	var model := city._fleet._models[b.id]
+	a.at.x = -7.0
+	var stable := true
+	for tick in 16:
+		a.active = tick % 2 == 0
+		city._draw(1.0 / 60)
+		stable = stable and model.body.actors[0] == b and model.body.mesh.visible_instance_count == 1 + int(a.active)
+		stable = stable and model.wheels.mesh.visible_instance_count == model.body.mesh.visible_instance_count * 4
+	_expect(stable, "A newly visible car cannot push a neighbour into another motion-vector slot")
+	b.braking = true
+	city._draw(1.0 / 60)
+	b.braking = false
+	for ratio: float in [21, 22.1, 21, 19.9]:
+		b.at.z = -b.half_length * ratio
+		city._draw(1.0 / 60)
+		_expect(model.body.mesh.visible_instance_count + model.distant.mesh.visible_instance_count == 1
+				and model.wheels.mesh.visible_instance_count == 4 * int(b.detailed)
+				and b.brake_light_left > 0.0 and not b.braking, "Exactly one body and continuous brake light through LOD")
+	b.at.z = -245
+	b.forward = Vector3(1, .05, -.6).normalized()
+	stable = true
+	for tick in 30:
+		camera.position.z = .12 if tick % 2 else -.12
+		city._view()
+		city._draw(1.0 / 60)
+		var pose := Transform3D(Basis.looking_at(b.forward), b.at)
+		stable = stable and model.distant.mesh.visible_instance_count == 1
+		stable = stable and model.distant._bounds.grow(.001).encloses(pose * model.distant.mesh.mesh.get_aabb())
+	_expect(stable and b.brake_light_left == 0.0, "Keep the whole vehicle visible across distance jitter and release its lights")
+	camera.position.z = 50
+	city._view()
+	city._draw(1.0 / 60)
+	_expect(not b.presented and model.distant.mesh.visible_instance_count == 0, "Retire a distant vehicle beyond the exit range")
+	city.set_physics_process(true)
+	var before := b.at
+	camera.position.z = b.at.z + 24
+	city._process(.005)
+	_expect(model.body.mesh.visible_instance_count == 1 and model.distant.mesh.visible_instance_count == 0
+			and b.at == before, "Camera cut restores detail before the next physics step without moving traffic")
+	var frame := camera.get_viewport().get_visible_rect().size
+	var edge := camera.project_position(Vector2(frame.x, frame.y * .5), 24)
+	# At wide aspect ratios the rear of the centreline may still be visible.
+	# Use the tangent to the frustum so all three axis samples lie outside.
+	b.forward = (edge - camera.global_position).normalized()
+	b.at = edge + Vector3.RIGHT * .3 - Vector3.UP * b.height * .5
+	_expect(not camera.is_position_in_frustum(edge + Vector3.RIGHT * .3) and city._in_view(b),
+			"A visible flank keeps a completed trip in the scene until the whole vehicle leaves the frame")
+	city.free()

@@ -11,6 +11,7 @@ const Fleet := preload("res://scripts/mobility/traffic_fleet.gd")
 const Train := preload("res://scripts/mobility/line_train.gd")
 const CAPACITY := {"walk": 224, "car": 96, "bus": 64, "rail": 8}
 const CELL := 30.0
+const RANGE_MARGIN := 12.0
 
 ## Scene exports contain resolved paths, never AStar ids, transient agents,
 ## Resource refs to the document, or a dependency on an editor camera.
@@ -51,6 +52,7 @@ static func export_routes(root: Node3D, doc) -> void:
 
 
 func _ready() -> void:
+	set_process(false)
 	set_physics_process(false)
 	if not itineraries.is_empty():
 		_start()
@@ -85,6 +87,7 @@ func _read_plan(doc, resolved: Array[Dictionary] = []) -> bool:
 
 
 func _clear() -> void:
+	set_process(false)
 	set_physics_process(false)
 	for actor in actors:
 		actor.active = false
@@ -177,6 +180,9 @@ func _start(doc = null) -> void:
 		if not actor.active:
 			actor.place(actor.first)
 	_draw(0.0)
+	# Editor navigation finishes its orbit/zoom in the idle frame.
+	process_priority = 1
+	set_process(_fleet != null)
 	set_physics_process(not actors.is_empty() or (_contacts and _contacts.promenade))
 
 
@@ -269,21 +275,63 @@ func _admit(actor: Actor) -> bool:
 	return true
 
 
+## The nose can already be visible when the centre is still outside.
+## Use the same exit distance for drawing and retiring a finished trip.
+func _in_range(actor: Actor, dist_sq: float) -> bool:
+	var radius := _radius + actor.half_length + (RANGE_MARGIN if actor.presented else 0.0)
+	return dist_sq <= radius * radius
+
+
 func _in_view(actor: Actor) -> bool:
-	if not _camera or _eye.distance_squared_to(actor.at) > _radius * _radius:
+	if not _camera or not _in_range(actor, _eye.distance_squared_to(actor.at)):
 		return false
 	var center := actor.at + Vector3.UP * actor.height * .5
 	if _eye.distance_squared_to(center) < 225.0:
 		return true
-	for end: int in [-1, 0, 1]:
-		if _camera.is_position_in_frustum(to_global(center + actor.forward * actor.half_length * end)):
-			return true
-	return false
+	# A bus flank or roof can still fill the frame when the centreline
+	# has left it. Reserve the complete footprint, including the mirrors.
+	var pose := global_transform * Transform3D(Basis.looking_at(actor.forward), actor.at)
+	var half_size := Vector3(actor.half_width, actor.height * .5, actor.half_length) + Vector3.ONE * .2
+	var world_center := pose * (Vector3.UP * actor.height * .5)
+	for plane in _camera.get_frustum():
+		var radius := half_size.dot((pose.basis.transposed() * plane.normal).abs())
+		if plane.distance_to(world_center) > radius:
+			return false
+	return true
 
 
 func _physics_process(delta: float) -> void:
 	_step(delta, Time.get_ticks_msec())
 	_draw(delta)
+
+
+func _process(_delta: float) -> void:
+	# A fast editor zoom or a camera cut can cross a whole LOD band between
+	# physics ticks. Reclassify only the cars, without another movement step.
+	if not is_physics_processing() or not is_instance_valid(_camera) or not _camera.is_inside_tree():
+		return
+	if _eye.distance_squared_to(to_local(_camera.global_position)) < .25:
+		return
+	_view()
+	var changed := false
+	for actor in actors:
+		if actor.mode in Actor.ROAD_VEHICLES:
+			if _present_vehicle(actor, _eye.distance_squared_to(actor.at), 0.0):
+				changed = true
+	if changed:
+		_fleet.finish()
+
+
+func _present_vehicle(actor: Actor, dist_sq: float, delta: float) -> bool:
+	var was_visible := actor.presented
+	var was_detailed := actor.detailed
+	if actor.active and _in_range(actor, dist_sq):
+		_fleet.draw(actor, dist_sq, delta)
+		actor.presented = true
+	elif actor.presented:
+		_fleet.retire(actor)
+		actor.presented = false
+	return was_visible != actor.presented or was_detailed != actor.detailed
 
 
 func _step(delta: float, msec: int) -> void:
@@ -318,10 +366,14 @@ func _draw(delta: float) -> void:
 	var index := -1
 	for actor in actors:
 		var dist_sq := _eye.distance_squared_to(actor.at)
+		if actor.mode in Actor.ROAD_VEHICLES:
+			_present_vehicle(actor, dist_sq, delta)
+			continue
 		if actor.mode == "walk":
 			index += 1
-		if not actor.active or dist_sq > _radius * _radius:
-			if _trains.has(actor):
+		if not actor.active or not _in_range(actor, dist_sq):
+			actor.presented = false
+			if actor.mode == "rail" and _trains.has(actor):
 				_trains[actor].hide()
 			continue
 		match actor.mode:
@@ -338,8 +390,7 @@ func _draw(delta: float) -> void:
 					_trains[actor] = train
 				_trains[actor].show()
 				_trains[actor].follow(actor)
-			_:
-				_fleet.draw(actor, dist_sq)
+		actor.presented = true
 	if _fleet:
 		_fleet.finish()
 	if _crowd:
