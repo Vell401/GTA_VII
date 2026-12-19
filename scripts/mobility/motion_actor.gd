@@ -10,6 +10,8 @@ const BUS := "baylink_shuttle"
 const TRAIN_HALF := 15.03
 const BUFFER := 3.2
 const RAIL_DWELL := 5.4
+const ROAD_VEHICLES := ["car", "bus"]
+const PEDESTRIANS := ["walk", "player"]
 
 var mode := ""
 var id := ""
@@ -47,6 +49,9 @@ var _bias := 0.0
 var _phase := 0.0
 var _frequency := 0.0
 var _wander_seed := 0
+var _wander_interval := -1
+var _wander_from := 0.0
+var _wander_to := 0.0
 var _casual_walk := false
 var _waiting := 0.0
 var _blocked_time := 0.0
@@ -131,7 +136,7 @@ func configure(route: Course, rng: RandomNumberGenerator, index: int, count: int
 			cruise = lerpf(10.7, rng.randf_range(8.8, 12.6), _variation)
 			_power = lerpf(2.45, rng.randf_range(2.05, 3.05), _variation)
 			_brake = lerpf(3.8, rng.randf_range(3.45, 4.25), _variation)
-	if mode in ["bus", "car"]:
+	if mode in ROAD_VEHICLES:
 		_separation = lerpf(.95, rng.randf_range(.75, 1.45), _variation)
 		_headway = lerpf(.95, rng.randf_range(.7, 1.30), _variation)
 	if mode != "rail":
@@ -140,7 +145,8 @@ func configure(route: Course, rng: RandomNumberGenerator, index: int, count: int
 		_frequency = rng.randf_range(.46, .71) if mode == "walk" else rng.randf_range(.043, .072)
 		if mode == "walk":
 			_wander_seed = rng.randi_range(0, 0x7fffffff)
-	if mode in ["bus", "car"] and not path.loop:
+			_wander_interval = -1
+	if mode in ROAD_VEHICLES and not path.loop:
 		first = minf(half_length, path.length * .28)
 		last = path.length - first
 	place(lerpf(first, last, fraction))
@@ -163,12 +169,14 @@ func _preferred_lane(margin: float, travel: float) -> float:
 		# straight stretch. Looking ahead never consumes random state.
 		var t := _phase + travel * _frequency * .2
 		var i := floori(t)
-		var a := (hash(Vector2i(_wander_seed, i)) & 0xffff) / 32767.5 - 1.0
-		var b := (hash(Vector2i(_wander_seed, i + 1)) & 0xffff) / 32767.5 - 1.0
-		var wander := lerpf(a, b, smoothstep(.03, .97, t - i))
+		if i != _wander_interval:
+			_wander_interval = i
+			_wander_from = (hash(Vector2i(_wander_seed, i)) & 0xffff) / 32767.5 - 1.0
+			_wander_to = (hash(Vector2i(_wander_seed, i + 1)) & 0xffff) / 32767.5 - 1.0
+		var wander := lerpf(_wander_from, _wander_to, smoothstep(.03, .97, t - i))
 		return minf(margin, .82) * _variation * (.41 * _bias + .59 * wander)
 	var t := _phase + travel * _frequency
-	return minf(margin, .20) * _variation * (.84 * _bias + .14 * sin(t))
+	return minf(margin, Course.VEHICLE_DRIFT) * _variation * (.84 * _bias + .14 * sin(t))
 
 
 func _pace() -> float:
@@ -202,7 +210,8 @@ func _face_walk(delta: float) -> void:
 
 
 func _pose(s: float, lane: float) -> void:
-	_forecast.clear()
+	if not _forecast.is_empty():
+		_forecast.clear()
 	along = fposmod(s, path.length) if path.loop else clampf(s, first, last)
 	_axis = path.heading(along, _span) * direction
 	if mode == "walk":
@@ -210,9 +219,11 @@ func _pose(s: float, lane: float) -> void:
 	forward = _axis
 	_lane = lane
 	at = path.sample(along) + _axis.cross(Vector3.UP).normalized() * (lane * direction)
-	if mode == "walk":
-		crossing = {}
-		approach = {}
+	if mode == "walk" and not path.crossings.is_empty():
+		if not crossing.is_empty():
+			crossing = {}
+		if not approach.is_empty():
+			approach = {}
 		_kerb = INF
 		_zebra = 0.0
 		for stripe in path.crossings:
@@ -244,19 +255,27 @@ func wheel_roll() -> Basis:
 func _predict() -> PackedVector3Array:
 	if _forecast.is_empty():
 		_forecast.append(at)
-		for i in range(1, 6):
-			var s := along + 2.5 * i * direction
+		for i in range(1, Course.FORECAST_STEPS + 1):
+			var distance := Course.FORECAST_STEP * i
+			var s := along + distance * direction
 			var side := path.heading(s, _span).cross(Vector3.UP).normalized()
-			_forecast.append(path.sample(s) + side * _preferred_lane(path.margin(s), metres + 2.5 * i))
+			_forecast.append(path.sample(s) + side * _preferred_lane(path.margin(s), metres + distance))
 	return _forecast
+
+
+func _forecast_box() -> AABB:
+	# The first sample is the actual vehicle position, even off its lane.
+	return path.forecast_bounds(along).expand(at if _forecast.is_empty() else _forecast[0])
 
 
 ## Anticipate a merge or a turn across another lane before both bumpers
 ## reach the conflict. The closer vehicle goes first, with stable tie breaks.
 func _yield_distance(other) -> float:
+	var clearance: float = half_width + other.half_width + .48
+	if direction > 0 and other.direction > 0 and not _forecast_box().grow(clearance).intersects(other._forecast_box()):
+		return INF
 	var mine := _predict()
 	var theirs: PackedVector3Array = other._predict()
-	var clearance: float = half_width + other.half_width + .48
 	for i in mine.size():
 		for j in range(i + 1):
 			var they_arrive := mine[i].distance_squared_to(theirs[j]) < clearance * clearance
@@ -264,7 +283,7 @@ func _yield_distance(other) -> float:
 			if they_arrive or we_arrive:
 				if not they_arrive or (we_arrive and number < other.number):
 					return INF
-				return maxf(0.0, i * 2.5 - half_length - other.half_length - 2.0)
+				return maxf(0.0, i * Course.FORECAST_STEP - half_length - other.half_length - 2.0)
 	return INF
 
 
@@ -275,7 +294,7 @@ func overlaps(other, margin: float) -> bool:
 	if d.y >= height or d.y <= -other.height:
 		return false
 	# Footprints of pedestrians are round, even when they turn on the spot.
-	if mode in ["walk", "player"] and other.mode in ["walk", "player"]:
+	if mode in PEDESTRIANS and other.mode in PEDESTRIANS:
 		var radius: float = half_width + other.half_width + margin
 		return d.x * d.x + d.z * d.z < radius * radius
 	var side := forward.cross(Vector3.UP)
@@ -292,10 +311,12 @@ func overlaps(other, margin: float) -> bool:
 ## the turn of an avoiding walker immediately cancels its own prediction.
 ## Return a lateral part of this step, in the path's positive direction.
 func _side_step(step: float, neighbours: Array) -> float:
-	var right := _axis.cross(Vector3.UP)
 	var lane := _lane * direction
 	var margin := path.margin(along)
 	var free := _preferred_lane(margin, metres + .55) * direction
+	if neighbours.is_empty():
+		return clampf((free - lane) * (1.0 - exp(-step / .55)), -.55 * step, .55 * step) * direction
+	var right := _axis.cross(Vector3.UP)
 	var goal := free
 	var strongest := 0.0
 	var urgent := 0.0
@@ -303,7 +324,7 @@ func _side_step(step: float, neighbours: Array) -> float:
 	var avoid_player := false
 	var contacts := 0
 	for other in neighbours:
-		if other.mode not in ["walk", "player"]:
+		if other.mode not in PEDESTRIANS:
 			continue
 		var delta: Vector3 = other.at - at
 		if absf(delta.y) > .85 or delta.length_squared() > 36.0:
@@ -373,7 +394,7 @@ func _clearance(neighbours: Array) -> float:
 	var two_way := false
 	for participant in neighbours:
 		var other = participant
-		if mode == "walk" and other.mode in ["car", "bus"] and not approach.is_empty():
+		if mode == "walk" and not approach.is_empty() and other.mode in ROAD_VEHICLES:
 			# Wait on the kerb if a vehicle already occupies the zebra.
 			if other.overlaps(approach, .2):
 				room = minf(room, maxf(0.0, _kerb - .9))
@@ -386,7 +407,7 @@ func _clearance(neighbours: Array) -> float:
 			continue
 		var ahead := relative.dot(_axis)
 		var alignment := _axis.dot(other.forward)
-		if mode in ["bus", "car"] and other.mode in ["bus", "car"] and relative.length_squared() < 18.0 * 18.0:
+		if relative.length_squared() < 18.0 * 18.0 and mode in ROAD_VEHICLES and other.mode in ROAD_VEHICLES:
 			if alignment < .996 or absf(relative.dot(right)) > 2.4:
 				var priority := _yield_distance(other)
 				room = minf(room, priority)
@@ -400,7 +421,7 @@ func _clearance(neighbours: Array) -> float:
 					room = minf(room, maxf(0.0, _kerb - 1.10))
 		if ahead <= 0.0:
 			continue
-		if mode == "walk" and other.mode in ["walk", "player"]:
+		if mode == "walk" and other.mode in PEDESTRIANS:
 			# The observer may occupy the entire pavement. Stop short
 			# instead of steering onto the road or sliding in place.
 			if other.mode == "player":
@@ -414,7 +435,7 @@ func _clearance(neighbours: Array) -> float:
 			continue
 		# A walker already on the crossing has priority. The final box
 		# test still disallows a step through the side of a vehicle.
-		if mode == "walk" and other.mode in ["car", "bus"]:
+		if mode == "walk" and other.mode in ROAD_VEHICLES:
 			continue
 		if mode == "walk" and absf(alignment) > .7:
 			# A tangent to a curved kerb can point through the far end of
@@ -460,7 +481,7 @@ func _clearance(neighbours: Array) -> float:
 
 func _blocked(neighbours: Array, entering: bool):
 	for other in neighbours:
-		var pedestrian: bool = mode == "walk" and other.mode in ["walk", "player"]
+		var pedestrian: bool = mode == "walk" and other.mode in PEDESTRIANS
 		var occupied: bool = not pedestrian and entering and not crossing.is_empty() and other.overlaps(crossing, .1)
 		if occupied or overlaps(other, .01 if pedestrian else .05) or (mode != "walk" and not other.crossing.is_empty()
 				and overlaps(other.crossing, .1)):
@@ -584,6 +605,8 @@ func _walk_step(step: float, neighbours: Array) -> float:
 		if attempt > 1 and moved.length_squared() < .0000001:
 			continue
 		forward = moved.normalized() if moved.length_squared() > .000001 else heading
+		if neighbours.is_empty():
+			return progress
 		var obstacle = _blocked(neighbours, entering)
 		if not obstacle:
 			return progress
@@ -607,8 +630,10 @@ func advance(delta: float, msec: int, neighbours: Array) -> void:
 	if finished:
 		return
 	var end := INF if path.loop else (last - along if direction > 0 else along - first)
-	var stop := minf(end, path.next_station(along, direction))
-	var limit := minf(stop, path.red_light(along, direction, half_length, msec))
+	var stop := end if path.stations.is_empty() else minf(end, path.next_station(along, direction))
+	var limit := stop
+	if not path.signals.is_empty() or not path.reverse_signals.is_empty():
+		limit = minf(stop, path.red_light(along, direction, half_length, msec))
 	if mode == "walk" and limit < 1.5 and limit < stop and not approach.is_empty():
 		limit = minf(limit, maxf(0.0, _kerb - .9))
 	if mode == "walk" and _blocked_time > .4 and limit > .01 and _make_space(delta, neighbours):
@@ -617,7 +642,7 @@ func advance(delta: float, msec: int, neighbours: Array) -> void:
 	if not neighbours.is_empty():
 		limit = minf(limit, _clearance(neighbours))
 	var target := _pace()
-	if mode in ["car", "bus"]:
+	if mode in ROAD_VEHICLES:
 		var turn := forward.dot(path.heading(along + 5.0, _span))
 		target = lerpf(4.0, target, smoothstep(.72, .99, turn))
 	var previous := speed
@@ -638,7 +663,7 @@ func advance(delta: float, msec: int, neighbours: Array) -> void:
 		else:
 			var next := along + step * direction
 			_pose(next, _preferred_lane(path.margin(next), metres + step))
-			if _blocked(neighbours, entering):
+			if not neighbours.is_empty() and _blocked(neighbours, entering):
 				step = -1.0
 		if step < 0:
 			_pose(old, old_lane)

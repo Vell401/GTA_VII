@@ -36,6 +36,8 @@ func _run() -> void:
 		_narrow()
 		_player()
 		_stops()
+		_signal_horizon()
+		_vehicle_forecast()
 		_transport()
 	print("NATURAL_MOTION checks=%d failed=%d" % [checks, failed])
 	quit(1 if failed else 0)
@@ -375,6 +377,45 @@ func _stops() -> void:
 	a.advance(DT, 0, [obstacle])
 	_expect(a.at == start and a.metres == odometer and a.forward == facing and a.speed == 0.0,
 			"Rejected step preserves position, orientation and stride")
+
+
+func _signal_horizon() -> void:
+	var row := _line("car")
+	row.signals = [{"distance": 1.0, "phase": 0}, {"distance": 32.0, "phase": 0},
+			{"distance": 72.0, "phase": 1}, {"distance": 74.0, "phase": 0}]
+	var road := Course.new(row)
+	_expect(road.red_light(0, 1, 2, 16000) == 0.0, "A bumper starting beyond the first red line waits")
+	_expect(road.red_light(31, 1, 2, 16000) == INF and road.red_light(32, 1, 2, 16000) == 39.75,
+			"Skip a passed stop line and a green light, brake at the exact 40 m horizon")
+	row.loop = true
+	row.signals = [{"distance": .03, "phase": 0}, {"distance": 128.0, "phase": 0}]
+	road = Course.new(row)
+	_expect(is_equal_approx(road.red_light(124, 1, 2, 16000), 1.78),
+			"Preserve stop-line order within the braking margin at a loop join")
+
+
+func _vehicle_forecast() -> void:
+	var row := _line("car")
+	row.points = PackedVector3Array([Vector3.ZERO, Vector3(2, 0, 0), Vector3(20, 1, 0),
+			Vector3(21, 1, 2), Vector3(21, 1, 20), Vector3(0, 0, 20), Vector3.ZERO])
+	for circuit in [false, true]:
+		row.loop = circuit
+		var car := _new_actor(Course.new(row), 12)
+		var inside := true
+		for i in 401:
+			car.place(lerpf(car.first, car.last, i / 400.0))
+			var bounds := car.path.forecast_bounds(car.along)
+			for point in car._predict():
+				inside = inside and bounds.has_point(point)
+		_expect(inside, "Forecast stays inside its bounds over bends, a slope and a loop join")
+	var main := _new_actor(Course.new(_line("car")), 1, 0.0)
+	row = _line("car")
+	row.points = PackedVector3Array([Vector3(40, 0, -20), Vector3(40, 0, 20)])
+	var side := _new_actor(Course.new(row), 2, 0.0)
+	main.place(30)
+	side.place(10)
+	_expect(main._yield_distance(side) == INF and side._yield_distance(main) < INF,
+			"Keep right of way when two trajectories cross within the forecast")
 
 
 func _transport() -> void:

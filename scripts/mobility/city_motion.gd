@@ -29,7 +29,7 @@ var _trains: Dictionary[Actor, Train] = {}
 var _parked: Array[Actor] = []
 var _drivers: Dictionary[Actor, Node3D] = {}
 var _observer := Actor.new()
-var _cells := {}
+var _cells: Dictionary[Vector2i, Array] = {}
 var _near: Array[Actor] = []
 var _eye := Vector3.ZERO
 var _radius := 0.0
@@ -217,9 +217,10 @@ static func _cell(at: Vector3) -> Vector2i:
 
 func _insert(actor: Actor) -> void:
 	var cell := _cell(actor.at)
-	if not _cells.has(cell):
-		_cells[cell] = []
-	_cells[cell].append(actor)
+	if _cells.has(cell):
+		_cells[cell].append(actor)
+	else:
+		_cells[cell] = [actor]
 
 
 func _nearby(actor: Actor) -> void:
@@ -227,12 +228,17 @@ func _nearby(actor: Actor) -> void:
 	var radius := 110.0 if actor.mode == "rail" else 29.0
 	if actor.mode == "walk" and actor.approach.is_empty() and actor.crossing.is_empty():
 		radius = 7.0
-	var low := _cell(actor.at - Vector3.ONE * radius)
-	var high := _cell(actor.at + Vector3.ONE * radius)
+	var center := actor.at
+	var low := _cell(center - Vector3.ONE * radius)
+	var high := _cell(center + Vector3.ONE * radius)
+	var radius_sq := radius * radius
 	for x in range(low.x, high.x + 1):
 		for z in range(low.y, high.y + 1):
-			for other: Actor in _cells.get(Vector2i(x, z), []):
-				if other != actor and other.at.distance_squared_to(actor.at) <= radius * radius:
+			var cell := Vector2i(x, z)
+			if not _cells.has(cell):
+				continue
+			for other: Actor in _cells[cell]:
+				if other != actor and other.at.distance_squared_to(center) <= radius_sq:
 					_near.append(other)
 
 

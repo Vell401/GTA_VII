@@ -4,6 +4,10 @@ extends RefCounted
 ## crosswalks. No re-baking, so a signal cannot drift past its stop line.
 const Lamps := preload("res://scripts/mobility/traffic_signals.gd")
 const DEFAULT_MARGIN := {"walk": .4, "car": .12, "bus": .04, "rail": 0.0}
+const FORECAST_STEPS := 5
+const FORECAST_STEP := 2.5
+const VEHICLE_DRIFT := .20
+const BEND_REACH := .75
 
 var mode: String
 var points: PackedVector3Array
@@ -16,9 +20,11 @@ var signals: Array
 var reverse_signals: Array
 var crossings: Array[Dictionary] = []
 var _metres := PackedFloat64Array([0.0])
+var _signal_metres := PackedFloat64Array()
 var _margins := PackedFloat32Array()
 var _bends := PackedVector3Array()
 var _reach := PackedFloat32Array()
+var _forecast_bounds: Array[AABB] = []
 
 
 func _init(route: Dictionary) -> void:
@@ -30,6 +36,11 @@ func _init(route: Dictionary) -> void:
 	stations = route.stops
 	signals = route.signals
 	reverse_signals = route.get("reverse_signals", [])
+	for line: Dictionary in signals:
+		if not _signal_metres.is_empty() and line.distance < _signal_metres[-1]:
+			_signal_metres.clear()
+			break
+		_signal_metres.append(line.distance)
 	for i in range(1, points.size()):
 		length += points[i - 1].distance_to(points[i])
 		_metres.append(length)
@@ -62,7 +73,7 @@ func _prepare(widths: PackedFloat32Array) -> void:
 	for i in range(0 if loop else 1, last):
 		var before := points[i] - points[last - 1 if i == 0 else i - 1]
 		var after := points[i + 1] - points[i]
-		var reach := minf(.75, minf(before.length(), after.length()) * .5)
+		var reach := minf(BEND_REACH, minf(before.length(), after.length()) * .5)
 		if reach < .0001:
 			continue
 		# Both halves meet with the mean of the incident velocities. A
@@ -118,6 +129,31 @@ func _prepare(widths: PackedFloat32Array) -> void:
 			if loop and (i == 0 or i == last):
 				_margins[last - i] = _margins[i]
 			prev = i
+	if mode == "car" or mode == "bus":
+		_prepare_forecast()
+
+
+## Each box covers every forecast starting on one edge, up to the last
+## sample beyond its far end. Include both lateral drift and the maximum
+## cubic corner correction, plus a centimetre for world-coordinate rounding.
+func _prepare_forecast() -> void:
+	var padding := VEHICLE_DRIFT + BEND_REACH * (4.0 / 27.0) + .01
+	_forecast_bounds.resize(points.size())
+	for i in range(1, points.size()):
+		var end := _metres[i] + FORECAST_STEPS * FORECAST_STEP
+		var bounds := AABB(points[i - 1], Vector3.ZERO)
+		for j in range(i, points.size()):
+			bounds = bounds.expand(points[j])
+			if _metres[j] >= end:
+				break
+		bounds = bounds.grow(padding)
+		if loop and end >= length and i > 1:
+			bounds = bounds.merge(_forecast_bounds[1])
+		_forecast_bounds[i] = bounds
+
+
+func forecast_bounds(s: float) -> AABB:
+	return _forecast_bounds[clampi(_metres.bsearch(s), 1, points.size() - 1)]
 
 
 func sample(s: float) -> Vector3:
@@ -174,7 +210,15 @@ func next_station(s: float, direction: int) -> float:
 func red_light(s: float, direction: int, nose: float, msec: int) -> float:
 	var nearest := INF
 	var lines := signals if direction > 0 else reverse_signals
-	for line: Dictionary in lines:
+	# Traffic lines follow the route in increasing arc length. Search ahead
+	# from the centre so the nose can already have passed the first line.
+	# Preserve the original order at a loop join, on reverse walks and for
+	# the start-line exception. Two lines can be closer than the stop margin.
+	var ordered := direction > 0 and s >= .001 and nose > .001 and not _signal_metres.is_empty() \
+			and (not loop or length - s - nose > 40.0)
+	var first := _signal_metres.bsearch(s) if ordered else 0
+	for i in range(first, lines.size()):
+		var line: Dictionary = lines[i]
 		var gap := (float(line.distance) - s) * direction - nose
 		if gap < -.001:
 			if loop:
@@ -183,6 +227,8 @@ func red_light(s: float, direction: int, nose: float, msec: int) -> float:
 				gap = 0.0
 			else:
 				continue
+		elif ordered and gap > 40.0:
+			break
 		if gap <= 40.0 and gap < nearest and not Lamps.allows(line.phase, msec):
 			nearest = maxf(0.0, gap - .25)
 	return nearest

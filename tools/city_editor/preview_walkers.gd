@@ -8,6 +8,7 @@ const Actor := Plan.Actor
 ## Marea and Juniper supply their own pavement centrelines. Reuse the
 ## route walkers' pace, path smoothing and drift without adding graph links.
 class Promenade extends Crowd:
+	const NO_NEIGHBOURS := []
 	var walkers: Array[Actor] = []
 	var variation: float
 	var offsets := PackedVector3Array()
@@ -23,7 +24,7 @@ class Promenade extends Crowd:
 				var cycle := fposmod(_time + person.phase * 4.0, 25.0 + person.pause)
 				pace -= smoothstep(9.55, 10.0, cycle) * (1.0 - smoothstep(12.0, 12.55, cycle))
 			if step_time > 0.0 and pace > 0.0:
-				actor.advance(step_time * pace, 0, [])
+				actor.advance(step_time * pace, 0, NO_NEIGHBOURS)
 			if Vector2(actor.at.x - eye.x, actor.at.z - eye.z).length_squared() > radius * radius:
 				continue
 			var heading := actor.forward
