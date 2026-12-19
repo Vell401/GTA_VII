@@ -6,6 +6,7 @@ signal return_requested
 
 const Document := preload("res://tools/city_editor/document.gd")
 const District := preload("res://scripts/game/session/district.gd")
+const JobController := preload("res://scripts/game/jobs/job_controller.gd")
 const Fleet := preload("res://scripts/game/session/fleet.gd")
 const Player := preload("res://scripts/game/player/player.gd")
 const Ports := preload("res://scripts/game/transit/ports.gd")
@@ -19,6 +20,8 @@ const DRIVE := "W/S • газ / тормоз    A/D • руль    Пробе�
 
 var player: Player
 var district: District
+var outing: JobController
+var campaign_directory := "user://campaigns"
 var lighting: Lighting
 var time_minutes: int:
 	get:
@@ -87,6 +90,10 @@ func start(plan: Document, evening: bool, fps_counter: Overlay.FpsCounter = null
 	ui.home_requested.connect(return_home)
 	ui.transport_requested.connect(open_transport)
 	ui.time_requested.connect(toggle_evening)
+	if plan == null:
+		outing = JobController.new()
+		outing.start(district, ui, player, campaign_directory)
+		outing.close_book.connect(_close_book)
 	ui.chosen.connect(select_vehicle)
 	ui.back_requested.connect(_back)
 	get_window().focus_exited.connect(_focus_lost)
@@ -126,6 +133,11 @@ func _input(event: InputEvent) -> void:
 	if not _playing or not ui or not event is InputEventKey or not event.pressed or event.echo:
 		return
 	var key: Key = event.physical_keycode if event.physical_keycode else event.keycode
+	if outing and outing.book.visible:
+		if key in [KEY_J, KEY_ESCAPE]:
+			_close_book(false)
+			get_viewport().set_input_as_handled()
+		return
 	if ui.minimap.expanded:
 		match key:
 			KEY_M, KEY_ESCAPE:
@@ -150,6 +162,14 @@ func _input(event: InputEvent) -> void:
 		toggle_evening()
 	elif not player.enabled:
 		return
+	elif outing and not ports and key == KEY_J:
+		if outing.open_book():
+			ui.sounds.cue("open")
+			_pause()
+			ui.hud.hide()
+			ui.minimap.hide()
+	elif outing and not ports and key == KEY_Q:
+		outing.interact()
 	elif key == KEY_M:
 		ui.sounds.cue("open")
 		ui.minimap.track(player, ports, 0.0)
@@ -188,9 +208,22 @@ func _back() -> void:
 
 
 func _pause() -> void:
+	if outing:
+		outing.hud.hide()
 	player.enabled = false
 	get_tree().paused = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func _close_book(show_map: bool) -> void:
+	outing.book.hide()
+	if show_map:
+		ui.minimap.track(player, ports, 0.0)
+		ui.minimap.show()
+		ui.open_map()
+	else:
+		ui.sounds.cue("close")
+		resume()
 
 
 func pause_game() -> void:
@@ -215,6 +248,8 @@ func resume(confirmed := false) -> void:
 	ui.close_menus()
 	get_tree().paused = false
 	player.enabled = true
+	if outing:
+		outing.resume(ports == null)
 	_notice_left = 0.0
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	ui.minimap.track(player, ports, 0.0)
@@ -261,6 +296,8 @@ func _return_to_city() -> void:
 
 
 func return_home() -> void:
+	if outing:
+		outing.interrupt_pursuit()
 	_return_to_city()
 	district.restore_parking()
 	_spawn_home()
@@ -271,6 +308,8 @@ func return_home() -> void:
 func select_vehicle(id: String) -> bool:
 	if not _playing or not fleet.entries.has(id):
 		return false
+	if outing:
+		outing.interrupt_pursuit()
 	var record := fleet.entries[id]
 	var vehicle: Node3D
 	if record.group == "vehicle":
@@ -313,6 +352,8 @@ func select_vehicle(id: String) -> bool:
 
 
 func reset_active() -> void:
+	if outing:
+		outing.interrupt_pursuit()
 	var target := player.vehicle
 	if not target:
 		return_home()
@@ -346,6 +387,8 @@ func _physics_process(delta: float) -> void:
 	var at := player.vehicle.global_position if player.vehicle else player.global_position
 	if not at.is_finite() or (ports.out_of_bounds(at) if ports else district.spawns.out_of_bounds(at)):
 		reset_active()
+	if outing and not ports:
+		outing.advance(delta)
 	_soundscape.mix(delta, player, district, _port_group, lighting.evening)
 	_notice_left -= delta
 	_hud_elapsed += delta
