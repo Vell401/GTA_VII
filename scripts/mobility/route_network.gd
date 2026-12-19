@@ -6,9 +6,12 @@ const Layout := preload("res://scripts/roads/kit_layout.gd")
 const Section := preload("res://scripts/mobility/route_sections.gd")
 const Graph := preload("res://scripts/mobility/route_graph.gd")
 const MODES := ["walk", "car", "bus", "rail"]
+const VEHICLE_MODES := ["car", "bus"]
+const PARALLEL_SECTIONS := 128
 
 var _graphs := {}
 var _templates := {}
+var _curves: Dictionary[Layout.RoadCurve, Section] = {}
 var _sections: Array[Dictionary] = []
 var _pieces: Array[Dictionary] = []
 var _joints := {}
@@ -44,18 +47,62 @@ func build(layout: Layout, objects: Array = []) -> void:
 		var key := Vector2i(j.x, j.y)
 		_joints[key] = key
 		_joints[Vector2i(j.z, j.w)] = key
+	# Alignment objects survive a move, but editing the curve replaces them.
+	# Keep local tracks for exactly the curves still in this revision.
+	var used: Dictionary[Layout.RoadCurve, Section] = {}
 	for piece in layout.pieces:
 		var section: Section
 		if piece.id == "drawn":
-			section = Section.new(piece)
+			var curve := Layout.alignment(piece)
+			section = _curves.get(curve)
+			if not section:
+				section = Section.new(piece)
+			used[curve] = section
 		else:
 			if not _templates.has(piece.id):
 				_templates[piece.id] = Section.new(piece)
 			section = _templates[piece.id]
 		_sections.append({"pose": piece.pose, "tracks": section.tracks})
+	_curves = used
 	for obj: Dictionary in objects:
 		if obj.id == "juniper_stop_post":
 			_posts.append(obj.pose.origin)
+
+
+func prepare_routes(rows: Array) -> void:
+	# Leave individual previews and small plans on the usual lazy path.
+	if _sections.size() < PARALLEL_SECTIONS or _graphs.has("car") or _graphs.has("bus"):
+		return
+	if not Thread.is_main_thread() or OS.has_feature("web"):
+		return
+	var limit: int = ProjectSettings.get_setting("threading/worker_pool/max_threads", -1)
+	var workers := OS.get_processor_count()
+	if limit > 0:
+		workers = mini(workers, limit)
+	if workers < 4:
+		return
+	var needed := {}
+	for row: Dictionary in rows:
+		if not row.has("guideway") and not needed.has(row.get("mode")) and validate(row):
+			needed[row.mode] = true
+	if not needed.has("car") or not needed.has("bus"):
+		return
+	# Each worker owns a native A* and a fixed output slot. Only read the
+	# local tracks and socket pairs. Publish both graphs after joining.
+	var built: Array[Graph] = []
+	built.resize(VEHICLE_MODES.size())
+	var build_one := func(i: int) -> void:
+		built[i] = Graph.new(VEHICLE_MODES[i], _sections, _joints, _posts)
+	var group := WorkerThreadPool.add_group_task(build_one, VEHICLE_MODES.size(), 2)
+	if needed.has("rail"):
+		_graph("rail")
+	# Walking needs the light survey, which can use its own workers.
+	if workers >= 8 and needed.has("walk"):
+		_graph("walk")
+	WorkerThreadPool.wait_for_group_task_completion(group)
+	for i in VEHICLE_MODES.size():
+		if built[i]:
+			_graphs[VEHICLE_MODES[i]] = built[i]
 
 
 func _graph(mode: String) -> Graph:

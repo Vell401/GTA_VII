@@ -19,6 +19,7 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	_storage()
 	_catalog()
 	_shapes()
 	_streets()
@@ -63,6 +64,56 @@ func _one(id: String) -> Layout:
 
 func _join(layout: Layout, id: String, from: int, slot: int, start := 0) -> int:
 	return layout.add_piece(id, Layout.snap(id, start, layout.port_at(from, slot)))
+
+
+func _storage() -> void:
+	var layout := Layout.new()
+	layout.add_piece("avenue_straight_32", Transform3D.IDENTITY)
+	var car := {"mode": "car", "points": [[0, 1.8], [32, 5.2]]}
+	var bus := {"mode": "bus", "points": [[0, 1.8], [32, 1.8]]}
+	var preview := Network.new()
+	preview.build(layout)
+	preview.prepare_routes([car, bus])
+	_expect(preview._graphs.is_empty(), "Small preview stays lazy")
+	_expect(preview.resolve(car).ok and preview._graphs.keys() == ["car"], "Single-mode preview")
+	for i in range(1, Network.PARALLEL_SECTIONS):
+		layout.pieces.append({"id": "avenue_straight_32", "pose": Transform3D(Basis.IDENTITY, Vector3.RIGHT * i * 32)})
+	layout.rebuild_ports()
+	preview.build(layout)
+	var direct := Network.new()
+	direct.build(layout)
+	preview.prepare_routes([car, {"mode": "bus", "points": []}])
+	_expect(preview._graphs.is_empty(), "Invalid rows do not request a second mode")
+	preview.prepare_routes([car, bus])
+	for row: Dictionary in [bus, car]:
+		var expected := direct.resolve(row)
+		_expect(expected.ok and preview.resolve(row) == expected, "Prepared path " + row.mode)
+		_expect(preview.auto_routes(row.mode, 3, 517) == direct.auto_routes(row.mode, 3, 517),
+				"Prepared seeded paths " + row.mode)
+	_expect(preview._graphs.size() == 2, "Only requested graphs built")
+
+	layout = Layout.new()
+	var shape := {"profile": "avenue", "a": [36, 0], "b": [64, 60], "reverse": true, "end": [100, 4, 60]}
+	layout.add_piece("drawn", Transform3D.IDENTITY, shape)
+	preview.build(layout)
+	var original := layout.pieces[0]
+	var tracks: Array = preview._sections[0].tracks
+	original.pose = Transform3D(Basis.IDENTITY, Vector3.RIGHT)
+	layout.rebuild_ports()
+	preview.build(layout)
+	_expect(is_same(preview._sections[0].tracks, tracks) and preview._sections[0].pose == original.pose,
+			"Moving a curve reuses only local tracks")
+	var changed := original.duplicate(true)
+	changed.erase("_curve")
+	changed.curve.end[1] = 3
+	layout.pieces[0] = changed
+	layout.rebuild_ports()
+	preview.build(layout)
+	_expect(preview._sections[0].tracks != tracks and preview._curves.size() == 1, "Edited curve replaces tracks")
+	layout.pieces[0] = original
+	layout.rebuild_ports()
+	preview.build(layout)
+	_expect(preview._sections[0].tracks == tracks and preview._curves.size() == 1, "Undo restores tracks")
 
 
 func _catalog() -> void:

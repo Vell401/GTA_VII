@@ -66,6 +66,7 @@ func update(doc, resolved: Array[Dictionary] = []) -> bool:
 	if roads != _road_key:
 		_road_key = roads
 		network.build(doc.layout, doc.objects)
+	network.prepare_routes(doc.routes)
 	for row: Dictionary in doc.routes:
 		var route := network.resolve(row)
 		if route.ok:

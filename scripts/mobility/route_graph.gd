@@ -13,8 +13,11 @@ var mode: String
 var lines: Array[PackedVector3Array] = []
 var stations := PackedVector3Array()
 var _star := AStar3D.new()
+var _point_count := 0
 var _grid := {}
-var _lane_changes := {}
+var _last_cell: Vector2i
+var _last_bucket: Array
+var _lane_changes := PackedByteArray()
 var _ports: Array[int] = []
 var _stops := {}
 var _signals := {}
@@ -22,6 +25,13 @@ var _crossings := {}
 var _crossing_count := 0
 var _incoming: Array[PackedInt32Array] = []
 var _outgoing: Array[PackedInt32Array] = []
+# Vehicle lanes have one neighbour in each direction between junctions.
+# Allocate full lists only at branches, retaining insertion order and repeated edges.
+var _vehicle_lanes := false
+var _prev := PackedInt32Array()
+var _next := PackedInt32Array()
+var _incoming_many: Dictionary[int, PackedInt32Array] = {}
+var _outgoing_many: Dictionary[int, PackedInt32Array] = {}
 var _secondary := {}
 var _margins := PackedFloat32Array()
 var _masts := {}
@@ -39,6 +49,26 @@ func _init(kind: String, sections: Array[Dictionary], joints: Dictionary, posts:
 			for z in range(low.y, high.y + 1):
 				_masts.get_or_add(Vector2i(x, z), []).append(light)
 	var mask: int = Section.MASK[kind]
+	# Joined terminals may share an id, so the sample count is an upper bound.
+	var capacity := 0
+	for section in sections:
+		for track: Dictionary in section.tracks:
+			if track.mask & mask:
+				capacity += track.points.size()
+	if capacity > _star.get_point_capacity():
+		_star.reserve_space(capacity)
+	_margins.resize(capacity)
+	_margins.fill(INF)
+	_lane_changes.resize(capacity)
+	_vehicle_lanes = kind == "car" or kind == "bus"
+	if _vehicle_lanes:
+		_prev.resize(capacity)
+		_next.resize(capacity)
+		_prev.fill(-1)
+		_next.fill(-1)
+	else:
+		_outgoing.resize(capacity)
+		_incoming.resize(capacity)
 	var sockets := {}
 	for index in sections.size():
 		var ends := {}
@@ -94,19 +124,29 @@ func _add_track(track: Dictionary, pose: Transform3D, piece: int, ends: Dictiona
 	var zebra: bool = track.get("crossing", false)
 	if zebra:
 		_crossing_count += 1
+	var walking := mode == "walk"
+	var for_bus := mode == "bus"
+	var changing: bool = track.change
+	var phase: int = track.phase
+	var secondary: bool = track.secondary
+	var first_slot: int = track.first
+	var last_slot: int = track.last
+	var start_stop: bool = track.start_stop
+	var end_stop: bool = track.end_stop
+	var margin: float = track.margin
 	var previous := -1
 	for i in points.size():
 		var terminal := i == 0 or i == points.size() - 1
-		var slot: int = track.first if i == 0 else track.last
-		var room: float = track.margin if rooms.is_empty() else rooms[i]
-		if mode == "walk":
+		var slot: int = first_slot if i == 0 else last_slot
+		var room: float = margin if rooms.is_empty() else rooms[i]
+		if walking:
 			if terminal:
 				room = track.get("start_margin" if i == 0 else "end_margin", room)
 			if not zebra and (not terminal or slot >= 0):
 				room = _pass_mast(world, i, room)
 				if track.has("alley"):
 					world[i].y = pose.origin.y + Section.alley_height(pose.inverse() * world[i])
-		elif mode == "bus":
+		elif for_bus:
 			room *= .35
 		var id: int
 		if terminal:
@@ -117,39 +157,72 @@ func _add_track(track: Dictionary, pose: Transform3D, piece: int, ends: Dictiona
 					ends[key] = _join(world[i], sockets, joints[port])
 				else:
 					ends[key] = _add_node(world[i], false)
-				if slot != -1 and not track.secondary:
+				if slot != -1 and not secondary:
 					_ports.append(ends[key])
 			id = ends[key]
 			world[i] = _star.get_point_position(id)
 		else:
-			id = _add_node(world[i], track.change)
+			id = _add_node(world[i], changing)
 		# A joint uses the tighter of the two sections in either direction.
 		# A lane-change shortcut should not pinch every through lane.
-		if not (terminal and track.change):
+		if not terminal:
+			_margins[id] = room
+		elif not changing:
 			_margins[id] = minf(_margins[id], room)
 		if previous != -1 and id != previous:
-			var both := mode == "walk"
-			_star.connect_points(previous, id, both)
-			_outgoing[previous].append(id)
-			_incoming[id].append(previous)
-			if both:
+			_star.connect_points(previous, id, walking)
+			if _vehicle_lanes:
+				if _next[previous] == -1:
+					_next[previous] = id
+				else:
+					_branch(_outgoing_many, previous, _next[previous], id)
+				if _prev[id] == -1:
+					_prev[id] = previous
+				else:
+					_branch(_incoming_many, id, _prev[id], previous)
+			else:
+				_outgoing[previous].append(id)
+				_incoming[id].append(previous)
+			if walking:
 				_outgoing[id].append(previous)
 				_incoming[previous].append(id)
 				if zebra:
 					_crossings[Vector2i(previous, id)] = _crossing_count
 					_crossings[Vector2i(id, previous)] = _crossing_count
-			if track.phase >= 0:
+			if phase >= 0:
 				if i == 1:
-					_signals[Vector2i(previous, id)] = track.phase
-				if both and i == points.size() - 1:
-					_signals[Vector2i(id, previous)] = track.phase
-			if track.secondary and (i == 1 or i == points.size() - 1):
-				_secondary[Vector2i(previous, id)] = 2 if track.change else 1
-		if (i == 0 and track.start_stop) or (i == points.size() - 1 and track.end_stop):
+					_signals[Vector2i(previous, id)] = phase
+				if walking and i == points.size() - 1:
+					_signals[Vector2i(id, previous)] = phase
+			if secondary and (i == 1 or i == points.size() - 1):
+				_secondary[Vector2i(previous, id)] = 2 if changing else 1
+		if (i == 0 and start_stop) or (i == points.size() - 1 and end_stop):
 			_add_stop(id)
 		previous = id
-	if not track.change:
+	if not changing:
 		lines.append(world)
+
+
+static func _branch(groups: Dictionary[int, PackedInt32Array], id: int, first: int, other: int) -> void:
+	if not groups.has(id):
+		groups[id] = PackedInt32Array([first])
+	groups[id].append(other)
+
+
+func _out_edges(id: int) -> PackedInt32Array:
+	if not _vehicle_lanes:
+		return _outgoing[id]
+	if _outgoing_many.has(id):
+		return _outgoing_many[id]
+	return PackedInt32Array([_next[id]]) if _next[id] != -1 else PackedInt32Array()
+
+
+func _in_edges(id: int) -> PackedInt32Array:
+	if not _vehicle_lanes:
+		return _incoming[id]
+	if _incoming_many.has(id):
+		return _incoming_many[id]
+	return PackedInt32Array([_prev[id]]) if _prev[id] != -1 else PackedInt32Array()
 
 
 func _join(point: Vector3, sockets: Dictionary, key: Vector2i) -> int:
@@ -170,17 +243,16 @@ static func _cell(point: Vector3) -> Vector2i:
 
 
 func _add_node(point: Vector3, changing_lane: bool) -> int:
-	var id := _star.get_point_count()
+	var id := _point_count
+	_point_count += 1
 	_star.add_point(id, point, 1.22 if changing_lane else 1.0)
-	_margins.append(INF)
-	_outgoing.append(PackedInt32Array())
-	_incoming.append(PackedInt32Array())
 	if changing_lane:
-		_lane_changes[id] = true
+		_lane_changes[id] = 1
 	var cell := _cell(point)
-	if not _grid.has(cell):
-		_grid[cell] = []
-	_grid[cell].append(id)
+	if cell != _last_cell or id == 0:
+		_last_cell = cell
+		_last_bucket = _grid.get_or_add(cell, [])
+	_last_bucket.append(id)
 	return id
 
 
@@ -193,7 +265,7 @@ func snap(point: Vector3, radius: float, flat: bool, heading := Vector3.ZERO) ->
 	for x in range(low.x, high.x + 1):
 		for z in range(low.y, high.y + 1):
 			for candidate: int in _grid.get(Vector2i(x, z), []):
-				if _lane_changes.has(candidate):
+				if _lane_changes[candidate] != 0:
 					continue
 				var pos := _star.get_point_position(candidate)
 				var delta := pos - point
@@ -207,9 +279,11 @@ func snap(point: Vector3, radius: float, flat: bool, heading := Vector3.ZERO) ->
 				# Rank by distance to the incident pavement, then to the
 				# sample itself. Otherwise a denser turn can steal a point
 				# lying exactly on the adjacent straight lane.
+				var incoming := _in_edges(candidate)
+				var outgoing := _out_edges(candidate)
 				var cost := d
 				if d > .000001:
-					for adjacent: PackedInt32Array in [_incoming[candidate], _outgoing[candidate]]:
+					for adjacent: PackedInt32Array in [incoming, outgoing]:
 						for other in adjacent:
 							var relative := _star.get_point_position(other) - point
 							if flat:
@@ -221,10 +295,10 @@ func snap(point: Vector3, radius: float, flat: bool, heading := Vector3.ZERO) ->
 				# Break near ties in favour of the requested direction.
 				if heading != Vector3.ZERO and mode != "walk":
 					var direction := Vector3.ZERO
-					if not _outgoing[candidate].is_empty():
-						direction = _star.get_point_position(_outgoing[candidate][0]) - pos
-					elif not _incoming[candidate].is_empty():
-						direction = pos - _star.get_point_position(_incoming[candidate][0])
+					if not outgoing.is_empty():
+						direction = _star.get_point_position(outgoing[0]) - pos
+					elif not incoming.is_empty():
+						direction = pos - _star.get_point_position(incoming[0])
 					cost -= .5 * heading.dot(direction.normalized())
 				if cost < best:
 					id = candidate
@@ -321,7 +395,7 @@ func _result(path: PackedInt64Array, loop: bool, requested := {}) -> Dictionary:
 	return {"ok": true, "error": "", "mode": mode, "points": points, "length": length,
 			"stops": stops, "signals": signals, "reverse_signals": reverse_signals, "loop": loop,
 			"crossings": crossings, "margins": margins,
-			"open_start": _incoming[path[0]].is_empty(), "open_end": _outgoing[path[-1]].is_empty(),
+			"open_start": _in_edges(path[0]).is_empty(), "open_end": _out_edges(path[-1]).is_empty(),
 			"start_buffer": mode == "rail" and _stops.has(path[0]),
 			"end_buffer": mode == "rail" and _stops.has(path[-1])}
 
@@ -333,7 +407,7 @@ func _extend(seed_id: int, rng: RandomNumberGenerator, reverse: bool, seen: Dict
 	# sample and preferring through lanes. Limit the cost on very long plans.
 	var budget := 500.0 if mode == "walk" else 1400.0
 	while budget > 0:
-		var candidates := _incoming[id] if reverse else _outgoing[id]
+		var candidates := _in_edges(id) if reverse else _out_edges(id)
 		var next := -1
 		var options := 0
 		var priority := 3
@@ -375,7 +449,7 @@ func auto_routes(count: int, seed_value: int) -> Array[Dictionary]:
 		path.append_array(_extend(origin, rng, false, seen))
 		if path.size() < 2:
 			continue
-		var loop := path.size() > 3 and _outgoing[path[-1]].has(path[0])
+		var loop := path.size() > 3 and _out_edges(path[-1]).has(path[0])
 		if loop:
 			path.append(path[0])
 		result.append(_result(path, loop))
@@ -409,7 +483,7 @@ func circuits(count: int, seed_value: int, parked: Array[AABB]) -> Array[Diction
 		origins[index] = origins[i]
 		if _star.is_point_disabled(start):
 			continue
-		for next in _outgoing[start]:
+		for next in _out_edges(start):
 			if _star.is_point_disabled(next) or _secondary.get(Vector2i(start, next)) == 2:
 				continue
 			var path := _star.get_id_path(next, start)
