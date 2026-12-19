@@ -6,6 +6,7 @@ const Actor := preload("res://scripts/mobility/motion_actor.gd")
 const Lamps := Actor.Course.Lamps
 const Promenade := preload("res://tools/city_editor/preview_walkers.gd").Promenade
 const NO_NEIGHBOURS := []
+const CANCEL_INTERVAL := 16
 
 
 ## Both live and prepared steps query the same cells in the same order.
@@ -65,6 +66,7 @@ var _walk_time := 0.0
 var _delta := 0.0
 var _clock := 0
 var _task := -1
+var _cancel := Semaphore.new()
 var _synced := false
 var _complete := false
 var _live := false
@@ -120,14 +122,21 @@ func _init(routes: Array[Actor], parked: Array[Actor], live := false) -> void:
 
 
 func invalidate() -> void:
+	# A live fallback owns this tick. Signal its superseded job only once.
+	if _synced and _task != -1:
+		_cancel.post()
 	_synced = false
 
 
 func close() -> void:
+	invalidate()
 	if _task != -1:
 		WorkerThreadPool.wait_for_task_completion(_task)
 		_task = -1
-	invalidate()
+		# A worker past its last checkpoint may not have taken the signal.
+		# Drain it only after joining, before reusing the private buffers.
+		_cancel.try_wait()
+	_complete = false
 
 
 func schedule(routes: Array[Actor], crowd: Promenade, delta: float, msec: int, frame := -1) -> void:
@@ -185,6 +194,8 @@ func schedule(routes: Array[Actor], crowd: Promenade, delta: float, msec: int, f
 ## The only worker entry point. No scene nodes, physics queries, current
 ## clock reads or mutations of the published actors are allowed here.
 func _run() -> void:
+	if _cancel.try_wait():
+		return
 	_grid.cells.clear()
 	_grid.readers.clear()
 	_replay.fill(0)
@@ -193,12 +204,16 @@ func _run() -> void:
 	for actor in _routes:
 		_grid.insert(actor)
 	for actor in _routes:
+		if actor.number % CANCEL_INTERVAL == 0 and _cancel.try_wait():
+			return
 		if actor.physical:
 			# Their cells and all readers will be simulated live.
 			continue
 		_grid.nearby(actor, _live)
 		actor.advance(_delta, _clock, _grid.near)
 	for i in _steps.size():
+		if i % CANCEL_INTERVAL == 0 and _cancel.try_wait():
+			return
 		if _steps[i] > 0.0:
 			_walkers[i].advance(_steps[i], 0, NO_NEIGHBOURS)
 	_complete = true

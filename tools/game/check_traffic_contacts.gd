@@ -23,10 +23,17 @@ class TestCar extends Car:
 ## releases the worker before closing the prediction or the scene.
 class LateStep extends Motion.MotionStep:
 	var release := Semaphore.new()
+	var hold := true
+	var interrupted := false
 
 	func _run() -> void:
-		release.wait()
+		if hold:
+			# A discarded job may have updated either private buffer.
+			_routes[-1].at += Vector3.UP * 100.0
+			_walkers[0].metres += 100.0
+			release.wait()
 		super._run()
+		interrupted = not _complete
 
 
 ## Keep the real game callbacks, but choose the exact camera cuts,
@@ -307,9 +314,11 @@ func _prepared_traffic() -> void:
 		var dt := DT * .5 if tick == 19 else DT
 		live.tick(dt)
 		if tick == 23:
+			late.invalidate()
 			late.release.post()
 			late.close()
-			live._prediction = null
+			_check(late.interrupted and not late._synced, "Late work stops before publishing either buffer")
+			late.hold = false
 		serial._step(dt, live.clock)
 		if live.prepared_tick:
 			full_ticks += 1
@@ -321,7 +330,7 @@ func _prepared_traffic() -> void:
 				obstacle = obstacle or replay[24]
 		if tick == 10:
 			impact = live._contacts._pairs.has(live.actors[0]) and live.actors[0].speed < 8.5
-		if tick in [14, 15, 19, 20, 23, 25]:
+		if tick in [14, 15, 19, 20, 23, 25, 27, 28, 29]:
 			_check(not live.prepared_tick, "Changed inputs or an unavailable prediction force a live tick")
 		for i in a.size():
 			var left := a[i]
@@ -354,6 +363,13 @@ func _prepared_traffic() -> void:
 			var job := live._prediction
 			while job and job._task >= 0 and not WorkerThreadPool.is_task_completed(job._task):
 				await process_frame
+			if tick == 23 or tick in [27, 28, 29]:
+				_check(job == late and job._complete, "Reusing the same job starts with no stale cancellation")
+			if tick in [26, 27, 28]:
+				# Simulate losing the race after the final checkpoint. Even a
+				# completed job must be rejected, with no pending signal left.
+				job.invalidate()
+				job.invalidate()
 	_check(full_ticks > 12 and propagated, "A live contact invalidates later readers across consecutive grid cells")
 	_check(independent, "Sharing cells outside the distance test preserves the independent prediction")
 	_check(impact, "The live pair solver handles the stopped car")
