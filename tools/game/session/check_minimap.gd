@@ -79,6 +79,7 @@ func _run() -> void:
 	var basin := plan.harbor_poses()[0]
 	_check(shore.points[0].is_equal_approx(Data.xz(basin * Vector3(bank.x, 0, bank.y))), "Rotated basin")
 	await _accelerate(map)
+	await _tour(map)
 	_view(map, screen)
 	plan.terrain.clear()
 	plan.title = "Квартал у западной набережной ".repeat(9)
@@ -121,7 +122,39 @@ func _accelerate(map: Map) -> void:
 	map._present()
 
 
+## A long drive and a flight both cross the overscan and change the
+## relative width of street markings. Retain the compiled paths throughout.
+func _tour(map: Map) -> void:
+	var chart := map._chart
+	var city := chart._drawing
+	var area := chart._area
+	var roads := city.structures
+	var coast := city.terrain
+	var before := chart_draws
+	var aligned := true
+	var retained := true
+	var width_tracks_zoom := true
+	for i in 12:
+		var center := map.location + Vector2(280 * i, -180 * i)
+		var span := lerpf(265.0, 4300.0, i / 11.0)
+		var zoom := map._clip.size.x / span
+		chart.present(map.data, center, map._clip.size, zoom)
+		await process_frame
+		var offset := Vector2(50, -20)
+		var expected := map._clip.size * .5 + offset * zoom
+		var actual := chart.transform * (chart._project * (center + offset))
+		aligned = aligned and actual.distance_to(expected) < .01
+		retained = retained and chart._drawing == city and city.structures == roads and city.terrain == coast
+		width_tracks_zoom = width_tracks_zoom and is_equal_approx(
+				chart._structures.material.get_shader_parameter("map_zoom"), zoom)
+	_check(chart._area != area and chart_draws > before, "Exercise chart redraws beyond the cached area")
+	_check(retained and roads and coast, "Reuse coast and road meshes while driving and flying")
+	_check(aligned and width_tracks_zoom, "Keep markers aligned and line widths tied to the current zoom")
+	map._present()
+
+
 func _view(map: Map, screen: SubViewport) -> void:
+	var drawing := map._chart._drawing
 	var arrow := map.project(map.location)
 	var initial_zoom := map._zoom
 	var road := map.data.home + Vector2(24, 0)
@@ -176,6 +209,7 @@ func _view(map: Map, screen: SubViewport) -> void:
 			"Restored chart geometry aligns with the HUD after zooming in")
 	_check(map.project(map.location) == arrow and map.mouse_filter == Control.MOUSE_FILTER_IGNORE,
 			"Return to the original player position and release mouse input")
+	_check(map._chart._drawing == drawing, "The expanded map uses the same vector geometry")
 
 
 func _sections() -> void:
@@ -192,6 +226,7 @@ func _sections() -> void:
 
 func _track(map: Map) -> void:
 	var city := map.data
+	var drawing := map._chart._drawing
 	var player := Map.Player.new()
 	var zone := Map.Ports.new()
 	root.add_child(player)
@@ -199,6 +234,9 @@ func _track(map: Map) -> void:
 	player.camera.heading = -PI / 2
 	map.track(player, zone, 0)
 	_check(map.data.ocean and is_equal_approx(map.heading, PI / 2), "Read a port on foot, facing east")
+	var port_chart: WeakRef = weakref(map._chart._drawing)
+	_check(port_chart.get_ref() != drawing and map._chart._drawing.source == map.data,
+			"Draw the port during a transfer")
 	var jet := Jet.new()
 	zone.add_child(jet)
 	player.vehicle = jet
@@ -215,5 +253,7 @@ func _track(map: Map) -> void:
 	player.position = START
 	map.track(player, null, 0)
 	_check(map.data == city and map.location == city.home, "Restore the original plan after a port")
+	_check(map._chart._drawing == drawing and not port_chart.get_ref(),
+			"Restore the compiled city buffers and release the temporary chart")
 	zone.free()
 	player.free()

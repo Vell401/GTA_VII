@@ -62,6 +62,7 @@ func configure(plan: Data.Document, start: Vector3) -> void:
 	_catalog = plan.catalog
 	_city = Data.new(plan.title, start)
 	_city.collect_plan(plan)
+	_chart.configure(_city)
 	_port_id = 0
 	data = _city
 	location = data.home
