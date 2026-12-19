@@ -106,6 +106,12 @@ func build(source: Document, fleet: Fleet, player: Player) -> Error:
 	if error:
 		return error
 	plan.include_roadside_cars()
+	# The tyre-mark layer is optional. Bind its material during loading,
+	# leaving zero visible strips until the very first skid. Creating the
+	# shader in the wheel sampler can stall that physics tick for 25+ ms.
+	var marks := get_node_or_null(^"SkidMarks") as MultiMeshInstance3D
+	if marks and not marks.multimesh and marks.has_method(&"_start_batch"):
+		marks.call(&"_start_batch")
 	var large := plan.layout.pieces.size() >= RoadLod.LARGE_PLAN
 	if large:
 		var geometry := DistrictGeometry.new()

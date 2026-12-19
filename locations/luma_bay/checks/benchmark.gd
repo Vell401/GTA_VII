@@ -186,11 +186,16 @@ func _views(game: Session) -> bool:
 	if not camera.is_current() or not game.lighting.evening or paused:
 		return false
 	var options := OS.get_cmdline_user_args()
-	if "--drive" in options or "--walk" in options:
+	if "--drive" in options or "--brake" in options or "--walk" in options:
 		game.toggle_evening()
 		game.player.set_physics_process(true)
 		if "--drive" in options and not await _travel(game, true):
 			return false
+		if "--brake" in options:
+			if game.player.vehicle:
+				game.return_home()
+			if not await _travel(game, true, true):
+				return false
 		if "--walk" in options:
 			game.return_home()
 			if not await _travel(game, false):
@@ -205,7 +210,7 @@ func _views(game: Session) -> bool:
 
 ## Use the real input, player controller, chase camera and speed-dependent
 ## chart zoom. Count chart rebuilds over the entire trip including warmup.
-func _travel(game: Session, driving: bool) -> bool:
+func _travel(game: Session, driving: bool, braking := false) -> bool:
 	if driving and not game.select_vehicle("juniper"):
 		return false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -213,6 +218,8 @@ func _travel(game: Session, driving: bool) -> bool:
 		await physics_frame
 	var subject: Node3D = game.player.vehicle if driving else game.player
 	var start := subject.global_position
+	var marks := game.district.get_node_or_null(^"SkidMarks") as MultiMeshInstance3D
+	var initial_segments := marks.multimesh.visible_instance_count if marks and marks.multimesh else 0
 	var redraws := [0]
 	var count_draw := func(): redraws[0] += 1
 	game.ui.minimap._chart.draw.connect(count_draw)
@@ -221,7 +228,26 @@ func _travel(game: Session, driving: bool) -> bool:
 	key.physical_keycode = KEY_W
 	key.pressed = true
 	Input.parse_input_event(key)
-	await _measure("drive" if driving else "walk")
+	var brake := InputEventKey.new()
+	brake.keycode = KEY_SPACE
+	brake.physical_keycode = KEY_SPACE
+	var began := _ticks
+	# Apply the handbrake inside the measured interval, independent of
+	# whether traffic happens to block this particular trip.
+	var manoeuvre := func():
+		var elapsed := _ticks - began
+		if elapsed == 180 or elapsed == 225:
+			brake.pressed = elapsed == 180
+			key.pressed = not brake.pressed
+			Input.parse_input_event(key)
+			Input.parse_input_event(brake)
+	if braking:
+		physics_frame.connect(manoeuvre)
+	await _measure("brake" if braking else ("drive" if driving else "walk"))
+	if braking:
+		physics_frame.disconnect(manoeuvre)
+		brake.pressed = false
+		Input.parse_input_event(brake)
 	key.pressed = false
 	Input.parse_input_event(key)
 	game.ui.minimap._chart.draw.disconnect(count_draw)
@@ -234,6 +260,11 @@ func _travel(game: Session, driving: bool) -> bool:
 		if game.player.vehicle != subject:
 			return false
 		result.speed_kmh = game.player.vehicle.speed_kmh()
+		if marks and marks.multimesh:
+			result.tyre_segments = marks.multimesh.visible_instance_count
+		if braking:
+			print("ISLAND_BRAKE ", JSON.stringify(result))
+			return distance > 10.0 and (not marks or result.get("tyre_segments", 0) > initial_segments)
 		print("ISLAND_DRIVE ", JSON.stringify(result))
 		return distance > 10.0
 	print("ISLAND_WALK ", JSON.stringify(result))

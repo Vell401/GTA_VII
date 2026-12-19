@@ -72,6 +72,10 @@ func _play(plan: Session.Document) -> void:
 	var released: WeakRef
 	if result == OK:
 		_check(session._audio_warmup._pending.is_empty(), "No requests left at resume")
+		var marks := session.district.get_node_or_null(^"SkidMarks") as MultiMeshInstance3D
+		if marks:
+			_check(marks.multimesh and marks.multimesh.visible_instance_count == 0,
+					"Tyre strips are allocated before driving without marking the pavement")
 		_check(session.district.parked.size() == 2, "Playable cars")
 		for id in ["district", "step_concrete1", "road", "rubber", "motor_sedan", "pull_sedan", "shift", "motor_compact"]:
 			_check(ResourceLoader.has_cached(Sounds.clip_path(id)), "Ready at resume " + id)
