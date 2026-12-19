@@ -8,11 +8,13 @@ render_mode diffuse_burley, specular_schlick_ggx;
 varying vec3 panel;
 varying vec3 face;
 varying flat int slot;
+varying flat vec3 finish_pbr;
 
 void vertex() {
 	panel = VERTEX;
 	face = abs(NORMAL);
 	slot = int(floor(UV.x * 32.0));
+	finish_pbr = vehicle_finish(slot, UV2);
 }
 
 vec2 panel_uv() {
@@ -53,6 +55,7 @@ void fragment() {
 		EMISSION = vehicle_output(dye) * 1.55;
 	}
 	ALBEDO = vehicle_output(dye);
-	METALLIC = UV2.x;
-	ROUGHNESS = clamp(UV2.y, 0.07, 1.0);
+	METALLIC = finish_pbr.x;
+	ROUGHNESS = finish_pbr.y;
+	SPECULAR = finish_pbr.z;
 }

@@ -2,6 +2,7 @@
 extends EditorScenePostImport
 
 const MeshLods := preload("res://tools/mesh_lods.gd")
+const Finishes := preload("res://tools/vehicles/transport_finishes.gd")
 
 ## Importer LOD errors are in model units (metres). Beyond this fraction of the
 ## aircraft span, Godot can collapse an entire wing or rotor into the fuselage.
@@ -24,6 +25,7 @@ func _post_import(scene: Node) -> Object:
 		if String(item.name).begins_with("CabinSeat"):
 			item.visibility_range_end = 3.0 * size.z
 			item.visibility_range_end_margin = .25 * size.z
+	Finishes.apply(scene)
 	scene.set_meta(&"aircraft_id", data.id)
 	scene.set_meta(&"seats", int(data.seats))
 	scene.set_meta(&"detail_eye", _vector(data.detail_view[0]))

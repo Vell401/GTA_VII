@@ -13,7 +13,7 @@ static func build(parent: Node3D) -> void:
 	var pieces := Pieces.new(parent, "LumaHarborLaunch")
 	_build_hull(pieces)
 	_build_cabins(pieces)
-	pieces.finish()
+	Fabric.finish(pieces, [INK, INK.lightened(.05), INK.lightened(.10)])
 
 
 static func _build_hull(p: Pieces) -> void:
@@ -50,7 +50,7 @@ static func _build_hull(p: Pieces) -> void:
 				var cap := a + Vector3.UP * 0.78
 				p.beam(a + Vector3.UP * 0.06, cap, 0.068, INK)
 				p.beam(cap, b + Vector3.UP * 0.78, 0.075, INK)
-	Fabric.mesh(p, hull, 0.48)
+	Fabric.mesh(p, hull, 0.38)
 
 
 static func _build_cabins(p: Pieces) -> void:

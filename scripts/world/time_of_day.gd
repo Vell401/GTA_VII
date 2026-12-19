@@ -11,7 +11,7 @@ static func format_time(minutes: int) -> String:
 
 
 static func sun_direction(minutes: int) -> Vector3:
-	# Tilt the east-west arc through the original 16:00 sun. The same vector
+	# Tilt the east-west arc through the south-western 16:00 sun. The same vector
 	# drives the visible disc, highlights in the sky and shadows on the ground.
 	var axis := Vector3(0, -AFTERNOON.z, AFTERNOON.y).normalized()
 	var angle := TAU * (minutes - DAY_MINUTES) / MINUTES_PER_DAY
@@ -31,28 +31,31 @@ static func apply(minutes: int, environment: Environment, light: DirectionalLigh
 	var dusk := twilight(minutes)
 	var night := smoothstep(.13, .76, -sun.y)
 	var noon := smoothstep(.52, .76, sun.y)
+	var low_sun := 1.0 - smoothstep(.23, .66, sun.y)
 	RenderingServer.global_shader_parameter_set("city_twilight", dusk)
 	var sky := environment.sky.sky_material as ShaderMaterial
 	sky.set_shader_parameter("sun_vector", sun)
 	sky.set_shader_parameter("twilight", dusk)
 	sky.set_shader_parameter("night", night)
-	# Match sunlit stucco and shaded pavement across the HDR and LDR paths.
-	var sky_fill := .54 if forward_plus else .40
-	var daylight := 1.80 if forward_plus else .64
-	var exposure := .85 if forward_plus else .82
-	environment.ambient_light_color = Color("#c4d5ef").lerp(Color("#abbde4"), dusk)
-	environment.ambient_light_sky_contribution = lerpf(.52, .32, dusk)
+	# Keep the shaded side of an arcade blue even as the sun warms the horizon.
+	var sky_fill := (.56 if forward_plus else .40) + .04 * low_sun
+	var daylight := (1.98 if forward_plus else .69) * (1.0 + .38 * low_sun + .05 * noon)
+	var exposure := .90 if forward_plus else .83
+	environment.ambient_light_color = Color("#ceddfa").lerp(Color("#abbde4"), dusk)
+	environment.ambient_light_sky_contribution = lerpf(.45, .32, dusk)
 	environment.ambient_light_energy = lerpf(sky_fill, .32, dusk) - .07 * night
 	environment.tonemap_exposure = lerpf(exposure, .98, dusk)
-	environment.glow_intensity = lerpf(.22, .52, dusk)
-	environment.glow_hdr_threshold = lerpf(1.65, .85, dusk)
+	environment.glow_intensity = lerpf(.26, .52, dusk)
+	environment.glow_hdr_threshold = lerpf(1.50, .85, dusk)
 	# Below the horizon the directional light becomes a soft cool fill from above.
 	var source := Vector3(sun.x, absf(sun.y), sun.z)
 	light.look_at_from_position(source * 120.0, Vector3.ZERO)
-	var warm := Color("#ffa568").lerp(Color("#ffdcaf"), smoothstep(.05, .51, sun.y))
+	var warm := Color("#ffa464").lerp(Color("#ffddb0"), smoothstep(.04, .56, sun.y))
 	light.light_color = warm.lerp(Color("#fff1da"), noon).lerp(Color("#9cb1e4"), dusk)
 	var moonlight := (.13 if forward_plus else .105) * (1.0 - .38 * night)
-	light.light_energy = lerpf(moonlight, daylight * (1.0 + .12 * noon), smoothstep(-.04, .51, sun.y))
-	light.light_specular = lerpf(.64 if forward_plus else .44, .14, dusk)
+	# Direct light stays strong on vertical surfaces until the sun enters
+	# the marine layer. Horizontal surfaces already lose light by incidence.
+	light.light_energy = lerpf(moonlight, daylight, smoothstep(.0, .28, sun.y))
+	light.light_specular = lerpf(.73 if forward_plus else .48, .14, dusk)
 	light.shadow_opacity = smoothstep(.05, .16, sun.y)
 	light.shadow_enabled = dusk < .5

@@ -105,8 +105,10 @@ func _inspect(id: String, plane: Node3D, definition: Dictionary, expected_box: A
 		for i in node.mesh.get_surface_count():
 			var mat := node.mesh.surface_get_material(i) as BaseMaterial3D
 			if mat and mat.albedo_color.a > 0 and mat.albedo_color.a < 1:
-				glass = glass or (mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED and mat.cull_mode == BaseMaterial3D.CULL_DISABLED)
-	_check(glass, "Transparent two-sided cockpit glass: " + id)
+				# Carrier.set_first_person clears only alpha-blended cabin glass.
+				glass = glass or (mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA
+						and mat.cull_mode == BaseMaterial3D.CULL_DISABLED)
+	_check(glass, "Two-sided cockpit glass supports first-person view: " + id)
 	var inspection := Inspection.new()
 	inspection.inspect(plane, definition.path)
 	var counts := inspection.triangle_counts

@@ -19,7 +19,6 @@ const GRID_STEPS := [0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 25.0, 50.0]
 @onready var _preview: SubViewportContainer = %Preview
 @onready var _stage: Node3D = %Stage
 @onready var _key_light := _stage.get_node("KeyLight") as DirectionalLight3D
-@onready var _studio_light_angle := _key_light.rotation.y
 @onready var _studio_light_energy := _key_light.light_energy
 @onready var _studio_light_color := _key_light.light_color
 @onready var _fill_light := _stage.get_node("FillLight") as DirectionalLight3D
@@ -42,8 +41,7 @@ var _model_size := Vector3.ZERO
 var _yaw := DEFAULT_YAW
 var _pitch := DEFAULT_PITCH
 var _zoom := 1.0
-var _studio_environment: Environment
-var _architecture_environment: Environment
+var _backdrop := ShaderMaterial.new()
 var _evening := "--evening" in OS.get_cmdline_user_args()
 
 
@@ -82,48 +80,46 @@ func _size_sidebar() -> void:
 
 
 func _set_lighting() -> void:
-	var studio := ProceduralSkyMaterial.new()
-	studio.sky_top_color = Color("#7994b3")
-	studio.sky_horizon_color = Color("#e8dac7")
-	studio.ground_bottom_color = Color("#38434e")
-	studio.ground_horizon_color = Color("#777b7a")
+	# The same ocean horizon appears in paint, glass and brushed metal.
+	# Keep it out of the background so silhouettes and the grid stay legible.
+	var forward := RenderingServer.get_current_rendering_method() == "forward_plus"
+	var panorama := PanoramaSkyMaterial.new()
+	panorama.panorama = preload("res://assets/sky/coastal_sky.hdr")
+	panorama.energy_multiplier = (.24 if _evening else .57) * (1.0 if forward else .66)
 	var sky := Sky.new()
-	sky.sky_material = studio
+	sky.sky_material = panorama
+	sky.radiance_size = Sky.RADIANCE_SIZE_256
 	var environment := Environment.new()
 	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color("#303b49")
+	environment.background_color = Color("#192439") if _evening else Color("#263546")
 	environment.sky = sky
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color("#ccdef3")
-	environment.ambient_light_energy = 0.68
+	environment.ambient_light_color = Color("#9badcd") if _evening else Color("#cddff7")
+	environment.ambient_light_energy = (.31 if _evening else .52) * (1.0 if forward else .76)
 	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	_studio_environment = environment
+	environment.tonemap_mode = Environment.TONE_MAPPER_ACES if forward else Environment.TONE_MAPPER_FILMIC
+	environment.tonemap_exposure = .9 if forward else .95
+	environment.ssao_enabled = forward
+	environment.ssao_light_affect = .24
+	environment.glow_enabled = forward and _evening
+	environment.glow_intensity = .24
 	_world_environment.environment = environment
+	_backdrop.shader = preload("res://tools/studio_floor.gdshader")
+	_backdrop.set_shader_parameter("backdrop", environment.background_color)
+	_floor.material_override = _backdrop
 
 
-func _architecture_lighting() -> Environment:
-	if not _architecture_environment:
-		var sky_material := PanoramaSkyMaterial.new()
-		sky_material.panorama = preload("res://assets/sky/coastal_sky.hdr")
-		var forward_plus := RenderingServer.get_current_rendering_method() == "forward_plus"
-		sky_material.energy_multiplier = .23 if _evening else (1.0 if forward_plus else .33)
-		var sky := Sky.new()
-		sky.sky_material = sky_material
-		sky.radiance_size = Sky.RADIANCE_SIZE_512
-		_architecture_environment = _studio_environment.duplicate() as Environment
-		_architecture_environment.sky = sky
-		_architecture_environment.background_color = Color("#293348") if _evening else Color("#4b5767")
-		_architecture_environment.tonemap_mode = Environment.TONE_MAPPER_ACES
-		_architecture_environment.tonemap_exposure = .9
-		_architecture_environment.ssao_enabled = forward_plus
-		_architecture_environment.ambient_light_energy = .68 if forward_plus else .34
-		if _evening:
-			_architecture_environment.ambient_light_color = Color("#9badcd")
-			_architecture_environment.ambient_light_energy = .3
-			_architecture_environment.glow_enabled = forward_plus
-			_architecture_environment.glow_intensity = .24
-		_architecture_environment.ssao_radius = .85
-	return _architecture_environment
+func _light_model(group: int) -> void:
+	var forward := RenderingServer.get_current_rendering_method() == "forward_plus"
+	var transport := group in [Catalog.Group.VEHICLES, Catalog.Group.TRANSIT, Catalog.Group.AIRCRAFT]
+	_key_light.rotation = Vector3(deg_to_rad(-39.0), deg_to_rad(-149.0), 0.0)
+	_key_light.light_color = Color("#a8b8da") if _evening else _studio_light_color
+	_key_light.light_energy = _studio_light_energy * (1.0 if forward else .42)
+	_fill_light.rotation = Vector3(deg_to_rad(-24.0), deg_to_rad(58.0 if transport else 92.0), 0.0)
+	_fill_light.light_energy = _studio_fill_energy * (.79 if forward else .46)
+	if _evening:
+		_key_light.light_energy *= .26
+		_fill_light.light_energy *= .36
 
 
 func _update_types(group: int) -> void:
@@ -215,18 +211,7 @@ func _show_asset(index: int) -> void:
 		return
 
 	var entry := _entries[index]
-	var coastal_light: bool = entry.group in [Catalog.Group.ARCHITECTURE, Catalog.Group.STREETSCAPE, Catalog.Group.AIRCRAFT]
-	_key_light.rotation.y = deg_to_rad(-149.0) if coastal_light else _studio_light_angle
-	var use_compatibility: bool = RenderingServer.get_current_rendering_method() == "gl_compatibility"
-	_key_light.light_energy = .43 if coastal_light and use_compatibility else _studio_light_energy
-	var dusk := coastal_light and _evening
-	_key_light.light_color = Color("#a8b8da") if dusk else _studio_light_color
-	if dusk:
-		_key_light.light_energy *= .26
-	_fill_light.light_energy = .12 if dusk else _studio_fill_energy
-	if coastal_light and use_compatibility and not dusk:
-		_fill_light.light_energy = .16
-	_world_environment.environment = _architecture_lighting() if coastal_light else _studio_environment
+	_light_model(entry.group)
 	_title.text = entry.title
 	var info := PackedStringArray([Catalog.GROUPS[entry.group], entry.id])
 	if not String(entry.details).is_empty():
@@ -252,6 +237,8 @@ func _show_asset(index: int) -> void:
 	_target = Vector3(0, (bounds.end.y - ground_y) * .5, 0)
 	_radius = maxf(0.05, bounds.size.length() * 0.5)
 	_model_size = bounds.size
+	_backdrop.set_shader_parameter("radius", _radius)
+	_world_environment.environment.ssao_radius = clampf(_radius * .16, .12, 1.15)
 	_dimensions.text = "%.2f × %.2f × %.2f м" % [bounds.size.x, bounds.size.y, bounds.size.z]
 	_dimensions.tooltip_text = "Ширина × высота × глубина"
 	_update_floor(bounds.size)
@@ -316,6 +303,8 @@ func _set_grid_visible(transition: bool) -> void:
 func _fit_view() -> void:
 	_yaw = DEFAULT_YAW
 	_pitch = deg_to_rad(16.0) if _entries[_selected].group == Catalog.Group.ARCHITECTURE else DEFAULT_PITCH
+	if _entries[_selected].group in [Catalog.Group.VEHICLES, Catalog.Group.TRANSIT]:
+		_pitch = deg_to_rad(14.0)
 	if _entries[_selected].has("view_angles"):
 		var angles: Vector2 = _entries[_selected].view_angles
 		_yaw = deg_to_rad(angles.x)
@@ -333,16 +322,20 @@ func _update_camera() -> void:
 	var half_angle := atan(tan(vertical) * clampf(aspect, 0.15, 1.0))
 	var distance := _radius * _zoom * 1.09 / sin(half_angle)
 	var orbit := Vector3(sin(_yaw) * cos(_pitch), sin(_pitch), cos(_yaw) * cos(_pitch))
-	if _entries[_selected].group == Catalog.Group.AIRCRAFT or _entries[_selected].has("view_angles"):
+	if _entries[_selected].group != Catalog.Group.PLANTS:
 		# Fit the projected corners of long trains and wide aircraft in both dimensions.
 		var axes := Basis.looking_at(-orbit)
 		var bounds := AABB(-_model_size * .5, _model_size)
+		# The orbit target of a building with a basement is above its centre.
+		bounds.position.y = _target.y - _model_size.y
 		var fit := 0.0
 		for i in 8:
 			var corner := bounds.get_endpoint(i) * axes
 			var span := maxf(absf(corner.y), absf(corner.x) / maxf(.15, aspect))
 			fit = maxf(fit, corner.z + span / tan(vertical))
-		distance = maxf(.1, fit * _zoom * 1.08)
+		distance = maxf(.1, fit * _zoom * 1.11)
+	# A fixed city-scale shadow range erases the contact under small props.
+	_key_light.directional_shadow_max_distance = maxf(2.0, distance + 2.4 * _radius)
 	_camera.near = maxf(0.01, _radius * 0.001)
 	_camera.far = maxf(120.0, distance + 120.0 * _radius)
 	var aim := _target + _pan

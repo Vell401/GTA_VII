@@ -3,8 +3,8 @@ extends Node3D
 const Cast := preload("res://scripts/life/walker_batches.gd")
 const Reaction := preload("res://scripts/life/reaction.gd")
 const COLORS := [
-	Color("#b8664c"), Color("#e5be68"), Color("#518f89"), Color("#8391a9"), Color("#dfd9c7"),
-	Color("#756286"), Color("#24535c"), Color("#aea46f"), Color("#a35459"), Color("#7299a0"),
+	Color("#cc5943"), Color("#efb64d"), Color("#279989"), Color("#6287b7"), Color("#efe6ce"),
+	Color("#8e639b"), Color("#204b61"), Color("#aaa64e"), Color("#ac3d58"), Color("#5da9bf"),
 ]
 const SKINS := [Color("#ebc3a2"), Color("#cd9c73"), Color("#a36f52"), Color("#805740"), Color("#f0cbb0")]
 const HAIR := [Color("#382d2a"), Color("#555043"), Color("#946b45"), Color("#e0c58f")]

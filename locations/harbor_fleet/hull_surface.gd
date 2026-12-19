@@ -32,8 +32,33 @@ static func mesh(p: Pieces, surface: SurfaceTool, roughness := 0.77) -> void:
 	var material := StandardMaterial3D.new()
 	material.vertex_color_use_as_albedo = true
 	material.vertex_color_is_srgb = true
+	material.metallic = .16
 	material.roughness = roughness
 	surface.set_material(material)
 	var result := MeshInstance3D.new()
 	result.mesh = surface.commit()
 	p.group.add_child(result)
+
+
+static func finish(p: Pieces, glazing: Array[Color]) -> void:
+	p.finish()
+	# Pieces batches the superstructure by colour. Keep those batches, but
+	# drop the world-space plaster normal that would slide over a moving hull.
+	for batch in p.group.get_children():
+		if not batch is MultiMeshInstance3D:
+			continue
+		var shape := batch.multimesh.mesh as PrimitiveMesh
+		var material := shape.material as StandardMaterial3D
+		material.normal_enabled = false
+		material.normal_texture = null
+		material.uv1_triplanar = false
+		material.uv1_world_triplanar = false
+		if material.albedo_color in glazing:
+			# These cabins have solid cores. Reflect the sky on opaque panes.
+			material.albedo_color = material.albedo_color.darkened(.22)
+			material.metallic = .43
+			material.roughness = .18
+			material.metallic_specular = .72
+		else:
+			material.metallic = .18
+			material.roughness = .47

@@ -1,13 +1,15 @@
 @tool
 extends EditorScenePostImport
 
+const Finish := preload("res://tools/surfaces/architectural_finish.gd")
+
 ## Use the artist's walkable openings and simple solid volumes in both the editor and game.
 func _post_import(scene: Node) -> Object:
-	var file := FileAccess.open(get_source_file(), FileAccess.READ)
-	file.seek(12)
-	var length := file.get_32()
-	file.get_32()
-	var document: Dictionary = JSON.parse_string(file.get_buffer(length).get_string_from_utf8())
+	var document := Finish.document(get_source_file())
+	var scans := Finish.scans(document)
+	for instance: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
+		for i in instance.mesh.get_surface_count():
+			Finish.apply(instance.mesh.surface_get_material(i), scans, true)
 	var extras: Dictionary = document.scenes[int(document.scene)].extras
 	scene.set_meta("street_id", extras.id)
 	if extras.id == "pacific_mast_signal":

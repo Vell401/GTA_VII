@@ -1,6 +1,8 @@
 @tool
 extends EditorScenePostImport
 
+const Finishes := preload("res://tools/vehicles/transport_finishes.gd")
+
 ## Hull and deck boxes use the same metre-scale waterline origin as the visual mesh.
 func _post_import(scene: Node) -> Object:
 	var file := FileAccess.open(get_source_file(), FileAccess.READ)
@@ -9,6 +11,7 @@ func _post_import(scene: Node) -> Object:
 	file.get_32()
 	var document: Dictionary = JSON.parse_string(file.get_buffer(length).get_string_from_utf8())
 	var extras: Dictionary = document.scenes[int(document.scene)].extras
+	Finishes.apply(scene)
 	scene.set_meta(&"vessel_id", extras.id)
 	scene.set_meta(&"waterline_y", float(extras.waterline_y))
 	scene.set_meta(&"deck_probe", _vector(extras.deck_probe))

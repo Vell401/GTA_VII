@@ -37,7 +37,7 @@ static func _hull(p: Pieces, length: float, beam: float, freeboard: float, x: fl
 				Fabric.end_plate(surface, rail_a, boot_a, bilge_a, keel_a, paint, RUST)
 			if i == stations.size() - 2:
 				Fabric.end_plate(surface, rail_b, boot_b, bilge_b, keel_b, paint, RUST)
-	Fabric.mesh(p, surface, 0.48)
+	Fabric.mesh(p, surface, 0.38)
 
 
 static func feeder(parent: Node3D, title: String, hull_name: String, load_pattern: int) -> Node3D:
@@ -87,7 +87,7 @@ static func feeder(parent: Node3D, title: String, hull_name: String, load_patter
 		p.beam(Vector3(-8.1, 16.8, z), Vector3(-8.1, 19.8, z + 19.2), 0.76, CREAM)
 		p.beam(Vector3(-8.1, 22.1, z), Vector3(-8.1, 19.8, z + 19.2), 0.17, HULL)
 		p.beam(Vector3(-8.1, 16.8, z), Vector3(-8.1, 22.1, z), 0.56, CREAM)
-	p.finish()
+	Fabric.finish(p, [GLASS])
 	return p.group
 
 
@@ -111,5 +111,5 @@ static func ferry(parent: Node3D) -> Node3D:
 	for x: float in [-2.4, 2.4]:
 		p.beam(Vector3(x, 5.8, 8.3), Vector3(x, 8.5, 9.8), 0.9, HULL)
 	p.drum(Vector3(0, 8.85, -3.2), 1.3, 0.5, CREAM)
-	p.finish()
+	Fabric.finish(p, [GLASS])
 	return p.group

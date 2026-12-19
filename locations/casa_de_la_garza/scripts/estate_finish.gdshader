@@ -17,11 +17,15 @@ void fragment() {
 	vec3 base = tint*(0.78+0.29*smoothstep(0.035,0.63,grain));
 	if (joints && axis.y>0.85) {
 		vec2 stones = uv/vec2(1.13,0.74);
+		// The stagger is a discontinuity. Measure the footprint before shifting rows.
+		float footprint = length(fwidth(stones));
 		stones.x += mod(floor(stones.y),2.0)*0.45;
-		vec2 line = min(fract(stones),1.0-fract(stones));
-		float seam = 1.0-smoothstep(0.005,0.015+length(fwidth(stones))*0.5,min(line.x,line.y));
+		vec2 line = abs(fract(stones + 0.5) - 0.5);
+		float seam = 1.0 - smoothstep(0.005, 0.015 + footprint * 0.5, min(line.x, line.y));
+		seam *= 0.020 / (0.020 + footprint * 0.5);
 		float tone = fract(sin(dot(mod(floor(stones),vec2(43.,37.)),vec2(12.37,8.35)))*421.16);
-		base *= (0.91+0.08*tone)*(1.0-0.18*seam);
+		float detail = 1.0 - smoothstep(0.15, 0.70, footprint);
+		base *= mix(0.95, (0.91 + 0.08 * tone) * (1.0 - 0.18 * seam), detail);
 	}
 	ALBEDO = base;
 	ROUGHNESS = 0.85;

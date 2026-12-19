@@ -7,6 +7,7 @@ const FACING := 1.06
 const STEEL := Color("#315667")
 const IVORY := Color("#e7e0cc")
 const GOLD := Color("#dca35d")
+const GLASS := Color("#467781")
 const CABINS := [Color("#d5695f"), Color("#338c82"), Color("#e4b45c"), Color("#658fb1")]
 
 var _rim: Node3D
@@ -22,7 +23,15 @@ func _ready() -> void:
 	drive.play()
 	var deck := 0.0
 	var pier := Pieces.new(self, "WheelDeckAndGate")
-	pier.box(Vector3(0.0, deck - 0.34, 0.0), Vector3(56.0, 0.68, 34.0), Color("#a38967"), true)
+	var timber := StandardMaterial3D.new()
+	timber.albedo_color = Color("#be9971")
+	timber.albedo_texture = preload("res://assets/surfaces/finishes/timber.png")
+	# The top face occupies a third by a half of the unit box UV atlas.
+	timber.uv1_scale = Vector3(56, 12, 1)
+	timber.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	timber.roughness = 0.76
+	pier.box(Vector3(0.0, deck - 0.34, 0.0), Vector3(56.0, 0.68, 34.0),
+			timber.albedo_color, true, Vector3.ZERO, timber)
 	for z: float in [-14, 13]:
 		for x: float in [-21, 0, 23]:
 			pier.drum(Vector3(x, (deck - 12.0) * 0.5, z), 1.62, deck + 12.0, STEEL)
@@ -72,12 +81,20 @@ func _ready() -> void:
 				wheel.box(start, Vector3(0.34, 0.34, 0.42), GOLD)
 		if i % 4 == 0:
 			wheel.beam(_edge(a, -1.12), _edge(a, 1.12), 0.20, STEEL)
-	wheel.finish()
+	_finish_moving_parts(wheel)
+	# Cabins of one colour share their meshes while moving independently.
+	var templates: Dictionary[Color, Node3D] = {}
 	for i in range(13):
-		var cabin := Node3D.new()
+		var color: Color = CABINS[i % CABINS.size()]
+		var cabin: Node3D
+		if templates.has(color):
+			cabin = templates[color].duplicate(0) as Node3D
+		else:
+			cabin = Node3D.new()
+			_build_cabin(cabin, color)
+			templates[color] = cabin
 		axle.add_child(cabin)
 		_cabins.append(cabin)
-		_build_cabin(cabin, CABINS[i % CABINS.size()])
 	_position_wheel()
 
 
@@ -106,6 +123,19 @@ static func _build_cabin(parent: Node3D, color: Color) -> void:
 		for z: float in [-0.71, 0.71]:
 			pieces.box(Vector3(x, -0.81, z), Vector3(0.13, 1.35, 0.13), STEEL)
 	for z: float in [-0.72, 0.72]:
-		pieces.box(Vector3(0, -0.58, z), Vector3(2.08, 0.73, 0.052), Color("#58919b"))
+		pieces.box(Vector3(0, -0.58, z), Vector3(2.08, 0.73, 0.052), GLASS)
 		pieces.box(Vector3(0, -1.10, z), Vector3(2.17, 0.36, 0.065), color)
+	_finish_moving_parts(pieces)
+
+
+static func _finish_moving_parts(pieces: Pieces) -> void:
 	pieces.finish()
+	# World-projected plaster would slide over the rotating rim and cabins.
+	for part in pieces.group.get_children():
+		if part is MultiMeshInstance3D:
+			var paint := part.multimesh.mesh.material as StandardMaterial3D
+			paint.normal_enabled = false
+			paint.uv1_triplanar = false
+			var glass := paint.albedo_color == GLASS
+			paint.roughness = 0.14 if glass else 0.36
+			paint.metallic = 0.38 if glass else 0.14

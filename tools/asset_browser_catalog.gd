@@ -125,6 +125,11 @@ static func _add_places_and_transport(entries: Array[Dictionary]) -> void:
 	for model: Array in MODELS:
 		var source := "res://locations/%s.tscn" % model[3]
 		var entry := _entry(model[0], model[1], model[2], source, _imported_scene.bind(source))
+		# Face the terraced glazing and the wheel instead of the service wall and axle.
+		match model[1]:
+			"las_terrazas": entry.view_angles = Vector2(26, 18)
+			"paloma_wheel": entry.view_angles = Vector2(82, 14)
+			"casa_de_la_garza": entry.view_angles = Vector2(38, 29)
 		if model[1] in ["mirador_observatory", "casa_de_la_garza", "las_terrazas"]:
 			entry.ground_y = 0.0
 		entries.append(entry)

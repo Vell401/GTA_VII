@@ -29,6 +29,8 @@ void fragment() {
 	t = normalize(cross(b,n));
 	vec2 metre = vec2(dot(point,t), dot(point,b));
 	vec2 uv = metre * repeat_per_metre;
+	vec2 footprint = fwidth(metre);
+	float detail = 1.0 - smoothstep(0.025, 0.22, max(footprint.x, footprint.y));
 	vec3 sample_colour = texture(colour_map, uv).rgb;
 	float variation = dot(sample_colour, vec3(0.24,0.65,0.11));
 	vec3 body = sample_colour * stain.rgb * brightness;
@@ -46,11 +48,12 @@ void fragment() {
 		body = stain.rgb * (0.50+fines*0.27+clamp(cloud,0.0,0.4)*0.20);
 		vec2 grid = metre/vec2(3.35,3.8);
 		vec2 seams = abs(fract(grid-0.5)-0.5)*vec2(3.35,3.8);
-		float gap = 1.0-smoothstep(0.004,0.013 + min(0.035,length(fwidth(metre))*0.5),min(seams.x,seams.y));
-		body *= 1.0-0.42*gap;
+		float spread = 0.5 * length(footprint);
+		float gap = 1.0 - smoothstep(0.004, 0.013 + spread, min(seams.x, seams.y));
+		body *= 1.0 - 0.42 * gap * (0.017 / (0.017 + spread));
 	}
 	vec2 relief_xy = texture(relief_map,uv).rg*2.0-1.0;
-	vec3 perturbed = normalize(n+(t*relief_xy.x+b*relief_xy.y)*relief);
+	vec3 perturbed = n + (t * relief_xy.x + b * relief_xy.y) * (relief * detail);
 	NORMAL = normalize((VIEW_MATRIX * vec4(perturbed,0.)).xyz);
 	ALBEDO = body;
 	ROUGHNESS = mix(finish.x,finish.y, texture(rough_map,uv).r);

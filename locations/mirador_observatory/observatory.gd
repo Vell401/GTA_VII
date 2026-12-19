@@ -1,5 +1,7 @@
 extends Node3D
 
+const Paving := preload("res://scripts/world/paving_styles.gd")
+const TERRAZZO := Color("#c4ab90")
 const Pieces := preload("res://scripts/world/model_pieces.gd")
 const CREAM := Color("#e2d4b8")
 const STONE := Color("#a4957f")
@@ -18,9 +20,18 @@ func _ready() -> void:
 	var jade := MIRADOR_JADE
 	var dark := Color("#223b42")
 	var marble := Color("#dfcdb1")
-	var terrazzo := Color("#c4ab90")
+	var terrazzo := Paving.material_for("concrete").duplicate() as ShaderMaterial
+	terrazzo.set_shader_parameter("tint", TERRAZZO)
+	terrazzo.set_shader_parameter("slab_metres", Vector2(1.24, 1.24))
+	terrazzo.set_shader_parameter("half_joint", Vector2(0.005, 0.005))
+	terrazzo.set_shader_parameter("roughness", 0.69)
+	var glazing := StandardMaterial3D.new()
+	glazing.albedo_color = Color("#2f5361")
+	glazing.roughness = 0.16
+	glazing.metallic = 0.35
 	# The terrace foundations sit below grade. The forecourt carries the stairs and pergola at grade.
-	p.box(Vector3(-3.6, -.09, .6), Vector3(40.0, .18, 32.4), Color("#b6ab93"), true)
+	p.box(Vector3(-3.6, -.09, .6), Vector3(40.0, .18, 32.4),
+			Color.WHITE, true, Vector3.ZERO, Paving.material_for("concrete"))
 	_mirador_forecourt(p, entry, center, terrazzo, marble)
 	# Narrow forward gallery and taller fluted rotunda rising over the wings.
 	p.box(center + Vector3(-1.6, 2.22, 0), Vector3(12.8, 4.44, 13.7), marble, true)
@@ -28,7 +39,7 @@ func _ready() -> void:
 	p.box(center + Vector3(1.2, 3.63, 0), Vector3(14.6, 0.26, 17.7), jade)
 	p.box(center + Vector3(0, 4.52, 0), Vector3(12.2, 0.26, 14.2), marble)
 	p.box(center + Vector3(6.6, 2.05, 0), Vector3(4.0, 4.95, 4.9), marble, true)
-	p.box(center + Vector3(8.68, 1.50, 0), Vector3(0.13, 3.0, 2.4), dark)
+	p.box(center + Vector3(8.68, 1.50, 0), Vector3(0.13, 3.0, 2.4), dark, false, Vector3.ZERO, glazing)
 	p.box(center + Vector3(8.76, 1.43, 0), Vector3(0.07, 2.62, 1.93), jade.darkened(0.32))
 	for dz in [-1.22, 0.0, 1.22]:
 		p.box(center + Vector3(8.82, 1.49, dz), Vector3(0.12, 2.90, 0.068), BRASS)
@@ -40,27 +51,27 @@ func _ready() -> void:
 	for sign_side: float in [-1.0, 1.0]:
 		for index in 4:
 			var dz := sign_side * (3.15 + index * 1.36)
-			p.box(center + Vector3(8.06, 1.76, dz), Vector3(0.13, 2.38, 0.86), dark)
+			p.box(center + Vector3(8.06, 1.76, dz), Vector3(0.13, 2.38, 0.86), dark, false, Vector3.ZERO, glazing)
 			p.box(center + Vector3(8.17, 1.54, dz), Vector3(0.13, 0.075, 0.85), jade)
 			p.box(center + Vector3(8.20, 1.78, dz + 0.62), Vector3(0.39, 3.37, 0.22), marble)
 		for index in 5:
 			var x := -4.8 + index * 2.35
-			p.box(center + Vector3(x, 1.75, sign_side * 8.67), Vector3(1.20, 1.84, 0.12), dark)
+			p.box(center + Vector3(x, 1.75, sign_side * 8.67), Vector3(1.20, 1.84, 0.12), dark, false, Vector3.ZERO, glazing)
 			p.box(center + Vector3(x, 1.70, sign_side * 8.73), Vector3(0.07, 1.8, 0.12), BRASS)
 			p.box(center + Vector3(x, 0.80, sign_side * 8.77), Vector3(1.40, 0.15, 0.26), jade)
 	var dome_base := center + Vector3(-2.2, 5.52, 0)
 	p.drum(dome_base - Vector3.UP * 0.52, 10.78, 1.12, jade)
 	p.drum(dome_base - Vector3.UP * 0.88, 11.14, 0.22, BRASS)
 	p.drum(dome_base, 11.14, 0.20, dark)
-	_mirador_dome(p, dome_base, jade, dark)
+	_mirador_dome(p, dome_base, jade, dark, glazing)
 	p.finish()
 
 
 static func _mirador_forecourt(p: Pieces, entry: Vector3, center: Vector3,
-		terrazzo: Color, marble: Color) -> void:
+		terrazzo: Material, marble: Color) -> void:
 	var depth := maxf(2.0, center.y - entry.y + 1.65)
 	p.box(center + Vector3(1.0, -depth * 0.5, 0), Vector3(22.0, depth, 21.3), STONE, true)
-	p.box(center + Vector3(1.0, -0.035, 0), Vector3(22.0, 0.07, 21.3), terrazzo)
+	p.box(center + Vector3(1.0, -0.035, 0), Vector3(22.0, 0.07, 21.3), TERRAZZO, false, Vector3.ZERO, terrazzo)
 	_mirador_steps(p, entry, center.y, terrazzo)
 	_mirador_gardens(p, entry, center, marble)
 	# The visible ashlar courses break up the downhill retaining wall.
@@ -100,7 +111,7 @@ static func _mirador_forecourt(p: Pieces, entry: Vector3, center: Vector3,
 	var vista_depth := maxf(1.0, vista.y + 0.7)
 	p.box(vista - Vector3.UP * (vista_depth * 0.5), Vector3(9.0, vista_depth, 4.2), STONE, true)
 	p.drum(vista + Vector3.UP * 0.01, 3.4, 0.03, BLUE)
-	p.drum(vista + Vector3.UP * 0.03, 3.23, 0.03, terrazzo)
+	p.drum(vista + Vector3.UP * 0.03, 3.23, 0.03, TERRAZZO)
 	for i in 12:
 		var a := i * TAU / 12.0
 		var ray := Vector3(cos(a), 0, sin(a))
@@ -173,7 +184,7 @@ static func _mirador_bench(p: Pieces, base: Vector3) -> void:
 		p.box(base + Vector3(0, y, -0.24), Vector3(2.15, 0.08, 0.061), BRASS.darkened(0.18))
 
 
-static func _mirador_steps(p: Pieces, entry: Vector3, top: float, color: Color) -> void:
+static func _mirador_steps(p: Pieces, entry: Vector3, top: float, terrazzo: Material) -> void:
 	const RUN := 6.2
 	const WIDTH := 3.94
 	var lower := .10
@@ -184,7 +195,8 @@ static func _mirador_steps(p: Pieces, entry: Vector3, top: float, color: Color) 
 		var x := entry.x + (index + 0.5) * tread
 		var y := top - rise * (index + 0.5) / steps
 		var depth := maxf(0.25, y + 0.44)
-		p.box(Vector3(x, y - depth * 0.5, entry.z), Vector3(tread + 0.01, depth, WIDTH), color)
+		p.box(Vector3(x, y - depth * 0.5, entry.z), Vector3(tread + 0.01, depth, WIDTH),
+				TERRAZZO, false, Vector3.ZERO, terrazzo)
 		p.box(Vector3(x + tread * 0.5 - 0.02, y - 0.034, entry.z),
 			Vector3(0.059, 0.07, WIDTH + 0.08), CREAM)
 	# Walkable collision follows the nosings so ground movement can climb the stair.
@@ -203,7 +215,7 @@ static func _mirador_steps(p: Pieces, entry: Vector3, top: float, color: Color) 
 			p.box(Vector3(entry.x + RUN * t, lerpf(top, lower, t) + 0.42, z), Vector3(0.088, 0.90, 0.088), MIRADOR_JADE)
 
 
-static func _mirador_dome(p: Pieces, base: Vector3, jade: Color, dark: Color) -> void:
+static func _mirador_dome(p: Pieces, base: Vector3, jade: Color, dark: Color, glazing: Material) -> void:
 	var shell := SurfaceTool.new()
 	shell.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var enamel := StandardMaterial3D.new()
@@ -212,6 +224,7 @@ static func _mirador_dome(p: Pieces, base: Vector3, jade: Color, dark: Color) ->
 	enamel.metallic = 0.37
 	enamel.roughness = 0.37
 	shell.set_material(enamel)
+	const DOME_HEIGHT := 0.77
 	const SECTIONS := 48
 	const ROWS := 10
 	for sector in SECTIONS:
@@ -226,9 +239,9 @@ static func _mirador_dome(p: Pieces, base: Vector3, jade: Color, dark: Color) ->
 			for angles: Vector2 in [Vector2(a0, y0), Vector2(a1, y0), Vector2(a1, y1),
 					Vector2(a0, y0), Vector2(a1, y1), Vector2(a0, y1)]:
 				var normal := _dome_axis(angles.x, angles.y)
-				shell.set_normal(normal)
+				shell.set_normal(Vector3(normal.x, normal.y / DOME_HEIGHT, normal.z).normalized())
 				shell.set_color(tint)
-				shell.add_vertex(Vector3(normal.x * radius, normal.y * radius * 0.77, normal.z * radius))
+				shell.add_vertex(Vector3(normal.x * radius, normal.y * radius * DOME_HEIGHT, normal.z * radius))
 	var mesh := MeshInstance3D.new()
 	mesh.mesh = shell.commit()
 	mesh.position = base
@@ -243,7 +256,8 @@ static func _mirador_dome(p: Pieces, base: Vector3, jade: Color, dark: Color) ->
 		p.box(base + Vector3(5.19 - row * 0.15, 0.65 + row * 0.30, 0),
 			Vector3(0.17, 0.12, 2.08 - row * 0.14), jade)
 	p.box(base + Vector3(4.91, 1.59, 0), Vector3(0.70, 0.63, 2.35), BRASS, false, Vector3(0.91, 0.43, 0))
-	p.box(base + Vector3(5.98, 2.09, 0), Vector3(0.60, 0.57, 0.07), dark, false, Vector3(0.91, 0.43, 0))
+	p.box(base + Vector3(5.98, 2.09, 0), Vector3(0.60, 0.57, 0.07),
+			dark, false, Vector3(0.91, 0.43, 0), glazing)
 
 
 static func _dome_axis(azimuth: float, elevation: float) -> Vector3:

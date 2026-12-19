@@ -49,25 +49,33 @@ void fragment() {
 	float skin = surface == 0 ? 1.0 : 0.0;
 	if (surface == 8) {
 		vec3 trim = texelFetch(wardrobe,ivec2(10,int(identity+.5)),0).rgb;
-		vec3 under = texelFetch(wardrobe,ivec2(9,int(identity+.5)),0).rgb;
-		vec3 ink = texelFetch(wardrobe,ivec2(15,int(identity+.5)),0).rgb;
 		float y = p.y;
 		float seed = fract(identity*.61803);
 		// Individually dyed fronts and sleeves share the seam geometry of each cut.
 		if (design == 1) {
 			float stripe_hem = smoothstep(1.032,1.048,y);
 			float banded = stripe_hem*(1.0-smoothstep(1.304,1.317,y));
-			float repeat_y = (y-1.026)*22.5;
-			float doublet = seam(fract(repeat_y)-.42,.090,aa*22.5) +
-				.55*seam(fract(repeat_y)-.73,.038,aa*22.5);
-			base = mix(base, under, clamp(doublet*banded*.88,0.0,1.0));
+			vec3 under = texelFetch(wardrobe,ivec2(9,int(identity+.5)),0).rgb;
+			// Average the two stripes by area once their spacing falls below a pixel.
+			float stripe = .18 + .55*.076;
+			if (!distant) {
+				float repeat_y = (y-1.026)*22.5;
+				float width = aa*22.5;
+				float doublet = seam(fract(repeat_y)-.42,.090,width) +
+					.55*seam(fract(repeat_y)-.73,.038,width);
+				stripe = mix(doublet,stripe,smoothstep(.04,.48,width));
+			}
+			base = mix(base,under,stripe*banded*.88);
 			float yoke = smoothstep(1.322,1.332,y+.30*side*side);
 			base = mix(base,base*.69+trim*.16,yoke);
-			float badge = sail_badge(vec2((p.x-.079)/.057,(y-1.292)/.061),aa/.061);
-			base = mix(base, ink, badge*front);
-			float team = sail_badge(vec2(p.x/.145,(y-1.25)/.122),aa/.122);
-			base = mix(base,trim,team*back*.86);
-		} else if (design == 0) {
+			if (!distant) {
+				vec3 ink = texelFetch(wardrobe,ivec2(15,int(identity+.5)),0).rgb;
+				float badge = sail_badge(vec2((p.x-.079)/.057,(y-1.292)/.061),aa/.061);
+				base = mix(base,ink,badge*front);
+				float team = sail_badge(vec2(p.x/.145,(y-1.25)/.122),aa/.122);
+				base = mix(base,trim,team*back*.86);
+			}
+		} else if (!distant && design == 0) {
 			float front_panel = 1.0-smoothstep(.055,.078,side);
 			float yarn = seam(fract((p.x+seed*.35)*48.0)-.5,.04,aa*48.0);
 			base *= 1.0 - .082*yarn - .06*front_panel*front;
@@ -76,7 +84,7 @@ void fragment() {
 			float yoke = seam(y-(1.331+.28*p.x*p.x),.0025,aa);
 			float pleat = seam(abs(p.x)-(.014+.07*max(0.0,1.31-y)),.0016,aa);
 			base *= 1.0-back*(.24*yoke+.17*pleat*smoothstep(.94,1.04,y));
-		} else if (design == 2) {
+		} else if (!distant && design == 2) {
 			vec2 crest = (p.xy-vec2(.083,1.269))/.058;
 			float letter = max(line_segment(crest,vec2(-.32,.46),vec2(-.36,-.45),.10,aa/.058),
 				line_segment(crest,vec2(-.38,-.46),vec2(.28,-.38),.10,aa/.058));
@@ -97,13 +105,15 @@ void fragment() {
 			base = mix(base,mark.rgb,mark.a*border*back*.86);
 			height += .0008*mark.a*border;
 		}
-		float lower = 1.0-smoothstep(1.02,1.255,y);
-		float flank = smoothstep(.085,.18,side);
-		float bias = sin(53.0*p.x+1.6*sin(17.0*y+seed*3.0));
-		float pinch = sin(89.0*y+23.0*side+2.6*sin(17.0*p.x));
-		height += .0019*lower*bias + .0013*flank*pinch;
-		base *= 1.0+.042*lower*bias+.039*flank*pinch;
-	} else if (surface == 11 || surface == 12) {
+		if (!distant) {
+			float lower = 1.0-smoothstep(1.02,1.255,y);
+			float flank = smoothstep(.085,.18,side);
+			float bias = sin(53.0*p.x+1.6*sin(17.0*y+seed*3.0));
+			float pinch = sin(89.0*y+23.0*side+2.6*sin(17.0*p.x));
+			height += .0019*lower*bias + .0013*flank*pinch;
+			base *= 1.0+.042*lower*bias+.039*flank*pinch;
+		}
+	} else if (!distant && (surface == 11 || surface == 12)) {
 		float seam_outer = seam(p.z-.023,.0019,aa)*smoothstep(.126,.157,side);
 		float rest_y = design == 1 ? .635 : .129;
 		float edge = seam(p.y-rest_y,.0016,aa);
@@ -112,11 +122,12 @@ void fragment() {
 		height = .0027*ripple*gathers+.0009*seam_outer;
 		base *= 1.0-.27*seam_outer-.15*edge+.059*ripple*gathers;
 	} else if (surface == 0) {
-		float jaw = smoothstep(1.486,1.553,p.y)*(1.0-smoothstep(1.57,1.605,p.y));
-		float cheek = exp(-pow((side-.058)/.025,2.0)-pow((p.y-1.579)/.022,2.0));
-		float eyes = exp(-pow((side-.037)/.026,2.0)-pow((p.y-1.616)/.014,2.0));
-		base *= mix(vec3(1.0),vec3(1.08,.90,.86),.48*cheek*front+.10*jaw*front);
-		base *= 1.0-.18*eyes*front;
+		if (!distant && p.y > 1.48) {
+			vec2 cheek = (vec2(side,p.y)-vec2(.057,1.577))/vec2(.028,.021);
+			vec2 socket = (vec2(side,p.y)-vec2(.037,1.613))/vec2(.026,.015);
+			base *= mix(vec3(1.0),vec3(1.11,.84,.78),.69*exp(-dot(cheek,cheek))*front);
+			base *= 1.0-.27*exp(-dot(socket,socket))*front;
+		}
 		gloss = .64;
 	} else if (surface < 7 || surface == 16 || surface == 20) {
 		gloss = surface == 16 ? .31 : .51;
@@ -140,7 +151,12 @@ void fragment() {
 	ROUGHNESS=gloss;
 	SPECULAR=.36;
 	METALLIC=surface == 16 ? .58 : 0.0;
-	BACKLIGHT=base*skin*vec3(.21,.115,.084);
+	BACKLIGHT=base*skin*vec3(.28,.136,.092);
 	float sky_facing = smoothstep(-.45,.82,(INV_VIEW_MATRIX*vec4(NORMAL,0.0)).y);
 	EMISSION=base*city_twilight*(.011+skin*(.035+.067*sky_facing))*vec3(.87,.98,1.10);
+	EMISSION+=base*(1.0-city_twilight)*skin*vec3(.059,.046,.039);
+	if (surface == 6) {
+		// The pinpoint catchlights on the iris remain visible under an awning.
+		EMISSION+=base*mix(.36,.055,city_twilight);
+	}
 }

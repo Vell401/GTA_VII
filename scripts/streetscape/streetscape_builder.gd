@@ -4,7 +4,7 @@ const COLORS := {
 	"steel": "21434a",
 	"bark": "826651", "light_bark": "aa886a",
 	"pine": "356354", "sage": "739b77", "mint": "72abb2",
-	"yellow": "f3b747", "rose": "c57465",
+	"yellow": "ffc340", "rose": "e6557e",
 	"dune_grass": "84904f", "dune_straw": "b3a36a", "dune_shade": "737b4d",
 	"galvanized": "7f8988", "lamp_lens": "e1dbbb", "banner_cloth": "4e8d85",
 }
@@ -239,7 +239,7 @@ func _model(kind: String, variant: int, large := false) -> Dictionary:
 	var mesh := ArrayMesh.new() if not large else null
 	for color in surfaces:
 		var surface: SurfaceTool = surfaces[color]
-		var material := _finish(color, large)
+		var material := _finish(color)
 		if lod:
 			lod.append(surface, material, kind, color)
 		else:
@@ -248,10 +248,10 @@ func _model(kind: String, variant: int, large := false) -> Dictionary:
 	return {"mesh": lod.finish_mesh() if lod else mesh}
 
 
-static func _finish(color: String, large: bool) -> Material:
+static func _finish(color: String) -> Material:
 	if ATLAS.has(color) or color == "fan_tissue":
 		var leaves := ShaderMaterial.new()
-		leaves.shader = PETAL_SHADER if large and color == "fan_tissue" else LEAF_SHADER
+		leaves.shader = PETAL_SHADER if color == "fan_tissue" else LEAF_SHADER
 		if ATLAS.has(color):
 			leaves.set_shader_parameter("canopy", ATLAS[color])
 		return leaves
@@ -356,7 +356,7 @@ func _palm(variant: int) -> void:
 		var heading := Vector3(cos(angle), 0.0, sin(angle))
 		var span := reach * sin(lerpf(0.65, 2.69, elevation)) * rng.randf_range(0.89, 1.06)
 		var tip := lerpf(-2.87, 2.63, elevation) * rng.randf_range(0.83, 1.08)
-		var color := Color("958052").lerp(Color("b2a46e"), rng.randf()) if i < 4 else Color("c2d5a5").lerp(Color("fff3c4"), elevation * rng.randf_range(0.72, 1.0))
+		var color := Color("bb8951").lerp(Color("cfaa6e"), rng.randf()) if i < 4 else Color("c5e0bb").lerp(Color("fff6b8"), elevation * rng.randf_range(0.72, 1.0))
 		_palm_frond(previous + Vector3.UP * (elevation - 0.5) * 0.59, heading, span,
 				rng.randf_range(0.61, 1.31), tip, reach * rng.randf_range(0.22, 0.30), color)
 
@@ -392,7 +392,7 @@ func _fan_frond(at: Vector3, direction: Vector3, tier: float, rng: RandomNumberG
 	var radius := rng.randf_range(1.02, 1.48)
 	var surface := _surface("fan_tissue")
 	var dry := tier < 0.19
-	var color := Color("836645") if dry else Color("516f55").lerp(Color("86a071"), rng.randf())
+	var color := Color("896439") if dry else Color("436747").lerp(Color("8fa651"), rng.randf())
 	var lift := (Vector3.UP - axis * axis.y).normalized()
 	var left := hub
 	for rib in range(22):
@@ -475,7 +475,13 @@ func _tree(pine: bool, variant: int) -> void:
 			var center := middle.lerp(tip, rng.randf_range(0.16, 1.0))
 			center += Vector3(rng.randf_range(-0.90, 0.90), rng.randf_range(-0.28, 0.88), rng.randf_range(-0.96, 0.96))
 			var size := rng.randf_range(1.25, 2.13) if not pine else rng.randf_range(1.24, 2.18)
-			var shade := Color("b1c6a5").lerp(Color("fff5d6"), clampf(fraction * 0.53 + rng.randf() * 0.56, 0.0, 1.0))
+			var light := clampf(fraction * 0.53 + rng.randf() * 0.56, 0.0, 1.0)
+			var shade := Color("b1c6a5").lerp(Color("fff5d6"), light)
+			# Only jacarandas flower. The shrubs share this atlas but keep their green sprays.
+			# Mark a whole spray with zero vertex alpha so the same colour survives the flat LOD.
+			if leaf_type == "lace_cards" and j % 3 != 0 and center.y > level + 0.12:
+				shade = Color("8545da").lerp(Color("f3abff"), light)
+				shade.a = 0.0
 			_leaf_patch(center, angle + j * 2.399963, size, size * (0.88 if pine else 0.96), shade, leaf_type)
 
 
@@ -488,10 +494,10 @@ func _leaf_patch(at: Vector3, angle: float, width: float, height: float, tint: C
 	var mid := at + rim * (height * 0.24)
 	var points := [tip - across * 0.5, tip + across * 0.5, foot - across * 0.5, foot + across * 0.5, mid]
 	var uvs := [Vector2.ZERO, Vector2.RIGHT, Vector2.DOWN, Vector2.ONE, Vector2(0.5, 0.5)]
-	# Jacaranda's source sheet contains three separate sprays. Isolate the upper one.
+	# Rotate the bottom spray so the stem starts at the foot of the card.
 	if style == "lace_cards":
 		for i in uvs.size():
-			uvs[i] = Vector2(0.13, 0.005) + uvs[i] * Vector2(0.86, 0.35)
+			uvs[i] = Vector2(0.265 + uvs[i].y * 0.735, 0.596 + uvs[i].x * 0.402)
 	var surface := _surface(style)
 	var normal := Vector3(at.x, 1.17 + height * 0.4, at.z).normalized()
 	for i: int in [0, 1, 4, 1, 3, 4, 3, 2, 4, 2, 0, 4]:

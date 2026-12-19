@@ -10,6 +10,8 @@ func _post_import(scene: Node) -> Object:
 	enamel.shader = preload("res://scripts/vehicles/enamel.gdshader")
 	var trim := ShaderMaterial.new()
 	trim.shader = preload("res://locations/ocean_line/interior.gdshader")
+	var distant_trim := trim.duplicate() as ShaderMaterial
+	distant_trim.set_shader_parameter("horizon", true)
 	var glass := ShaderMaterial.new()
 	glass.shader = preload("res://scripts/vehicles/open_windscreen.gdshader")
 	glass.set_shader_parameter("roof_height", 2.92)
@@ -47,7 +49,7 @@ func _post_import(scene: Node) -> Object:
 					enamel.set_shader_parameter("parked_paint", Vector3(c.r, c.g, c.b))
 					mesh.surface_set_material(index, enamel)
 				"Trim":
-					mesh.surface_set_material(index, trim)
+					mesh.surface_set_material(index, distant_trim if item.name == "Horizon" else trim)
 				"Glass":
 					mesh.surface_set_material(index, glass)
 	return scene

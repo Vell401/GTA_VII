@@ -109,9 +109,10 @@ func _check_asset(id: String, vessel: Node3D) -> void:
 		for i in node.mesh.get_surface_count():
 			var material := node.mesh.surface_get_material(i) as BaseMaterial3D
 			if material and material.albedo_color.a > 0 and material.albedo_color.a < 1:
-				glass = glass or (material.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED
+				# Carrier.set_first_person clears only alpha-blended cabin glass.
+				glass = glass or (material.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA
 						and material.cull_mode == BaseMaterial3D.CULL_DISABLED)
-	_check(glass, "Transparent two-sided glazing: " + id)
+	_check(glass, "Two-sided cabin glass supports first-person view: " + id)
 	var body := vessel.get_node_or_null("VesselCollision") as StaticBody3D
 	if not _check(body != null and body.get_collision_layer_value(1), "Physical hull: " + id):
 		return
