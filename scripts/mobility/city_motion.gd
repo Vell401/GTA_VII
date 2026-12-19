@@ -117,6 +117,10 @@ func refresh(doc, camera: Camera3D, player: CharacterBody3D, resolved: Array[Dic
 		_start(doc)
 
 
+func preview_network(doc, stops: PackedVector3Array) -> Plan.Network:
+	return _plan.preview_network(doc, stops)
+
+
 func _read_plan(doc, resolved: Array[Dictionary] = []) -> bool:
 	if not _plan.update(doc, resolved):
 		return false

@@ -253,7 +253,13 @@ func _sync() -> void:
 		_revision = doc.road_revision
 		_posts = posts
 		_clear_network()
-		_net.build(doc.layout, doc.objects)
+		var ready: Network
+		if is_instance_valid(doc.preview_motion):
+			ready = doc.preview_motion.preview_network(doc, PackedVector3Array(posts))
+		if ready:
+			_net = ready
+		else:
+			_net.build(doc.layout, doc.objects)
 		_camera_changed()
 	var changed: bool = _saved != doc.routes
 	if not rebuild and not changed and _list.item_count > 0:

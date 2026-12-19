@@ -22,6 +22,14 @@ func _init() -> void:
 		_vehicle_ids[car.id] = true
 
 
+func preview_network(doc, stops: PackedVector3Array) -> Network:
+	# A document signal can reach the route tool before motion.refresh().
+	# Reuse only the graph for this document, road revision and stop layout.
+	if _road_key != [doc.get_instance_id(), doc.road_revision, doc.layout.pieces.size(), stops]:
+		return null
+	return network.preview(doc.layout, doc.objects)
+
+
 func update(doc, resolved: Array[Dictionary] = []) -> bool:
 	# Camera movement and changes to buildings, lighting or ground need no
 	# new paths. Only road joins and bus stop signs change the graph.

@@ -35,6 +35,18 @@ static func validate(row: Dictionary) -> bool:
 	return true
 
 
+## Fork the lookup tables for an editor tool on the same road revision.
+## Tracks and completed graphs are immutable. Rebuild the small lists of
+## poses, joints and stops so later edits can invalidate either side alone.
+func preview(layout: Layout, objects: Array):
+	var result := new()
+	result._templates = _templates.duplicate()
+	result._curves = _curves.duplicate()
+	result.build(layout, objects)
+	result._graphs = _graphs.duplicate()
+	return result
+
+
 func build(layout: Layout, objects: Array = []) -> void:
 	_graphs.clear()
 	_pieces = layout.pieces.duplicate()

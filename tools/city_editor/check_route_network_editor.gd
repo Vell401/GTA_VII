@@ -151,7 +151,30 @@ func _variants(world: Node3D, car: Dictionary) -> void:
 	motion.refresh(doc, camera, null)
 	_expect(lines != motion.itineraries and graph == motion._plan.network._graphs.car,
 			"Automatic paths change without rebuilding AStar")
+	_check_shared_network(motion, graph)
 	motion.free()
+
+
+func _check_shared_network(motion: Document.CityMotion, car_graph: Object) -> void:
+	doc.preview_motion = motion
+	tool._revision = -1
+	tool.set_active(true)
+	var owner := motion._plan.network
+	var stops := PackedVector3Array(tool._posts)
+	_expect(tool._net != owner and tool._net._graphs.get("car") == car_graph,
+			"Reuse graphs but keep an independent route editor cache")
+	var other := Document.new()
+	other.new_starter()
+	_expect(not motion.preview_network(other, stops), "Reject a second document with the same roads")
+	var moved := stops.duplicate()
+	moved.append(Vector3(12, 0, 3))
+	_expect(not motion.preview_network(doc, moved), "Reject stale stop locations")
+	doc.add_road("street_straight_32", Vector3(900, 0, 0))
+	_expect(not motion.preview_network(doc, stops) and owner._graphs.get("car") == car_graph
+			and tool._net._graphs.get("car") != car_graph,
+			"Editing before motion refresh does not invalidate the simulation graph")
+	tool.set_active(false)
+	doc.preview_motion = null
 
 
 static func _cast(motion: Document.CityMotion) -> Dictionary:
