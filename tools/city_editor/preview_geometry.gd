@@ -22,6 +22,9 @@ func refresh(plan: Document) -> void:
 			if model.has_meta(&"preview_scale"):
 				_rescale(model)
 				continue
+			if row.id in Catalog.PLANTS:
+				Catalog.Streetscape.configure_large_plant(model, Catalog.PLANTS[row.id])
+				continue
 			if plan.catalog.entry(row.id).get("group") == "architecture":
 				_walls(model)
 				buildings.attach(model)

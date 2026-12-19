@@ -118,6 +118,8 @@ func build(source: Document, fleet: Fleet, player: Player) -> Error:
 		var row := plan.objects[i]
 		var instance := plan.node_for("object", i)
 		Catalog.Streetscape.configure_game_object(instance, row.id, Catalog.PLANTS)
+		if large and row.id in Catalog.PLANTS:
+			Catalog.Streetscape.configure_large_plant(instance, Catalog.PLANTS[row.id])
 		if plan.catalog.entry(row.id).get("group") == "architecture":
 			buildings.attach(instance)
 		elif large and Catalog.Streetscape.Furniture.Library.MODELS.has(row.id):

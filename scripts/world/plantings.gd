@@ -15,6 +15,7 @@ const RESTRICT_VARIANTS := {"live_oak": [0, 2], "jacaranda": [1, 3], "fan_palm":
 
 var _tiles := {}
 var _templates := {}
+var _large_plan := false
 var count := 0
 
 
@@ -281,20 +282,24 @@ class Site:
 		return grouped
 
 
-func refresh(doc: Variant) -> void:
+func refresh(doc: Variant, exporting := false) -> void:
 	var groups := Site.new(doc).tiles()
+	var large: bool = not exporting and doc.layout.pieces.size() >= Street.LARGE_PLAN
+	if large != _large_plan:
+		_templates.clear()
 	count = 0
 	for key: Vector2i in _tiles.keys():
-		if groups.get(key) != _tiles[key].rows:
+		if large != _large_plan or groups.get(key) != _tiles[key].rows:
 			_tiles[key].node.free()
 			_tiles.erase(key)
+	_large_plan = large
 	for key: Vector2i in groups:
 		var rows: Array = groups[key]
 		count += rows.size()
 		if _tiles.has(key): continue
 		var tile := Node3D.new()
 		tile.name = "Grove_%d_%d" % [key.x, key.y]
-		Street.build_game(tile, rows, _templates)
+		Street.build_game(tile, rows, _templates, large)
 		_trunks(tile, rows)
 		add_child(tile)
 		_tiles[key] = {"node": tile, "rows": rows}
@@ -326,7 +331,7 @@ func _trunks(tile: Node3D, rows: Array) -> void:
 
 static func export_plantings(root: Node3D, doc: Variant) -> void:
 	var generated := new()
-	generated.refresh(doc)
+	generated.refresh(doc, true)
 	var baked := Node3D.new()
 	baked.name = "Plantings"
 	root.add_child(baked)

@@ -9,7 +9,7 @@ const RANGE := 210.0
 const MARGIN := 16.0
 const PALETTE_SIZE := 256
 const BATCH_SIZE := 24
-const LARGE_PLAN := 128
+const LARGE_PLAN := Document.Catalog.Streetscape.LARGE_PLAN
 
 var _fixed: Dictionary[ArrayMesh, ArrayMesh] = {}
 var _shadows: Dictionary[ArrayMesh, ArrayMesh] = {}

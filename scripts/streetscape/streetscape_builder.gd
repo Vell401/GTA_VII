@@ -17,6 +17,7 @@ const TREE_MODELS := {
 }
 const PLANTS := ["palm", "tree", "pine", "shrub", "agave", "dune_grass"] + CITY_TREES
 const PLANT_VARIANT_COUNT := 4
+const LARGE_PLAN := 128
 # Fixed planting palettes in the transit districts use this original subset.
 const CANOPY := ["palm", "tree", "pine"]
 const GAME_PLANT_RANGES := {
@@ -25,6 +26,7 @@ const GAME_PLANT_RANGES := {
 	"shrub": 185.0, "agave": 160.0, "dune_grass": 145.0,
 }
 const LEAF_SHADER := preload("res://shaders/coastal_foliage.gdshader")
+const PETAL_SHADER := preload("res://shaders/coastal_petal.gdshader")
 const BARK_SHADER := preload("res://shaders/coastal_bark.gdshader")
 const LAMP_SHADER := preload("res://shaders/street_lamp_lens.gdshader")
 const BOULEVARD_LENS := Vector3(0, 6.938, -2.0)
@@ -36,8 +38,10 @@ const ATLAS := {
 }
 const Surfaces := preload("res://scripts/world/surface_materials.gd")
 const Furniture := preload("res://scripts/streetscape/street_furniture.gd")
+const PlantLod := preload("res://scripts/streetscape/plant_lod.gd")
 
 var surfaces: Dictionary = {}
+static var _large_plants: Dictionary[String, WeakRef] = {}
 
 
 static func plant_source(kind: String) -> String:
@@ -63,8 +67,29 @@ static func build(parent: Node3D, placements: Array, streamer: Node3D = null) ->
 	return _build(parent, placements, streamer, false)
 
 
-static func build_game(parent: Node3D, placements: Array, templates: Dictionary = {}) -> Dictionary:
-	return _build(parent, placements, null, true, templates)
+static func build_game(parent: Node3D, placements: Array, templates: Dictionary = {}, large := false) -> Dictionary:
+	return _build(parent, placements, null, true, templates, large)
+
+
+## Share each variant between individual placements, brush tiles and the
+## play copy. Releasing the last placement also releases its mesh buffers.
+static func _large_plant(kind: String, variant: int) -> ArrayMesh:
+	var key := "%s_%d" % [kind, variant]
+	if _large_plants.has(key):
+		var cached := _large_plants[key].get_ref() as ArrayMesh
+		if cached:
+			return cached
+	var builder = new()
+	var mesh: ArrayMesh = builder._model(kind, variant, true).mesh
+	_large_plants[key] = weakref(mesh)
+	return mesh
+
+
+static func configure_large_plant(instance: Node3D, spec: Array) -> void:
+	if instance is MeshInstance3D:
+		var mesh := _large_plant(spec[0], spec[1])
+		if instance.mesh != mesh:
+			instance.mesh = mesh
 
 
 ## Apply the same distances to the play session's individual catalog instances.
@@ -97,7 +122,8 @@ static func _set_game_range(node: GeometryInstance3D, distance: float) -> void:
 	node.visibility_range_end_margin = 32.0 if distance >= GAME_PLANT_RANGES.tree else 12.0
 
 
-static func _build(parent: Node3D, placements: Array, streamer: Node3D, game: bool, templates: Dictionary = {}) -> Dictionary:
+static func _build(parent: Node3D, placements: Array, streamer: Node3D, game: bool,
+		templates: Dictionary = {}, large := false) -> Dictionary:
 	var batches: Dictionary = {}
 	var report := {"placed": 0, "batches": 0, "labels": 0, "skipped": 0}
 	for placement in placements:
@@ -111,6 +137,8 @@ static func _build(parent: Node3D, placements: Array, streamer: Node3D, game: bo
 		if not templates.has(model_key):
 			if Furniture.Library.MODELS.has(kind):
 				templates[model_key] = Furniture.template(kind)
+			elif large and kind in PLANTS:
+				templates[model_key] = {"mesh": _large_plant(kind, variant)}
 			else:
 				var builder = new()
 				templates[model_key] = builder._model(kind, variant)
@@ -192,7 +220,7 @@ static func street_lights(placements: Array) -> Array[Dictionary]:
 	return result
 
 
-func _model(kind: String, variant: int) -> Dictionary:
+func _model(kind: String, variant: int, large := false) -> Dictionary:
 	match kind:
 		"palm":
 			_palm(variant)
@@ -207,43 +235,46 @@ func _model(kind: String, variant: int) -> Dictionary:
 		_:
 			if not TREE_MODELS.has(kind): return {}
 			TREE_MODELS[kind].build(self, variant)
-	var mesh := ArrayMesh.new()
+	var lod := PlantLod.new() if large else null
+	var mesh := ArrayMesh.new() if not large else null
 	for color in surfaces:
 		var surface: SurfaceTool = surfaces[color]
-		if ATLAS.has(color) or color == "fan_tissue":
-			var leaves := ShaderMaterial.new()
-			leaves.shader = LEAF_SHADER
-			if ATLAS.has(color):
-				leaves.set_shader_parameter("canopy", ATLAS[color])
-			surface.set_material(leaves)
+		var material := _finish(color, large)
+		if lod:
+			lod.append(surface, material, kind, color)
+		else:
+			surface.set_material(material)
 			surface.commit(mesh)
-			continue
-		if color in ["palm_bark", "bark"]:
-			var bark := ShaderMaterial.new()
-			bark.shader = BARK_SHADER
-			bark.set_shader_parameter("palm", color == "palm_bark")
-			surface.set_material(bark)
-			surface.commit(mesh)
-			continue
-		if color == "lamp_lens":
-			var lens := ShaderMaterial.new()
-			lens.shader = LAMP_SHADER
-			lens.set_shader_parameter("lens_tint", Color(COLORS[color]))
-			lens.set_shader_parameter("day_emission", 0.20)
-			surface.set_material(lens)
-			surface.commit(mesh)
-			continue
-		var material := StandardMaterial3D.new()
-		material.albedo_color = Color(COLORS[color.trim_suffix("_blade")])
-		material.roughness = 0.48 if color in ["steel", "mint"] else 0.85
-		if color == "light_bark":
-			Surfaces.triplanar_normal(material, Surfaces.PLASTER_NORMAL, 0.87, 0.55)
-		if color == "galvanized":
-			material.metallic = 0.42
-			material.roughness = 0.57
-		surface.set_material(material)
-		surface.commit(mesh)
-	return {"mesh": mesh}
+	return {"mesh": lod.finish_mesh() if lod else mesh}
+
+
+static func _finish(color: String, large: bool) -> Material:
+	if ATLAS.has(color) or color == "fan_tissue":
+		var leaves := ShaderMaterial.new()
+		leaves.shader = PETAL_SHADER if large and color == "fan_tissue" else LEAF_SHADER
+		if ATLAS.has(color):
+			leaves.set_shader_parameter("canopy", ATLAS[color])
+		return leaves
+	if color in ["palm_bark", "bark"]:
+		var bark := ShaderMaterial.new()
+		bark.shader = BARK_SHADER
+		bark.set_shader_parameter("palm", color == "palm_bark")
+		return bark
+	if color == "lamp_lens":
+		var lens := ShaderMaterial.new()
+		lens.shader = LAMP_SHADER
+		lens.set_shader_parameter("lens_tint", Color(COLORS[color]))
+		lens.set_shader_parameter("day_emission", 0.20)
+		return lens
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(COLORS[color.trim_suffix("_blade")])
+	material.roughness = 0.48 if color in ["steel", "mint"] else 0.85
+	if color == "light_bark":
+		Surfaces.triplanar_normal(material, Surfaces.PLASTER_NORMAL, 0.87, 0.55)
+	if color == "galvanized":
+		material.metallic = 0.42
+		material.roughness = 0.57
+	return material
 
 
 func _surface(color: String) -> SurfaceTool:
