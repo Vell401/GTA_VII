@@ -10,10 +10,12 @@ var entries: Array[Vector3] = []
 var aisle: Array[Vector3] = []
 var wheels: Array[MeshInstance3D] = []
 var hub: Vector3
+var half_size: Vector3
 var _hull := CollisionShape3D.new()
 var _parked: Array[CollisionShape3D] = []
 var door: Motion
 var _ramp: CollisionShape3D
+var _leaf: CollisionShape3D
 var _body: MeshInstance3D
 var _trim := -1
 var _glass := -1
@@ -104,6 +106,7 @@ func _bind_coach(car: RigidBody3D) -> void:
 			shape.transform = relative * shape.transform
 			shape.reparent(car, false)
 			if leaf:
+				_leaf = shape
 				door.bind(shape, &"EntryDoor")
 			elif not is_zero_approx(shape.rotation.z):
 				_ramp = shape
@@ -137,6 +140,9 @@ func reset_door(occupied: bool) -> void:
 func _update_ramp() -> void:
 	# The walkable slope must never carry weight during suspension travel.
 	_ramp.disabled = not _hull.disabled or door.amount < .99
+	# Once flush, the driving hull covers the door. Its separate box would
+	# otherwise snag barriers when the side panel is already sliding on them.
+	_leaf.disabled = not _hull.disabled and door.amount == 0.
 
 
 func cockpit(enabled: bool) -> void:
@@ -194,18 +200,29 @@ func _add_hull(car: RigidBody3D, model: Dictionary) -> void:
 	var w := .49 * float(model.width)
 	var h := float(model.height)
 	var l := .494 * float(model.length)
+	half_size = Vector3(w, 0, l)
 	var floor_y := clampf(model.radius * .57, .15, .26)
 	var tall := h > 2.0
 	var deck := h * (.64 if tall else .57)
+	# Round the bumper into the wing. A narrow post can slide around the
+	# corner, while the widest part of the panel takes the hit near the CoM.
+	var corner := minf(w * .55, .54)
+	var reach := minf(l * .34, .68)
+	var belt := car.center_of_mass.y
 	var points := PackedVector3Array()
 	for x in [-1.0, 1.0]:
 		for z in [-1.0, 1.0]:
-			points.append(Vector3(x * w * .95, floor_y, z * l * .84))
-			points.append(Vector3(x * w * .89, floor_y + .10, z * l))
-			points.append(Vector3(x * w, deck * .70, z * l * .92))
-			points.append(Vector3(x * w * .90, deck, z * l))
-			var end := (l - .18) if tall else l * .47
-			points.append(Vector3(x * w * (.90 if tall else .77), h * .97, z * end))
+			points.append(Vector3(x * w * .94, floor_y, z * (l - reach)))
+			points.append(Vector3(x * (w - corner), floor_y + .10, z * (l - .02)))
+			points.append(Vector3(x * (w - .02), deck, z * (l - reach)))
+			points.append(Vector3(x * (w - corner), deck, z * (l - .02)))
+			for i in 4:
+				var angle := i * PI / 6.
+				var side: float = x * (w - corner * (1. - cos(angle)))
+				var end_z: float = z * (l - reach * (1. - sin(angle)))
+				points.append(Vector3(side, belt, end_z))
+			var end := (l - .32) if tall else l * .47
+			points.append(Vector3(x * w * (.86 if tall else .77), h * .97, z * end))
 	shape.points = points
 	_hull.shape = shape
 	_hull.name = "Hull"
