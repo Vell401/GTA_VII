@@ -236,19 +236,29 @@ func set_active(on: bool) -> void:
 
 
 func _sync() -> void:
-	if not visible and not _panel.is_visible_in_tree():
+	var closed := not visible and not _panel.is_visible_in_tree()
+	if closed and _revision < 0:
 		return
 	var doc: Variant = _editor.doc
-	_traffic.set_pressed_no_signal(doc.presentation.get("traffic", false))
-	_seed.text = str(doc.traffic_seed)
-	_variation.set_value_no_signal(doc.traffic_variation * 100.0)
-	_percent.text = "%d %%" % _variation.value
-	_reset.disabled = doc.traffic_seed == Plan.SEED and doc.traffic_variation == Plan.VARIATION
 	var posts := []
 	for item: Dictionary in doc.objects:
 		if item.id == "juniper_stop_post":
 			posts.append(item.pose.origin)
 	var rebuild: bool = _revision != doc.road_revision or posts != _posts
+	if closed:
+		# Do not retain an obsolete island graph until the panel reopens.
+		if rebuild or _saved != doc.routes:
+			_revision = -1
+			_net = Network.new()
+			_posts.clear()
+			_saved.clear()
+			_resolved.clear()
+		return
+	_traffic.set_pressed_no_signal(doc.presentation.get("traffic", false))
+	_seed.text = str(doc.traffic_seed)
+	_variation.set_value_no_signal(doc.traffic_variation * 100.0)
+	_percent.text = "%d %%" % _variation.value
+	_reset.disabled = doc.traffic_seed == Plan.SEED and doc.traffic_variation == Plan.VARIATION
 	if rebuild:
 		_revision = doc.road_revision
 		_posts = posts
