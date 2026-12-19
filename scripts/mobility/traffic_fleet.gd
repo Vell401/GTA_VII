@@ -4,6 +4,7 @@ extends Node3D
 ## The library shaders use instance RGB for enamel and A for driver/brake state.
 const Actor := preload("res://scripts/mobility/motion_actor.gd")
 const Catalog := preload("res://scripts/vehicles/vehicle_catalog.gd")
+const DISTANT_SHADER := preload("res://scripts/mobility/traffic_distant.gdshader")
 const BRAKE_HOLD := .18
 const PAINTS := [
 	Color("#eeeae0"), Color("#cdd2d3"), Color("#959c9f"), Color("#454d56"),
@@ -18,7 +19,7 @@ class Batch:
 	var _local: AABB
 	var _bounds: AABB
 
-	func _init(parent: Node3D, title: String, geometry: Mesh, count: int) -> void:
+	func _init(parent: Node3D, title: String, geometry: Mesh, count: int, finish: Material = null) -> void:
 		_local = geometry.get_aabb()
 		mesh.transform_format = MultiMesh.TRANSFORM_3D
 		mesh.use_custom_data = true
@@ -28,6 +29,7 @@ class Batch:
 		var node := MultiMeshInstance3D.new()
 		node.name = title
 		node.multimesh = mesh
+		node.material_override = finish
 		parent.add_child(node)
 
 	func remove(actor: Actor) -> void:
@@ -61,19 +63,25 @@ class Model:
 	var distant: Batch
 	var mounts: PackedVector3Array
 
-	func _init(parent: Node3D, id: String, count: int) -> void:
+	func _init(parent: Node3D, id: String, count: int, finish: Material) -> void:
 		var spec := Catalog.model(id)
 		if spec.is_empty():
 			return
 		mounts = spec.wheel_positions
 		body = Batch.new(parent, id + "_Body", spec.body, count)
 		wheels = Batch.new(parent, id + "_Wheels", spec.wheel, count * mounts.size())
-		distant = Batch.new(parent, id + "_Distant", spec.distant, count)
+		# Keep the catalogue's shared mesh and its parked material untouched.
+		distant = Batch.new(parent, id + "_Distant", spec.distant, count, finish)
 
 
 var _models: Dictionary[String, Model] = {}
 var _capacity := {}
 var _paint: Dictionary[Actor, Color] = {}
+var _distant_finish := ShaderMaterial.new()
+
+
+func _init() -> void:
+	_distant_finish.shader = DISTANT_SHADER
 
 
 func reserve(actor: Actor) -> void:
@@ -97,14 +105,15 @@ func retire(actor: Actor) -> void:
 
 func draw(actor: Actor, dist_sq: float, delta: float) -> void:
 	if not _models.has(actor.id):
-		_models[actor.id] = Model.new(self, actor.id, _capacity[actor.id])
+		_models[actor.id] = Model.new(self, actor.id, _capacity[actor.id], _distant_finish)
 	var group := _models[actor.id]
 	if not group.body:
 		return
 	# Braking can pulse every other physics step in a slow queue. Light
 	# immediately and debounce only the release, independent of the model.
 	actor.brake_light_left = BRAKE_HOLD if actor.braking else maxf(0.0, actor.brake_light_left - delta)
-	var threshold := actor.half_length * (22.0 if actor.detailed else 20.0)
+	var lengths := Catalog.TRAFFIC_DETAIL_LENGTHS + (1.0 if actor.detailed else 0.0)
+	var threshold := 2.0 * actor.half_length * lengths
 	var detailed := dist_sq < threshold * threshold
 	if actor.presented and actor.detailed == detailed:
 		return

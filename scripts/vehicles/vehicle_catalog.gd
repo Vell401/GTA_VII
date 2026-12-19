@@ -3,6 +3,7 @@ extends RefCounted
 const Library := preload("res://scripts/vehicles/vehicle_library.gd")
 const CIVILIAN_IDS := ["mistral", "sundial", "tamarack"]
 const FLEET_IDS := ["harbor_van", "sunline_taxi", "breakwater_pickup", "headland_crossover"]
+const TRAFFIC_DETAIL_LENGTHS := 10.0
 
 static var _by_id: Dictionary[String, Dictionary] = {}
 static var _ordered: Array[Dictionary] = []
@@ -64,6 +65,8 @@ static func _assemble(spec: Dictionary, scene: PackedScene) -> Dictionary:
 	glass.shader = preload("res://scripts/vehicles/cabin_glass.gdshader")
 	if spec.get("exposed_windscreen", false):
 		glass.shader = preload("res://scripts/vehicles/open_windscreen.gdshader")
+	else:
+		glass.set_shader_parameter("traffic_distance", spec.length * TRAFFIC_DETAIL_LENGTHS)
 	glass.set_shader_parameter("roof_height", spec.height)
 	# Retain the imported index buffers and the generated mesh LODs.
 	_finish(body, enamel, _trim, glass)
