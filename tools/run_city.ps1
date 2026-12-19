@@ -164,6 +164,7 @@ if ($Check) {
         'tools/roads/check_curves.gd' = 'ROAD_CURVE_CHECK'
         'tools/roads/check_interchange.gd' = 'ROAD_INTERCHANGE_CHECK'
         'tools/roads/check_kit_lighting.gd' = 'ROAD_KIT_LIGHTS'
+        'tools/roads/check_fixture_shadows.gd' = 'FIXTURE_SHADOWS'
         'tools/roads/check_terrain_portals.gd' = 'ROAD_CITY_PORTAL_CHECK'
         'tools/roads/check_city_network.gd' = 'NORTHSPAN_CITY_CHECK'
         'tools/check_asset_inspection.gd' = 'ASSET_INSPECTION_CHECK'
