@@ -41,11 +41,18 @@ func _run() -> void:
 			_loop("exhaust_" + engine.pipe)
 			_loop("intake_" + engine.pipe)
 			_loop("coast_" + engine.coast)
+			var key: Dictionary = Sounds.Profiles.STARTERS[profile]
+			var starter := Sounds.clip(key.clip) as AudioStreamWAV
+			var idle_at := float(starter.loop_begin) / starter.mix_rate
+			_check(starter.loop_mode == AudioStreamWAV.LOOP_FORWARD and idle_at > key.catch
+					and starter.get_length() > idle_at + .75, id + " loops after ignition")
+			var launch := Sounds.clip("launch_" + engine.pipe) as AudioStreamWAV
+			_check(launch.loop_mode == AudioStreamWAV.LOOP_DISABLED, id + " throttle attack ends")
 	for key in ["road", "rubber", "wake", "track", "wind", "passby", "reverse",
 			"fountain", "wheel", "waterline", "loose", "scrub", "air_car", "ev_approach", "hydraulic"]:
 		_loop(key)
-	for one in ["bite", "shift", "spill", "vent", "lift0", "lift1", "sport_key", "truck_key",
-			"old_key", "rally_key", "compact_key", "super_key", "gear_lock", "latch", "joint"]:
+	for one in ["bite", "shift", "spill", "vent", "lift0", "lift1", "contactor",
+			"gear_lock", "latch", "joint"]:
 		var transient := Sounds.clip(one) as AudioStreamWAV
 		_check(transient.loop_mode == AudioStreamWAV.LOOP_DISABLED, one + " stops")
 	_check(Sounds.clip("rubber").get_length() >= 7.0, "Sustained tyre slip has no short repeat")
@@ -113,12 +120,28 @@ func _run() -> void:
 	var approaching := car_sound._tail.volume_linear
 	scene._move_traffic(.25, false, -actor.forward * 6.0)
 	_check(car_sound._tail.volume_linear > approaching, "Rear of traffic carries more exhaust")
+	_check(car_sound._engine.volume_linear < .002 and car_sound._load.volume_linear > .02,
+			"Traffic leaves stationary idle behind")
 	actor.speed = 7.3
 	scene._move_traffic(.1, false, Vector3.ZERO)
 	_check(car_sound._gear == 1, "Traffic holds gear near shift point")
 	actor.speed = 2.5
 	scene._move_traffic(.1, false, Vector3.ZERO)
 	_check(car_sound._gear == 0, "Traffic downshift")
+	var ev := Actor.new()
+	ev.vehicle_size("arcflash")
+	ev.mode = "car"
+	ev.active = true
+	ev.speed = 3.2
+	motion.actors.append(ev)
+	scene._select_traffic(motion, Vector3.ZERO)
+	scene._move_traffic(.25, false, Vector3.ZERO)
+	var alert := scene._traffic[ev]._load
+	_check(alert.stream == Sounds.clip("ev_approach") and alert.volume_linear < .05
+			and alert.volume_linear > .02, "Traffic uses the quiet EV approach at low speed")
+	ev.speed = 12.0
+	scene._move_traffic(.5, false, Vector3.ZERO)
+	_check(alert.volume_linear < .001, "Moving traffic fades the EV approach")
 	scene._select_traffic(motion, Vector3.RIGHT * 120)
 	_check(scene._traffic.is_empty(), "Distant traffic released")
 	scene.free()
@@ -197,10 +220,13 @@ func _check_driving(fleet: Fleet) -> void:
 	tyres.update(.1, car.wheels, 15, 0, false)
 	_check(tyres._offset != offset, "New turn starts elsewhere in the recording")
 	var motor := car._audio
+	_check(motor._motor.playing and motor._motor.stream == Sounds.clip("key")
+			and motor._motor.bus == Sounds.CABIN, "One continuous key and engine recording")
+	_check(motor._launch.bus == Sounds.CABIN and not motor._launch.playing, "No rev while parked")
 	for i in 42:
 		car.drive({"throttle": 1.0, "brake": true}, 1.0 / 60)
 	_check(motor._rpm > .36 and motor._exhaust.playing, "Powered slide still opens the throttle")
-	_check(not is_instance_valid(motor._starter), "Driving fades the starter")
+	_check(motor._ignition == 0.0 and not motor._launch_ready, "First throttle takes up drive")
 	_check(car._thrust == 0.0, "Sound does not alter wheel torque")
 	for i in 90:
 		motor.update(1.0 / 60, car, .22, .97, .97, 0, false)
@@ -229,14 +255,27 @@ func _check_driving(fleet: Fleet) -> void:
 		motor.update(1.0 / 60, car, .39, 1.0, .9, 0, false)
 		burst = maxf(burst, motor._intake.volume_linear)
 	_check(burst > motor._intake.volume_linear * 1.12, "Intake settles under constant throttle")
+	_check(not motor._motor.playing, "Idle stops under sustained power")
+	for i in 65:
+		motor.update(1.0 / 60, car, 0, 0, 0, 0, false)
+	_check(motor._motor.playing and motor._ignition == 0.0 and motor._idle_at > motor._catch_time,
+			"Stopping resumes the idle region after the starter")
+	motor.update(.1, car, .05, 1, .95, 0, true)
+	_check(not motor._launch.playing, "Reverse does not trigger a forward takeoff")
+	for i in 40:
+		motor.update(1.0 / 60, car, 0, 0, 0, 0, true)
+	motor.update(.1, car, .05, 1, .95, 0, false)
+	_check(motor._launch.playing and motor._ignition == 0.0, "Pulling away again skips the starter")
 	car.set_driver(false)
 	_check(not tyres._loose.playing and not tyres._squeal.playing and not tyres._right.playing
-			and not motor._coast.playing and not motor._exhaust.playing and not motor._intake.playing,
+			and not motor._coast.playing and not motor._exhaust.playing and not motor._intake.playing
+			and not motor._launch.playing and not motor._motor.playing,
 			"Driver layers stop on exit")
 	car.free()
 	var ev := fleet.create("arcflash", Transform3D.IDENTITY) as Fleet.Car
 	root.add_child(ev)
 	ev.set_driver(true)
+	_check(not ev._audio._launch and not ev._audio._motor.playing, "No combustion on EV entry")
 	ev.linear_velocity = Vector3.FORWARD * 3.5
 	ev._audio.update(.1, ev, .08, .92, .92, 0, false)
 	_check(ev._audio._approach.playing, "Quiet EV warning at low speed")

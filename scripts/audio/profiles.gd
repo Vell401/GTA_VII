@@ -4,15 +4,25 @@ extends RefCounted
 const OPEN_SEATS := ["caprietta", "nacre_barchetta", "vela_spider", "brisa_runabout",
 	"palisade_rib", "serein_sloop"]
 
+## Seconds from key turn to the first firing in each recording, at native rate.
+## The WAV intro plays once. The loop region contains only the settled idle.
 const STARTERS := {
-	"rally": "rally_key", "super": "super_key", "sport": "sport_key",
-	"compact": "compact_key", "heritage": "old_key", "mesa": "truck_key",
-	"diesel": "truck_key", "bus": "heavy_key", "van": "heavy_key", "sweeper": "heavy_key",
+	"compact": {"clip": "compact_key", "catch": .56},
+	"sedan": {"clip": "key", "catch": .68},
+	"rally": {"clip": "rally_key", "catch": .95},
+	"sport": {"clip": "sport_key", "catch": .78},
+	"super": {"clip": "super_key", "catch": .74},
+	"heritage": {"clip": "old_key", "catch": .62},
+	"ute": {"clip": "ute_key", "catch": .57},
+	"van": {"clip": "van_key", "catch": .88},
+	"mesa": {"clip": "truck_key", "catch": .71},
+	"diesel": {"clip": "heavy_key", "catch": .58},
+	"bus": {"clip": "bus_key", "catch": .86},
+	"sweeper": {"clip": "service_key", "catch": .74},
 }
 
-## Firing orders measured in Hz at 54% of redline. The corresponding
-## intake tapes were recorded at 1.25 times the exhaust reference speed
-## and the closed-throttle tapes at 1.21 times their own reference.
+## Nominal playback anchors in Hz at 54% of redline. The exhaust retains
+## the irregular firing and small pitch changes of the original vehicles.
 const EXHAUST_HZ := {"four": 102, "boxer": 116, "six": 151, "twelve": 200,
 	"eight": 140, "work": 81, "freight": 65}
 const COAST_HZ := {"light": 104, "deep": 142, "sport": 194, "heavy": 75}

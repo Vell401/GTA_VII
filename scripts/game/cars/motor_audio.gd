@@ -21,8 +21,13 @@ var _coast_rate: float
 var _enclosed := false
 var _manifold := 0.0
 var _blip := 0.0
-var _starter: AudioStreamPlayer
-var _fading_key := false
+var _launch: AudioStreamPlayer
+var _launch_ready := false
+var _launch_time := 0.0
+var _launch_gain := 0.0
+var _idle_at: float
+var _idle_rate: float
+var _catch_time: float
 var _reverse: AudioStreamPlayer
 var _tyres: Tyres
 var _pitch: float
@@ -57,8 +62,13 @@ func _init(car: RigidBody3D, model_id: String) -> void:
 	_sport = _profile in ["rally", "sport", "super", "heritage"]
 	_heavy = _profile in ["bus", "diesel", "van", "mesa", "sweeper"]
 	_enclosed = model_id not in Sounds.Profiles.OPEN_SEATS
-	_motor = Sounds.voice(car, "motor_" + _profile, Sounds.CABIN)
+	_idle_rate = lerpf(1.0, _pitch, .41)
 	if _profile not in ["arc", "kelp"]:
+		var key: Dictionary = Sounds.Profiles.STARTERS[_profile]
+		_motor = Sounds.voice(car, key.clip, Sounds.CABIN)
+		var clip := _motor.stream as AudioStreamWAV
+		_idle_at = float(clip.loop_begin) / clip.mix_rate
+		_catch_time = key.catch / _idle_rate
 		_mid = Sounds.voice(car, "load_" + _profile, Sounds.CABIN)
 		_pull = Sounds.voice(car, "pull_" + _profile, Sounds.CABIN)
 		_shift_time = .292 if _heavy else (.154 if _sport else .224)
@@ -67,10 +77,12 @@ func _init(car: RigidBody3D, model_id: String) -> void:
 		var engine: Dictionary = Sounds.Profiles.ENGINES[_profile]
 		_exhaust = Sounds.voice(car, "exhaust_" + engine.pipe, Sounds.CABIN)
 		_intake = Sounds.voice(car, "intake_" + engine.pipe, Sounds.CABIN)
+		_launch = Sounds.voice(car, "launch_" + engine.pipe, Sounds.CABIN)
 		_coast = Sounds.voice(car, "coast_" + engine.coast, Sounds.CABIN)
 		_pipe_rate = float(engine.hz) / Sounds.Profiles.EXHAUST_HZ[engine.pipe]
 		_coast_rate = float(engine.hz) / Sounds.Profiles.COAST_HZ[engine.coast]
 	else:
+		_motor = Sounds.voice(car, "motor_" + _profile, Sounds.CABIN)
 		_approach = Sounds.voice(car, "ev_approach", Sounds.CABIN)
 	_reverse = Sounds.voice(car, "reverse", Sounds.CABIN)
 	_tyres = Tyres.new(car, _pitch, model_id)
@@ -85,8 +97,9 @@ func reset() -> void:
 	_boost = 0.0
 	_manifold = 0.0
 	_blip = 0.0
-	_starter = null
-	_fading_key = false
+	_launch_ready = true
+	_launch_time = 0.0
+	_launch_gain = 0.0
 	# Let the load estimator settle before picking a gear on a rolling start.
 	_hold = .24
 	_rpm = IDLE
@@ -96,7 +109,7 @@ func reset() -> void:
 	_ignition = 0.0
 	_lift_armed = false
 	_tyres.reset()
-	for layer: AudioStreamPlayer in [_motor, _mid, _pull, _coast, _exhaust, _intake, _approach, _reverse]:
+	for layer: AudioStreamPlayer in [_motor, _mid, _pull, _coast, _exhaust, _intake, _launch, _approach, _reverse]:
 		if layer:
 			layer.stop()
 			layer.volume_db = -70
@@ -107,12 +120,15 @@ func reset() -> void:
 
 func active(enabled: bool) -> void:
 	reset()
-	if enabled and _mid:
-		var starter: String = Sounds.Profiles.STARTERS.get(_profile, "key")
-		var cranking := .85 if _profile in ["heritage", "super", "rally"] else .65
-		_ignition = cranking / _pitch
-		var level := -16.5 if _profile == "rally" else -13.5
-		_starter = Sounds.one(_motor, starter, level, _pitch, Sounds.CABIN)
+	if not enabled:
+		return
+	if _mid:
+		_ignition = _catch_time
+		_motor.volume_linear = .23
+		_motor.pitch_scale = _idle_rate
+		_motor.play()
+	else:
+		_shot("contactor", -21.0)
 
 
 func _shot(id: String, level: float, rate := 1.0) -> void:
@@ -128,12 +144,12 @@ func update(dt: float, car: RigidBody3D, longitudinal: float, pedal: float,
 		var side := absf(car.linear_velocity.dot(car.global_basis.x))
 		var slip := maxf(brake, smoothstep(2.5, 12.0, side))
 		_transmission(dt, longitudinal, backwards, slip, pedal)
-		_combustion(dt, pedal)
+		_combustion(dt, pedal, mps, backwards)
 	else:
 		_electric(dt, mps, longitudinal)
 	_tyres.update(dt, car.wheels, mps, brake, cabin)
-	var reverse := .126 * smoothstep(.32, 6, mps) if backwards else 0.0
-	Sounds.layer(_reverse, reverse, .47 + .10 * mps, dt, .105, .094)
+	var reverse := .095 * smoothstep(.32, 6, mps) if backwards else 0.0
+	Sounds.layer(_reverse, reverse, .84 + .036 * mps, dt, .105, .094)
 	_events(dt, car, mps, backwards)
 
 
@@ -142,11 +158,11 @@ func _electric(dt: float, mps: float, speed: float) -> void:
 	# Inverter pitch follows road speed even on regenerative braking.
 	var rolling := smoothstep(.12, 1.6, mps)
 	var alert := rolling * (1.0 - smoothstep(4.0, 9.0, mps))
-	var ratio := .68 if _profile == "kelp" else .85
-	Sounds.layer(_approach, alert * (.045 if cabin else .085), ratio + .026 * mps, dt, .12, .23)
+	var ratio := .94 if _profile == "kelp" else 1.02
+	Sounds.layer(_approach, alert * (.028 if cabin else .046), ratio + .01 * mps, dt, .14, .21)
 	var regen := smoothstep(1.0, 5.0, (_last_speed - mps) / maxf(dt, .001))
-	var motor := .064 + .133 * _throttle + .048 * regen * (1.0 - _throttle)
-	Sounds.layer(_motor, rolling * motor, .49 + 2.08 * minf(1, speed), dt, .068, .14)
+	var motor := .044 + .084 * _throttle + .031 * regen * (1.0 - _throttle)
+	Sounds.layer(_motor, rolling * motor, .89 + .45 * minf(1, speed), dt, .088, .18, _cursor)
 
 
 func _transmission(dt: float, speed: float, backwards: bool, slip: float, pedal: float) -> void:
@@ -175,8 +191,13 @@ func _transmission(dt: float, speed: float, backwards: bool, slip: float, pedal:
 	# Take up drive smoothly on launch. In a powered slide the wheel speed
 	# alone understates crank speed. Only the sound follows this estimate.
 	var coupled := .077 + .905 * speed / float(GEARS[_gear])
-	var free := IDLE + ((.218 if _sport else .14) + .36 * slip) * _throttle
-	var target := maxf(free, coupled + _throttle * .037)
+	var takeup := (.19 if _sport else .13) * (1.0 - smoothstep(.1, .61, coupled))
+	var free := IDLE + (takeup + .36 * slip) * _throttle
+	var engaged := coupled + _throttle * .037
+	var target := maxf(free, engaged)
+	if _gear == 0:
+		# The clutch closes progressively, avoiding a sustained note at launch.
+		target += smoothstep(.035, .28, coupled) * .056 * _throttle * (1.0 - smoothstep(.28, .55, coupled))
 	target += .051 * _blip + .105 * slip * _throttle * (1.0 - target)
 	target = clampf(target, IDLE, 1.01)
 	if _shift > 0:
@@ -188,49 +209,85 @@ func _transmission(dt: float, speed: float, backwards: bool, slip: float, pedal:
 
 
 func _start_gain(dt: float, drive: float) -> float:
-	_ignition = maxf(0, _ignition - dt * (1.0 + 3.0 * drive))
-	if drive > .1:
-		_fading_key = true
-	if _fading_key and is_instance_valid(_starter):
-		_starter.volume_db -= dt * 110.0
-		if _starter.volume_db < -60.0:
-			_starter.queue_free()
-			_starter = null
-	return 1.0 - smoothstep(0.0, .28, _ignition)
+	# With the pedal already down, skip part of the starter turns. Keep the
+	# actual catch intact instead of fading away a half-played crank.
+	if drive > .1 and _ignition > .315:
+		_ignition = .315
+		_motor.seek((_catch_time - _ignition) * _idle_rate)
+	_ignition = maxf(0, _ignition - dt)
+	return 1.0 - smoothstep(0, .09, _ignition)
 
 
-func _combustion(dt: float, drive: float) -> void:
+func _take_up(dt: float, mps: float, power: float, running: float, backwards: bool) -> float:
+	# Play the actual first throttle opening once per standing start. Neither
+	# a shift nor tapping the pedal at speed can restart the attack.
+	if mps < .68 and _throttle < .05 and not _launch.playing:
+		_launch_ready = true
+	if backwards:
+		if _launch.playing:
+			_launch.stop()
+		return 0.0
+	if _launch_ready and mps > 4.0:
+		_launch_ready = false
+	if _launch_ready and _gear == 0 and power > .18 and running > .84:
+		_launch_ready = false
+		_launch_time = 0.0
+		_launch_gain = 0.0
+		_launch.pitch_scale = _idle_rate * (.92 + .12 * power + .018 * sin(_cursor * 3.2))
+		_launch.volume_db = -70
+		_launch.play()
+	if not _launch.playing:
+		return 0.0
+	_launch_time += dt * _launch.pitch_scale
+	var duration := _launch.stream.get_length()
+	var near_end := smoothstep(duration * .29, duration * .91, _launch_time)
+	var weight := smoothstep(.08, .74, power) * (1.0 - near_end) * (1.0 - smoothstep(.39, .64, _rpm))
+	_launch_gain = lerpf(_launch_gain, weight, 1.0 - exp(-dt * 13.0))
+	_launch.volume_linear = maxf(.0001, (.115 if _heavy else .138) * _launch_gain)
+	if _launch_time >= duration or (_launch_gain < .003 and weight < .003):
+		_launch.stop()
+		return 0.0
+	return _launch_gain
+
+
+func _combustion(dt: float, drive: float, mps: float, backwards: bool) -> void:
 	var running := _start_gain(dt, drive)
 	var phase := 1.0 - _shift / _shift_time
 	var cut := smoothstep(0, .26, phase) * (1.0 - smoothstep(.45, .96, phase))
-	var power := _throttle * (1.0 - .78 * cut)
+	var power := _throttle * (1.0 - .68 * cut)
 	# The pressure in the manifold trails the pedal. Opening the throttle or
 	# taking up the next gear produces a short intake bark, never a fixed sample.
 	var opening := maxf(power - _manifold, 0.0)
 	var closing := maxf(_manifold - power, 0.0)
 	_manifold = lerpf(_manifold, power, 1.0 - exp(-dt * (4.4 if _heavy else 6.8)))
-	var moving := smoothstep(.17, .395, _rpm)
-	var high := smoothstep(.53, .84, _rpm)
-	var idle := (.18 + .102 * power) * sqrt(1.0 - moving)
-	var load := moving * (.045 + (.201 if _sport else .185) * power + .04 * _manifold)
-	var closed := (1.0 - _throttle) * (1.0 - _throttle)
+	var attack := _take_up(dt, mps, power, running, backwards)
+	var moving := smoothstep(.188, .357, _rpm)
+	var high := smoothstep(.555, .841, _rpm)
+	var idle := lerpf(.226, .177, running) * sqrt(1.0 - moving * running) * (1.0 - .18 * attack)
+	var load := sqrt(moving) * (.062 + (.188 if _sport else .171) * power + .051 * _manifold)
+	var closed := (1.0 - _throttle) * (1.0 - _throttle) * (1.0 - smoothstep(.01, .19, power))
 	var coast := moving * ((.127 + .079 * _rpm) * closed + .108 * closing + .043 * cut)
 	var intake := .094 * power * power + .162 * opening + .067 * _blip
 	intake *= smoothstep(.135, .315, _rpm) * lerpf(.76, 1.17, high)
-	var pipe := .058 + (.198 if _sport else .167) * power + .061 * _manifold
-	pipe = (pipe + .065 * _blip) * smoothstep(.175, .38, _rpm)
+	var pipe := .058 + (.175 if _sport else .147) * power + .05 * _manifold
+	pipe = (pipe + .057 * _blip) * smoothstep(.183, .39, _rpm)
 	if cabin:
 		pipe *= .48 if _enclosed else .86
 		intake *= 1.28 if _enclosed else 1.04
 	_cursor = fmod(_cursor + dt, 3.0)
-	# One RPM drives all registers, independent of their gain envelopes.
+	# Start and idle share one take. If it goes silent and restarts, enter
+	# beyond the non-looping intro so ignition cannot replay at a stop.
+	var idle_speed := _idle_rate * (1.0 + .148 * moving * running)
+	Sounds.layer(_motor, idle, idle_speed, dt, .071, .091, _idle_at)
+	# Keep mechanical and induction noise close to recorded speed. Only the
+	# pipe and the core have a wide pitch excursion through a gear.
 	var rate := _rpm / LOAD_RPM
-	_layer(_motor, idle * running, .73 + _rpm * 1.68, dt)
-	_layer(_mid, load * sqrt(1.0 - high) * running, rate, dt)
-	_layer(_pull, load * sqrt(high) * running, _rpm / PULL_RPM, dt)
-	_layer(_exhaust, pipe * running, rate * _pipe_rate, dt)
-	_layer(_intake, intake * running, rate * _pipe_rate / 1.25, dt)
-	_layer(_coast, coast * running, rate * _coast_rate / 1.21, dt)
+	var weight := running * (1.0 - .14 * attack)
+	_layer(_mid, load * sqrt(1.0 - high) * weight, rate, dt)
+	_layer(_pull, load * sqrt(high) * weight, _rpm / PULL_RPM, dt)
+	_layer(_exhaust, pipe * weight, rate * _pipe_rate, dt)
+	_layer(_intake, intake * weight, .79 + .23 * rate * _pipe_rate, dt)
+	_layer(_coast, coast * running, .24 + .76 * rate * _coast_rate / 1.21, dt)
 	if _sport:
 		_overrun(dt, drive, power)
 

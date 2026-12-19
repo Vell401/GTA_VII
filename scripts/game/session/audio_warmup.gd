@@ -51,7 +51,8 @@ func _vehicle(model: String, driver: bool) -> void:
 	var profile := Sounds.Profiles.for_model(model)
 	if profile.is_empty():
 		return
-	_request("motor_" + profile)
+	if not driver or profile in ["arc", "kelp", "rail"]:
+		_request("motor_" + profile)
 	if profile == "rail":
 		_request("track")
 		return
@@ -65,6 +66,8 @@ func _vehicle(model: String, driver: bool) -> void:
 		_request("release")
 	if profile in ["arc", "kelp"]:
 		_request("ev_approach")
+		if driver:
+			_request("contactor")
 		return
 	if not Sounds.Profiles.ENGINES.has(profile):
 		return
@@ -77,7 +80,8 @@ func _vehicle(model: String, driver: bool) -> void:
 	_request("intake_" + engine.pipe)
 	_request("coast_" + engine.coast)
 	_request("shift")
-	_request(Sounds.Profiles.STARTERS.get(profile, "key"))
+	_request("launch_" + engine.pipe)
+	_request(Sounds.Profiles.STARTERS[profile].clip)
 	if profile in ["rally", "sport"]:
 		_request("spill")
 		_request("vent")

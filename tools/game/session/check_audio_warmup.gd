@@ -46,7 +46,7 @@ func _run() -> void:
 	for model in ["arcflash", "corona", "alta_rally"]:
 		prepared._vehicle(model, true)
 	for id in ["ev_approach", "intake_twelve", "coast_sport", "super_key", "exhaust_boxer",
-			"intake_boxer", "coast_light", "rally_key", "vent"]:
+			"intake_boxer", "coast_light", "rally_key", "vent", "contactor", "launch_boxer", "launch_twelve"]:
 		_check(prepared._pending.has(id), "Driver sound ready for loading " + id)
 	prepared.finish()
 	_check(prepared._pending.is_empty(), "Finish vehicle requests")
@@ -85,8 +85,8 @@ func _play(plan: Session.Document) -> void:
 			_check(marks.multimesh and marks.multimesh.visible_instance_count == 0,
 					"Tyre strips are allocated before driving without marking the pavement")
 		_check(session.district.parked.size() == 2, "Playable cars")
-		for id in ["district", "step_concrete1", "road", "rubber", "motor_sedan", "pull_sedan",
-				"shift", "motor_compact", "intake_four", "exhaust_four", "compact_key"]:
+		for id in ["district", "step_concrete1", "road", "rubber", "key", "pull_sedan",
+				"shift", "launch_four", "intake_four", "exhaust_four", "compact_key"]:
 			_check(ResourceLoader.has_cached(Sounds.clip_path(id)), "Ready at resume " + id)
 		if session.district.parked.size() == 2:
 			var cars := session.district.parked.duplicate()

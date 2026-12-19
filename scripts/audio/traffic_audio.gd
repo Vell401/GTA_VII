@@ -57,14 +57,14 @@ func follow(actor: Actor, eye: Vector3, dt: float, inside: bool) -> void:
 	_last_speed = speed
 	var rolling := smoothstep(.18, 12.0, speed)
 	var gain := .35 if inside else 1.0
-	var engine := .09 * (1.0 - rolling * .8)
-	var pitch := .95 + .38 * rolling
+	var engine := .09 * (1.0 - smoothstep(1.2, 6.0, speed))
+	var pitch := .97 + .13 * rolling
 	if _rail or _electric:
 		engine = rolling * (.19 if _rail else .109)
 		pitch = .49 + .95 * smoothstep(.0, 23, speed)
 	if _electric:
 		var alert := smoothstep(.12, 1.6, speed) * (1.0 - smoothstep(4, 9, speed))
-		_apply(_load, gain * .067 * alert, (.8 + .026 * speed) * doppler, blend)
+		_apply(_load, gain * .039 * alert, (.93 + .014 * speed) * doppler, blend)
 	if _tail:
 		# The power unit approaches first. Let the exhaust carry the low
 		# firing order as the rear of the car turns towards the listener.
