@@ -2,6 +2,7 @@ extends MeshInstance3D
 
 const Styles := preload("res://scripts/world/paving_styles.gd")
 const Wear := preload("res://scripts/world/lawn_wear.gd")
+const Scatter := preload("res://tools/surfaces/lawn_studies/scatter.gd")
 
 ## Export the planting recipe. The runtime generates the blades only after this
 ## surface enters a world, including when a district is packed in headless mode.
@@ -12,6 +13,17 @@ var _prepared := false
 
 func _ready() -> void:
 	if not planting.is_empty() and not _prepared: _grow()
+
+
+## Worn plots bake a mask on entry. Catalogue lots can also require rescaling.
+func prepare_cover(covers: Array[Scatter.Cover]) -> void:
+	if _prepared or planting.is_empty() or not footpaths.is_empty():
+		return
+	if not is_equal_approx(planting.pose.basis.x.length(), 1.0):
+		return
+	var style := Styles.Park if planting.id == "lawn" else Styles.Clover
+	covers.append_array(style.prepare(self, planting))
+	_prepared = true
 
 
 ## The editor and the session can draw the same immutable instance buffers.

@@ -17,20 +17,59 @@ static func scatter(patch: MeshInstance3D, row: Dictionary, mesh: Mesh, density:
 		radius: float, salt: int, mask: Callable = Callable(),
 		candidate_limit: int = DEFAULT_CANDIDATE_LIMIT) -> MultiMeshInstance3D:
 	var pose: Transform3D = row.get("pose", patch.transform)
-	var field := LawnField.new(row, pose, radius, _crown_height(mesh), salt, mask)
+	var field := LawnField.new(row, pose, radius, mesh, salt, mask)
 	var buffer := field.sample(density, maxi(0, candidate_limit))
 	return _batch(patch, mesh, buffer, field.count)
 
 
+## Each species on each plot owns its seed sequence and buffers. Create
+## meshes and nodes on the main thread, even when loading a whole district.
+class Cover:
+	var patch: MeshInstance3D
+	var label: String
+	var mesh: Mesh
+	var field: LawnField
+	var density: float
+	var limit: int
+	var detail_range: float
+	var buffers: Array[PackedFloat32Array]
+
+	func _init(target: MeshInstance3D, name: String, row: Dictionary, model: Mesh, rate: float,
+			radius: float, salt: int, mask: Callable, candidate_limit: int, distance: float, trim_radius := 0.0) -> void:
+		patch = target
+		label = name
+		mesh = model
+		field = LawnField.new(row, row.get("pose", patch.transform), radius, mesh, salt, mask, trim_radius)
+		density = rate
+		limit = maxi(0, candidate_limit)
+		detail_range = distance
+
+
+static func grow(covers: Array[Cover]) -> void:
+	var work := func(i: int) -> void:
+		var cover := covers[i]
+		cover.buffers = _sample_cover(cover.field, cover.density, cover.limit)
+	if covers.size() >= 8:
+		var group := WorkerThreadPool.add_group_task(work, covers.size(), 6)
+		WorkerThreadPool.wait_for_group_task_completion(group)
+	else:
+		for i in covers.size():
+			work.call(i)
+	for cover in covers:
+		for i in cover.buffers.size():
+			var buffer := cover.buffers[i]
+			var batch := _batch(cover.patch, cover.mesh, buffer, buffer.size() / INSTANCE_STRIDE)
+			batch.name = cover.label if i == 0 else "%s_%02d" % [cover.label, i]
+			batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			# Stop submitting the batch after its nearest edge passes the shader fade.
+			var bounds := cover.field._pose * batch.multimesh.get_aabb()
+			batch.visibility_range_end = cover.detail_range + .5 * bounds.size.length()
+
+
 ## Keep full density on a city-block lawn, with independently culled batches.
 ## Small approved plots keep a single original batch. Huge plots remain capped.
-static func scatter_cover(patch: MeshInstance3D, row: Dictionary, mesh: Mesh, density: float,
-		radius: float, salt: int, mask: Callable, candidate_limit: int,
-		detail_range: float, trim_radius: float = 0.0) -> Array[MultiMeshInstance3D]:
-	var pose: Transform3D = row.get("pose", patch.transform)
-	var field := LawnField.new(row, pose, radius, _crown_height(mesh), salt, mask, trim_radius)
-	var batches: Array[MultiMeshInstance3D] = []
-	var limit := maxi(0, candidate_limit)
+static func _sample_cover(field: LawnField, density: float, limit: int) -> Array[PackedFloat32Array]:
+	var buffers: Array[PackedFloat32Array] = []
 	var gap := 1.0 / sqrt(maxf(density, .01))
 	var grid := field.grid_for(gap)
 	if field.use_tiles(density, grid, limit):
@@ -43,23 +82,12 @@ static func scatter_cover(patch: MeshInstance3D, row: Dictionary, mesh: Mesh, de
 				var buffer := field.sample_tile(tile, gap)
 				if field.count == 0:
 					continue
-				batches.append(_batch(patch, mesh, buffer, field.count))
-		if batches.is_empty():
-			batches.append(_batch(patch, mesh, PackedFloat32Array(), 0))
+				buffers.append(buffer)
+		if buffers.is_empty():
+			buffers.append(PackedFloat32Array())
 	else:
-		var buffer := field.sample(density, limit)
-		batches.append(_batch(patch, mesh, buffer, field.count))
-	# The shader shrinks individual blades. Stop submitting the entire batch
-	# once the nearest edge is beyond that fade, including single-batch lawns.
-	for batch in batches:
-		var world_bounds := pose * batch.multimesh.get_aabb()
-		batch.visibility_range_end = detail_range + .5 * world_bounds.size.length()
-	return batches
-
-
-static func _crown_height(mesh: Mesh) -> float:
-	var box := mesh.get_aabb()
-	return maxf(absf(box.position.y), absf(box.end.y))
+		buffers.append(field.sample(density, limit))
+	return buffers
 
 
 static func _batch(patch: MeshInstance3D, mesh: Mesh, buffer: PackedFloat32Array,
@@ -135,12 +163,13 @@ class LawnField:
 	var _rng := RandomNumberGenerator.new()
 	var _buffer := PackedFloat32Array()
 
-	func _init(row: Dictionary, pose: Transform3D, radius: float, crown_height: float,
+	func _init(row: Dictionary, pose: Transform3D, radius: float, mesh: Mesh,
 			salt: int, mask: Callable, trim_radius: float = 0.0) -> void:
 		_pose = pose
 		_radius = radius
 		_trim_radius = trim_radius
-		_height = crown_height
+		var bounds := mesh.get_aabb()
+		_height = maxf(absf(bounds.position.y), absf(bounds.end.y))
 		_mask = mask
 		_wear = row.get("wear")
 		_salt = salt
@@ -154,7 +183,7 @@ class LawnField:
 			var flat := Vector2(p.x, p.z)
 			_footprint.append(flat)
 			_box = _box.expand(flat)
-		var pad := (maxf(radius, trim_radius) + crown_height) * 1.18 + .00003
+		var pad := (maxf(radius, trim_radius) + _height) * 1.18 + .00003
 		for i in _footprint.size():
 			var edge := Rect2(_footprint[i - 1], Vector2.ZERO).expand(_footprint[i])
 			_edges.append(edge.grow(pad))

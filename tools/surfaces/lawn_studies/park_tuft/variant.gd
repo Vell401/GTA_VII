@@ -26,13 +26,13 @@ static func ground_material() -> ShaderMaterial:
 
 
 static func apply(patch: MeshInstance3D, row: Dictionary) -> void:
+	Scatter.grow(prepare(patch, row))
+
+
+static func prepare(patch: MeshInstance3D, row: Dictionary) -> Array[Scatter.Cover]:
 	patch.set_surface_override_material(0, ground_material())
-	var clusters := Scatter.scatter_cover(patch, row, _tuft, DENSITY, EDGE_CLEARANCE, 4817,
-			_coverage, Scatter.DEFAULT_CANDIDATE_LIMIT, DETAIL_RANGE, CROWN_RADIUS)
-	for i in clusters.size():
-		clusters[i].name = "ParkGrassTufts" if i == 0 else "ParkGrassTufts_%02d" % i
-		# The dark sward fills the contacts. Thin blades still receive the tree shadows.
-		clusters[i].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return [Scatter.Cover.new(patch, "ParkGrassTufts", row, _tuft, DENSITY, EDGE_CLEARANCE, 4817,
+			_coverage, Scatter.DEFAULT_CANDIDATE_LIMIT, DETAIL_RANGE, CROWN_RADIUS)]
 
 
 static func _prepare() -> void:

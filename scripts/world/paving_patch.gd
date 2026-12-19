@@ -282,6 +282,14 @@ static func mesh_for(row: Dictionary, depth := DEPTH, close_bottom := false) -> 
 	return surface.commit()
 
 
+static func prepare_plots(patches: Array[Node3D]) -> void:
+	var covers: Array[LawnSurface.Scatter.Cover] = []
+	for patch in patches:
+		if patch is LawnSurface:
+			patch.prepare_cover(covers)
+	LawnSurface.Scatter.grow(covers)
+
+
 static func build(row: Dictionary, paths: Array[Dictionary] = []) -> MeshInstance3D:
 	if row.id == Styles.TRAIL:
 		var marker := MeshInstance3D.new()

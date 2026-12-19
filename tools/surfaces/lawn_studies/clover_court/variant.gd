@@ -15,25 +15,21 @@ static var _flowers: ArrayMesh
 
 
 static func apply(patch: MeshInstance3D, row: Dictionary) -> void:
+	Scatter.grow(prepare(patch, row))
+
+
+static func prepare(patch: MeshInstance3D, row: Dictionary) -> Array[Scatter.Cover]:
 	patch.set_surface_override_material(0, ground_material())
 	if _leaves == null:
 		_build_meshes()
-
-	var leaves := Scatter.scatter_cover(patch, row, _leaves, 61.0, .088, 9070,
-			_clover_probability, 7600, DETAIL_RANGE)
-	_finish_batches(leaves, "CloverTrifoliate")
-	var grass := Scatter.scatter_cover(patch, row, _grass, 73.0, .085, 7929,
-			_grass_probability, 9200, DETAIL_RANGE)
-	_finish_batches(grass, "GrassBetweenClover")
-	var flowers := Scatter.scatter_cover(patch, row, _flowers, 5.2, .031, 1939,
-			_flower_probability, 720, DETAIL_RANGE)
-	_finish_batches(flowers, "CreamCloverBlooms")
-
-
-static func _finish_batches(batches: Array[MultiMeshInstance3D], base_name: String) -> void:
-	for i in batches.size():
-		batches[i].name = base_name if i == 0 else "%s_%02d" % [base_name, i]
-		batches[i].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return [
+		Scatter.Cover.new(patch, "CloverTrifoliate", row, _leaves, 61.0, .088, 9070,
+				_clover_probability, 7600, DETAIL_RANGE),
+		Scatter.Cover.new(patch, "GrassBetweenClover", row, _grass, 73.0, .085, 7929,
+				_grass_probability, 9200, DETAIL_RANGE),
+		Scatter.Cover.new(patch, "CreamCloverBlooms", row, _flowers, 5.2, .031, 1939,
+				_flower_probability, 720, DETAIL_RANGE),
+	]
 
 
 static func ground_material() -> ShaderMaterial:

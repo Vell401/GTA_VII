@@ -171,6 +171,8 @@ func _swap_content(stage: Node3D, content: Node3D, roads: Array[Node3D], props: 
 	_surface_nodes = patches
 	_planting_node = null
 	if content:
+		if stage.is_inside_tree():
+			Paving.prepare_plots(patches)
 		stage.add_child(content)
 		_refresh_plantings()
 

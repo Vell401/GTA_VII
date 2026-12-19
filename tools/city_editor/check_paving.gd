@@ -69,6 +69,7 @@ func _run() -> void:
 	await _tools()
 	await _files()
 	await _lawn_paths()
+	_compare_cover()
 	app._replace_plan("new")
 	app.command("paving_example")
 	await _settle()
@@ -216,6 +217,31 @@ func _check_cover(node: MeshInstance3D, detail_range: float) -> void:
 		var bounds := batch.global_transform * batch.multimesh.get_aabb()
 		_check(is_equal_approx(batch.visibility_range_end, detail_range + bounds.size.length() * .5),
 				"Cull grass beyond the shader fade at the nearest edge of " + str(batch.name))
+
+
+func _compare_cover() -> void:
+	# Loading a plan in parallel must scatter exactly the same plants as
+	# adding each lawn separately, including the tiles of a larger patch.
+	var plots: Array[Node3D] = []
+	for i in 6:
+		var style := "lawn" if i % 2 == 0 else "clover"
+		var width := 14 if i < 2 else 4
+		var row := Patch.decode({"style": style, "rect": [i * 20, 0, i * 20 + width, width], "yaw": .31})
+		plots.append(Patch.build(row))
+	Patch.prepare_plots(plots)
+	for plot in plots:
+		root.add_child(plot)
+		var buffers := _cover_buffers(plot)
+		plot._grow()
+		_check(not buffers.is_empty() and buffers == _cover_buffers(plot), "Reproduce vegetation after repainting")
+		plot.free()
+
+
+func _cover_buffers(plot: Node3D) -> Dictionary:
+	var buffers := {}
+	for batch: MultiMeshInstance3D in plot.find_children("*", "MultiMeshInstance3D", true, false):
+		buffers[batch.name] = [batch.multimesh.instance_count, batch.multimesh.buffer, batch.visibility_range_end]
+	return buffers
 
 
 func _lawn_paths() -> void:
