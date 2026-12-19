@@ -89,12 +89,36 @@ func _run() -> void:
 	for node in crowd.get_children():
 		if node is MultiMeshInstance3D:
 			_expect(node.multimesh.visible_instance_count == 0, "Offsite crowd geometry must be culled")
+	_check_batch_bounds(stage, player)
 	for problem in problems:
 		push_error(problem)
 	print("PEDESTRIAN_MODEL_CHECK ", JSON.stringify({"passed": problems.is_empty(), "walkers": crowd._people.size(),
 		"routes": report.routes, "body_triangles": [count_near, count_far],
 		"thigh_rotation_degrees": rad_to_deg(first_pose.angle_to(second_pose)), "nearby_on_three_paths": counts}))
 	quit(0 if problems.is_empty() else 1)
+
+
+func _check_batch_bounds(stage: Node3D, player: CharacterBody3D) -> void:
+	var group := Crowd.new()
+	stage.add_child(group)
+	group.setup_controlled(1, player)
+	for feet: Vector3 in [Vector3.ZERO, Vector3(0, 170, -2450), Vector3(-3500, 0, -2800), Vector3(6400, 0, 4900)]:
+		for distance: float in [7.0, 50.0]:
+			var eye := feet + Vector3(0, 1.3, distance)
+			group.begin_walkers(.016)
+			group.draw_walker(0, feet, Vector3.BACK, .4, 1., distance * distance)
+			group.finish_walkers(eye, .016)
+			var visible := 0
+			for batch: MultiMeshInstance3D in group.get_children():
+				var mesh := batch.multimesh
+				if not mesh.visible_instance_count:
+					continue
+				visible += 1
+				# The headless driver cannot read back instance transforms.
+				_expect(mesh.custom_aabb.encloses(AABB(feet - Vector3.ONE * 2.5, Vector3.ONE * 5.0))
+						and mesh.custom_aabb.size.length() < 50.0, "Keep moving batches local at %s" % feet)
+			_expect(visible >= 2, "Submit both clothing and hair after a camera cut")
+	group.free()
 
 
 func _joint_rotation(crowd: Crowd, row: int, joint: int) -> Quaternion:

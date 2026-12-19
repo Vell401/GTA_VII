@@ -28,10 +28,8 @@ func _ready() -> void:
 	_look.skin = Color("#cf926a")
 	_look.hair = Color("#3d2c28")
 	scale = Vector3(1.105, 1.027, 1.045)
-	_rig.setup(self, [_look])
+	_rig.setup(self, [_look], AABB(Vector3(-1.1, -0.5, -1.1), Vector3(2.2, 2.6, 2.2)))
 	_parts.assign(get_children())
-	for part in _parts:
-		part.multimesh.custom_aabb = AABB(Vector3(-1.1, -0.5, -1.1), Vector3(2.2, 2.6, 2.2))
 	add_child(_steps)
 	visibility_changed.connect(_steps.reset)
 

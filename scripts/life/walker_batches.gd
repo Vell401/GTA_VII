@@ -35,11 +35,24 @@ class Appearance:
 class Batch:
 	var mesh: MultiMesh
 	var used := 0
+	var anchors: AABB
+	var region: AABB
 
 	func put(at: Transform3D, data: Color) -> void:
+		anchors = AABB(at.origin, Vector3.ZERO) if used == 0 else anchors.expand(at.origin)
 		mesh.set_instance_transform(used, at)
 		mesh.set_instance_custom_data(used, data)
 		used += 1
+
+	func finish(fixed: bool) -> void:
+		var changed := mesh.visible_instance_count != used
+		if not fixed and used and (changed or not region.encloses(anchors)):
+			# Four metres of travel before the next tree update. Keep a
+			# separate margin for vertex-shader gait, bags and fallen poses.
+			region = anchors.grow(4.0)
+			mesh.custom_aabb = region.grow(3.0)
+		if changed:
+			mesh.visible_instance_count = used
 
 
 var near_count := 0
@@ -55,9 +68,11 @@ var _contact: Batch
 var _wardrobe: ImageTexture
 var _poses: Image
 var _pose_texture: ImageTexture
+var _fixed_bounds: AABB
 
 
-func setup(parent: Node3D, people: Array) -> void:
+func setup(parent: Node3D, people: Array, fixed_bounds := AABB()) -> void:
+	_fixed_bounds = fixed_bounds
 	var catalog := CAST.instantiate()
 	_poses = Image.create_empty(JOINTS * 2, POSE_CAPACITY, false, Image.FORMAT_RGBAF)
 	_pose_texture = ImageTexture.create_from_image(_poses)
@@ -123,7 +138,8 @@ func _add_batch(parent: Node3D, title: String, mesh: Mesh, material: ShaderMater
 	group.mesh.mesh = mesh
 	group.mesh.instance_count = capacity
 	group.mesh.visible_instance_count = 0
-	group.mesh.custom_aabb = AABB(Vector3(-2650, -26, -1840), Vector3(5350, 515, 3730))
+	if _fixed_bounds.has_volume():
+		group.mesh.custom_aabb = _fixed_bounds
 	var node := MultiMeshInstance3D.new()
 	node.name = title
 	node.multimesh = group.mesh
@@ -232,6 +248,6 @@ func draw(person: Appearance, at: Transform3D, phase: float, gait: float, close:
 func finish() -> void:
 	if near_count > 0:
 		_pose_texture.update(_poses)
+	var fixed := _fixed_bounds.has_volume()
 	for group in _all:
-		if group.mesh.visible_instance_count != group.used:
-			group.mesh.visible_instance_count = group.used
+		group.finish(fixed)
