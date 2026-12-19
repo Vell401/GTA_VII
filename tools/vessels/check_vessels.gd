@@ -87,6 +87,8 @@ func _palette() -> void:
 		_check(parents.get(id, "") == EXPECTED[id], "F5 palette branch: " + id)
 	panels.find_asset.free()
 	panels.catalog.free()
+	# This palette-only fixture never attaches the time slider to the editor.
+	panels.time_slider.free()
 
 
 func _check_asset(id: String, vessel: Node3D) -> void:
