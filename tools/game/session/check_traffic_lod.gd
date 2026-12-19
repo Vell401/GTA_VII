@@ -1,6 +1,6 @@
 extends SceneTree
 
-## GPU test. Compare the same side window on the frames immediately
+## GPU test. Compare the same cabin region on the frames immediately
 ## surrounding a real traffic LOD change, including between physics ticks.
 const Motion := preload("res://scripts/mobility/city_motion.gd")
 const Lights := preload("res://scripts/world/coastal_lighting.gd")
@@ -174,7 +174,7 @@ func _run() -> void:
 	_motion._camera = _camera
 	_motion.set_physics_process(true)
 	_motion.set_process(false)
-	for id in ["mistral", "tamarack"]:
+	for id in Actor.Traffic + [Actor.BUS]:
 		_vehicle(id)
 		for evening in [false, true]:
 			_lights.set_evening(evening)
@@ -184,6 +184,7 @@ func _run() -> void:
 	if not _between_ticks or not _wheels:
 		_error("Did not exercise the camera-only transition and wheel batches")
 	print("TRAFFIC_LOD_CHECK ", JSON.stringify({"gpu": RenderingServer.get_video_adapter_name(),
+			"models": Actor.Traffic.size() + 1,
 			"renderer": RenderingServer.get_current_rendering_method(), "size": str(_view.size),
 			"taa": _view.use_taa, "warmup": WARMUP, "frames": _frames, "wheels": _wheels,
 			"transitions": _changes, "between_ticks": _between_ticks, "peak_luminance_jump": _peak,

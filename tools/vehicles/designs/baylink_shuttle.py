@@ -556,3 +556,237 @@ def detail(g):
         _sidewalls(g,side)
     _accessible_mark(g)
     _saloon(g)
+
+
+_FAR_EAVES = (-1., -.81, -.765, -.5, 0., .5, .765, .81, 1.)
+_FAR_SILL_LEVELS = (WAIST, 1.116, 2.162, 2.192, 2.385, WINDOW_TOP, 2.452, 2.498)
+
+
+def _far_windows(g, side):
+    """Glazing, its posts and the door leaves tile the same continuous side."""
+    if side == 1:
+        ends = (HEADER, *FRONT_DOOR, -1.284, -.425, *CENTER_DOOR, 2.554, 3.602, TAIL)
+    else:
+        ends = (HEADER, -2.407, -1.254, -.033, 1.182, 2.426, 3.602, TAIL)
+    stations = []
+    normal = (side, 0, 0)
+    for a, b in zip(ends, ends[1:]):
+        door = side == 1 and (a, b) in (FRONT_DOOR, CENTER_DOOR)
+        post = a == 3.602 or (side == 1 and a == HEADER)
+        mid = (a + b) / 2
+        columns = [a, b] if post else [a, a + .048, b - .048, b]
+        if door:
+            columns[2:2] = [mid - .035, mid + .035]
+        levels = ((.290, .350, .453, .496, 1.018) if door else ()) + _FAR_SILL_LEVELS
+        stations.extend(columns[:-1])
+        previous = None
+        for i, z in enumerate(columns):
+            inset = 0.
+            if door and a < z < b:
+                inset = -.043 - .034 * (1 - abs(z - mid) / ((b - a) * .5))
+            row = []
+            for y in levels:
+                seal = clamp((WINDOW_TOP - y) / .051) * clamp((y - .29) / .060)
+                row.append(_side(g, side, z, y, inset * seal))
+            row.append(_roof(g, z, side))
+            if previous:
+                jamb = post or i in (1, len(columns) - 1) or (door and i == 3)
+                for j, y in enumerate(levels):
+                    if y >= WINDOW_TOP:
+                        material = NAVY if y == 2.452 else "paint"
+                    elif post:
+                        material = "paint"
+                    elif y == .290:
+                        material = GOLD
+                    elif y == .350:
+                        material = "carbon"
+                    elif jamb or y in (.453, 1.018, WAIST, 2.385):
+                        material = FRAME
+                    elif y == 2.162 and not door and a > -2.50 and b - a > 1.02:
+                        material = FRAME
+                    else:
+                        material = "glass"
+                    g.quad(material, previous[j], row[j], row[j + 1], previous[j + 1], normal)
+            previous = row
+    return stations + [TAIL]
+
+
+def _far_skirt(g, side, a, b, windows):
+    from geometry import stitch_rows
+
+    cuts = {a, b, *(z for z in g.body.z if a < z < b)}
+    for axle in g.spec["axles"]:
+        r = g.arch
+        arc = [axle - r * cos(i * pi / 12) for i in range(13)]
+        cuts.update(z for z in [axle - r - .008, *arc, axle + r + .008] if a < z < b)
+    normal = (side, 0, 0)
+    rolled = (side * .52, .854, 0)
+    top_edge = []
+    previous = None
+    for z in sorted(cuts):
+        foot = _floor_clearance(z)
+        crest = .606 + .230 * smooth(.20, 2.92, z) + .083 * (1 - smooth(-3.55, -1.60, z))
+        top = _belt_top(z)
+        ys = (foot, max(foot, crest), top - .042, top)
+        row = [_side(g, side, z, foot)] + [_skirt_point(g, side, z, y) for y in ys]
+        top_edge.append((z, row[-1], rolled))
+        if previous:
+            for j, mat in enumerate(("rubber", TEAL, NAVY, PINSTRIPE)):
+                outward = normal if j else (0, -1, 0)
+                g.quad(mat, previous[j], row[j], row[j + 1], previous[j + 1], outward)
+        if z in (a, b):
+            # Turn into the door jamb or the end fascia at the very same seam.
+            inward = [_side(g, side, z, y) for y in ys]
+            for j, mat in enumerate((TEAL, NAVY, PINSTRIPE)):
+                g.quad(mat, row[j + 1], inward[j], inward[j + 1], row[j + 2],
+                       (0, 0, -1 if z == a else 1))
+            g.tri("paint", row[-1], inward[-1], _side(g, side, z, WAIST), (0, 0, -1 if z == a else 1))
+        previous = row
+    sill = [(z, _side(g, side, z, WAIST), rolled) for z in windows if a <= z <= b]
+    stitch_rows(g, "paint", rolled, top_edge, sill)
+
+
+def _far_roof(g, windows):
+    from geometry import stitch_rows, unit
+
+    spine = (HEADER, -3.50, -3.14, -1.864, .36, 2.30, 3.43, 3.81, TAIL)
+    previous = None
+    for u in _FAR_EAVES:
+        stations = windows[int(u)] if abs(u) == 1 else spine
+        normal = unit((.40 * u * abs(u) ** 2.4, 1, 0))
+        row = [(z, _roof(g, z, u), normal) for z in stations]
+        if previous:
+            stitch_rows(g, "paint", (0, 1, 0), previous, row)
+        previous = row
+
+    pod = ((-.652, .420, 2.772, 2.826), (-.519, .565, 2.780, 2.944),
+           (-.325, .647, 2.785, 3.020), (1.593, .647, 2.785, 3.020),
+           (1.789, .615, 2.785, 2.983), (1.925, .510, 2.772, 2.867))
+    section = ((-.87, 0.), (.87, 0.), (1., .20), (1., .74),
+               (.83, 1.), (-.83, 1.), (-1., .74), (-1., .20))
+    previous = None
+    for z, half, low, high in pod:
+        row = [(x * half, lerp(low, high, y), z) for x, y in section]
+        if previous:
+            for i, (x, y) in enumerate(section):
+                j = (i + 1) % len(section)
+                q, t = section[j]
+                g.quad(IVORY, previous[i], row[i], row[j], previous[j], (t - y, x - q, 0))
+        if z == pod[0][0] or z == pod[-1][0]:
+            for i in range(1, len(row) - 1):
+                g.tri(IVORY, row[0], row[i], row[i + 1], (0, 0, -1 if z < 0 else 1))
+        previous = row
+    for side in (-1, 1):
+        for i in range(5):
+            z = -.22 + .35 * i
+            x = side * .648
+            g.quad(FRAME, (x, 2.864, z), (x, 2.864, z + .24),
+                   (x, 2.932, z + .24), (x, 2.932, z), (side, 0, 0))
+    for z in (.156, .982):
+        g.cylinder(FRAME, (0, 3.020, z), (0, 3.045, z), .277, 10)
+
+
+def _far_nose(g):
+    from fittings import _mirror_layout
+    from geometry import _roof_stations
+
+    forward = (0, 0, -1)
+    face = end_surface(g, -1)
+    patch(g, NAVY, _rect(-.898, .634, .898, .987, .090), face, .016, forward, max_step=.36)
+    stripe(g, TEAL, [(-.876,.650),(-.62,.625),(0,.609),(.62,.625),(.876,.650)],
+           .055, face, .024, forward, max_step=.35)
+    for side in (-1, 1):
+        f = end_surface(g, -1, side)
+        patch(g, FRAME, _rect(.509, .702, .863, .891, .048), f, .037, forward, max_step=.24)
+        for x, r in ((.621, .05), (.745, .064)):
+            patch(g, "lamp", [(x+dx, .790+dy) for dx,dy in ellipse(r, .87*r, 8)],
+                  f, .044, forward, max_step=.20)
+        stripe(g, "lamp", [(.54,.828),(.70,.854),(.805,.842)], .020, f, .045, forward, max_step=.24)
+        stripe(g, "amber", [(.831,.823),(.847,.800),(.846,.749)], .026, f, .046, forward)
+    station, (x, y, z), w, h = _mirror_layout(g)
+    windshield = _roof_stations(g, True)
+    for side in (-1, 1):
+        for a, b in zip(windshield, windshield[1:]):
+            g.quad(FRAME, g.side_point(a, g.body(a)[1], side), g.side_point(b, g.body(b)[1], side),
+                   g.cabin_top(b, side), g.cabin_top(a, side), (side, 0, 0))
+        g.cylinder("dark", g.side_point(station, g.body(station)[1]-.04, side),
+                   (side*x, y-h*.45, z), .023, 5)
+        g.ellipsoid("paint", (side*x,y,z), (w,h,.067), 8, 4)
+
+    def screen_edge(u):
+        # Match the four transverse spans of the shared distant windscreen.
+        n = min(3, max(0, int((u + 1) * 2)))
+        a = -1.0 + n * .5
+        p, q = g.cabin_top(HEADER, a), g.cabin_top(HEADER, a + .5)
+        return tuple(lerp(x, y, clamp((u - a) * 2)) for x, y in zip(p, q))
+    # Turn the foot of the screen down behind the scuttle. Its swept edge
+    # can sit forward of the short deck when viewed head-on.
+    foot = [g.cabin_top(COWL, u) for u in (-1., -.5, 0., .5, 1.)]
+    for a, b in zip(foot, foot[1:]):
+        g.quad("rubber", (a[0], a[1]-.080, a[2]+.080), (b[0], b[1]-.080, b[2]+.080),
+               b, a, forward)
+    for a, b in zip(_FAR_EAVES, _FAR_EAVES[1:]):
+        g.quad("paint", screen_edge(a), screen_edge(b), _roof(g,HEADER,b), _roof(g,HEADER,a), forward)
+    def blind(x, y, gap):
+        u = x / g.cabin(HEADER)[3]
+        lo, hi = screen_edge(u), _roof(g, HEADER, u)
+        return x, y, lerp(lo[2], hi[2], clamp((y-lo[1])/(hi[1]-lo[1]))) - gap
+    patch(g, FRAME, _rect(-.825,2.447,.825,2.699,.044), blind, .025, forward, max_step=.32)
+    _letters(g, "07 HARBOR", .0395, .033, lambda x,y,d: blind(-x,2.570+y,d), forward, "amber", .035)
+
+
+def _far_tail(g):
+    facing = (0, 0, 1)
+    def face(x, y, gap=0):
+        if y <= g.body(TAIL)[1]:
+            return g.end_point(1, x, y, gap)
+        edge = _side(g, 1, TAIL, y)
+        u = clamp(x / edge[0], -1, 1)
+        center = lerp(g.end_point(1, 0, y)[2], _roof(g,TAIL,0)[2], smooth(1.,2.62,y))
+        return x, y, lerp(center, edge[2], u*u) + gap
+    levels = sorted({*_FAR_SILL_LEVELS, 1.518, 1.548, 2.380, 2.412})
+    for a, b in zip(_FAR_EAVES, _FAR_EAVES[1:]):
+        previous = [g.deck_point(TAIL, u*g.body(TAIL)[0]*.94) for u in (a, b)]
+        for y in levels:
+            half = _side(g, 1, TAIL, y)[0]
+            row = [face(u*half, y) for u in (a, b)]
+            m = abs((a+b)*.5)
+            if 1.548 < y <= 2.380 and m < .765:
+                mat = "glass"
+            elif 1.518 < y <= 2.412 and m < .81:
+                mat = FRAME
+            else:
+                mat = "paint"
+            g.quad(mat, previous[0], previous[1], row[1], row[0], facing)
+            previous = row
+        g.quad("paint", previous[0], previous[1], _roof(g,TAIL,b), _roof(g,TAIL,a), facing)
+    patch(g, NAVY, _rect(-.661,.711,.661,1.388,.074), face, .018, facing, max_step=.31)
+    for y in (.84, .98, 1.12, 1.26):
+        stripe(g, FRAME, [(-.535,y), (0,y+.013), (.535,y)], .045, face, .029, facing, max_step=.32)
+    for side in (-1, 1):
+        f = lambda x, y, gap: face(side*x, y, gap)
+        patch(g, FRAME, _rect(.736,.713,.868,1.417,.035), f, .030, facing, max_step=.27)
+        for y, mat in ((.788,"reverse_lens"),(.915,"amber"),(1.066,"brake"),(1.231,"brake")):
+            patch(g, mat, _rect(.756,y,.848,y+.082,.020), f, .042, facing, max_step=.20)
+    stripe(g, "brake", [(-.171,2.469),(.171,2.469)], .034, face, .021, facing, max_step=.35)
+    patch(g, FRAME, _rect(-.552,2.089,-.308,2.290,.020), face, .012, facing, max_step=.27)
+    _letters(g, "07", .022, .025, lambda x,y,d: face(-.430+x,2.189+y,d), facing, "amber", .022)
+
+
+def distant(g):
+    windows = {}
+    for side in (-1, 1):
+        windows[side] = _far_windows(g, side)
+        skirts = ((HEADER, TAIL),) if side < 0 else (
+            (HEADER, FRONT_DOOR[0]), (FRONT_DOOR[1], CENTER_DOOR[0]), (CENTER_DOOR[1], TAIL))
+        for a, b in skirts:
+            _far_skirt(g, side, a, b, windows[side])
+        _fleet_mark(g, side)
+    _far_roof(g, windows)
+    _far_nose(g)
+    _far_tail(g)
+    for end, y in ((-1, g.spec["front_plate_y"]), (1, g.spec["rear_plate_y"])):
+        face = end_surface(g, end)
+        patch(g, "plate", _rect(-.153,y-.073,.153,y+.073,.008), face, .028, (0,0,end), max_step=.30)
+        for a, b in ((-.899,-.213),(.213,.899)):
+            patch(g, "rubber", _rect(a,.344,b,.479,.048), face, .036, (0,0,end), max_step=.32)

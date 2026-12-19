@@ -29,7 +29,7 @@ def _soft_seat(g, material, x, sections):
         last = ring
 
 
-def _seat(g, spec, x, z, half, sport):
+def _seat(g, spec, x, z, half, sport, distant=False):
     base = g.cabin_side(z, 0)[1]
     head_z = min(z + .245, spec["cabin"][-1][0] - .12)
     if spec.get("roof") == "open":
@@ -41,6 +41,13 @@ def _seat(g, spec, x, z, half, sport):
     back_y = head_top - .155
     insert = spec.get("trim", "#78665b" if sport else "#806e61")
     shell = "leather"
+    if distant:
+        # A convertible still shows the upper seat silhouette from the street.
+        height = back_y - cushion_y
+        g.box(shell, (x, back_y - height * .5, head_z - .034),
+              (half * 1.64, height, .118))
+        g.ellipsoid(insert, (x, head_top - .067, head_z), (half * .52, .071, .069), 6, 4)
+        return
 
     _soft_seat(g, shell, x, [
         (cushion_y - .09, half * .85, .173, z + .016),
@@ -124,7 +131,7 @@ def _steering(g, x, y, z, radius):
     g.ellipsoid("leather", at(0, -.004, .008), (.061, .044, .026), 12, 6)
 
 
-def _driver(g, spec, x, seat_z, wheel_y, wheel_z):
+def _driver(g, spec, x, seat_z, wheel_y, wheel_z, distant=False):
     """Driver fragments use the same trim atlas, with parked visibility set by the traffic shader."""
     sill = g.cabin_side(seat_z, 0)[1]
     head_z = seat_z + .058
@@ -133,6 +140,11 @@ def _driver(g, spec, x, seat_z, wheel_y, wheel_z):
         head_top = min(head_top, g.cabin_top(head_z, -.52)[1] - .051)
     shoulder = head_top - .245
     waist = min(shoulder - .251, sill - .191)
+    if distant:
+        g.ellipsoid("driver_cloth", (x, shoulder - .115, seat_z + .04), (.193, .179, .106), 6, 4)
+        g.ellipsoid("driver_skin", (x, head_top - .112, head_z), (.077, .110, .094), 7, 4)
+        g.ellipsoid("driver_hair", (x, head_top - .058, head_z + .014), (.081, .060, .093), 7, 3)
+        return
     _soft_seat(g, "driver_cloth", x, [
         (waist - .075, .132, .081, seat_z + .023),
         (waist, .143, .095, seat_z + .022),
@@ -229,7 +241,7 @@ def _cabin_ceiling(g, spec):
         g.tri("chrome", face[0], face[i], face[i + 1], (-.145, 0, 1))
 
 
-def _interior(g, spec):
+def _interior(g, spec, distant=False):
     rows = spec["seats"]
     cabin = spec["cabin"]
     if not rows:
@@ -242,7 +254,10 @@ def _interior(g, spec):
     for z in rows:
         width = abs(g.cabin_side(z, 0)[0]) - .047
         for side in (-1, 1):
-            _seat(g, spec, side * width * .51, z, min(.267, width * .33), sport)
+            _seat(g, spec, side * width * .51, z, min(.267, width * .33), sport, distant)
+    if distant:
+        _driver(g, spec, driver_x, front_z, 0, 0, distant=True)
+        return
 
     dash_front = cabin[0][0] + .047
     dash_back = max(dash_front + .16, front_z - .455)
@@ -584,7 +599,11 @@ def _calipers(g, spec):
                 g.tri(material, center, front[j], front[(j + 1) % len(front)], (side, 0, 0))
 
 
-def build_fittings(g, spec):
+def build_fittings(g, spec, distant=False):
+    if distant:
+        if g.exposed_windscreen:
+            _interior(g, spec, distant=True)
+        return
     _cabin_ceiling(g, spec)
     _interior(g, spec)
     _calipers(g, spec)

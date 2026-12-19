@@ -290,9 +290,14 @@ def bake(model):
         build_body(body)
         build_fittings(body, spec)
         build_body(proxy, distant=True)
+        build_fittings(proxy, spec, distant=True)
     design["detail"](detail)
     build_wheel(wheel, spec)
-    if "coach" not in design:
+    if "distant" in design:
+        # A continuous window band cannot be clustered separately from
+        # its gaskets. Let the designer supply the shell over the chassis.
+        design["distant"](proxy)
+    elif "coach" not in design:
         distant_detail(proxy, detail)
     distant_wheels(proxy)
     cabin = design if "PARTS" in design else None
