@@ -257,13 +257,21 @@ func _check_paint(i: int, arrays: Array, lod: RoadLod) -> void:
 func _check_light(stage: Node3D) -> void:
 	var network := stage.get_node("EditableCity/RoadLighting") as Lighting
 	var lightmap := network._lightmap
+	var deck := _far(0)
+	var palette := deck.get_active_material(0) as BaseMaterial3D
+	_check(not deck.material_override and not deck.has_node("DistantRoadLight")
+			and not (palette as RoadLod.Palette)._pool_shader, "No daytime lighting pass or shader load")
 	lightmap.display(network, true)
 	var near := original[0].get_node("DistantRoadLight") as MeshInstance3D
-	var far := _far(0).get_node("DistantRoadLight") as MeshInstance3D
+	var overlay := deck.get_node_or_null("DistantRoadLight") as MeshInstance3D
+	var fused := RenderingServer.get_current_rendering_method() == "forward_plus"
+	var far := deck if fused else overlay
+	_check(far and (not overlay if fused else lightmap.copies.has(overlay)), "Only one far lighting path")
+	if not far:
+		return
 	var detail := near.get_active_material(0) as ShaderMaterial
 	var merged := far.material_override as ShaderMaterial
-	var palette := _far(0).get_active_material(0) as BaseMaterial3D
-	_check(lightmap.copies.has(near) and lightmap.copies.has(far) and near.visible and far.visible
+	_check(lightmap.copies.has(near) and near.visible and far.visible
 			and near.get_node_or_null(near.visibility_parent) == far, "Mutually exclusive evening passes")
 	_check(far.visibility_range_begin == _far(0).visibility_range_begin
 			and far.visibility_range_begin_margin == _far(0).visibility_range_begin_margin
@@ -271,9 +279,19 @@ func _check_light(stage: Node3D) -> void:
 	_check(detail.get_shader_parameter("pools") == merged.get_shader_parameter("pools")
 			and detail.get_shader_parameter("grid_origin") == merged.get_shader_parameter("grid_origin")
 			and palette.albedo_texture == merged.get_shader_parameter("surface_texture"), "Shared pool atlas and palette")
+	if fused:
+		_check(palette.orm_texture == merged.get_shader_parameter("surface_orm")
+				and palette.emission_texture == merged.get_shader_parameter("surface_emission"),
+				"Preserve distant roughness, metal and emission")
 	var size := lightmap.copies.size()
 	_check(not original[0].has_node("NearRoadShadows/DistantRoadLight"), "No light pools on the shadow pass")
 	lightmap.display(network, false)
-	_check(not near.visible and not far.visible, "Daylight disables both light overlays")
+	_check(not near.visible and (not overlay or not overlay.visible) and deck.get_active_material(0) == palette,
+			"Daylight restores the shared palette and disables light overlays")
 	lightmap.display(network, true)
-	_check(lightmap.copies.size() == size, "Reuse evening overlays")
+	_check(lightmap.copies.size() == size and far.material_override == merged, "Reuse evening lighting")
+	var released := weakref(merged) as WeakRef
+	merged = null
+	lightmap.clear()
+	_check(not is_instance_valid(near) and not deck.material_override and not released.get_ref(),
+			"Release the distant light material on a road revision")

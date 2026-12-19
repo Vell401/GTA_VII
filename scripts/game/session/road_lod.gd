@@ -17,7 +17,7 @@ var _shadows: Dictionary[ArrayMesh, ArrayMesh] = {}
 var _templates: Dictionary[String, Template] = {}
 var _merge_shadows: bool
 var _editor_root := 0
-var _material := ORMMaterial3D.new()
+var _material := Palette.new()
 var _swatches: Dictionary[String, Vector2] = {}
 var _albedo := Image.create_empty(PALETTE_SIZE, 1, false, Image.FORMAT_RGBA8)
 var _orm := Image.create_empty(PALETTE_SIZE, 1, false, Image.FORMAT_RGB8)
@@ -26,6 +26,37 @@ var _emission := Image.create_empty(PALETTE_SIZE, 1, false, Image.FORMAT_RGB8)
 
 func _init(merge_shadows := true) -> void:
 	_merge_shadows = merge_shadows
+
+
+## Keep the shared daytime palette. At dusk only, each deck samples its own
+## lamp atlas during the existing opaque pass. Its near overlay follows the
+## actual LOD switch, including the same hysteresis when moving backwards.
+class Palette extends ORMMaterial3D:
+	var _pool_shader: Shader
+
+	func bind_road_pools(near: MeshInstance3D, far: MeshInstance3D, atlas: Texture2D, origin: Vector2) -> bool:
+		if RenderingServer.get_current_rendering_method() != "forward_plus" or far.material_override:
+			return false
+		if not _pool_shader:
+			_pool_shader = load("res://scripts/game/session/road_lod_lit.gdshader")
+			if not _pool_shader:
+				return false
+		var lit := ShaderMaterial.new()
+		lit.shader = _pool_shader
+		lit.set_shader_parameter("surface_texture", albedo_texture)
+		lit.set_shader_parameter("surface_orm", orm_texture)
+		lit.set_shader_parameter("surface_emission", emission_texture)
+		lit.set_shader_parameter("pools", atlas)
+		lit.set_shader_parameter("grid_origin", origin)
+		near.visibility_parent = near.get_path_to(far)
+		var sync := func() -> void:
+			if is_instance_valid(far):
+				far.material_override = lit if near.is_visible_in_tree() else null
+		near.visibility_changed.connect(sync)
+		near.tree_entered.connect(sync)
+		near.tree_exiting.connect(far.set_material_override.bind(null))
+		sync.call()
+		return true
 
 
 ## The near shadow pass of a fixed section can combine opaque surfaces
@@ -278,7 +309,7 @@ func refresh(plan: Document) -> void:
 		_templates.clear()
 		_swatches.clear()
 		_emission.fill(Color.BLACK)
-		_material = ORMMaterial3D.new()
+		_material = Palette.new()
 	if not is_instance_valid(plan._content) or (not _editor_root and plan.layout.pieces.size() < LARGE_PLAN):
 		return
 	_editor_root = plan._content.get_instance_id()

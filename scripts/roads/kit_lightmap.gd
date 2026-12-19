@@ -157,13 +157,15 @@ func _apply(original: MeshInstance3D, sources: Array[Dictionary]) -> void:
 	var far := original.get_node_or_null(original.visibility_parent) as MeshInstance3D
 	if not far or not far.has_meta(&"road_lod"):
 		return
+	var palette := far.get_active_material(0) as BaseMaterial3D
+	if palette and palette.has_method(&"bind_road_pools") and palette.call(&"bind_road_pools", copy, far, atlas, origin):
+		return
 	# Both LODs occupy the same deck space. Sample the same light atlas
 	# with the distant deck's single colour palette, once per lit point.
 	var far_copy := _overlay(far)
 	far_copy.visibility_range_begin = far.visibility_range_begin
 	far_copy.visibility_range_begin_margin = far.visibility_range_begin_margin
 	copy.visibility_parent = copy.get_path_to(far_copy)
-	var palette := far.get_active_material(0) as BaseMaterial3D
 	var light := ShaderMaterial.new()
 	light.shader = SHADER
 	light.set_shader_parameter("pools", atlas)

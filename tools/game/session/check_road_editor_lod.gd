@@ -74,7 +74,17 @@ func _run() -> void:
 	network._lightmap.display(network, true)
 	_check(doc.add_road("avenue_mountain_32", Vector3(20, 0, -180)) >= 0, "Add a new palette after dusk")
 	network._lightmap.display(network, true)
-	var pool := far.get_node("DistantRoadLight") as MeshInstance3D
+	var pool := far.get_node_or_null("DistantRoadLight") as MeshInstance3D
+	if RenderingServer.get_current_rendering_method() == "forward_plus":
+		var detail := near.get_node("DistantRoadLight") as MeshInstance3D
+		_check(not pool and detail.get_node_or_null(detail.visibility_parent) == far,
+				"The editor reuses the visible distant mesh for its evening pass")
+		var lit := far.material_override
+		near.hide()
+		_check(not far.visible and not far.material_override, "Hide the entire illuminated section")
+		near.show()
+		_check(far.visible and far.material_override == lit, "Restore the same evening material")
+		pool = far
 	_check(palette.albedo_texture != texture and pool.material_override.get_shader_parameter("surface_texture") == palette.albedo_texture,
 			"Evening overlays follow the extended palette")
 	_check(not caster.has_node("DistantRoadLight"), "No additive light on a shadow-only surface")
@@ -121,6 +131,8 @@ func _check_play_copy(near: MeshInstance3D, far: MeshInstance3D, caster: MeshIns
 	var copy := other.get_node("DistantRoad") as MeshInstance3D
 	_check(copy != far and copy.mesh == far.mesh and other.get_node("avenue_straight_32/NearRoadShadows").mesh == caster.mesh,
 			"Use independent nodes and the existing fixed GPU resources")
+	_check(not copy.material_override and copy.get_active_material(0) == far.mesh.surface_get_material(0),
+			"Entering play from dusk does not inherit the editor's light atlas")
 	_check(play.node_for("road", 0).get_node("DistantRoad").mesh == doc.node_for("road", 0).get_node("DistantRoad").mesh,
 			"Share a prepared curve with the play copy")
 	other.get_node("avenue_straight_32").hide()
