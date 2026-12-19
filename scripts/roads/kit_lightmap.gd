@@ -87,7 +87,7 @@ func _build(network: Node3D) -> void:
 		meshes.append_array(piece.find_children("*", "MeshInstance3D", true, false))
 	var grid := PoolGrid.new(sources)
 	for mesh in meshes:
-		if mesh.mesh:
+		if mesh.mesh and not mesh.has_meta(&"road_lod"):
 			_apply(mesh, grid.nearby(mesh))
 	built = true
 
@@ -137,11 +137,7 @@ func _apply(original: MeshInstance3D, sources: Array[Dictionary]) -> void:
 		for i in mini(PER_CELL, candidates.size()):
 			image.set_pixel(id.x * PER_CELL + i, id.y, candidates[i][1])
 	var atlas := ImageTexture.create_from_image(image)
-	var copy := MeshInstance3D.new()
-	copy.name = "DistantRoadLight"
-	copy.mesh = original.mesh
-	copy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	copy.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	var copy := _overlay(original)
 	var materials := {}
 	for i in original.mesh.get_surface_count():
 		var base := original.get_active_material(i) as BaseMaterial3D
@@ -156,6 +152,32 @@ func _apply(original: MeshInstance3D, sources: Array[Dictionary]) -> void:
 					material.set_shader_parameter("surface_texture", base.albedo_texture)
 			materials[base] = material
 		copy.set_surface_override_material(i, materials[base])
-	# Both passes share the exact vertex transforms, depth, normals and UVs.
-	original.add_child(copy)
+	if original.visibility_parent.is_empty():
+		return
+	var far := original.get_node_or_null(original.visibility_parent) as MeshInstance3D
+	if not far or not far.has_meta(&"road_lod"):
+		return
+	# Both LODs occupy the same deck space. Sample the same light atlas
+	# with the distant deck's single colour palette, once per lit point.
+	var far_copy := _overlay(far)
+	far_copy.visibility_range_begin = far.visibility_range_begin
+	far_copy.visibility_range_begin_margin = far.visibility_range_begin_margin
+	copy.visibility_parent = copy.get_path_to(far_copy)
+	var palette := far.get_active_material(0) as BaseMaterial3D
+	var light := ShaderMaterial.new()
+	light.shader = SHADER
+	light.set_shader_parameter("pools", atlas)
+	light.set_shader_parameter("grid_origin", origin)
+	light.set_shader_parameter("surface_texture", palette.albedo_texture)
+	far_copy.material_override = light
+
+
+func _overlay(deck: MeshInstance3D) -> MeshInstance3D:
+	var copy := MeshInstance3D.new()
+	copy.name = "DistantRoadLight"
+	copy.mesh = deck.mesh
+	copy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	copy.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	deck.add_child(copy)
 	copies.append(copy)
+	return copy

@@ -192,7 +192,14 @@ func _refresh_lamps() -> void:
 		sources = _emitters
 	var kit_group := &"road_kit_lamp" if evening else &"road_kit_day_lamp"
 	var near_kit := false
-	for marker: Node3D in get_tree().get_nodes_in_group(kit_group):
+	var markers: Array[Node]
+	if evening and is_instance_valid(_traffic) and _traffic.is_inside_tree() and _traffic.has_method(&"nearby_road_lamps"):
+		markers = _traffic.nearby_road_lamps(eye, LAMP_DISTANCE)
+	else:
+		markers = get_tree().get_nodes_in_group(kit_group)
+	for marker: Node3D in markers:
+		if not is_instance_valid(marker):
+			continue
 		if marker.get_world_3d() != get_world_3d() or not marker.is_visible_in_tree():
 			continue
 		if eye.distance_squared_to(marker.global_position) >= LAMP_DISTANCE * LAMP_DISTANCE:

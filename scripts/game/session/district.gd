@@ -4,6 +4,8 @@ const Document := preload("res://tools/city_editor/document.gd")
 const Ground := preload("res://tools/city_editor/ground.gd")
 const CityMotion := preload("res://scripts/mobility/city_motion.gd")
 const BuildingLod := preload("res://scripts/game/session/building_lod.gd")
+const RoadLod := preload("res://scripts/game/session/road_lod.gd")
+const DistrictGeometry := preload("res://scripts/game/session/district_geometry.gd")
 const Walkers := preload("res://tools/city_editor/preview_walkers.gd")
 const Shops := preload("res://tools/city_editor/storefront_preview.gd")
 const Fleet := preload("res://scripts/game/session/fleet.gd")
@@ -68,6 +70,7 @@ var motion: CityMotion
 var _transfers: Array[Dictionary] = []
 var _player: Player
 var _fleet: Fleet
+var _lamp_cells := {}
 
 
 func build(source: Document, fleet: Fleet, player: Player) -> Error:
@@ -104,13 +107,21 @@ func build(source: Document, fleet: Fleet, player: Player) -> Error:
 	if error:
 		return error
 	plan.include_roadside_cars()
-	var buildings := BuildingLod.new()
+	var large := plan.layout.pieces.size() >= 128
+	if large:
+		var geometry := DistrictGeometry.new()
+		geometry.prepare(plan)
+		add_child(geometry)
+		RoadLod.new().attach(plan)
+	var buildings := BuildingLod.new(large)
 	for i in plan.objects.size():
 		var row := plan.objects[i]
 		var instance := plan.node_for("object", i)
 		Catalog.Streetscape.configure_game_object(instance, row.id, Catalog.PLANTS)
 		if plan.catalog.entry(row.id).get("group") == "architecture":
 			buildings.attach(instance)
+		elif large and Catalog.Streetscape.Furniture.Library.MODELS.has(row.id):
+			buildings.attach_prop(instance)
 		if not fleet.entries.has(row.id):
 			continue
 		var model := fleet.entries[row.id] as Dictionary
@@ -146,6 +157,27 @@ func build(source: Document, fleet: Fleet, player: Player) -> Error:
 		motion.enable_contacts(walkers._crowd)
 		motion.refresh(plan, player.camera, player, resolved)
 	return OK
+
+
+## Road fixtures stay fixed for the life of this play copy. Index their
+## markers once. Leave the exact distance, elevation and light budget to
+## CoastalLighting, which also handles live edits in the other viewport.
+func nearby_road_lamps(eye: Vector3, radius: float) -> Array[Node]:
+	const CELL := 96.0
+	if _lamp_cells.is_empty():
+		for marker: Node3D in get_tree().get_nodes_in_group(&"road_kit_lamp"):
+			if marker.get_world_3d() != get_world_3d():
+				continue
+			var point := marker.global_position
+			var key := Vector2i(floori(point.x / CELL), floori(point.z / CELL))
+			_lamp_cells.get_or_add(key, []).append(marker)
+	var nearby: Array[Node] = []
+	for x in range(floori((eye.x - radius) / CELL), floori((eye.x + radius) / CELL) + 1):
+		for z in range(floori((eye.z - radius) / CELL), floori((eye.z + radius) / CELL) + 1):
+			var key := Vector2i(x, z)
+			if _lamp_cells.has(key):
+				nearby.append_array(_lamp_cells[key])
+	return nearby
 
 
 func headlight_candidates(eye: Vector3, focus: Vector3, distance: float, limit: int) -> Array:

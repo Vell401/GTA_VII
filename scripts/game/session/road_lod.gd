@@ -1,0 +1,378 @@
+extends RefCounted
+
+## Build one distant pass per deck for the playable district. Keep the
+## editor scene, full-detail meshes and physical road unchanged.
+const Document := preload("res://tools/city_editor/document.gd")
+const Drawn := preload("res://scripts/roads/drawn_road.gd")
+const RoadCurve := preload("res://scripts/roads/road_curve.gd")
+const RANGE := 210.0
+const MARGIN := 16.0
+const PALETTE_SIZE := 256
+const BATCH_SIZE := 24
+
+var _fixed: Dictionary[ArrayMesh, ArrayMesh] = {}
+var _templates: Dictionary[String, Template] = {}
+var _material := ORMMaterial3D.new()
+var _swatches: Dictionary[String, Vector2] = {}
+var _albedo := Image.create_empty(PALETTE_SIZE, 1, false, Image.FORMAT_RGBA8)
+var _orm := Image.create_empty(PALETTE_SIZE, 1, false, Image.FORMAT_RGB8)
+var _emission := Image.create_empty(PALETTE_SIZE, 1, false, Image.FORMAT_RGB8)
+
+
+class Batch:
+	var points := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var indices := PackedInt32Array()
+
+	func append(arrays: Array, mat: String, uv: Vector2, subset: PackedInt32Array, compact := false) -> void:
+		var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var directions: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var offset := points.size()
+		var small := mat in ["Ochre tactile pavers", "Storm drain iron", "Inset drain shadow",
+				"Amber reflector film", "Pearl reflector film"]
+		var stone := mat.contains("sandstone ")
+		if not compact and not small and not stone:
+			points.append_array(positions)
+			normals.append_array(directions)
+			var coords := PackedVector2Array()
+			coords.resize(positions.size())
+			coords.fill(uv)
+			uvs.append_array(coords)
+			for index in subset:
+				indices.append(offset + index)
+			return
+		# Preserve the backing tiles and ironwork. The studs, grate slots
+		# and individual bolts are subpixel at the closest switch distance.
+		var remap := PackedInt32Array()
+		remap.resize(positions.size())
+		remap.fill(-1)
+		for i in range(0, subset.size(), 3):
+			var a := subset[i]
+			if small:
+				var p := positions[a]
+				var area := (positions[subset[i + 1]] - p).cross(positions[subset[i + 2]] - p)
+				if area.length_squared() < .004:
+					continue
+			if stone and directions[a].z < .94:
+				continue
+			for j in 3:
+				var index := subset[i + j]
+				if remap[index] < 0:
+					remap[index] = points.size()
+					points.append(positions[index])
+					normals.append(directions[index])
+					uvs.append(uv)
+				indices.append(remap[index])
+
+	func commit(material: Material, bounds: AABB) -> ArrayMesh:
+		if indices.is_empty():
+			return null
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = points
+		arrays[Mesh.ARRAY_NORMAL] = normals
+		arrays[Mesh.ARRAY_TEX_UV] = uvs
+		arrays[Mesh.ARRAY_INDEX] = indices
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mesh.surface_set_material(0, material)
+		mesh.custom_aabb = bounds
+		return mesh
+
+
+## Find the two transverse edges of a connected longitudinal face.
+## The bending rings add vertices every 1.5 m, even on level tangents.
+## Resample only planar strips with all four original corners intact.
+class Strip:
+	var a := Vector3.INF
+	var b: Vector3
+	var c := -Vector3.INF
+	var d: Vector3
+	var normal: Vector3
+	var uv: Vector2
+	var twice_area := 0.0
+
+	func edge(p: Vector3, q: Vector3, x: float) -> void:
+		if absf(p.x - q.x) > .0001:
+			return
+		if p.x < a.x and x > p.x:
+			a = p
+			b = q
+		if p.x > c.x and x < p.x:
+			c = q
+			d = p
+
+	func complete() -> bool:
+		if c.x - a.x < 2.0:
+			return false
+		var left := (c - a).cross(b - a)
+		var right := (d - c).cross(b - c)
+		return left.normalized().dot(normal) > .999 and right.normalized().dot(normal) > .999 and (
+				absf(twice_area - left.length() - right.length()) < .0002)
+
+
+class Template extends Batch:
+	var strips: Array[Strip] = []
+	var length: float
+	var levels: Dictionary[int, Batch] = {}
+
+	static func _root(groups: PackedInt32Array, i: int) -> int:
+		while groups[i] != i:
+			i = groups[i]
+		return i
+
+	func reduce(arrays: Array, mat: String, uv: Vector2) -> void:
+		var p: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var n: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var ids: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		var roots := PackedInt32Array(range(p.size()))
+		for i in range(0, ids.size(), 3):
+			var root := _root(roots, ids[i])
+			roots[_root(roots, ids[i + 1])] = root
+			roots[_root(roots, ids[i + 2])] = root
+		var candidates: Dictionary[int, Strip] = {}
+		for i in range(0, ids.size(), 3):
+			var root := _root(roots, ids[i])
+			if not candidates.has(root):
+				candidates[root] = Strip.new()
+			var strip := candidates[root]
+			var a := p[ids[i]]
+			var b := p[ids[i + 1]]
+			var c := p[ids[i + 2]]
+			strip.normal = n[ids[i]]
+			strip.twice_area += (b - a).cross(c - a).length()
+			strip.edge(a, b, c.x)
+			strip.edge(b, c, a.x)
+			strip.edge(c, a, b.x)
+		for key: int in candidates.keys():
+			var strip := candidates[key]
+			if mat == "Petrol blue steel" and strip.twice_area < .08:
+				# Skip whole fastener faces, never single triangles of a post.
+				continue
+			if strip.complete():
+				strip.uv = uv
+				strips.append(strip)
+			else:
+				candidates.erase(key)
+		var keep := PackedInt32Array()
+		for i in range(0, ids.size(), 3):
+			if not candidates.has(_root(roots, ids[i])):
+				keep.append(ids[i])
+				keep.append(ids[i + 1])
+				keep.append(ids[i + 2])
+		append(arrays, mat, uv, keep, true)
+
+	func level(steps: int) -> Batch:
+		if levels.has(steps):
+			return levels[steps]
+		var result := Batch.new()
+		result.points = points.duplicate()
+		result.normals = normals.duplicate()
+		result.uvs = uvs.duplicate()
+		result.indices = indices.duplicate()
+		for strip in strips:
+			var first := floori(strip.a.x * steps / length)
+			var last := ceili(strip.c.x * steps / length)
+			for i in range(first, last + 1):
+				var t := clampf(inverse_lerp(strip.a.x, strip.c.x, length * i / steps), 0.0, 1.0)
+				var j := result.points.size()
+				result.points.append(strip.a.lerp(strip.c, t))
+				result.points.append(strip.b.lerp(strip.d, t))
+				result.normals.append(strip.normal)
+				result.normals.append(strip.normal)
+				result.uvs.append(strip.uv)
+				result.uvs.append(strip.uv)
+				if i > first:
+					result.indices.append_array(PackedInt32Array([j - 2, j - 1, j, j, j - 1, j + 1]))
+		levels[steps] = result
+		return result
+
+
+## Use DrawnRoad's station and footing functions directly on the reduced
+## template. This avoids reading each deformed mesh back from the GPU.
+class Bend:
+	var curve: RoadCurve
+	var tile: Batch
+
+	func _init(path: RoadCurve, template: Batch) -> void:
+		curve = path
+		tile = template
+
+	func build() -> Batch:
+		var batch := Batch.new()
+		var repeats := curve.repetitions()
+		batch.points.resize(repeats * tile.points.size())
+		batch.normals.resize(batch.points.size())
+		batch.indices.resize(repeats * tile.indices.size())
+		for k in repeats:
+			var frames: Dictionary[float, Transform3D] = {}
+			var normals: Dictionary[float, Basis] = {}
+			var offset := k * tile.points.size()
+			for i in tile.points.size():
+				var p := tile.points[i]
+				if not frames.has(p.x):
+					var frame := curve.tile_frame(k, p.x)
+					frames[p.x] = frame
+					normals[p.x] = frame.basis.inverse().transposed()
+				batch.points[offset + i] = curve.vertex_at(frames[p.x], p)
+				batch.normals[offset + i] = (normals[p.x] * tile.normals[i]).normalized()
+			var first := k * tile.indices.size()
+			for i in tile.indices.size():
+				batch.indices[first + i] = offset + tile.indices[i]
+			batch.uvs.append_array(tile.uvs)
+		return batch
+
+
+func attach(plan: Document) -> void:
+	var bends: Array[Bend] = []
+	var decks: Array[MeshInstance3D] = []
+	for i in plan.layout.pieces.size():
+		var piece := plan.layout.pieces[i]
+		var road := plan.node_for("road", i)
+		# Only the imported road itself or DrawnRoad's deck. Fittings,
+		# platform signs, vehicles and extended foundations are independent.
+		var path := NodePath("Deck" if piece.id == "drawn" else piece.id)
+		var original := road.get_node_or_null(path) as MeshInstance3D
+		if not original or not original.visible or not original.visibility_parent.is_empty():
+			continue
+		if original.visibility_range_begin > 0 or original.visibility_range_end > 0:
+			continue
+		var source := original.mesh as ArrayMesh
+		if not source or source.get_surface_count() < 4 or _has_overrides(original):
+			continue
+		if piece.id == "drawn":
+			var curve := Document.Layout.alignment(piece)
+			var tile := _tile(curve, source)
+			if tile:
+				bends.append(Bend.new(curve, tile))
+				decks.append(original)
+		else:
+			if not _fixed.has(source):
+				_fixed[source] = _fixed_mesh(source)
+			if _fixed[source]:
+				_attach_pair(original, _fixed[source])
+	# Upload the previous batch on the main thread while workers bend
+	# the next one. Release scratch buffers as we go.
+	var ready: Array[Batch] = []
+	for first in range(0, bends.size(), BATCH_SIZE):
+		var pending := bends.slice(first, first + BATCH_SIZE)
+		var outputs: Array[Batch] = []
+		outputs.resize(pending.size())
+		var task := func(i: int) -> void:
+			outputs[i] = pending[i].build()
+		var group := WorkerThreadPool.add_group_task(task, pending.size(), 3)
+		_upload(decks, first - ready.size(), ready)
+		WorkerThreadPool.wait_for_group_task_completion(group)
+		ready = outputs
+	_upload(decks, bends.size() - ready.size(), ready)
+	if not _swatches.is_empty():
+		_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		_material.albedo_texture = ImageTexture.create_from_image(_albedo)
+		_material.orm_texture = ImageTexture.create_from_image(_orm)
+		_material.emission_enabled = true
+		_material.emission_texture = ImageTexture.create_from_image(_emission)
+
+
+func _upload(decks: Array[MeshInstance3D], first: int, batches: Array[Batch]) -> void:
+	for i in batches.size():
+		var deck := decks[first + i]
+		var mesh := batches[i].commit(_material, deck.mesh.get_aabb())
+		if mesh:
+			_attach_pair(deck, mesh)
+
+
+static func _has_overrides(deck: MeshInstance3D) -> bool:
+	if deck.material_override or deck.material_overlay:
+		return true
+	for i in deck.get_surface_override_material_count():
+		if deck.get_surface_override_material(i):
+			return true
+	return false
+
+
+static func _attach_pair(original: MeshInstance3D, mesh: ArrayMesh) -> void:
+	var distant := MeshInstance3D.new()
+	distant.name = "DistantRoad"
+	distant.set_meta(&"road_lod", true)
+	distant.mesh = mesh
+	distant.transform = original.transform
+	distant.layers = original.layers
+	distant.cast_shadow = original.cast_shadow
+	# Distance culling is centre-based. A player near either end of
+	# an 800 m bend must still see the entire full-detail carriageway.
+	distant.visibility_range_begin = RANGE + original.mesh.get_aabb().size.length() * .5
+	distant.visibility_range_begin_margin = MARGIN
+	original.get_parent().add_child(distant)
+	original.visibility_parent = original.get_path_to(distant)
+
+
+## A single UV per authored finish also lets the evening pool shader
+## sample the same albedo, including white markings on dark asphalt.
+func _swatch(material: Material) -> Vector2:
+	var mat := material.get_meta(&"road_palette", material) as BaseMaterial3D
+	if not mat or mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+		return Vector2.INF
+	if not _swatches.has(mat.resource_name):
+		var i := _swatches.size()
+		if i >= PALETTE_SIZE:
+			return Vector2.INF
+		# Northspan's concrete texture modulates paint by a 199–255 mask.
+		var color := mat.albedo_color.darkened(.11) if mat.albedo_texture else mat.albedo_color
+		_albedo.set_pixel(i, 0, color)
+		_orm.set_pixel(i, 0, Color(1, mat.roughness, mat.metallic))
+		if mat.emission_enabled:
+			_emission.set_pixel(i, 0, mat.emission * mat.emission_energy_multiplier)
+		_swatches[mat.resource_name] = Vector2((i + .5) / PALETTE_SIZE, .5)
+	return _swatches[mat.resource_name]
+
+
+func _fixed_mesh(source: ArrayMesh) -> ArrayMesh:
+	var batch := Batch.new()
+	for i in source.get_surface_count():
+		var mat := source.surface_get_material(i)
+		if not mat or source.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES:
+			return null
+		var uv := _swatch(mat)
+		if not uv.is_finite():
+			return null
+		if mat.resource_name == "Sealed sidewalk joint":
+			continue
+		var arrays := source.surface_get_arrays(i)
+		if arrays.is_empty() or arrays[Mesh.ARRAY_NORMAL] == null or arrays[Mesh.ARRAY_INDEX] == null:
+			return null
+		batch.append(arrays, mat.resource_name, uv, arrays[Mesh.ARRAY_INDEX])
+	return batch.commit(_material, source.get_aabb())
+
+
+func _tile(curve: RoadCurve, source: ArrayMesh) -> Batch:
+	# Leave canal water, bespoke tunnels and unsupported surfaces alone.
+	if curve.profile not in ["avenue", "street", "alley", "rail", "highway", "avenue_viaduct",
+			"viaduct", "mountain", "avenue_mountain"]:
+		return null
+	var key := Drawn._key(curve)
+	var surfaces: Array = Drawn._template(curve).surfaces
+	if source.get_surface_count() != surfaces.size():
+		# A trench has extra non-repeating retaining walls.
+		return null
+	if not _templates.has(key):
+		var tile := Template.new()
+		tile.length = curve.tile_length()
+		for surface: Dictionary in surfaces:
+			var mat: Material = surface.material
+			if mat.resource_name == "Sealed sidewalk joint":
+				continue
+			var uv := _swatch(mat)
+			if not uv.is_finite():
+				return null
+			tile.reduce(surface.arrays, mat.resource_name, uv)
+		_templates[key] = tile
+	var repeats := curve.repetitions()
+	# Chord sag is about step² / (8 * radius). The smoothstep grade has
+	# second derivative at most 6 * rise / length². Keep its interpolation
+	# error near 4 mm, well below the 16 mm offset of the lane markings.
+	var step := .5 * sqrt(curve.radius)
+	if absf(curve.rise) > .001:
+		step = minf(step, .075 * curve.length / sqrt(absf(curve.rise)))
+	var steps := clampi(ceili(curve.length / (repeats * step)), 1, 24)
+	return _templates[key].level(steps)

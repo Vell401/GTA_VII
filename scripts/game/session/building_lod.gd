@@ -1,31 +1,34 @@
 extends RefCounted
 
-## One cache per playable district. Only the game copy gains a distant
-## sibling. Imported meshes, materials and collision children stay intact.
-const MATTE := 0
-const POLISHED := 1
-const GLASS := 2
+## One cache per playable district. Only the game copy gains LOD siblings.
+## The original GLB still supplies collision, signs and occupied window data.
+const FACADE := preload("res://scripts/game/session/facade_lod.gdshader")
+const STREET_DISTANCE := 60.0
+const DISTANT_DISTANCE := 200.0
+const PROP_DISTANCE := 24.0
 
-var _cache: Dictionary[ArrayMesh, ArrayMesh] = {}
-var _finishes: Array[StandardMaterial3D] = [_finish(0.68, 0.04), _finish(0.28, 0.36), _finish(0.20, 0.10)]
+class Levels:
+	var street: ArrayMesh
+	var distant: ArrayMesh
+	var shadow: ArrayMesh
+
+var _cache: Dictionary[ArrayMesh, Levels] = {}
+var _opaque := ShaderMaterial.new()
+var _glass := StandardMaterial3D.new()
+var _street_detail: bool
 
 
 class Batch:
 	var points := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
+	var uv := PackedVector2Array()
+	var uv2 := PackedVector2Array()
 	var indices := PackedInt32Array()
+	var coarse := PackedInt32Array()
+	var shadow_indices := PackedInt32Array()
 
-	func append(arrays: Array, color: Color, levels: Array, limit: float, stride: int) -> void:
-		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		var tint := PackedColorArray()
-		tint.resize(vertices.size())
-		tint.fill(color)
-		colors.append_array(tint)
-		normals.append_array(arrays[Mesh.ARRAY_NORMAL])
-		var offset := points.size()
-		points.append_array(vertices)
-
+	static func _lod(arrays: Array, levels: Array, stride: int, limit: float) -> PackedInt32Array:
 		# Each imported LOD is an error in metres followed by packed indices.
 		# The coarsest entries can collapse whole rows of glazing or a roof.
 		var data := PackedByteArray()
@@ -33,18 +36,98 @@ class Batch:
 			if float(levels[i]) > limit:
 				break
 			data = levels[i + 1]
-		if not data.is_empty() and stride == 2:
-			for i in range(0, data.size(), 2):
-				indices.append(offset + data.decode_u16(i))
-		else:
-			var local: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if data.is_empty() else data.to_int32_array()
-			if offset == 0:
-				indices.append_array(local)
-			else:
-				for index: int in local:
-					indices.append(offset + index)
+		if data.is_empty():
+			return arrays[Mesh.ARRAY_INDEX]
+		if stride == 4:
+			return data.to_int32_array()
+		var local := PackedInt32Array()
+		local.resize(data.size() / 2)
+		for i in local.size():
+			local[i] = data.decode_u16(i * 2)
+		return local
 
-	func commit(mesh: ArrayMesh, finish: StandardMaterial3D) -> void:
+	func append(arrays: Array, mat: BaseMaterial3D, levels: Array, stride: int, limit: float, next_limit := 0.0) -> void:
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var directions: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var local := _lod(arrays, levels, stride, limit)
+		var start := points.size()
+		var next := PackedInt32Array()
+		if next_limit > 0.0:
+			next = _lod(arrays, levels, stride, next_limit)
+			# The full vertex buffer for the two index LODs also contains
+			# every original position needed by the near shadow pass.
+			for index: int in arrays[Mesh.ARRAY_INDEX]:
+				shadow_indices.append(start + index)
+		if next.is_empty() and local.size() < vertices.size():
+			# Compact sparse LODs. A bookcase can use <5% of its original vertices.
+			var remap := PackedInt32Array()
+			remap.resize(vertices.size())
+			remap.fill(-1)
+			for index: int in local:
+				if remap[index] < 0:
+					remap[index] = points.size()
+					points.append(vertices[index])
+					normals.append(directions[index])
+				indices.append(remap[index])
+		else:
+			points.append_array(vertices)
+			normals.append_array(directions)
+			for index: int in local:
+				indices.append(start + index)
+			for index: int in next:
+				coarse.append(start + index)
+
+		var count := points.size() - start
+		var opaque := mat.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED
+		if opaque and mat.cull_mode == BaseMaterial3D.CULL_DISABLED:
+			# Preserve both sides of awnings and thin leaves without disabling
+			# backface culling on the entire building.
+			points.append_array(points.slice(start))
+			normals.append_array(Transform3D(Basis.from_scale(-Vector3.ONE), Vector3.ZERO) * normals.slice(start))
+			_back_faces(indices, local.size(), count)
+			_back_faces(coarse, next.size(), count)
+			if not next.is_empty():
+				_back_faces(shadow_indices, arrays[Mesh.ARRAY_INDEX].size(), count)
+			count *= 2
+
+		# The architecture and furniture bakers modulate paint with a grey
+		# 199–255 texture. Use the mean here, keeping the original specular finish.
+		var color := mat.albedo_color.darkened(0.11) if mat.albedo_texture else mat.albedo_color
+		if opaque:
+			color.a = mat.roughness
+			var glow := mat.emission if mat.emission_enabled else Color.BLACK
+			if RenderingServer.get_current_rendering_method() != "gl_compatibility":
+				glow = glow.srgb_to_linear()
+			glow *= mat.emission_energy_multiplier
+			var params := PackedVector2Array()
+			params.resize(count)
+			params.fill(Vector2(glow.r, glow.g))
+			uv.append_array(params)
+			params.fill(Vector2(glow.b, mat.metallic))
+			uv2.append_array(params)
+		var tint := PackedColorArray()
+		tint.resize(count)
+		tint.fill(color)
+		colors.append_array(tint)
+
+	static func _back_faces(buffer: PackedInt32Array, size: int, offset: int) -> void:
+		var end := buffer.size()
+		for i in range(end - 1, end - size - 1, -1):
+			buffer.append(buffer[i] + offset)
+
+	func near_shadow(transparent: Array, bounds: AABB) -> ArrayMesh:
+		var mesh := ArrayMesh.new()
+		if not transparent.is_empty():
+			mesh.set("_surfaces", transparent)
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = points
+		arrays[Mesh.ARRAY_INDEX] = shadow_indices
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mesh.custom_aabb = bounds
+		return mesh
+
+	func commit(mesh: ArrayMesh, finish: Material, error := 0.0) -> void:
 		if indices.is_empty():
 			return
 		var arrays := []
@@ -53,17 +136,37 @@ class Batch:
 		arrays[Mesh.ARRAY_NORMAL] = normals
 		arrays[Mesh.ARRAY_COLOR] = colors
 		arrays[Mesh.ARRAY_INDEX] = indices
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		if not uv.is_empty():
+			arrays[Mesh.ARRAY_TEX_UV] = uv
+			arrays[Mesh.ARRAY_TEX_UV2] = uv2
+		var lods := {}
+		if not coarse.is_empty() and coarse.size() < indices.size():
+			lods[error] = coarse
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], lods, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
 		mesh.surface_set_material(mesh.get_surface_count() - 1, finish)
 
 
-func _init() -> void:
-	_finishes[GLASS].transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
-	_finishes[GLASS].cull_mode = BaseMaterial3D.CULL_DISABLED
+func _init(street_detail := false) -> void:
+	_street_detail = street_detail
+	_opaque.shader = FACADE
+	_glass.vertex_color_use_as_albedo = true
+	_glass.vertex_color_is_srgb = true
+	_glass.roughness = 0.20
+	_glass.metallic = 0.10
+	_glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+	_glass.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 
 func attach(building: Node3D) -> void:
-	var parts := building.find_children("*", "MeshInstance3D", true, false)
+	_attach(building, false)
+
+
+func attach_prop(prop: Node3D) -> void:
+	_attach(prop, true)
+
+
+func _attach(model: Node3D, prop: bool) -> void:
+	var parts := model.find_children("*", "MeshInstance3D", true, false)
 	if parts.size() != 1:
 		return
 	var original := parts[0] as MeshInstance3D
@@ -72,66 +175,118 @@ func attach(building: Node3D) -> void:
 		return
 	if original.material_override or original.material_overlay or not original.visibility_parent.is_empty():
 		return
+	if not original.visible or original.visibility_range_begin > 0.0:
+		return
 	for i in original.get_surface_override_material_count():
 		if original.get_surface_override_material(i):
 			return
 	if not _cache.has(source):
-		_cache[source] = _merge(source)
-	if not _cache[source]:
+		_cache[source] = _merge(source, prop)
+	var levels := _cache[source]
+	if not levels:
 		return
-	# The editor places a uniformly scaled root. Keep both siblings in its
-	# local frame and scale the transition distance and hysteresis in metres.
-	var scale_factor := building.basis.x.length()
-	var distant := MeshInstance3D.new()
-	distant.name = "DistantBuilding"
-	distant.mesh = _cache[source]
-	distant.transform = original.transform
-	distant.visibility_range_begin = (200.0 + source.get_aabb().size.length() * 0.5) * scale_factor
-	distant.visibility_range_begin_margin = 18.0 * scale_factor
-	original.get_parent().add_child(distant)
-	original.visibility_parent = original.get_path_to(distant)
+	# Godot tests the centre of the AABB. Include the radius so the nearest
+	# face keeps full detail even on a deep or uniformly scaled building.
+	var scale_factor := model.basis.x.length()
+	var radius := source.get_aabb().size.length() * 0.5
+	var parent := original
+	if levels.street:
+		var distance := PROP_DISTANCE if prop else STREET_DISTANCE
+		parent = _link(parent, levels.street, "DistantProp" if prop else "StreetBuilding",
+				(distance + radius) * scale_factor, (4.0 if prop else 7.0) * scale_factor)
+		if prop and radius <= 4.0 and parent.visibility_range_end == 0.0:
+			parent.visibility_range_end = 480.0 * scale_factor
+			parent.visibility_range_end_margin = 32.0 * scale_factor
+	if levels.shadow and original.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON:
+		# Draw all opaque finishes once per cascade. Alpha masks and shop
+		# windows keep their source materials and the same visibility parent.
+		var caster := MeshInstance3D.new()
+		caster.name = "NearShadows"
+		caster.mesh = levels.shadow
+		caster.layers = original.layers
+		caster.transform = original.transform
+		caster.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		caster.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		original.get_parent().add_child(caster)
+		caster.visibility_parent = original.visibility_parent
+		original.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if levels.distant:
+		_link(parent, levels.distant, "DistantBuilding",
+				(DISTANT_DISTANCE + radius) * scale_factor, 18.0 * scale_factor)
 
 
-static func _finish(roughness: float, metallic: float) -> StandardMaterial3D:
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.vertex_color_is_srgb = true
-	mat.roughness = roughness
-	mat.metallic = metallic
-	return mat
+static func _link(near: MeshInstance3D, mesh: ArrayMesh, label: String, distance: float, margin: float) -> MeshInstance3D:
+	var far := MeshInstance3D.new()
+	far.name = label
+	far.mesh = mesh
+	far.transform = near.transform
+	far.layers = near.layers
+	far.cast_shadow = near.cast_shadow
+	far.gi_mode = near.gi_mode
+	far.visibility_range_begin = distance
+	far.visibility_range_begin_margin = margin
+	far.visibility_range_end = near.visibility_range_end
+	far.visibility_range_end_margin = near.visibility_range_end_margin
+	near.get_parent().add_child(far)
+	near.visibility_parent = near.get_path_to(far)
+	return far
 
 
-func _merge(source: ArrayMesh) -> ArrayMesh:
+func _merge(source: ArrayMesh, prop: bool) -> Levels:
 	var surfaces = source.get("_surfaces")
 	if not surfaces is Array or surfaces.size() != source.get_surface_count():
 		return null
-	var batches: Array[Batch] = [Batch.new(), Batch.new(), Batch.new()]
+	var street := Batch.new()
+	var distant := Batch.new()
+	var glass := Batch.new()
+	var transparent := []
+	var masked := []
 	for i in source.get_surface_count():
 		var mat := source.surface_get_material(i) as BaseMaterial3D
 		if not mat or source.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES:
 			return null
-		# Without the texture a sign becomes a solid rectangle. Leave other
-		# masked geometry (foliage, screens) on its authored material.
-		if mat.resource_name.begins_with("Sign "):
-			continue
-		if mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED and mat.albedo_texture:
-			return null
+		if mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+			# Keep lettering, alpha masks and transparent shop windows on the
+			# authored UVs, materials and imported index LODs across the street.
+			transparent.append(surfaces[i])
+			if prop or mat.resource_name.begins_with("Sign "):
+				continue
+			if mat.albedo_texture:
+				masked.append(surfaces[i])
+				continue
 		var arrays := source.surface_get_arrays(i)
 		if arrays.is_empty() or arrays[Mesh.ARRAY_NORMAL] == null or arrays[Mesh.ARRAY_INDEX] == null:
 			return null
-		var group := POLISHED if mat.roughness < 0.41 else MATTE
-		if mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
-			group = GLASS
-		# Architecture texture scans modulate the paint with a grey 199–255 mask.
-		var color := mat.albedo_color.darkened(0.11) if mat.albedo_texture else mat.albedo_color
 		var stride := RenderingServer.mesh_surface_get_format_index_stride(
 				source.surface_get_format(i), source.surface_get_array_len(i))
 		var levels: Array = surfaces[i].get("lods", [])
 		if levels.size() % 2 != 0 or stride not in [2, 4]:
 			return null
-		batches[group].append(arrays, color, levels, 3.0 if group == MATTE else 1.5, stride)
-	var mesh := ArrayMesh.new()
-	for i in batches.size():
-		batches[i].commit(mesh, _finishes[i])
-	mesh.custom_aabb = source.get_aabb()
-	return mesh if mesh.get_surface_count() else null
+		if mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+			glass.append(arrays, mat, levels, stride, 1.5)
+			continue
+		var polished := mat.roughness < 0.41
+		# A second index buffer lets Godot shed fine trim and hardware as
+		# their projected size falls, without another node or a camera loop.
+		if prop:
+			street.append(arrays, mat, levels, stride, 0.10, 0.32 if polished else 0.65)
+		else:
+			if _street_detail:
+				street.append(arrays, mat, levels, stride, 0.16 if polished else 0.32, 0.60 if polished else 1.20)
+			distant.append(arrays, mat, levels, stride, 1.5 if polished else 3.0)
+	var result := Levels.new()
+	if not street.indices.is_empty():
+		result.street = ArrayMesh.new()
+		if not transparent.is_empty():
+			result.street.set("_surfaces", transparent)
+		street.commit(result.street, _opaque, 0.11 if prop else 0.18)
+		result.street.custom_aabb = source.get_aabb()
+		result.shadow = street.near_shadow(transparent, source.get_aabb())
+	if not distant.indices.is_empty():
+		result.distant = ArrayMesh.new()
+		if not masked.is_empty():
+			result.distant.set("_surfaces", masked)
+		distant.commit(result.distant, _opaque)
+		glass.commit(result.distant, _glass)
+		result.distant.custom_aabb = source.get_aabb()
+	return result if result.street or result.distant else null
