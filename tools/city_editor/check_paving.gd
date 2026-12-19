@@ -3,6 +3,7 @@ extends SceneTree
 const Editor := preload("res://tools/city_editor/city_editor.gd")
 const SCENE := preload("res://scenes/city_editor.tscn")
 const Patch := preload("res://scripts/world/paving_patch.gd")
+const Frontage := preload("res://tools/city_editor/frontage.gd")
 const OUT := "res://.godot/city-editor-paving/"
 
 var app: Editor
@@ -70,6 +71,7 @@ func _run() -> void:
 	await _files()
 	await _lawn_paths()
 	_compare_cover()
+	_snap_index()
 	app._replace_plan("new")
 	app.command("paving_example")
 	await _settle()
@@ -95,6 +97,42 @@ func _run() -> void:
 	print("CITY_EDITOR_PAVING_CHECK ", JSON.stringify({"checks": checks, "errors": errors, "renderer": renderer}))
 	app.free()
 	quit(0 if errors.is_empty() else 1)
+
+
+func _snap_index() -> void:
+	app._replace_plan("new")
+	var doc := app.doc
+	var tool := app.placement.paving
+	doc.add_road("street_straight_32", Vector3(-80, 0, -70.1))
+	var point := Vector3(-64, .15, -63.85)
+	var fit := Frontage.align(doc, "side_b_records", point)
+	var streets := app.placement._streets
+	_check(not fit.is_empty() and Frontage.align(doc, "side_b_records", point, 1, -1, streets) == fit
+			and is_equal_approx(tool.snap_point(point, 1).z, -63.7), "Snap on a negative cell boundary")
+	doc.set_transform("road", 0, Vector3(150, 0, 130), 37)
+	var other: Vector3 = doc.layout.pieces[0].pose * Vector3(16, .15, 6.44)
+	var rotated := Frontage.align(doc, "side_b_records", other)
+	_check(not rotated.is_empty() and app.placement._streets.near(point).is_empty()
+			and Frontage.align(doc, "side_b_records", other, 1, -1, app.placement._streets) == rotated
+			and tool.snap_point(point, 1).z == -64.0, "Move and rotate both snapping targets")
+	_check(doc.undo() and not app.placement._streets.near(point).is_empty()
+			and is_equal_approx(tool.snap_point(point, 1).z, -63.7), "Undo restores curb guides")
+	_check(doc.redo() and app.placement._streets.near(point).is_empty()
+			and tool.snap_point(point, 1).z == -64.0, "Redo retires the old guides")
+	var edges := tool._streets
+	var patch := doc.add_surface({"style": "stone", "rect": [0, .3, 5, 5]})
+	var probe := Vector3(2, .15, .41)
+	_check(edges == tool._streets and is_equal_approx(tool.snap_point(probe, 1).z, .3),
+			"Adding a patch leaves the road guides intact")
+	tool.edit(patch)
+	_check(tool.snap_point(probe, 1).z == 0.0, "Ignore the edited patch itself")
+	tool.clear()
+	_check(is_equal_approx(tool.snap_point(probe, 1).z, .3), "Restore guides when editing ends")
+	var grid := Frontage.SnapGrid.new()
+	grid.insert({"index": 1}, AABB(Vector3(-65, 0, -1), Vector3(1, 1, 2)))
+	grid.insert({"index": 2}, AABB(-Vector3.ONE * 1.0e6, Vector3.ONE * 2.0e6))
+	_check(grid.near(Vector3(-64, 0, 0)) == [{"index": 1}, {"index": 2}],
+			"Keep document order when a large surface falls back to a scan")
 
 
 func _walk_seams() -> void:

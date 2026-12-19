@@ -4,6 +4,7 @@ const Paving := preload("res://scripts/world/paving_patch.gd")
 const Layout := preload("res://scripts/roads/kit_layout.gd")
 const Document := preload("res://tools/city_editor/document.gd")
 const Outline := preload("res://tools/city_editor/selection_overlay.gd")
+const SnapGrid := preload("res://tools/city_editor/snap_grid.gd")
 
 signal changed
 signal feedback(message: String)
@@ -20,8 +21,11 @@ var _cursor := Vector3.INF
 var _handle := -1
 var _handle_start := Vector3.ZERO
 var _rect_frame := Transform3D.IDENTITY
-var _guides: Array[Dictionary] = []
-var _guides_dirty := true
+var _patches: SnapGrid
+var _streets: SnapGrid
+var _curbs: Dictionary[Transform3D, Dictionary] = {}
+var _surface_revision := -1
+var _road_revision := -1
 var _brushing := false
 var _swept := false
 var _over_lawn := false
@@ -35,8 +39,9 @@ func setup(document: Document, outline: Outline) -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hide()
 	_doc.changed.connect(func() -> void:
-		_guides_dirty = true
+		_sync_guides()
 		if edit_index >= 0: clear())
+	_sync_guides()
 
 
 func set_active(on: bool) -> void:
@@ -53,7 +58,6 @@ func clear() -> void:
 	_swept = false
 	_rect_frame = Transform3D.IDENTITY
 	_cursor = Vector3.INF
-	_guides_dirty = true
 	changed.emit()
 	queue_redraw()
 
@@ -99,49 +103,76 @@ func hint() -> String:
 		_: return "ЛКМ — точка контура. Замкни контур или нажми Enter. Esc — на точку назад."
 
 
-func _add_guide(line: PackedVector3Array) -> void:
+func _guide(line: PackedVector3Array, patch := -1) -> Dictionary:
 	var box := AABB(line[0], Vector3.ZERO)
 	for p in line:
 		box = box.expand(p)
-	_guides.append({"bounds": box.grow(.7), "line": line})
+	return {"bounds": box.grow(.7), "line": line, "patch": patch}
 
 
-func _rebuild_guides() -> void:
-	_guides.clear()
+func _sync_guides() -> void:
+	if _surface_revision != _doc.surface_revision:
+		_rebuild_patches()
+		_surface_revision = _doc.surface_revision
+	if _road_revision != _doc.road_revision:
+		_rebuild_streets()
+		_road_revision = _doc.road_revision
+
+
+func _rebuild_patches() -> void:
+	_patches = SnapGrid.new()
 	for i in _doc.surfaces.size():
-		if i == edit_index: continue
 		var row: Dictionary = _doc.surfaces[i]
 		if row.id == Paving.Styles.TRAIL: continue
 		var pose: Transform3D = row.pose
 		var boundary: PackedVector3Array = pose * row.ring
 		boundary.append(boundary[0])
-		_add_guide(boundary)
+		var guide := _guide(boundary, i)
+		_patches.insert(guide, guide.bounds)
+
+
+func _rebuild_streets() -> void:
+	_streets = SnapGrid.new()
+	var previous := _curbs
+	_curbs = {}
 	for road: Dictionary in _doc.layout.pieces:
-		for route: Dictionary in Layout.routes_for(road):
-			if route.kind == "tunnel" or not route.has("half_width"): continue
-			var axis := PackedVector3Array()
-			for coord: Array in route.points:
-				axis.append(Layout.point(coord))
-			if axis.size() < 2: continue
-			for side: int in [-1, 1]:
-				var widths: Array = Layout.side_widths(route, side)
-				var lip := PackedVector3Array()
-				for i in axis.size():
-					var direction := Paving.xz(axis[mini(i + 1, axis.size() - 1)] - axis[maxi(i - 1, 0)]).normalized()
-					var half: float = widths[i] if widths.size() == axis.size() else route.half_width
-					var offset := Vector3(-direction.y * half * side, Paving.DEFAULT_Y, direction.x * half * side)
-					lip.append(road.pose * (axis[i] + offset))
-				_add_guide(lip)
-	_guides_dirty = false
+		# Document replaces an edited row. Reuse unchanged kerbs even
+		# if another section was inserted or removed before this one.
+		var cached: Dictionary = previous.get(road.pose, {})
+		if not is_same(cached.get("road"), road):
+			cached = {"road": road, "guides": _road_guides(road)}
+		_curbs[road.pose] = cached
+		for guide: Dictionary in cached.guides:
+			_streets.insert(guide, guide.bounds)
+
+
+func _road_guides(road: Dictionary) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for route: Dictionary in Layout.routes_for(road):
+		if route.kind == "tunnel" or not route.has("half_width"): continue
+		var axis := PackedVector3Array()
+		for coord: Array in route.points:
+			axis.append(Layout.point(coord))
+		if axis.size() < 2: continue
+		for side: int in [-1, 1]:
+			var widths: Array = Layout.side_widths(route, side)
+			var lip := PackedVector3Array()
+			for i in axis.size():
+				var direction := Paving.xz(axis[mini(i + 1, axis.size() - 1)] - axis[maxi(i - 1, 0)]).normalized()
+				var half: float = widths[i] if widths.size() == axis.size() else route.half_width
+				var offset := Vector3(-direction.y * half * side, Paving.DEFAULT_Y, direction.x * half * side)
+				lip.append(road.pose * (axis[i] + offset))
+			result.append(_guide(lip))
+	return result
 
 
 func snap_point(point: Vector3, grid: float) -> Vector3:
-	if _guides_dirty: _rebuild_guides()
 	var query := Paving.xz(point)
 	var snapped := Vector2(snappedf(point.x, grid), snappedf(point.z, grid))
 	var result := snapped
 	var best := clampf(grid * .45, .16, .60)
-	for guide in _guides:
+	for guide in _patches.near(point) + _streets.near(point):
+		if edit_index >= 0 and guide.patch == edit_index: continue
 		if not (guide.bounds as AABB).has_point(point): continue
 		var line: PackedVector3Array = guide.line
 		for i in range(1, line.size()):

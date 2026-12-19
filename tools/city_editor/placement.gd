@@ -29,6 +29,8 @@ var _yaw := 0.0
 var _drag := {}
 var _placed_at := Vector2.INF
 var _placed_view := Transform3D.IDENTITY
+var _streets: Frontage.SnapGrid
+var _road_revision := -1
 
 
 func setup(document: Document, world: Node3D, cam: Camera3D, outline: Outline, roads: RoadTool, soil: Ground = null) -> void:
@@ -42,9 +44,17 @@ func setup(document: Document, world: Node3D, cam: Camera3D, outline: Outline, r
 	overlay.add_child(paving)
 	paving.setup(doc, overlay)
 	paving.feedback.connect(func(message: String) -> void: feedback.emit(message))
+	doc.changed.connect(_index_streets)
+	_index_streets()
 	_tint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_tint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_tint.albedo_color = Color(.46, .92, .78, .43)
+
+
+func _index_streets() -> void:
+	if _road_revision != doc.road_revision:
+		_streets = Frontage.street_index(doc.layout.pieces)
+		_road_revision = doc.road_revision
 
 
 func choose(id: String) -> void:
@@ -78,6 +88,8 @@ func set_mode(id: String) -> void:
 	elif not is_instance_valid(_ghost):
 		_ghost = doc.catalog.instantiate_object(asset)
 		if _ghost:
+			if doc.catalog.entry(asset).get("group") == "architecture":
+				doc.catalog.bounds(asset, _ghost)
 			_ghost.name = "ObjectPreview"
 			_prepare_ghost(_ghost)
 			_ghost.hide()
@@ -176,7 +188,7 @@ func hover(cursor: Vector2) -> void:
 		_placed_at = Vector2.INF
 		var aligned := {}
 		if Input.is_key_pressed(KEY_SHIFT):
-			aligned = Frontage.align(doc, asset, surface(cursor))
+			aligned = Frontage.align(doc, asset, surface(cursor), 1.0, -1, _streets)
 		var point: Vector3 = _object_position(cursor) if aligned.is_empty() else aligned.position
 		if asset == Document.Catalog.WATER_ID and point.is_finite():
 			point.y += Document.Shoreline.WATER_LEVEL
@@ -326,7 +338,7 @@ func _update_drag(cursor: Vector2) -> void:
 				position.y = ground.height_at(position.x, position.z) + _drag.ground_offset
 			if _drag.kind == "object" and Input.is_key_pressed(KEY_SHIFT):
 				var row := doc.objects[_drag.index]
-				var aligned := Frontage.align(doc, row.id, point, row.get("scale", 1.0), _drag.index)
+				var aligned := Frontage.align(doc, row.id, point, row.get("scale", 1.0), _drag.index, _streets)
 				if not aligned.is_empty():
 					position = aligned.position
 					yaw = aligned.yaw

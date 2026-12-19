@@ -3,6 +3,7 @@ extends RefCounted
 ## Local middle of the vehicle entrance at the outer edge of the building's apron.
 ## Z points into the plot. The garage can be off-centre relative to the facade.
 const Layout := preload("res://scripts/roads/kit_layout.gd")
+const SnapGrid := preload("res://tools/city_editor/snap_grid.gd")
 const APRONS := {
 	"point_relay_garage": Vector3(-13.31, .045, -17.15),
 	"mesa_starter": Vector3(-4.855, .056, -5.35),
@@ -43,7 +44,18 @@ static func open_ports(doc) -> Array[Dictionary]:
 	return ports
 
 
-static func align(doc, id: String, cursor: Vector3, factor := 1.0, moving := -1) -> Dictionary:
+static func street_index(pieces: Array[Dictionary]) -> SnapGrid:
+	var index := SnapGrid.new()
+	for piece in pieces:
+		var pose: Transform3D = piece.pose
+		# Grow in local space exactly as in _nearest_edge. Allow for
+		# roundoff across a cell boundary on a rotated street.
+		var bounds := pose * Layout.bounds_for(piece).grow(RANGE)
+		index.insert(piece, bounds.grow(.01))
+	return index
+
+
+static func align(doc, id: String, cursor: Vector3, factor := 1.0, moving := -1, streets: SnapGrid = null) -> Dictionary:
 	if not cursor.is_finite() or doc.catalog.entry(id).get("group") != "architecture":
 		return {}
 	if APRONS.has(id):
@@ -62,7 +74,7 @@ static func align(doc, id: String, cursor: Vector3, factor := 1.0, moving := -1)
 			entrance = {"position": position, "yaw": rad_to_deg(basis.get_euler().y)}
 		if not entrance.is_empty():
 			return entrance
-	var edge := _nearest_edge(doc.layout.pieces, cursor)
+	var edge := _nearest_edge(streets.near(cursor) if streets else doc.layout.pieces, cursor)
 	if edge.is_empty():
 		return {}
 	var normal: Vector3 = edge.normal
