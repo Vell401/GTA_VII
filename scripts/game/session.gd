@@ -13,6 +13,7 @@ const Lighting := preload("res://scripts/world/coastal_lighting.gd")
 const Clock := preload("res://scripts/world/time_of_day.gd")
 const Overlay := preload("res://scripts/game/session/overlay.gd")
 const Soundscape := preload("res://scripts/audio/soundscape.gd")
+const AudioWarmup := preload("res://scripts/game/session/audio_warmup.gd")
 const WALK := "WASD • ходьба    Shift • бег    Пробел • прыжок"
 const DRIVE := "W/S • газ / тормоз    A/D • руль    Пробел • ручник"
 
@@ -28,6 +29,7 @@ var ports: Ports
 var _port_group := ""
 var _world: Node3D
 var _soundscape: Soundscape
+var _audio_warmup: AudioWarmup
 var _loan: Node3D
 var _initial_time_minutes := Clock.DAY_MINUTES
 var _initial_taa := false
@@ -67,6 +69,7 @@ func start(plan: Document, evening: bool, fps_counter: Overlay.FpsCounter = null
 		_restore_host()
 		return error
 	_spawn_home()
+	_audio_warmup = AudioWarmup.new(district)
 	_soundscape = Soundscape.new()
 	_world.add_child(_soundscape)
 	_soundscape.configure(district.plan)
@@ -87,6 +90,7 @@ func start(plan: Document, evening: bool, fps_counter: Overlay.FpsCounter = null
 	ui.chosen.connect(select_vehicle)
 	ui.back_requested.connect(_back)
 	get_window().focus_exited.connect(_focus_lost)
+	_audio_warmup.finish()
 	resume()
 	return OK
 

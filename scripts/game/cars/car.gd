@@ -79,6 +79,11 @@ func _ready() -> void:
 	set_physics_process(_rig != null and _rig.door != null and _rig.door.moving())
 
 
+func prepare_audio() -> void:
+	if not _audio:
+		_audio = MotorAudio.new(self, _model_id)
+
+
 func set_driver(active: bool) -> void:
 	if active == _occupied:
 		return
@@ -95,8 +100,7 @@ func set_driver(active: bool) -> void:
 		set_physics_process(_rig.door.moving())
 	if active:
 		freeze = false
-	if active and not _audio:
-		_audio = MotorAudio.new(self, _model_id)
+		prepare_audio()
 	if _audio:
 		_audio.active(active)
 

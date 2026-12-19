@@ -8,10 +8,13 @@ const CABIN := &"BayVehicle"
 static var _cache: Dictionary[String, AudioStream] = {}
 
 
+static func clip_path(id: String) -> String:
+	return "res://assets/audio/" + id + (".ogg" if id in STEREO else ".wav")
+
+
 static func clip(id: String) -> AudioStream:
 	if not _cache.has(id):
-		var suffix := ".ogg" if id in STEREO else ".wav"
-		_cache[id] = load("res://assets/audio/" + id + suffix)
+		_cache[id] = load(clip_path(id))
 	return _cache[id]
 
 

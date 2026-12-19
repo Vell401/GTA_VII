@@ -1,0 +1,109 @@
+extends SceneTree
+
+const Session := preload("res://scripts/game/session.gd")
+const Sounds := preload("res://scripts/audio/sounds.gd")
+const Warmup := Session.AudioWarmup
+const Actor := preload("res://scripts/mobility/motion_actor.gd")
+var _errors: Array[String] = []
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _check(ok: bool, label: String) -> void:
+	if not ok:
+		_errors.append(label)
+		push_error(label)
+
+
+func _run() -> void:
+	var district := Session.District.new()
+	district.add_child(district.ground)
+	district.motion = Session.District.CityMotion.new()
+	district.add_child(district.motion)
+	for mode in ["walk", "bus", "rail", "bus"]:
+		var actor := Actor.new()
+		actor.mode = mode
+		actor.id = Actor.BUS if mode == "bus" else (Actor.TRAIN if mode == "rail" else "")
+		district.motion.actors.append(actor)
+	for style in ["asphalt", "stone", "clover", "worn_path"]:
+		district.plan.surfaces.append({"id": style})
+	district.plan.objects.append({"id": Session.District.Catalog.BERTH_ID})
+	var prepared := Warmup.new(district)
+	var ids := prepared._pending.keys()
+	for id in ["step_concrete0", "step_stone3", "step_lawn1", "step_path2", "step_wood0",
+			"step_sandal2", "step_business3", "motor_rail", "track", "load_bus", "passby"]:
+		_check(id in ids, "Missing " + id)
+	for id in ["step_gravel0", "step_brick2", "step_clover0", "step_asphalt0", "pull_bus",
+			"motor_sport", "rubber", "surf"]:
+		_check(id not in ids, "Unneeded " + id)
+	prepared.finish()
+	_check(prepared._pending.is_empty() and prepared._clips.size() == ids.size(), "Complete load")
+	_check(prepared._clips.has(Sounds.clip("motor_bus")), "Playback reused the prepared stream")
+	_check(not Sounds._cache.has("step_wood0"), "Unplayed clips stay out of the shared cache")
+	prepared = null
+	district.free()
+	_check(not ResourceLoader.has_cached(Sounds.clip_path("step_wood0")), "Release unused clips")
+
+	var plan := Session.Document.new()
+	plan.layout.pieces.append({"id": "avenue_straight_32", "pose": Transform3D.IDENTITY})
+	plan.layout.rebuild_ports()
+	plan.objects.append({"id": "juniper", "pose": Transform3D(Basis.IDENTITY, Vector3(12, .02, 1.8))})
+	plan.objects.append({"id": "mistral", "pose": Transform3D(Basis.IDENTITY, Vector3(24, .02, -1.8))})
+	await _play(plan)
+	await _play(plan)
+	await preload("res://tools/game/finish_audio.gd").drain(self)
+	print("AUDIO_WARMUP_CHECK ", JSON.stringify({"clips": ids.size(), "errors": _errors}))
+	quit(0 if _errors.is_empty() else 1)
+
+
+func _parked(car: Session.Fleet.Car) -> void:
+	_check(car.freeze and not car.is_physics_processing() and not car.is_processing(), "Parked physics idle")
+	for voice: AudioStreamPlayer in car.find_children("*", "AudioStreamPlayer", true, false):
+		_check(not voice.playing and not voice.stream_paused, "Parked voices idle")
+
+
+func _play(plan: Session.Document) -> void:
+	var session := Session.new()
+	root.add_child(session)
+	var result := session.start(plan, false)
+	_check(result == OK, "Start district")
+	var released: WeakRef
+	if result == OK:
+		_check(session._audio_warmup._pending.is_empty(), "No requests left at resume")
+		_check(session.district.parked.size() == 2, "Playable cars")
+		for id in ["district", "step_concrete1", "road", "rubber", "motor_sedan", "pull_sedan", "shift", "motor_compact"]:
+			_check(ResourceLoader.has_cached(Sounds.clip_path(id)), "Ready at resume " + id)
+		if session.district.parked.size() == 2:
+			var cars := session.district.parked.duplicate()
+			var home := session.district.home.origin
+			cars.sort_custom(func(a, b): return a.position.distance_squared_to(home) < b.position.distance_squared_to(home))
+			var car := cars[0] as Session.Fleet.Car
+			var other := cars[1] as Session.Fleet.Car
+			_check(car._audio != null and other._audio == null, "Only the closest car has voices")
+			for i in 3:
+				await physics_frame
+			_parked(car)
+			var original := car._audio
+			released = weakref(original._motor)
+			_check(session.player.board(car), "Board prepared car")
+			for i in 35:
+				await physics_frame
+			_check(car._audio == original and car._audio._motor.playing, "Start prepared voices")
+			_check(session.player.try_exit(), "Exit to the road")
+			await process_frame
+			_parked(car)
+			_check(session.player.board(car) and car._audio == original, "Board again without replacing voices")
+			_check(session.select_vehicle(other.get_meta(&"model_id")), "Select other car")
+			await process_frame
+			_parked(car)
+			_check(session.player.vehicle == other, "Second car selected")
+			session.pause_game()
+			session.request_return()
+			await process_frame
+			_parked(other)
+	session.free()
+	if released:
+		_check(not released.get_ref(), "Voices leave with their car")
+	_check(not paused, "Return to running host")

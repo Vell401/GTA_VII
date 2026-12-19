@@ -149,6 +149,7 @@ if ($Check) {
         'tools/game/transit/check_ports.gd' = 'TRANSIT_PORTS_CHECK'
         'tools/game/transit/check_audio.gd' = 'TRANSIT_AUDIO_CHECK'
         'tools/game/check_soundscape.gd' = 'SOUNDSCAPE_CHECK'
+        'tools/game/session/check_audio_warmup.gd' = 'AUDIO_WARMUP_CHECK'
         'tools/game/session/check_session.gd' = 'GAME_SESSION_CHECK'
         'tools/game/session/check_building_lod.gd' = 'BUILDING_LOD_CHECK'
         'tools/game/session/check_road_lod.gd' = 'ROAD_LOD'
