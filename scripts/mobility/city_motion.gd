@@ -394,6 +394,7 @@ func _advance(delta: float, msec: int, prepared: MotionStep = null) -> void:
 			continue
 		if prepared and prepared.publish_route(actor):
 			continue
+		var indexed_at := actor.at
 		var local := actor.physical
 		if not local and actor.finished and actor.mode in ["car", "bus"] and actor.dwell <= 0.0:
 			if not _in_view(actor):
@@ -406,6 +407,8 @@ func _advance(delta: float, msec: int, prepared: MotionStep = null) -> void:
 			_contacts.advance(actor, delta, msec, _near)
 		else:
 			actor.advance(delta, msec, _near)
+		if prepared:
+			prepared.mark_after(actors, actor, indexed_at)
 	if _contacts:
 		_contacts.solve(self, delta)
 

@@ -19,6 +19,16 @@ class TestCar extends Car:
 		super(push, point)
 
 
+## Hold one prediction until the live tick has fallen back. The test
+## releases the worker before closing the prediction or the scene.
+class LateStep extends Motion.MotionStep:
+	var release := Semaphore.new()
+
+	func _run() -> void:
+		release.wait()
+		super._run()
+
+
 ## Keep the real game callbacks, but choose the exact camera cuts,
 ## contact changes and catch-up ticks between submission and use.
 class LiveProbe extends Motion:
@@ -247,6 +257,8 @@ func _prepared_traffic() -> void:
 		routes.append({"mode": "car", "loop": true, "count": 24 if line == 0 else 56,
 				"signals": [], "stops": PackedFloat32Array(), "points": PackedVector3Array([
 					origin, origin + wide, origin + wide + deep, origin + deep, origin])})
+	# Its query visits the chain's grid cells but never reaches the cars.
+	routes.append(_line("car", Vector3.RIGHT, Vector3(55, 0, 29.8)))
 	player.spawn_at(Vector3(0, 0, -12), Vector3.ZERO)
 	for version in 2:
 		var preview := Preview.new()
@@ -260,6 +272,7 @@ func _prepared_traffic() -> void:
 		trial.refresh(Document.new(), player.camera, player, routes)
 		for i in 24:
 			trial.actors[i].place(55.0 + i * 21.0)
+		trial.actors[-1].place(95.0)
 		trials.append(trial)
 	var serial := trials[0]
 	var live := trials[1]
@@ -267,6 +280,9 @@ func _prepared_traffic() -> void:
 	root.add_child(camera)
 	var same := true
 	var propagated := false
+	var independent := true
+	var impact := false
+	var late: LateStep
 	var obstacle := false
 	var full_ticks := 0
 	var a := serial.actors + casts[0]._crowd.walkers
@@ -279,22 +295,34 @@ func _prepared_traffic() -> void:
 				parked.at = trial.actors[24].at + trial.actors[24].forward * 7.0
 				parked.forward = trial.actors[24].forward
 				trial._parked.append(parked)
+		if tick == 14:
+			# Replacing a single walker keeps both the count and its slot.
+			var replacement := Motion.MotionStep._clone(casts[1]._crowd.walkers[0])
+			casts[1]._crowd.walkers[0] = replacement
+			b[live.actors.size()] = replacement
 		if tick == 15:
 			live._camera = camera
 		if tick > 12:
 			player.position.x = sin(.4 * tick) * 90
 		var dt := DT * .5 if tick == 19 else DT
 		live.tick(dt)
+		if tick == 23:
+			late.release.post()
+			late.close()
+			live._prediction = null
 		serial._step(dt, live.clock)
 		if live.prepared_tick:
 			full_ticks += 1
 			var replay := live._prediction._replay
 			if tick < 8:
+				independent = independent and not replay[-1]
 				propagated = propagated or (replay[0] and replay[1] and replay[2] and replay[3] and not replay[24])
 			if tick >= 8:
 				obstacle = obstacle or replay[24]
-		if tick in [15, 19, 20, 25]:
-			_check(not live.prepared_tick, "A camera cut, changed step or missing submission forces a live tick")
+		if tick == 10:
+			impact = live._contacts._pairs.has(live.actors[0]) and live.actors[0].speed < 8.5
+		if tick in [14, 15, 19, 20, 23, 25]:
+			_check(not live.prepared_tick, "Changed inputs or an unavailable prediction force a live tick")
 		for i in a.size():
 			var left := a[i]
 			var right := b[i]
@@ -302,12 +330,33 @@ func _prepared_traffic() -> void:
 					and left.braking == right.braking and left.direction == right.direction \
 					and left.at.distance_squared_to(right.at) < 1e-10 and left.forward == right.forward \
 					and absf(left.speed - right.speed) < .00001 and absf(left.metres - right.metres) < .00001
-		if tick != 24:
+		if tick == 9:
+			# Make the next prepared tick hit a stopped car inside contact range.
+			player.position.x = 12.0
+			for trial in trials:
+				var car := trial.actors[0]
+				var lead := trial.actors[1]
+				car.place(52.0)
+				car.speed = 9.0
+				lead.place(52.0 + car.half_length + lead.half_length - .05)
+				lead.speed = 0.0
+				lead.dwell = 4.0
+			live._prediction.invalidate()
+		if tick == 22:
+			# The next tick is the half of the walking cycle without a free
+			# walk task, so this also works with a single available worker.
+			late = LateStep.new(live.actors, live._parked, true)
+			live._prediction = late
+			live.submit()
+			_check(late._task != -1, "The late game step was submitted")
+		elif tick != 24:
 			live.submit()
 			var job := live._prediction
 			while job and job._task >= 0 and not WorkerThreadPool.is_task_completed(job._task):
 				await process_frame
 	_check(full_ticks > 12 and propagated, "A live contact invalidates later readers across consecutive grid cells")
+	_check(independent, "Sharing cells outside the distance test preserves the independent prediction")
+	_check(impact, "The live pair solver handles the stopped car")
 	_check(obstacle, "A newly occupied cell invalidates an otherwise independent route")
 	_check(same, "Prepared game traffic and crowd match every serial tick while crossing the contact radius")
 	for trial in trials:

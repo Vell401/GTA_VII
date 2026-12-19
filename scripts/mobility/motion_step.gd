@@ -266,34 +266,54 @@ func check_obstacles(grid: Grid, routes: Array[Actor]) -> void:
 					break
 
 
-## On leaving contact range the solver can remove a deflection before
-## indexing. Invalidate queries of both the old and the new occupied cell.
+## Earlier readers see the pre-step position. Entering or leaving contact
+## range can also change the actor's status or remove its deflection.
 func check_contacts(routes: Array[Actor]) -> void:
 	for i in routes.size():
 		var actor := routes[i]
-		if actor.physical or _routes[i].physical:
+		var copy := _routes[i]
+		if actor.physical or copy.physical:
 			_replay[i] = 1
-			_block(Grid.cell(_origins[i]))
-			_block(Grid.cell(actor.at))
+			if actor.physical != copy.physical or actor.at != _origins[i]:
+				_mark_readers(routes, actor, actor.at, _origins[i], 0, i)
 
 
-func _block(key: Vector2i, after := -1) -> void:
-	if _grid.readers.has(key):
-		for index: int in _grid.readers[key]:
-			if index > after:
-				_replay[index] = 1
-		_grid.readers.erase(key)
-
-
-## The live grid retains the pre-step cell, but a later reader sees the
-## new position. Replay any such readers as well, in original route order.
 func publish_route(actor: Actor) -> bool:
 	var index := actor.number
 	if _replay[index]:
-		_block(Grid.cell(actor.at), index)
 		return false
 	_routes[index].copy_motion_to(actor)
 	return true
+
+
+## The grid keeps the pre-step cell, but later readers see the new
+## position. A neighbour can enter or leave their radius on this step.
+func mark_after(routes: Array[Actor], actor: Actor, indexed_at: Vector3) -> void:
+	var i := actor.number
+	_mark_readers(routes, actor, indexed_at, _routes[i].at, i + 1, routes.size())
+
+
+func _mark_readers(routes: Array[Actor], actor: Actor, indexed_at: Vector3, expected: Vector3,
+		begin: int, end: int) -> void:
+	var old := Grid.cell(_origins[actor.number])
+	var current := Grid.cell(indexed_at)
+	_mark_nearby(routes, old, expected, actor.at, begin, end)
+	if current != old:
+		_mark_nearby(routes, current, expected, actor.at, begin, end)
+
+
+func _mark_nearby(routes: Array[Actor], key: Vector2i, expected: Vector3, actual: Vector3,
+		begin: int, end: int) -> void:
+	if not _grid.readers.has(key):
+		return
+	for i: int in _grid.readers[key]:
+		if i < begin or i >= end or _replay[i]:
+			continue
+		var other := routes[i]
+		var radius := Grid.reach(other)
+		if other.at.distance_squared_to(expected) <= radius * radius \
+				or other.at.distance_squared_to(actual) <= radius * radius:
+			_replay[i] = 1
 
 
 ## The current contact test already excluded nearby walkers. A
