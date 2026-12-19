@@ -109,6 +109,13 @@ func _position(kind: String, i: int) -> bool:
 		"slots":
 			_other.active = i % 4 < 2
 			_car.at = Vector3(4, 0, -26)
+		"swap":
+			# Admit the neighbour first. Retiring it compacts the tracked
+			# body into slot zero one frame before crossing the LOD band.
+			_other.active = i < 5
+			_car.active = i > 0
+			_car.at = Vector3(4, 0, -66 if i >= 6 and i < 10 else -26)
+			return _car.active
 		"lod":
 			_car.at = Vector3(0, 0, -_car.half_length * (21.0 + 1.6 * sin(i * .27)))
 		"limit":
@@ -132,7 +139,7 @@ func _position(kind: String, i: int) -> bool:
 	return true
 
 
-func _check_slot(expected: bool) -> void:
+func _check_slot(expected: bool, slot: int) -> void:
 	var group := _motion._fleet._models.get(_car.id) as Motion.Fleet.Model
 	if not group or not group.body:
 		_error("Missing car model")
@@ -144,15 +151,13 @@ func _check_slot(expected: bool) -> void:
 		_error("Wrong number of submitted cars or incorrect range state")
 	if not expected:
 		return
-	# No other actor was present when this car entered either batch. The
-	# earlier actor joining/leaving must never steal its TAA history.
-	if mesh.visible_instance_count < 1 or batch.actors.find(_car) != 0:
+	if mesh.visible_instance_count <= slot or batch.actors.find(_car) != slot:
 		_error("Tracked car lost its slot")
 		return
-	var pose := mesh.get_instance_transform(0)
+	var pose := mesh.get_instance_transform(slot)
 	if not pose.is_equal_approx(Transform3D(Basis.looking_at(_car.forward), _car.at)):
 		_error("Wrong car in the tracked slot")
-	if absf(mesh.get_instance_custom_data(0).r - _motion._fleet._paint[_car].r) > .01:
+	if absf(mesh.get_instance_custom_data(slot).r - _motion._fleet._paint[_car].r) > .01:
 		_error("Wrong paint in the tracked slot")
 	if not mesh.custom_aabb.grow(.02).encloses(pose * mesh.mesh.get_aabb()):
 		_error("Car outside the submitted AABB")
@@ -187,7 +192,9 @@ func _sample(kind: String, frames: int) -> void:
 		var expected := _position(kind, i)
 		var detailed := _car.detailed
 		await _frame()
-		_check_slot(expected)
+		_check_slot(expected, 1 if kind == "swap" and _other.active else 0)
+		if kind == "swap" and expected and _car.detailed != (i < 6 or i >= 10):
+			_error("Wrong LOD after slot compaction")
 		switches += int(_car.detailed != detailed)
 		var image := _view.get_texture().get_image()
 		if not image or image.get_size() != SIZE:
@@ -241,6 +248,7 @@ func _run() -> void:
 	await _sample("limit", 30)
 	await _sample("margin", 12)
 	await _sample("return", 18)
+	await _sample("swap", 14)
 	_wall()
 	await _sample("wall", 75)
 	print("TRAFFIC_PIXELS_CHECK ", JSON.stringify({"gpu": RenderingServer.get_video_adapter_name(),
