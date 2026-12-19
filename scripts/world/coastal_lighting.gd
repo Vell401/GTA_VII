@@ -30,6 +30,9 @@ var _shops: ShopfrontLighting
 var _headlight_cars: Array = []
 var _forward_plus := false
 var _until_update := 0.0
+var _large_plan := false
+var _overview := false
+var _lamp_cells := {}
 
 
 func _ready() -> void:
@@ -110,13 +113,28 @@ func toggle_evening() -> void:
 	set_evening(not evening)
 
 
+## Call after loading a district and after live road or furniture edits.
+## Two shadow maps avoid drawing the entire city in four overlapping passes.
+## The editor's high camera still needs the far side of the district.
+func configure_plan(large: bool, overview := false) -> void:
+	_lamp_cells.clear()
+	if _large_plan == large and _overview == overview:
+		return
+	_large_plan = large
+	_overview = overview
+	set_flight_shadows(false)
+
+
 func set_flight_shadows(active: bool) -> void:
 	# Keep the entire aircraft inside the near 48 m cascade from the chase
 	# camera. Fade distant shadows over the last 80 m.
-	_sun.directional_shadow_mode = (DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if active
+	_sun.directional_shadow_mode = (DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if active or _large_plan
 			else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS)
 	_sun.directional_shadow_max_distance = 320.0 if active else 680.0
 	_sun.directional_shadow_split_1 = 0.15 if active else 0.045
+	if _large_plan and not active:
+		_sun.directional_shadow_max_distance = 680.0 if _overview else 360.0
+		_sun.directional_shadow_split_1 = 0.15 if _overview else 0.10
 	_sun.directional_shadow_fade_start = 0.75 if active else 0.8
 	# Keep the regular shadow filter and skip PCSS while piloting.
 	_sun.light_angular_distance = 0.0 if active and _forward_plus else 0.54
@@ -179,6 +197,34 @@ func _process(delta: float) -> void:
 		_update_headlights()
 
 
+## Cache by world and fixture group, then keep the exact visibility,
+## distance and light budget tests in the pool. Placed streetlamps can
+## move with the editor gizmo before the document commits the drag.
+func nearby_road_lamps(eye: Vector3, radius: float, group: StringName) -> Array[Node]:
+	const CELL := 96.0
+	if not _lamp_cells.has(group):
+		var grid := {&"movable": []}
+		for marker: Node3D in get_tree().get_nodes_in_group(group):
+			if marker.get_world_3d() != get_world_3d():
+				continue
+			if _overview and marker.get_meta(&"fixture", "") == "marina":
+				grid[&"movable"].append(marker)
+				continue
+			var point := marker.global_position
+			var key := Vector2i(floori(point.x / CELL), floori(point.z / CELL))
+			grid.get_or_add(key, []).append(marker)
+		_lamp_cells[group] = grid
+	var cells: Dictionary = _lamp_cells[group]
+	var nearby: Array[Node] = []
+	nearby.append_array(cells[&"movable"])
+	for x in range(floori((eye.x - radius) / CELL), floori((eye.x + radius) / CELL) + 1):
+		for z in range(floori((eye.z - radius) / CELL), floori((eye.z + radius) / CELL) + 1):
+			var key := Vector2i(x, z)
+			if cells.has(key):
+				nearby.append_array(cells[key])
+	return nearby
+
+
 func _refresh_lamps() -> void:
 	if not is_instance_valid(_camera) or not _camera.is_inside_tree() or _camera.get_world_3d() != get_world_3d():
 		return
@@ -193,8 +239,8 @@ func _refresh_lamps() -> void:
 	var kit_group := &"road_kit_lamp" if evening else &"road_kit_day_lamp"
 	var near_kit := false
 	var markers: Array[Node]
-	if evening and is_instance_valid(_traffic) and _traffic.is_inside_tree() and _traffic.has_method(&"nearby_road_lamps"):
-		markers = _traffic.nearby_road_lamps(eye, LAMP_DISTANCE)
+	if _large_plan and is_instance_valid(_traffic) and _traffic.is_inside_tree():
+		markers = nearby_road_lamps(eye, LAMP_DISTANCE, kit_group)
 	else:
 		markers = get_tree().get_nodes_in_group(kit_group)
 	for marker: Node3D in markers:

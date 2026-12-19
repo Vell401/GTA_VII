@@ -1,7 +1,7 @@
 extends SceneTree
 
 const Document := preload("res://tools/city_editor/document.gd")
-const District := preload("res://scripts/game/session/district.gd")
+const Lighting := preload("res://scripts/world/coastal_lighting.gd")
 const Geometry := preload("res://scripts/game/session/district_geometry.gd")
 var errors: Array[String] = []
 
@@ -66,9 +66,16 @@ func _run() -> void:
 
 
 func _lamps() -> void:
-	var district := District.new()
+	var district := Lighting.new()
 	root.add_child(district)
-	district.add_child(district.ground)
+	district.configure_plan(true)
+	var sun := district._sun
+	_check(sun.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+			and sun.directional_shadow_max_distance == 360.0, "Street shadows on a large district")
+	district.set_flight_shadows(true)
+	_check(sun.directional_shadow_max_distance == 320.0, "Keep aircraft shadow range")
+	district.set_flight_shadows(false)
+	_check(sun.directional_shadow_max_distance == 360.0, "Recover street shadows on landing")
 	var isolated := SubViewport.new()
 	isolated.own_world_3d = true
 	root.add_child(isolated)
@@ -83,7 +90,24 @@ func _lamps() -> void:
 			district.add_child(marker)
 			if absi(x) <= 195:
 				expected.append(marker)
-	_check(district.nearby_road_lamps(Vector3.ZERO, 195) == expected, "Include lamps across cell boundaries only in this world")
-	_check(district.nearby_road_lamps(Vector3(390, 0, 0), 12).size() == 1, "Follow the camera across the island")
+	const GROUP := &"road_kit_lamp"
+	_check(district.nearby_road_lamps(Vector3.ZERO, 195, GROUP) == expected, "Include lamps across cell boundaries only in this world")
+	_check(district.nearby_road_lamps(Vector3(390, 0, 0), 12, GROUP).size() == 1, "Follow the camera across the island")
+	_check(district.nearby_road_lamps(Vector3.ZERO, 195, &"road_kit_day_lamp").is_empty(), "Keep day and evening lamps separate")
+	var live := Marker3D.new()
+	live.position.x = 800
+	live.add_to_group(GROUP)
+	live.set_meta(&"fixture", "marina")
+	district.add_child(live)
+	district.configure_plan(true, true)
+	district.nearby_road_lamps(Vector3.ZERO, 195, GROUP)
+	live.position.x = 3
+	_check(district.nearby_road_lamps(Vector3.ZERO, 195, GROUP).has(live), "Follow a placed light during a drag")
+	_check(sun.directional_shadow_max_distance == 680.0, "Retain the skyline shadow range")
+	live.free()
+	district.configure_plan(true, true)
+	_check(district.nearby_road_lamps(Vector3.ZERO, 195, GROUP) == expected, "Remove stale lamp entries on edit")
+	district.configure_plan(false)
+	_check(sun.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS, "Small plans recover their lighting")
 	isolated.free()
 	district.free()

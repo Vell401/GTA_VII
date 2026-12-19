@@ -185,6 +185,7 @@ func _document_changed() -> void:
 		_geometry = PreviewGeometry.new()
 		_geometry.refresh(doc)
 		doc._content.add_child(_geometry)
+	lighting.configure_plan(is_instance_valid(_geometry), true)
 	if _road_revision != doc.road_revision or _terrain_revision != doc.terrain_revision or _basins != basins:
 		ground.refresh(doc.layout, basins, doc.terrain)
 		_road_revision = doc.road_revision

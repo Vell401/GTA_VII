@@ -70,6 +70,7 @@ func start(plan: Document, evening: bool, fps_counter: Overlay.FpsCounter = null
 	_soundscape = Soundscape.new()
 	_world.add_child(_soundscape)
 	_soundscape.configure(district.plan)
+	lighting.configure_plan(district.plan.layout.pieces.size() >= District.RoadLod.LARGE_PLAN)
 	lighting.set_time_minutes(_initial_time_minutes)
 	lighting.follow(player.camera, [], district, district.fixtures)
 	ui = Overlay.new()

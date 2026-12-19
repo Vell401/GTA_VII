@@ -70,7 +70,6 @@ var motion: CityMotion
 var _transfers: Array[Dictionary] = []
 var _player: Player
 var _fleet: Fleet
-var _lamp_cells := {}
 
 
 func build(source: Document, fleet: Fleet, player: Player) -> Error:
@@ -159,27 +158,6 @@ func build(source: Document, fleet: Fleet, player: Player) -> Error:
 		motion.enable_contacts(walkers._crowd)
 		motion.refresh(plan, player.camera, player, resolved)
 	return OK
-
-
-## Road fixtures stay fixed for the life of this play copy. Index their
-## markers once. Leave the exact distance, elevation and light budget to
-## CoastalLighting, which also handles live edits in the other viewport.
-func nearby_road_lamps(eye: Vector3, radius: float) -> Array[Node]:
-	const CELL := 96.0
-	if _lamp_cells.is_empty():
-		for marker: Node3D in get_tree().get_nodes_in_group(&"road_kit_lamp"):
-			if marker.get_world_3d() != get_world_3d():
-				continue
-			var point := marker.global_position
-			var key := Vector2i(floori(point.x / CELL), floori(point.z / CELL))
-			_lamp_cells.get_or_add(key, []).append(marker)
-	var nearby: Array[Node] = []
-	for x in range(floori((eye.x - radius) / CELL), floori((eye.x + radius) / CELL) + 1):
-		for z in range(floori((eye.z - radius) / CELL), floori((eye.z + radius) / CELL) + 1):
-			var key := Vector2i(x, z)
-			if _lamp_cells.has(key):
-				nearby.append_array(_lamp_cells[key])
-	return nearby
 
 
 func headlight_candidates(eye: Vector3, focus: Vector3, distance: float, limit: int) -> Array:
