@@ -100,6 +100,7 @@ func _run() -> void:
 	print("ARCHITECTURE_DISTRICT_CHECK ", JSON.stringify({"models": footprints.size(), "views": player.viewpoint_count,
 			"bridge_surface_probes": bridge_samples, "window": str(root.size), "errors": failures}))
 	district.free()
+	await preload("res://tools/game/finish_audio.gd").drain(self)
 	quit(0 if failures.is_empty() else 1)
 
 
