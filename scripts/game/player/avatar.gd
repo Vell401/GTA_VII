@@ -2,6 +2,7 @@ extends Node3D
 
 const Crowd := preload("res://scripts/life/pedestrians.gd")
 const Cast := preload("res://scripts/life/walker_batches.gd")
+const Reaction := preload("res://scripts/life/reaction.gd")
 const Footsteps := preload("res://scripts/game/player/footsteps.gd")
 
 var _look := Crowd.Walker.new()
@@ -30,7 +31,7 @@ func _ready() -> void:
 	_rig.setup(self, [_look])
 	_parts.assign(get_children())
 	for part in _parts:
-		part.multimesh.custom_aabb = AABB(Vector3(-0.9, -0.5, -0.9), Vector3(1.8, 2.6, 1.8))
+		part.multimesh.custom_aabb = AABB(Vector3(-1.1, -0.5, -1.1), Vector3(2.2, 2.6, 2.2))
 	add_child(_steps)
 	visibility_changed.connect(_steps.reset)
 
@@ -58,20 +59,25 @@ func reset(yaw: float) -> void:
 	animate(Vector3.ZERO, true, 0.0)
 
 
-func animate(motion: Vector3, grounded: bool, delta: float) -> void:
+func animate(motion: Vector3, grounded: bool, delta: float, reaction: Reaction = null) -> void:
 	_clock += delta
 	var speed := Vector2(motion.x, motion.z).length()
-	if speed > 0.12:
+	var falling := reaction and reaction.locked
+	if falling:
+		speed = 0.0
+	if speed > 0.12 and (not reaction or not reaction.active or reaction.age > .28):
 		var yaw := atan2(-motion.x, -motion.z)
 		rotation.y = rotate_toward(rotation.y, yaw, 12.0 * delta)
 	_gait = move_toward(_gait, smoothstep(0.08, 1.1, speed), delta * 7.5)
 	_run = move_toward(_run, smoothstep(1.95, 5.85, speed), delta * 4.5)
 	_steps.effort(_run, delta)
-	if grounded and _air > 0.8:
+	if falling and grounded and reaction.take_landing():
+		Footsteps.Sounds.one(_steps, "land1", Footsteps.LAND_DB, .93)
+	if not falling and grounded and _air > 0.8:
 		if _landing == 0.0:
 			_steps.contact(_run, true)
 		_landing = 0.095
-	if not grounded and _air == 0.0:
+	if not falling and not grounded and _air == 0.0:
 		if motion.y > 1.0:
 			_steps.takeoff()
 		else:
@@ -88,10 +94,10 @@ func animate(motion: Vector3, grounded: bool, delta: float) -> void:
 		# Each ankle begins stance at cycle zero, half a stride apart.
 		if (_phase >= PI) != (previous >= PI) and _air == 0.0 and speed > 0.25:
 			_steps.contact(_run, false)
-	_pose(stride, grounded)
+	_pose(stride, grounded and (not reaction or not reaction.active), reaction)
 
 
-func _pose(stride: float, grounded: bool) -> void:
+func _pose(stride: float, grounded: bool, reaction: Reaction = null) -> void:
 	_rig.begin()
 	var gait := _gait * (1.0 - _air)
 	var stance := lerpf(Crowd.STANCE, 0.285, _run)
@@ -154,7 +160,7 @@ func _pose(stride: float, grounded: bool) -> void:
 		var start := pelvis + hips * (hip - Crowd.HIP_REST)
 		var knee := Vector3(side * 0.095, 0.50, -0.022)
 		var ankle := Vector3(side * 0.09, 0.105, 0.018)
-		var bend := Crowd._bend(start, ankles[i], Vector3(side * 0.08, 0, -1), 0.407, 0.397)
+		var bend := Cast.bend(start, ankles[i], Vector3(side * 0.08, 0, -1), 0.407, 0.397)
 		_segment(7 + i * 3, hip, knee, start, bend)
 		_segment(8 + i * 3, knee, ankle, bend, ankles[i])
 		_rig.joint(0, 9 + i * 3, ankle, ankles[i], shoes[i])
@@ -171,6 +177,8 @@ func _pose(stride: float, grounded: bool) -> void:
 		hand.x -= side * (0.02 + _run * 0.05)
 		_segment(3 + i * 2, shoulder, elbow, arm, middle)
 		_segment(4 + i * 2, elbow, wrist, middle, hand)
+	if reaction and reaction.active:
+		reaction.pose(_rig, global_transform, get_world_3d().direct_space_state)
 	_rig.draw(_look, Transform3D.IDENTITY, _phase, gait, true, true)
 	_rig.finish()
 

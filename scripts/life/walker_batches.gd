@@ -8,6 +8,9 @@ const CONTACT := preload("res://scripts/life/shoe_contact.gdshader")
 const POSE_CAPACITY := 96
 const JOINTS := 14
 const COLORS := 21
+const HIP_REST := Vector3(0, 0.906, 0.006)
+const CHEST_REST := Vector3(0, 1.13, 0.0)
+const HEAD_REST := Vector3(0, 1.471, -0.013)
 
 class Batch:
 	var mesh: MultiMesh
@@ -144,6 +147,34 @@ func joint(row: int, id: int, rest: Vector3, at: Vector3, rotation: Quaternion) 
 	var offset := at - rotation * rest
 	_poses.set_pixel(id * 2, row, Color(rotation.x, rotation.y, rotation.z, rotation.w))
 	_poses.set_pixel(id * 2 + 1, row, Color(offset.x, offset.y, offset.z, 1))
+
+
+## Blend about the actual joint pivot so a hand or foot never sweeps an
+## arc around the character's origin when a reaction takes over the gait.
+func blend_joint(id: int, rest: Vector3, at: Vector3, rotation: Quaternion, weight: float) -> void:
+	if weight < 1.0:
+		var q := _poses.get_pixel(id * 2, near_count)
+		var shift := _poses.get_pixel(id * 2 + 1, near_count)
+		var previous := Quaternion(q.r, q.g, q.b, q.a)
+		var pivot := previous * rest + Vector3(shift.r, shift.g, shift.b)
+		at = pivot.lerp(at, weight)
+		rotation = previous.slerp(rotation, weight).normalized()
+	joint(near_count, id, rest, at, rotation)
+
+
+static func bend(start: Vector3, end: Vector3, hint: Vector3, upper: float, lower: float) -> Vector3:
+	var vector := end - start
+	var length := maxf(vector.length(), 0.001)
+	var axis := vector / length
+	var projected := clampf((upper * upper - lower * lower + length * length) / (2.0 * length), 0.0, upper)
+	var offset := sqrt(maxf(0.0, upper * upper - projected * projected))
+	return start + axis * projected + (hint - axis * hint.dot(axis)).normalized() * offset
+
+
+func posed_point(id: int, point: Vector3) -> Vector3:
+	var q := _poses.get_pixel(id * 2, near_count)
+	var shift := _poses.get_pixel(id * 2 + 1, near_count)
+	return Quaternion(q.r, q.g, q.b, q.a) * point + Vector3(shift.r, shift.g, shift.b)
 
 
 func shoe_contact(at: Vector3, normal: Vector3, heel: Vector3, scale_y: float, lift: float) -> void:

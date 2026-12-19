@@ -1,6 +1,7 @@
 extends Node3D
 
 const Cast := preload("res://scripts/life/walker_batches.gd")
+const Reaction := preload("res://scripts/life/reaction.gd")
 const COLORS := [
 	Color("#b8664c"), Color("#e5be68"), Color("#518f89"), Color("#8391a9"), Color("#dfd9c7"),
 	Color("#756286"), Color("#24535c"), Color("#aea46f"), Color("#a35459"), Color("#7299a0"),
@@ -14,9 +15,9 @@ const Steps := preload("res://scripts/game/player/footsteps.gd")
 const Sounds := preload("res://scripts/audio/sounds.gd")
 const CLOSE_ENTER := 29.0
 const CLOSE_EXIT := 34.0
-const HIP_REST := Vector3(0, 0.906, 0.006)
-const CHEST_REST := Vector3(0, 1.13, 0.0)
-const HEAD_REST := Vector3(0, 1.471, -0.013)
+const HIP_REST := Cast.HIP_REST
+const CHEST_REST := Cast.CHEST_REST
+const HEAD_REST := Cast.HEAD_REST
 
 
 class Walker:
@@ -53,6 +54,7 @@ class Walker:
 	var outfit: int
 	var activity: int
 	var seated: bool
+	var reaction: Reaction
 
 
 var explorer: CharacterBody3D
@@ -199,15 +201,19 @@ func begin_walkers(delta: float) -> void:
 	_nearby.clear()
 
 
-func draw_walker(index: int, at: Vector3, heading: Vector3, metres: float, speed: float, dist_sq: float) -> void:
+func draw_walker(index: int, at: Vector3, heading: Vector3, metres: float, speed: float,
+		dist_sq: float, reaction: Reaction = null) -> void:
 	var person := _people[index]
+	person.reaction = reaction if reaction and reaction.active else null
+	if person.reaction and reaction.locked:
+		speed = 0.0
 	var phase := person.phase + metres * TAU / (STRIDE * person.scale)
 	_place(person, at, heading, phase, smoothstep(0.0, .85, speed), dist_sq)
 
 
 func _place(person: Walker, at: Vector3, along: Vector3, phase: float, gait: float, dist_sq: float) -> void:
 	var limit := CLOSE_EXIT if person.detailed else CLOSE_ENTER
-	person.detailed = dist_sq < limit * limit and _nearby.size() < Cast.POSE_CAPACITY
+	person.detailed = (dist_sq < limit * limit or person.reaction != null) and _nearby.size() < Cast.POSE_CAPACITY
 	if person.detailed:
 		person.at = at
 		person.heading = along
@@ -230,6 +236,11 @@ func finish_walkers(eye: Vector3, step_time: float) -> void:
 			at = _make_room(person, at, person.heading.cross(Vector3.UP), eye, space, step_time)
 		var pose := _transform(person, at, person.heading)
 		var contact := floori(person.stride_phase / PI)
+		if person.reaction and person.reaction.take_landing() and budget > 0 and person.eye_distance_sq < 144.0:
+			var host := get_parent_node_3d()
+			if host:
+				Sounds.nearby(host, host.to_local(to_global(at)), "land" + str(person.index % 3), Steps.LAND_DB, 12.0)
+				budget -= 1
 		if audible and budget > 0 and person.eye_distance_sq < 64.0 and person.gait > .38 and contact == person.last_contact + 1 and person.last_contact >= 0:
 			var style := Steps.surface(self, to_global(at))
 			if style in ["brick", "stone", "concrete"]:
@@ -239,7 +250,9 @@ func finish_walkers(eye: Vector3, step_time: float) -> void:
 			Sounds.nearby(host, host.to_local(to_global(at)), id, Steps.PASSER_DB, 8.0)
 			budget -= 1
 		person.last_contact = contact
-		_pose_walker(person, pose, person.stride_phase, person.gait, space, person.eye_distance_sq < 625.0)
+		_pose_walker(person, pose, person.stride_phase, person.gait, space, not person.reaction and person.eye_distance_sq < 625.0)
+		if person.reaction:
+			person.reaction.pose(_batches, global_transform * pose, space, pose)
 		_batches.draw(person, pose, person.stride_phase, person.gait, true, true)
 	_batches.finish()
 
@@ -310,7 +323,7 @@ func _pose_walker(person: Walker, pose: Transform3D, phase: float, gait: float,
 		var ankle_rest := Vector3(side * 0.09, 0.105, 0.018)
 		var hip := pelvis + hip_rotation * (hip_rest - HIP_REST)
 		var ankle := ankle_positions[i]
-		var knee := _bend(hip, ankle, Vector3(side * 0.065, 0, -1), 0.407, 0.397)
+		var knee := Cast.bend(hip, ankle, Vector3(side * 0.065, 0, -1), 0.407, 0.397)
 		var leg := 7 + i * 3
 		_bone_segment(row, leg, hip_rest, knee_rest, hip, knee)
 		_bone_segment(row, leg + 1, knee_rest, ankle_rest, knee, ankle)
@@ -338,7 +351,7 @@ func _pose_walker(person: Walker, pose: Transform3D, phase: float, gait: float,
 		if person.idle or person.seated:
 			var reach := hand - shoulder
 			hand = shoulder + reach.limit_length(0.498)
-			elbow = _bend(shoulder, hand, Vector3(side * 0.53, -0.85, 0.55), 0.256, 0.248)
+			elbow = Cast.bend(shoulder, hand, Vector3(side * 0.53, -0.85, 0.55), 0.256, 0.248)
 		var arm := 3 + i * 2
 		_bone_segment(row, arm, shoulder_rest, elbow_rest, shoulder, elbow)
 		_bone_segment(row, arm + 1, elbow_rest, hand_rest, elbow, hand)
@@ -358,15 +371,6 @@ func _pose_walker(person: Walker, pose: Transform3D, phase: float, gait: float,
 func _bone_segment(row: int, joint_id: int, a: Vector3, b: Vector3, start: Vector3, end: Vector3) -> void:
 	var turn := Quaternion((b - a).normalized(), (end - start).normalized())
 	_batches.joint(row, joint_id, a, start, turn)
-
-
-static func _bend(start: Vector3, end: Vector3, hint: Vector3, upper: float, lower: float) -> Vector3:
-	var vector := end - start
-	var length := maxf(vector.length(), 0.001)
-	var axis := vector / length
-	var projected := clampf((upper * upper - lower * lower + length * length) / (2.0 * length), 0.0, upper)
-	var offset := sqrt(maxf(0.0, upper * upper - projected * projected))
-	return start + axis * projected + (hint - axis * hint.dot(axis)).normalized() * offset
 
 
 static func _shoe_angle(cycle: float) -> float:

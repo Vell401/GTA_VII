@@ -5,6 +5,7 @@ signal piloting_changed(active: bool)
 const View := preload("res://scripts/game/player/view.gd")
 const Avatar := preload("res://scripts/game/player/avatar.gd")
 const Access := preload("res://scripts/game/player/access.gd")
+const Reaction := preload("res://scripts/life/reaction.gd")
 const Sounds := preload("res://scripts/audio/sounds.gd")
 const WALK := 2.0
 const RUN := 6.0
@@ -24,6 +25,8 @@ var enabled := true:
 
 var _capsule := CollisionShape3D.new()
 var _avatar := Avatar.new()
+var _reaction := Reaction.new()
+var _pushing_body := 0
 var _access: Access
 var _door := 0
 var _use := false
@@ -42,6 +45,9 @@ func _ready() -> void:
 	collision_mask = 1 | 2
 	floor_max_angle = deg_to_rad(48)
 	floor_snap_length = 0.29
+	# Keep even a small tangent on an oblique approach. move_and_slide
+	# still removes the inward velocity at each wall of an inside corner.
+	wall_min_slide_angle = 0.0
 	var capsule := CapsuleShape3D.new()
 	capsule.radius = 0.36
 	capsule.height = 1.80
@@ -113,6 +119,8 @@ func _leave_seat() -> void:
 
 func _clear_motion() -> void:
 	velocity = Vector3.ZERO
+	_reaction = Reaction.new()
+	_pushing_body = 0
 	_grounded = false
 	_grace = 0.0
 	_jump = 0.0
@@ -122,7 +130,7 @@ func _clear_motion() -> void:
 
 
 func try_enter() -> bool:
-	if is_instance_valid(vehicle) or not _grounded:
+	if is_instance_valid(vehicle) or not _grounded or _reaction.locked:
 		return false
 	var found := _access.nearest()
 	if found.is_empty() or not board(found.vehicle):
@@ -166,7 +174,7 @@ func toggle_view() -> void:
 		vehicle.set_first_person(first_person)
 		camera.take_seat(vehicle, first_person)
 	else:
-		camera.follow(global_position, first_person, 0.0)
+		_follow_on_foot(0.0)
 		_update_visibility()
 
 
@@ -186,14 +194,14 @@ func _use_door() -> void:
 	if is_instance_valid(vehicle):
 		if _can_operate(vehicle, _door):
 			vehicle.toggle_door()
-	elif _grounded:
+	elif _grounded and not _reaction.locked:
 		var found := _access.nearest()
 		if not found.is_empty() and _can_operate(found.vehicle, found.door):
 			found.vehicle.toggle_door()
 
 
 func hint() -> String:
-	if not enabled:
+	if not enabled or _reaction.locked:
 		return ""
 	if is_instance_valid(vehicle):
 		if not Access.stopped(vehicle):
@@ -230,7 +238,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_V:
 				toggle_view()
 			KEY_SPACE:
-				if not is_instance_valid(vehicle):
+				if not is_instance_valid(vehicle) and not _reaction.locked:
 					_jump = 0.13
 			_:
 				return
@@ -297,21 +305,83 @@ func _physics_process(delta: float) -> void:
 		_move(direction, Input.is_physical_key_pressed(KEY_SHIFT), delta)
 
 
+## CityMotion participants have no physics body. Their separation step
+## must sweep the same capsule as walking, including at a blocked corner.
+func push_pedestrian(displacement: Vector3) -> Vector3:
+	if not enabled or _capsule.disabled:
+		return Vector3.ZERO
+	var start := global_position
+	var remaining := displacement.slide(Vector3.UP)
+	for attempt in 3:
+		if remaining.is_zero_approx():
+			break
+		var contact := move_and_collide(remaining)
+		if not contact:
+			break
+		var normal := contact.get_normal()
+		if normal.y < cos(floor_max_angle):
+			normal = normal.slide(Vector3.UP).normalized()
+		remaining = contact.get_remainder().slide(normal)
+	return global_position - start
+
+
+func receive_traffic_impulse(delta_v: Vector3) -> void:
+	if not enabled or _capsule.disabled:
+		return
+	var kick := delta_v.slide(Vector3.UP)
+	_reaction.hit(kick)
+	if _reaction.locked:
+		_jump = 0.0
+	var horizontal := (velocity.slide(Vector3.UP) + kick).limit_length(12.0)
+	velocity = horizontal + Vector3.UP * velocity.y
+
+
+func _vehicle_contact() -> void:
+	# Godot can report a moving hull once per slide and once per shape.
+	# Transfer only its strongest incoming normal speed on first contact.
+	var source := 0
+	var impulse := Vector3.ZERO
+	if is_on_wall():
+		for i in get_slide_collision_count():
+			var hit := get_slide_collision(i)
+			for j in hit.get_collision_count():
+				if not hit.get_collider(j) is RigidBody3D or absf(hit.get_normal(j).y) > .67:
+					continue
+				var normal := hit.get_normal(j).slide(Vector3.UP).normalized()
+				var closing := hit.get_collider_velocity(j).dot(normal)
+				if closing > maxf(.45, impulse.length()):
+					source = hit.get_collider_id(j)
+					impulse = normal * closing
+	if source and source != _pushing_body:
+		var normal := impulse.normalized()
+		var gain := impulse.length() - velocity.dot(normal)
+		if gain > 0.0:
+			receive_traffic_impulse(normal * gain)
+	_pushing_body = source
+
+
 func _move(direction: Vector3, running: bool, delta: float) -> void:
+	_reaction.advance(delta)
 	var before := global_position
 	var flat := Vector3(velocity.x, 0.0, velocity.z)
 	var acceleration := 19.0 if _grounded else 6.5
 	if direction.is_zero_approx() and _grounded:
 		acceleration = 24.0
+	if _reaction.locked:
+		direction = Vector3.ZERO
+		acceleration = 6.0 + 1.65 * flat.length() if _grounded else 1.5
+	elif _reaction.active:
+		acceleration = lerpf(5.5, acceleration, smoothstep(.1, .32, _reaction.age))
 	flat = flat.move_toward(direction * (RUN if running else WALK), acceleration * delta)
 	velocity = flat + Vector3.UP * maxf(-48.0, velocity.y - 21.0 * delta)
 	if _jump > 0.0 and _grace > 0.0:
 		velocity.y = 6.1
 		_jump = 0.0
 		_grace = 0.0
-	elif _grounded and not flat.is_zero_approx():
+	elif _grounded and not _reaction.locked and not flat.is_zero_approx():
 		_step_up(flat * delta)
 	move_and_slide()
+	_vehicle_contact()
 	var motion := (global_position - before) / delta
 	if _grounded and is_on_floor():
 		_step_offset = clampf(_step_offset + before.y - global_position.y, -STEP, STEP)
@@ -319,9 +389,14 @@ func _move(direction: Vector3, running: bool, delta: float) -> void:
 	_grounded = is_on_floor()
 	_grace = 0.085 if _grounded else maxf(0.0, _grace - delta)
 	_jump = maxf(0.0, _jump - delta)
-	_avatar.animate(motion, _grounded, delta)
-	camera.follow(global_position + Vector3.UP * _step_offset, first_person, delta)
+	_avatar.animate(motion, _grounded, delta, _reaction)
+	_follow_on_foot(delta)
 	_update_visibility()
+
+
+func _follow_on_foot(delta: float) -> void:
+	var dip := _reaction.eye_drop() * (1.0 if first_person else .47)
+	camera.follow(global_position + Vector3.UP * (_step_offset - dip), first_person, delta)
 
 
 func _step_up(motion: Vector3) -> void:
