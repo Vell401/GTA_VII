@@ -30,6 +30,35 @@ var _sweep_start := 0
 var _sweep: Node
 
 
+## High FPS can still repeat a camera pose if it only advances at 60 Hz.
+## Observe the meshes submitted for drawing, not the physical hitbox.
+class DriveFrames:
+	var car: Session.Fleet.Car
+	var camera: Camera3D
+	var previous_eye := Vector3.INF
+	var previous_body := Vector3.INF
+	var pairs := 0
+	var camera_repeats := 0
+	var body_repeats := 0
+
+	func _init(vehicle: Session.Fleet.Car, view: Camera3D) -> void:
+		car = vehicle
+		camera = view
+
+	func sample() -> void:
+		if not is_instance_valid(car) or not is_instance_valid(camera) or car.speed_kmh() <= 20.0:
+			previous_eye = Vector3.INF
+			return
+		var eye := camera.global_position
+		var body := car._rig._body.global_position
+		if previous_eye.is_finite():
+			pairs += 1
+			camera_repeats += int(eye == previous_eye)
+			body_repeats += int(body == previous_body)
+		previous_eye = eye
+		previous_body = body
+
+
 func _initialize() -> void:
 	_trace = "--trace" in OS.get_cmdline_user_args()
 	physics_frame.connect(_tick)
@@ -232,6 +261,7 @@ func _travel(game: Session, driving: bool, braking := false) -> bool:
 	for tick in 45:
 		await physics_frame
 	var subject: Node3D = game.player.vehicle if driving else game.player
+	var poses := DriveFrames.new(subject, game.player.camera) if driving and _trace else null
 	var start := subject.global_position
 	var marks := game.district.get_node_or_null(^"SkidMarks") as MultiMeshInstance3D
 	var initial_segments := marks.multimesh.visible_instance_count if marks and marks.multimesh else 0
@@ -249,6 +279,7 @@ func _travel(game: Session, driving: bool, braking := false) -> bool:
 		await process_frame
 		launch_at = Time.get_ticks_usec()
 	Input.parse_input_event(key)
+	Input.flush_buffered_events()
 	var brake := InputEventKey.new()
 	brake.keycode = KEY_SPACE
 	brake.physical_keycode = KEY_SPACE
@@ -263,21 +294,25 @@ func _travel(game: Session, driving: bool, braking := false) -> bool:
 			key.pressed = not brake.pressed
 			Input.parse_input_event(key)
 			Input.parse_input_event(brake)
+			Input.flush_buffered_events()
 		else:
 			# This automated session bypasses the normal focus-loss pause.
 			# The OS may still release the synthetic key when a window opens.
 			var held := key if key.pressed else brake
 			if not Input.is_physical_key_pressed(held.physical_keycode):
-				Input.parse_input_event(held)
+				# Several catch-up ticks can fall in the same display frame.
+				Input.parse_input_event(held.duplicate())
+				Input.flush_buffered_events()
 				restores[0] += 1
 	physics_frame.connect(manoeuvre)
-	await _measure("brake" if braking else ("drive" if driving else "walk"), root, launch_at)
+	await _measure("brake" if braking else ("drive" if driving else "walk"), root, launch_at, poses)
 	physics_frame.disconnect(manoeuvre)
 	if braking:
 		brake.pressed = false
 		Input.parse_input_event(brake)
 	key.pressed = false
 	Input.parse_input_event(key)
+	Input.flush_buffered_events()
 	game.ui.minimap._chart.draw.disconnect(count_draw)
 	if paused or not is_instance_valid(subject):
 		return false
@@ -288,6 +323,10 @@ func _travel(game: Session, driving: bool, braking := false) -> bool:
 		if game.player.vehicle != subject:
 			return false
 		result.speed_kmh = game.player.vehicle.speed_kmh()
+		if poses:
+			result.moving_pairs = poses.pairs
+			result.camera_repeats = poses.camera_repeats
+			result.body_repeats = poses.body_repeats
 		if marks and marks.multimesh:
 			result.tyre_segments = marks.multimesh.visible_instance_count
 		if braking:
@@ -299,7 +338,7 @@ func _travel(game: Session, driving: bool, braking := false) -> bool:
 	return distance > 1.0 and not game.player.vehicle
 
 
-func _measure(label: String, target: Viewport = root, launch_at := 0) -> void:
+func _measure(label: String, target: Viewport = root, launch_at := 0, poses: DriveFrames = null) -> void:
 	var viewport := target.get_viewport_rid()
 	RenderingServer.viewport_set_measure_render_time(viewport, true)
 	var warm_ms := 0
@@ -325,6 +364,8 @@ func _measure(label: String, target: Viewport = root, launch_at := 0) -> void:
 	if launch_at:
 		duration += WARMUP_US
 	var launch_frames := 0
+	if poses:
+		RenderingServer.frame_pre_draw.connect(poses.sample)
 	while last - start < duration or times.size() < 30:
 		await process_frame
 		var now := Time.get_ticks_usec()
@@ -345,6 +386,8 @@ func _measure(label: String, target: Viewport = root, launch_at := 0) -> void:
 		if times.size() % 10 == 0:
 			cpu.append(RenderingServer.viewport_get_measured_render_time_cpu(viewport))
 			gpu.append(RenderingServer.viewport_get_measured_render_time_gpu(viewport))
+	if poses:
+		RenderingServer.frame_pre_draw.disconnect(poses.sample)
 	var late := 0
 	var late_with_physics := 0
 	var physics_frames := 0

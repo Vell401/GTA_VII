@@ -12,6 +12,8 @@ var _close := 0
 var _far := 0
 var _changes := 0
 var _boundary := 0
+var _previous: Dictionary[Actor, Vector3] = {}
+var _interpolated := 0
 
 
 func _error(message: String) -> void:
@@ -40,6 +42,11 @@ func verify(motion: Motion, camera: Camera3D, label: String) -> bool:
 	var original := camera.global_transform
 	var last := target.detailed
 	var forward := target.forward.slide(Vector3.UP).normalized()
+	var tree := motion.get_tree()
+	var record := _before_tick.bind(motion)
+	tree.physics_frame.connect(record)
+	await tree.physics_frame
+	await tree.process_frame
 	# Include a few metres of camera elevation while keeping the range at
 	# street level. The tracking vehicle moves normally throughout the run.
 	const FRAMES := 180
@@ -62,13 +69,36 @@ func verify(motion: Motion, camera: Camera3D, label: String) -> bool:
 		if i >= 80 and i < 140 and target.presented:
 			_boundary += 1
 		await motion.get_tree().process_frame
+	tree.physics_frame.disconnect(record)
 	camera.global_transform = original
 	if not _close or not _far or _changes < 5 or _boundary != 60:
 		_error("Travel did not exercise both LODs and the full boundary sweep")
 	print("ISLAND_TRAFFIC ", JSON.stringify({"view": label, "frames": FRAMES,
 			"body_samples": _bodies, "near": _close, "far": _far, "lod_transitions": _changes,
-			"boundary_present": _boundary, "errors": _errors}))
+			"boundary_present": _boundary, "interpolated": _interpolated, "errors": _errors}))
 	return _errors.is_empty()
+
+
+## Independently capture the start of the actual simulation step. Slot
+## indices cannot identify a car across admissions or detail switches.
+func _before_tick(motion: Motion) -> void:
+	_previous.clear()
+	for actor in motion.actors:
+		if actor.active and actor.presented and actor.mode in Actor.ROAD_VEHICLES:
+			_previous[actor] = actor.at
+
+
+func _expected_position(fleet: Motion.Fleet, actor: Actor) -> Vector3:
+	var sample: Motion.Fleet.Sample = fleet._samples[actor]
+	if sample.after.origin.distance_squared_to(actor.at) > .0001:
+		_error("Stale physical position for %s" % actor.id)
+	if not sample.continuous:
+		return actor.at
+	if not _previous.has(actor) or sample.before.origin.distance_squared_to(_previous[actor]) > .0001:
+		_error("Wrong previous position for %s" % actor.id)
+		return actor.at
+	_interpolated += 1
+	return _previous[actor].lerp(actor.at, clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0))
 
 
 func _check_fleet(motion: Motion) -> void:
@@ -89,7 +119,8 @@ func _check_fleet(motion: Motion) -> void:
 				var pose := mesh.get_instance_transform(j)
 				if seen.has(actor) or not actor.active or not actor.presented or actor.detailed != (batch == model.body):
 					_error("Duplicate or stale body for %s" % actor.id)
-				if pose.origin.distance_squared_to(actor.at) > .0001 or not box.encloses(pose * mesh.mesh.get_aabb()):
+				var expected := _expected_position(motion._fleet, actor)
+				if pose.origin.distance_squared_to(expected) > .0001 or not box.encloses(pose * mesh.mesh.get_aabb()):
 					_error("Body outside its assigned pose or AABB for %s" % actor.id)
 				seen[actor] = true
 				_bodies += 1

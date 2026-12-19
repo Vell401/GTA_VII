@@ -71,6 +71,8 @@ func _stop_preview() -> void:
 
 
 func _notification(what: int) -> void:
+	if what in [NOTIFICATION_DISABLED, NOTIFICATION_PAUSED, NOTIFICATION_EXIT_TREE] and is_instance_valid(_fleet):
+		_fleet.reset_samples()
 	if what == NOTIFICATION_EXIT_TREE:
 		_stop_preview()
 	elif _prediction and (what == NOTIFICATION_DISABLED or what == NOTIFICATION_PAUSED):
@@ -339,7 +341,9 @@ func _physics_process(delta: float) -> void:
 		_view()
 	else:
 		_step(delta, now)
-	_draw(delta)
+	var live := Engine.is_in_physics_frame() and is_processing() and not is_physics_interpolated_and_enabled() \
+			and is_instance_valid(_camera) and _camera.is_inside_tree()
+	_draw(delta, Engine.get_physics_frames() if live else -1)
 	if _contacts or is_instance_valid(_editor_walkers):
 		_prepare_delta = delta
 
@@ -360,23 +364,22 @@ func _process(_delta: float) -> void:
 			var frame := _contacts._frame if _contacts else -1
 			_prediction.schedule(actors, crowd, _prepare_delta, Time.get_ticks_msec(), frame)
 		_prepare_delta = 0.0
-	if _eye.distance_squared_to(to_local(_camera.global_position)) < .25:
-		return
-	_view()
 	var changed := false
-	for actor in actors:
-		if actor.mode in Actor.ROAD_VEHICLES:
-			if _present_vehicle(actor, _eye.distance_squared_to(actor.at), 0.0):
-				changed = true
-	if changed:
-		_fleet.finish()
+	if _eye.distance_squared_to(to_local(_camera.global_position)) >= .25:
+		_view()
+		for actor in actors:
+			if actor.mode in Actor.ROAD_VEHICLES:
+				if _present_vehicle(actor, _eye.distance_squared_to(actor.at), 0.0):
+					changed = true
+	if _fleet:
+		_fleet.present(clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0), changed)
 
 
-func _present_vehicle(actor: Actor, dist_sq: float, delta: float) -> bool:
+func _present_vehicle(actor: Actor, dist_sq: float, delta: float, frame := -1) -> bool:
 	var was_visible := actor.presented
 	var was_detailed := actor.detailed
 	if actor.active and _in_range(actor, dist_sq):
-		_fleet.draw(actor, dist_sq, delta)
+		_fleet.draw(actor, dist_sq, delta, frame)
 		actor.presented = true
 	elif actor.presented:
 		_fleet.retire(actor)
@@ -421,7 +424,7 @@ func _advance(delta: float, msec: int, prepared: MotionStep = null) -> void:
 		_contacts.solve(self, delta)
 
 
-func _draw(delta: float) -> void:
+func _draw(delta: float, frame := -1) -> void:
 	if _contacts and _contacts.promenade:
 		_contacts.promenade._draw_people(delta)
 	if _crowd:
@@ -430,7 +433,7 @@ func _draw(delta: float) -> void:
 	for actor in actors:
 		var dist_sq := _eye.distance_squared_to(actor.at)
 		if actor.mode in Actor.ROAD_VEHICLES:
-			_present_vehicle(actor, dist_sq, delta)
+			_present_vehicle(actor, dist_sq, delta, frame)
 			continue
 		if actor.mode == "walk":
 			index += 1
@@ -450,7 +453,10 @@ func _draw(delta: float) -> void:
 				_trains[actor].follow(actor)
 		actor.presented = true
 	if _fleet:
-		_fleet.finish()
+		if frame >= 0:
+			_fleet.pending = true
+		else:
+			_fleet.finish()
 	if _crowd:
 		_crowd.finish_walkers(_eye, delta)
 

@@ -46,6 +46,13 @@ class Batch:
 		mesh.set_instance_custom_data(used, data)
 		used += 1
 
+	func move(slot: int, pose: Transform3D) -> void:
+		var box := pose * _local
+		if not mesh.custom_aabb.encloses(box):
+			_bounds = _bounds.merge(box)
+			mesh.custom_aabb = _bounds.grow(1.0)
+		mesh.set_instance_transform(slot, pose)
+
 	func finish() -> void:
 		# Cover the new positions before exposing newly filled slots. Leave
 		# space for motion near a wall or the edge of an occlusion tile.
@@ -74,6 +81,91 @@ class Model:
 		distant = Batch.new(parent, id + "_Distant", spec.distant, count, finish)
 
 
+## Consecutive solved poses belong to an actor. A slot may be reassigned
+## between ticks whenever a vehicle is admitted, retired or changes LOD.
+class Sample:
+	var model: Model
+	var batch: Batch
+	var slot: int
+	var wheel: int
+	var before := Transform3D.IDENTITY
+	var after := Transform3D.IDENTITY
+	var start_metres := 0.0
+	var end_metres := 0.0
+	var start_along := 0.0
+	var end_along := 0.0
+	var start_steer := 0.0
+	var end_steer := 0.0
+	var steered := false
+	var was_steered := false
+	var radius := 0.0
+	var speed := 0.0
+	var tick := -1
+	var continuous := false
+
+	func reset() -> void:
+		tick = -1
+		continuous = false
+		steered = false
+
+	func capture(actor: Actor, delta: float, frame: int) -> void:
+		before = after
+		after = Transform3D(Basis.looking_at(actor.forward), actor.at)
+		start_metres = end_metres
+		end_metres = actor.metres
+		start_along = end_along
+		end_along = actor.along
+		start_steer = end_steer
+		was_steered = steered
+		steered = false
+		# A collision correction or teleport is not rolling travel.
+		var distance := before.origin.distance_to(after.origin)
+		continuous = tick >= 0 and frame == tick + 1 and end_metres >= start_metres \
+				and distance < .04 + maxf(actor.speed, speed) * delta * 1.15 \
+				and absf(distance - (end_metres - start_metres)) < .003 \
+				and before.basis.z.dot(after.basis.z) > .98 and before != after
+		speed = actor.speed
+		tick = frame
+
+	static func _steer(actor: Actor, along: float, forward: Vector3) -> float:
+		var ahead := actor.path.heading(along + 2.5, 1.0)
+		return clampf(forward.signed_angle_to(ahead, Vector3.UP), -.55, .55)
+
+	func bind(actor: Actor, group: Model, slots: Batch) -> void:
+		model = group
+		batch = slots
+		slot = slots.used
+		wheel = group.wheels.used if actor.detailed else -1
+		if wheel >= 0 and not steered:
+			if continuous and not was_steered:
+				start_steer = _steer(actor, start_along, -before.basis.z)
+			end_steer = _steer(actor, end_along, actor.forward)
+			steered = true
+
+	func write(weight: float, filling := false, data := Color()) -> void:
+		var pose := before.interpolate_with(after, weight) if continuous else after
+		if filling:
+			batch.put(pose, data)
+		else:
+			batch.move(slot, pose)
+		if wheel < 0:
+			return
+		var steer := lerpf(start_steer, end_steer, weight) if continuous else end_steer
+		var travel := lerpf(start_metres, end_metres, weight) if continuous else end_metres
+		var roll := Basis(Vector3.RIGHT, -travel / radius)
+		var front := Basis(Vector3.UP, steer) * roll
+		for i in model.mounts.size():
+			var mount := model.mounts[i]
+			var tyre := pose * Transform3D(front if mount.z < 0 else roll, mount)
+			if filling:
+				model.wheels.put(tyre, data)
+			else:
+				model.wheels.move(wheel + i, tyre)
+
+
+var pending := false
+var _samples: Dictionary[Actor, Sample] = {}
+var _moving: Array[Sample] = []
 var _models: Dictionary[String, Model] = {}
 var _capacity := {}
 var _paint: Dictionary[Actor, Color] = {}
@@ -93,6 +185,9 @@ func reserve(actor: Actor) -> void:
 		if choice < PAINTS.size():
 			paint = PAINTS[choice]
 	_paint[actor] = paint.srgb_to_linear()
+	var sample := Sample.new()
+	sample.radius = actor.model.radius
+	_samples[actor] = sample
 
 
 ## Reserve all slots before allocating the shared meshes. Their visible
@@ -104,6 +199,7 @@ func prepare() -> void:
 
 
 func retire(actor: Actor) -> void:
+	_samples[actor].reset()
 	var group := _models[actor.id]
 	if group.body:
 		var batch := group.body if actor.detailed else group.distant
@@ -111,12 +207,14 @@ func retire(actor: Actor) -> void:
 	actor.brake_light_left = 0.0
 
 
-func draw(actor: Actor, dist_sq: float, delta: float) -> void:
+func draw(actor: Actor, dist_sq: float, delta: float, frame := -1) -> void:
 	if not _models.has(actor.id):
 		prepare()
 	var group := _models[actor.id]
 	if not group.body:
 		return
+	if frame >= 0:
+		_samples[actor].capture(actor, delta, frame)
 	# Braking can pulse every other physics step in a slow queue. Light
 	# immediately and debounce only the release, independent of the model.
 	actor.brake_light_left = BRAKE_HOLD if actor.braking else maxf(0.0, actor.brake_light_left - delta)
@@ -128,32 +226,44 @@ func draw(actor: Actor, dist_sq: float, delta: float) -> void:
 	if actor.presented:
 		var old := group.body if actor.detailed else group.distant
 		old.remove(actor)
+	if not actor.presented and frame < 0:
+		_samples[actor].reset()
 	actor.detailed = detailed
 	var batch := group.body if detailed else group.distant
 	batch.actors.append(actor)
 
 
-func _wheels(group: Model, actor: Actor, pose: Transform3D, data: Color) -> void:
-	var ahead := actor.path.heading(actor.along + 2.5, 1.0)
-	var steering := clampf(actor.forward.signed_angle_to(ahead, Vector3.UP), -.55, .55)
-	var roll := actor.wheel_roll()
-	for mount in group.mounts:
-		var axle := Basis(Vector3.UP, steering) * roll if mount.z < 0 else roll
-		group.wheels.put(pose * Transform3D(axle, mount), data)
+func reset_samples() -> void:
+	for actor in _samples:
+		_samples[actor].reset()
+	_moving.clear()
 
 
-func finish() -> void:
+func present(fraction: float, changed := false) -> void:
+	if pending or changed:
+		finish(fraction)
+	else:
+		for sample in _moving:
+			sample.write(fraction)
+
+
+func finish(fraction := -1.0) -> void:
+	pending = false
+	_moving.clear()
 	for id in _models:
 		var group := _models[id]
 		if not group.body:
 			continue
 		for batch: Batch in [group.body, group.distant]:
 			for actor in batch.actors:
-				var pose := Transform3D(Basis.looking_at(actor.forward), actor.at)
 				var data := _paint[actor]
 				data.a = .75 if actor.brake_light_left > 0 else .65
-				batch.put(pose, data)
-				if actor.detailed:
-					_wheels(group, actor, pose, data)
+				var sample := _samples[actor]
+				if fraction < 0.0 or sample.tick < 0:
+					sample.capture(actor, 0.0, -1)
+				sample.bind(actor, group, batch)
+				sample.write(fraction, true, data)
+				if sample.continuous:
+					_moving.append(sample)
 			batch.finish()
 		group.wheels.finish()
