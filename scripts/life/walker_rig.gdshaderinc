@@ -3,6 +3,8 @@
 uniform sampler2D wardrobe : source_color, filter_nearest, repeat_disable;
 uniform sampler2D joint_poses : filter_nearest, repeat_disable;
 uniform bool distant = false;
+uniform bool portrait = false;
+uniform bool vary_head = false;
 uniform int design = 0;
 varying vec3 rest_point;
 varying vec3 pigment;
@@ -95,12 +97,12 @@ void pose_walker(inout vec3 p, inout vec3 n, vec2 weights, vec4 motion) {
 	int first = int(floor(packed));
 	int second = int(floor(weights.y*16.0));
 	float blend = clamp((fract(packed)-.12)/.46,0.0,1.0);
-	if ((first == 2 || second == 2) && p.y > 1.47) {
+	if (vary_head && (first == 2 || second == 2) && p.y > 1.443) {
 		vec3 character = 2.0*fract((motion.x+.5)*vec3(.618034,.278125,.413731))-1.0;
-		float jaw = 1.0 - smoothstep(1.502,1.611,p.y);
+		float jaw = 1.0 - smoothstep(1.475,1.584,p.y);
 		vec3 scale = vec3(1.0 + .072*character.x + .112*jaw*character.z,
 			1.0 + .061*character.y, 1.0 + .048*character.z);
-		p = (p-vec3(0,1.47,-.014))*scale + vec3(0,1.47,-.014);
+		p = (p-vec3(0,1.443,-.014))*scale + vec3(0,1.443,-.014);
 		n = normalize(n/scale);
 	}
 	vec3 point_a, normal_a;

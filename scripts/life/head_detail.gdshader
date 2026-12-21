@@ -16,7 +16,8 @@ void fragment() {
 	vec3 p=rest_point;
 	float lock=.5;
 	float highlights=0.0;
-	if (!distant && surface == 7) {
+	bool hair = surface == 7 || surface == 26 || surface == 27;
+	if (portrait && hair) {
 		float angle=atan(p.x-.007,-p.z-.007);
 		float seed=fract(identity*.219);
 		float part=angle*11.0+29.0*p.y+2.3*sin(7.0*p.y+angle+seed);
@@ -24,12 +25,13 @@ void fragment() {
 		float strand=part*5.7+.51*cos(part);
 		highlights=(1.0-smoothstep(.38,2.1,fwidth(strand)))*cos(strand);
 	}
-	float cut=surface == 7 ? 1.0 : 0.0;
-	float roots=1.0-smoothstep(1.635,1.745,p.y);
+	float cut=float(hair);
+	float roots=1.0-smoothstep(1.608,1.718,p.y);
 	ALBEDO=pigment*(1.0+cut*(-.05+.13*lock-.05*roots+.046*highlights));
-	ROUGHNESS=mix(.56,.59+.14*lock,cut);
+	ROUGHNESS=surface == 23 ? .3 : mix(.56,.55+.13*lock,cut);
+	METALLIC=surface == 23 ? .62 : 0.0;
 	SPECULAR=mix(.43,.34,cut);
-	RIM=.13*cut;
+	RIM=.10*cut;
 	RIM_TINT=.81;
 	float sky_facing=smoothstep(-.35,.8,(INV_VIEW_MATRIX*vec4(NORMAL,0.0)).y);
 	EMISSION=pigment*city_twilight*cut*(.010+.026*sky_facing)*vec3(.88,.96,1.08);

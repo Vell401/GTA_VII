@@ -140,7 +140,9 @@ static func _harbor(plan: Document) -> void:
 	_object(plan, "signal_pump", Vector3(-76, -0.035, 593), -0.1)
 	_object(plan, "harbor_cannery", Vector3(-29, -0.035, 592), 0.1)
 	_object(plan, "marlin_gantry", Vector3(48, -0.035, 591), -0.3)
-	plan.presentation.walkers.append({"points": [[-121, 0.14, 233], [121, 0.14, 233]], "count": 14, "lane": 0.5})
+	plan.presentation.walkers.append({"points": [[-121, 0.14, 233], [121, 0.14, 233]], "count": 12, "lane": 0.5})
+	plan.presentation.walkers.append({"points": [[-16, 0.14, 235], [47, 0.14, 235]],
+			"count": 2, "lane": 0.32, "workwear": true})
 
 
 static func _pave(plan: Document, frame: Basis, x1: float, z1: float, x2: float, z2: float, id: String) -> void:

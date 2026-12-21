@@ -29,18 +29,24 @@ class Contact extends Crowd:
 		person.activity = 1
 		person.phase = .7 if lea else 2.8
 		person.scale = .95 if lea else 1.05
-		person.width = .93 if lea else 1.06
-		person.look = 1 if lea else 0
-		person.outfit = person.look
-		person.haircut = 1 if lea else 2
-		person.hair = Color("#57332e") if lea else Color("#211d1e")
-		person.top = Color("#c14a36") if lea else Color("#28736f")
-		person.lower = Color("#283c50") if lea else Color("#a58259")
-		person.skin = Color("#bd7856") if lea else Color("#905639")
+		person.width = 1.0
+		person.wear(Cast.Look.LEA if lea else Cast.Look.NIKO)
 		_people.append(person)
 		_batches.setup(self, _people)
 		for batch: MultiMeshInstance3D in get_children():
 			batch.multimesh.custom_aabb = AABB(Vector3(-.8, -.1, -.8), Vector3(1.6, 2.3, 1.6))
+		# The record shop and clock arcade have deep overhangs. Keep the
+		# light fixed at the door, with no shadow pass or distant influence.
+		var entry := OmniLight3D.new()
+		entry.name = "DoorLight"
+		entry.position = Vector3(1.12 if lea else -1.32, 2.48, -1.13)
+		entry.light_color = Color("#ffcf9c")
+		entry.light_energy = 1.6 if lea else 2.7
+		entry.omni_range = 3.9
+		entry.distance_fade_enabled = true
+		entry.distance_fade_begin = 9.
+		entry.distance_fade_length = 5.
+		add_child(entry)
 		_body.collision_mask = 0
 		_body.collision_layer = 0
 		add_child(_body)
@@ -98,7 +104,10 @@ class Contact extends Crowd:
 		super(person, pose, phase, gait, space, check_floor)
 		var weight := smoothstep(0, .38, _gesture) * (1.0 - smoothstep(1.02, GREETING, _gesture))
 		var nod := -.12 * sin(_gesture * 8.0) * weight
-		var look := Quaternion(Vector3.UP, _gaze) * Quaternion(Vector3.RIGHT, nod)
+		var breath := sin(_time*1.14 + person.phase)
+		var pitch := (.095 if _lea else -.02) + .012 * breath
+		var look := Quaternion(Vector3.UP, _gaze) * Quaternion(Vector3.RIGHT, nod + pitch)
+		look *= Quaternion(Vector3.FORWARD, .025 * breath + (.047 if _lea else -.026))
 		_batches.blend_joint(2, HEAD_REST, _batches.posed_point(2, HEAD_REST), look, .88)
 		if weight == 0.0:
 			return

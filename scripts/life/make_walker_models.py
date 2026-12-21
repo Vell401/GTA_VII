@@ -2,7 +2,7 @@
 
 The UV channels carry fabric/skin regions and two joint weights. All vertices,
 faces, tailoring, haircuts and accessories are constructed here from original
-profiles. Run with Python and NumPy from any directory to rebuild the glTF.
+profiles. Run with Python, NumPy and Pillow to rebuild the GLB and shared print atlas.
 """
 import json
 import math
@@ -169,82 +169,10 @@ def face_z(x, y, backwards=False):
     return -.014 - front*gain - relief*gain
 
 
-def face_line(mesh, xy, radii, slot, shade=1, lift=.0015):
-    mesh.stroke([(x,y,face_z(x,y)-lift) for x,y in xy],radii,slot,skin(HEAD),shade,6)
-
-
-def head(mesh, detailed):
-    solid = skin(HEAD)
-    rows = FACE if detailed else FACE[[0,2,4,7,10,13,16,19]]
-    facets = 54 if detailed else 12
-    mesh.patch([[(width*sin(a), y, face_z(width*sin(a),y,cos(a)<0))
-                 for a in np.linspace(0,TAU,facets,endpoint=False)] for y,width,_,_ in rows],
-               SKIN,solid,wrap=True)
-    mesh.profile([(1.366,0,.001,.083,.061),(1.412,0,0,.057,.050),
-                  (1.478,0,-.013,.048,.045),(1.531,0,-.013,.053,.054)],SKIN,
-                 lambda p:skin(CHEST,HEAD,smooth(1.405,1.503,p[1])),16 if detailed else 8)
-    if not detailed:
-        return
-    for s in [-1,1]:
-        mesh.oval((s*.086,1.584,.002),(.012,.026,.018),SKIN,solid,.87)
-        ear=[(s*.095,1.570,.001),(s*.097,1.580,-.008),(s*.097,1.599,-.006),
-             (s*.095,1.603,.005),(s*.095,1.590,.010),(s*.095,1.581,.005)]
-        mesh.stroke(ear,[.001,.0035,.0039,.0038,.0028,.001],SKIN,solid,1.0)
-        mesh.oval((s*.094,1.585,.001),(.003,.010,.007),LIP,solid,.77)
-        # Almond-shaped whites, irises under the upper lid, upper lashes and a
-        # lower waterline. The eye follows the curved socket out to both canthi.
-        eye_x, eye_y = .0375*s, 1.605
-        u=np.linspace(-1,1,13)
-        def eye_coord(t, rim):
-            x = eye_x+s*t*.020
-            y = eye_y + t*.0028 + rim * (.0079 if rim>0 else .0051)*max(0,1-t*t)
-            return x,y
-        mesh.patch([[(x,y,face_z(x,y)-.0024-.0023*(1-t*t)) for t in u
-                    for x,y in [eye_coord(t, r)]] for r in [-1,0,1]],IVORY,solid,
-                   reverse=s<0)
-        for rad, slot, offset in [(.0087,IRIS,.0064),(.0044,LASH,.0071)]:
-            t=np.linspace(0,TAU,18,endpoint=False)
-            rings=[]
-            for radius in [.01,1]:
-                row=[]
-                for a in t:
-                    x=eye_x+rad*radius*cos(a)
-                    y=eye_y+.0012+rad*.87*radius*sin(a)
-                    row.append((x,y,face_z(x,y)-offset))
-                rings.append(row)
-            mesh.patch(rings,slot,solid,wrap=True,reverse=True)
-        x,y=eye_x-.002,eye_y+.0037
-        mesh.oval((x,y,face_z(x,y)-.0080),(.0011,.0011,.0006),GLINT,solid,1,7)
-        for upper in [-1,1]:
-            xy=[eye_coord(t,upper) for t in u]
-            face_line(mesh,xy,[.00045 + (.0019 if upper>0 else .00048)*(1-t*t) for t in u],
-                      LASH if upper>0 else LIP, .84, .0066 if upper>0 else .0043)
-        xy=[(s*x,y) for x,y in [( .015,1.627),(.022,1.630),(.036,1.634),(.046,1.633),(.057,1.628),(.063,1.625)]]
-        face_line(mesh,xy,[.0015,.0031,.0039,.0034,.0020,.0004],BROW,.79,.0025)
-        xy=[(s*x,y) for x,y in [(.007,1.575),(.010,1.5732),(.013,1.573),(.017,1.575)]]
-        face_line(mesh,xy,[.0004,.0014,.0012,.0003],FRECKLE,.68,.0016)
-    mouth=[(-.024,1.539),(-.016,1.5394),(-.007,1.5412),(0,1.5396),
-           (.007,1.5413),(.016,1.5396),(.024,1.539)]
-    face_line(mesh,mouth,[.0004,.0018,.0028,.0017,.0027,.0017,.0004],LIP,.92,.0016)
-    face_line(mesh,[(-.021,1.538),(-.011,1.5358),(0,1.5348),(.011,1.536),(.021,1.538)],
-              [.0003,.0021,.0027,.0021,.0003],LIP,1,.002)
-    face_line(mesh,[(-.021,1.539),(-.008,1.5382),(0,1.5379),(.013,1.5384),(.022,1.539)],
-              [.0002,.00085,.0008,.0007,.0002],FRECKLE,.66,.0038)
-
-
-def hairstyle(style, detailed):
-    mesh=Mesh(("Hair" if detailed else "FarHair")+str(style))
+def hairstyle(style, detail):
+    mesh=Mesh(PREFIX[detail]+"Hair"+str(style))
+    detailed=detail==2
     solid=skin(HEAD)
-    if style==4:
-        mesh.profile([(1.622,0,-.013,.107,.120),(1.645,0,-.022,.120,.144),
-            (1.651,0,-.022,.119,.146),(1.65,0,-.008,.105,.118),(1.692,0,-.004,.100,.117),
-            (1.729,0,-.003,.082,.094),(1.747,0,-.002,.048,.050),(1.750,0,0,.006,.008)],
-            HAT,solid,24 if detailed else 12)
-        if detailed:
-            for x in [-.028,0,.028]:
-                mesh.stroke([(x,1.714,-.082),(x,1.742,-.035),(x,1.750,.012),(x,1.738,.068)],
-                            [.002,.004,.004,.0015],HAT,solid,.93)
-        return mesh
     def hair_point(a,t, extra=0):
         front=(1+cos(a))*.5
         ear=abs(sin(a))
@@ -279,9 +207,9 @@ def hairstyle(style, detailed):
                 skin_z=face_z(p[0],p[1],cos(a)<0)
                 p[2]=min(p[2],skin_z-.005) if cos(a)>0 else max(p[2],skin_z+.004)
         return p
-    slices=44 if detailed else 12
+    slices=(12,24,44)[detail]
     mesh.patch([[hair_point(a,t) for a in np.linspace(0,TAU,slices,endpoint=False)]
-                for t in np.linspace(1,0,10 if detailed else 5)],HAIR,solid,wrap=True)
+                for t in np.linspace(1,0,(5,8,10)[detail])],HAIR,solid,wrap=True)
     if detailed:
         # Overlapping tapered locks run diagonally across the part, then turn
         # around each temple. Short, bobbed, textured and tied cuts end differently.
@@ -312,12 +240,13 @@ def hairstyle(style, detailed):
                   (q*1.6+.014,1.53,.152),(q+.025,1.466,.145),(q*.7+.033,1.42+.013*cos(a),.124)]
             mesh.stroke(path,[.010,.023,.027,.023,.018,.002],HAIR,solid,.86+.10*cos(a),8)
         mesh.oval((0,1.624,.104),(.038,.024,.025),TRIM,solid,.86)
+    mesh.pos = np.asarray(mesh.pos) - [0, .027, 0]
     return mesh
 
 
 def sleeves_and_hands(mesh,s,style,detail):
     bones=lambda p:arm_skin(s,p[1])
-    n=18 if detail else 8
+    n=18 if detail else (12 if mesh.name.startswith("Mid") else 8)
     def rings(rows):
         return [(y,s*x,z,rx,rz) for y,x,z,rx,rz in rows]
     forearm=[(.880,.286,-.025,.030,.029),(.908,.285,-.020,.030,.028),
@@ -362,7 +291,7 @@ def sleeves_and_hands(mesh,s,style,detail):
 
 
 def bottoms(mesh,s,style,detail):
-    n=20 if detail else 8
+    n=20 if detail else (12 if mesh.name.startswith("Mid") else 8)
     bones=lambda p:leg_skin(s,p[1])
     def leg(rows):
         return [(y,s*x,z,rx,rz) for y,x,z,rx,rz in rows]
@@ -433,7 +362,7 @@ def bottoms(mesh,s,style,detail):
 
 def torso(mesh,style,detail):
     bones=lambda p:body_skin(p[1])
-    n=32 if detail else 12
+    n=32 if detail else (20 if mesh.name.startswith("Mid") else 12)
     row=[(.870,.142,.113),(.897,.155,.122),(.935,.155,.122),(.981,.141,.111),
          (1.028,.132,.107),(1.095,.138,.105),(1.162,.154,.122),(1.220,.170,.130),
          (1.272,.178,.128),(1.323,.185,.115),(1.357,.193,.094),
@@ -511,14 +440,55 @@ def torso(mesh,style,detail):
         mesh.oval((0,1.005,-.113),(.006,.006,.0025),METAL,skin(PELVIS),.86,8)
 
 
-def clothes(style,detail):
-    mesh=Mesh(("Look" if detail else "FarLook")+str(style))
-    head(mesh,detail)
-    torso(mesh,style,detail)
-    for s in [-1,1]:
-        bottoms(mesh,s,style,detail)
-        sleeves_and_hands(mesh,s,style,detail)
+# Look indices shared with walker_batches.gd. Keep the existing route cuts
+# and independent hair styles, including the port crew's Hair4.
+PREFIX = ("Far", "Mid", "")
+BODIES = ("club", "breton", "varsity", "crew", "courier", "market",
+          "lea", "niko", "bay", "shore", "garage")
+HAIRCUTS = ("crew", "courier", "market", "lea", "niko", "bay")
+
+
+def clothes(style, detail):
+    import marea_leads
+    import marea_portraits
+    import marea_street
+
+    role = BODIES[style]
+    mesh = Mesh(PREFIX[detail]+"Look"+str(style))
+    portrait = ("bay", "lea", "courier")[style] if style < 3 else role
+    if role in ("shore", "garage"):
+        portrait = "bay"
+    marea_portraits.head(mesh, portrait, detail)
+    if style < 3:
+        torso(mesh, style, detail == 2)
+        for side in (-1, 1):
+            bottoms(mesh, side, style, detail == 2)
+            sleeves_and_hands(mesh, side, style, detail == 2)
+    elif style < 6:
+        marea_street.body(mesh, role, detail)
+    else:
+        marea_leads.body(mesh, role, detail)
     return mesh
+
+
+def models():
+    import marea_portraits
+
+    for detail in (2, 1, 0):
+        for style in range(len(BODIES) if detail == 2 else 8):
+            yield clothes(style, detail)
+        for style in range(4):
+            yield hairstyle(style, detail)
+        for style, role in enumerate(HAIRCUTS, 4):
+            if role == "bay" and detail != 2:
+                continue
+            mesh = marea_portraits.hair(role, detail)
+            mesh.name = PREFIX[detail]+"Hair"+str(style)
+            yield mesh
+    yield bag(1)
+    yield bag(2)
+    for i in range(3):
+        yield handheld(i)
 
 
 def bag(kind):
@@ -573,6 +543,49 @@ def handheld(kind):
     return mesh
 
 
+def bake_folds(mesh):
+    """Short-range ambient occlusion, packed with the existing vertex dye.
+
+    Voxelise the rest surface with a 5 mm grid. Only sample a few centimetres
+    along each ray so an elbow never bakes a long shadow into a moving shirt.
+    """
+    step = .005
+    vertices = np.asarray(mesh.pos)
+    points = (vertices - vertices.min(axis=0)) / step + 14
+    volume = np.zeros(tuple(np.ceil(points.max(axis=0)).astype(int)+15), dtype=bool)
+    triangles = points[np.asarray(mesh.index).reshape(-1, 3)]
+    while len(triangles):
+        a, b, c = triangles.transpose(1, 0, 2)
+        volume[tuple(((a+b+c)/3).astype(int).T)] = True
+        # Bisect the longest edge until the remaining facets fit in a voxel.
+        edges = triangles - np.roll(triangles, -1, axis=1)
+        lengths = (edges**2).sum(axis=2)
+        ids = np.flatnonzero(lengths.max(axis=1) > 2.25)
+        first = lengths[ids].argmax(axis=1)
+        a, b, c = (triangles[ids, (first+i)%3] for i in range(3))
+        mid = (a+b)*.5
+        triangles = np.concatenate((np.stack((a,mid,c), axis=1),np.stack((mid,b,c), axis=1)))
+    normal = np.asarray(mesh.normal)
+    occlusion = np.zeros(len(points))
+    for i in range(32):
+        z = (i+.5)/16 - 1
+        r = math.sqrt(1-z*z)
+        ray = np.array([cos(i*2.39996)*r, sin(i*2.39996)*r, z])
+        weight = normal @ ray
+        ids = np.flatnonzero(weight > .10)
+        start = points[ids] + normal[ids]*.87
+        blocked = np.zeros(len(ids))
+        for distance in range(1, 12):
+            hit = volume[tuple((start+distance*ray).astype(int).T)]
+            blocked = np.maximum(blocked, hit*(1-distance/12))
+        occlusion[ids] += blocked*weight[ids]
+    uv = np.asarray(mesh.uv)
+    # Preserve the whites, irises and glints beneath the eyelids.
+    slots = (uv[:,0]*32).astype(int)
+    uv[:,1] *= np.where((slots>=3)&(slots<=6), 1, np.clip(1-occlusion*.105,.38,1))
+    mesh.uv = uv
+
+
 def export(meshes):
     data=bytearray()
     doc={"asset":{"version":"2.0","generator":"Luma Bay boardwalk cast"},
@@ -591,6 +604,12 @@ def export(meshes):
         doc["accessors"].append(item)
         return len(doc["accessors"])-1
     for i,mesh in enumerate(meshes):
+        if "Far" not in mesh.name and ("Look" in mesh.name or "Hair" in mesh.name):
+            bake_folds(mesh)
+        if not (0 < len(mesh.pos) <= 65536 and len(mesh.index) % 3 == 0
+                and min(mesh.index) >= 0 and max(mesh.index) < len(mesh.pos)
+                and all(np.isfinite(v).all() for v in (mesh.pos, mesh.normal, mesh.uv, mesh.rig))):
+            raise ValueError(f"Invalid Boardwalk mesh {mesh.name}")
         attributes={"POSITION":accessor(mesh.pos,"VEC3",bounds=True),"NORMAL":accessor(mesh.normal,"VEC3"),
                     "TEXCOORD_0":accessor(mesh.uv,"VEC2"),"TEXCOORD_1":accessor(mesh.rig,"VEC2")}
         doc["meshes"].append({"name":mesh.name,"primitives":[{"attributes":attributes,
@@ -615,7 +634,7 @@ def apparel_prints():
     sea=(107,152,146,255)
     clay=(178,88,68,255)
     cream=(237,221,185,255)
-    image=Image.new("RGBA",(unit*2,unit))
+    image=Image.new("RGBA",(unit*2,unit*2))
     d=ImageDraw.Draw(image)
     glyphs={
         "A":[[(0,1),(.42,0),(1,1)],[(.19,.60),(.77,.60)]],
@@ -658,18 +677,58 @@ def apparel_prints():
                fill=navy if j!=1 else sea,width=5)
     d.line([(167,415),(345,415)],fill=clay,width=5)
     d.line([(201,427),(312,427)],fill=navy,width=4)
-    # Offset a heavy outline and a narrow seam to suggest a sewn back number.
-    label("BAY",unit+256,38,280,79,20,navy,18)
-    label("BAY",unit+256,38,280,79,10,cream,18)
-    for stroke,color in [(45,navy),(30,cream),(8,clay)]:
-        label("27",unit+256,179,339,238,stroke,color)
+    # Chenille lettering with a dark keyline and recessed red stitch.
+    for stroke,color in [(38,(66,26,32)),(27,cream),(3,(197,152,103))]:
+        label("BAY",unit+256,48,369,106,stroke,color,23)
+    for stroke,color in [(68,(66,26,32)),(54,cream),(4,(197,152,103))]:
+        label("27",unit+256,219,348,224,stroke,color)
+    # Lower tiles are seamless, monochrome dye masks. Repeat the same
+    # branches across tile edges and let the imported mips filter the print.
+    for tile in range(2):
+        ink = Image.new("L", (unit,unit))
+        pen = ImageDraw.Draw(ink)
+        for u,v,scale,angle in [(70,110,.97,-.24),(342,377,.83,.44),
+                                (292,79,.54,-.48),(15,334,.55,.09)]:
+            for x in (u-unit,u,u+unit):
+                for y in (v-unit,v,v+unit):
+                    def point(a,b):
+                        return x+scale*(a*cos(angle)-b*sin(angle)),y+scale*(b*cos(angle)+a*sin(angle))
+                    pen.line([point(0,0),point(-14,79),point(-35,171)],fill=172,width=round(8*scale))
+                    if tile == 0:
+                        for a in [-2.99,-2.36,-1.82,-1.19,-.63,.02,.72,2.50]:
+                            def leaf(t,off=0):
+                                return point(122*t*cos(a)-off*sin(a),113*t*sin(a)+56*t*t+off*cos(a))
+                            pen.line([leaf(j/12) for j in range(13)],fill=245,width=4)
+                            for j in range(2,18):
+                                t=j/18
+                                for side in (-1,1):
+                                    r=side*20*sin(PI*t)**.65
+                                    pen.polygon([leaf(t),leaf(t+.16,r),leaf(t+.049)],fill=218)
+                    else:
+                        for j in range(7):
+                            branch=(-1)**j
+                            tip=point(62*branch-j*3,j*23-38)
+                            pen.line([point(-j*4,j*23),tip],fill=236,width=3)
+                            for leaf in range(3):
+                                a=leaf*.84-1.6
+                                dx,dy=scale*branch*cos(a),scale*sin(a)
+                                pen.polygon([(tip[0]+k*dx-l*dy,tip[1]+k*dy+l*dx)
+                                             for k,l in [(0,0),(14,10),(38,0),(16,-9)]],fill=221)
+        # R = leaf print, G = cotton slubs, B = diagonal denim twill. Keep
+        # the material channels opaque so the importer retains their RGB.
+        rng = np.random.default_rng(42+tile)
+        v,u = np.indices((unit,unit))
+        def dye(grain):
+            return Image.fromarray(np.uint8(np.clip(183 + grain, 0, 255)))
+        noise = rng.normal(0, 13, (unit,unit))
+        fibre = rng.normal(0, 8, (unit,1)) + rng.normal(0, 6, (1,unit))
+        weave = np.cos((v+u)*TAU/8) * np.sin((u-v)*TAU/6.4)
+        cotton = dye(noise + fibre + 20*weave)
+        denim = dye(.7*noise + .55*fibre + 26*np.cos((u+2*v)*TAU/8))
+        image.paste(Image.merge("RGB",(ink,cotton,denim)),(tile*unit,unit))
     image.save(OUT.with_name("club_prints.png"),optimize=True)
 
 
 if __name__=="__main__":
-    cast=[clothes(i,detail) for detail in [True,False] for i in range(4)]
-    cast.extend(hairstyle(i,detail) for detail in [True,False] for i in range(5))
-    cast.extend([bag(1),bag(2)])
-    cast.extend(handheld(i) for i in range(3))
-    export(cast)
+    export(list(models()))
     apparel_prints()

@@ -245,6 +245,9 @@ func _unhandled_input(event: InputEvent) -> void:
 					vehicle.toggle_gear()
 			KEY_V:
 				toggle_view()
+			KEY_C:
+				if not is_instance_valid(vehicle) and not _reaction.locked:
+					_avatar.next_outfit()
 			KEY_SPACE:
 				if not is_instance_valid(vehicle) and not _reaction.locked:
 					_jump = 0.13

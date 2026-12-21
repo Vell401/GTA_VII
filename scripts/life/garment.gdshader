@@ -10,6 +10,15 @@ void vertex() {
 	surface = int(floor(UV.x*32.0));
 	identity = INSTANCE_CUSTOM.x;
 	pigment = texelFetch(wardrobe,ivec2(surface,int(identity+.5)),0).rgb * UV.y;
+	// Blink under the upper lid. The iris, sclera and catchlights close
+	// completely, leaving just a thin lash line on the original face.
+	if (portrait && surface >= 3 && surface <= 6 && VERTEX.y > 1.543) {
+		float seed = fract(identity*.61803+float(design)*.157);
+		float tick = mod(TIME + seed*3.1, 3.2+seed*1.6);
+		float blink = 1.0-smoothstep(.013,.098,abs(tick-.12));
+		float lid = 1.575+.095*(abs(VERTEX.x)-.037);
+		VERTEX.y = mix(VERTEX.y,lid,blink*(surface==5 ? .85 : .999));
+	}
 	pose_walker(VERTEX,NORMAL,UV2,INSTANCE_CUSTOM);
 }
 
@@ -91,21 +100,34 @@ void fragment() {
 			base = mix(base,trim,letter*front);
 			float yoke = seam(y-(1.331+.28*p.x*p.x),.003,aa);
 			base *= 1.0-.17*yoke;
-		} else if (design == 3) {
-			float tape = max(seam(y-1.089,.018,aa),seam(side-.115,.012,aa)*smoothstep(1.07,1.11,y));
-			base = mix(base,trim,tape*.93);
+		} else if (!distant && (design == 5 || design == 9)) {
+			// A repeated pattern in rest space. Sample gradients before
+			// wrapping so a tile boundary doesn't pull a distant mip.
+			vec2 uv = vec2(p.x+.62*p.z, -p.y)*(design==5 ? 3.8 : 2.45);
+			vec2 tile = vec2(design==5 ? 1.0 : 0.0,1.0);
+			float mask = textureGrad(club_prints,(tile+fract(uv))*.5,dFdx(uv)*.5,dFdy(uv)*.5).r;
+			base = mix(base,trim,mask*(design==5 ? .87 : .66));
+		} else if (design == 10 && back > .05) {
+			vec2 q = vec2(p.x,y-1.256);
+			float disk = 1.0-smoothstep(.078,.078+aa,length(q));
+			float stripe = seam(mod(q.y-.014*sin(q.x*51.0),.026)-.013,.006,aa);
+			float water = stripe*step(-.075,q.y)*step(q.y,.014)*step(side,.126);
+			base = mix(base,vec3(.90,.32,.073),back*disk*step(.015,q.y));
+			base = mix(base,vec3(.93,.73,.46),water*back);
 		}
-		if (!distant && (design == 0 || design == 2) && back > .05) {
+		if (!distant && (design == 0 || design == 2 || design == 8) && back > .05) {
 			// Viewed from behind +X lies to the wearer's right. Project the ink
 			// into rest space so it stays sewn to the panel as the chest turns.
-			vec2 patch = vec2(p.x/.210+.5,(1.338-y)/.217);
-			vec2 atlas = vec2((clamp(patch.x,0.0,1.0)+float(design==2))*.5,clamp(patch.y,0.0,1.0));
+			vec2 patch = design==8 ? vec2(p.x/.238+.5,(1.346-y)/.268) : vec2(p.x/.210+.5,(1.338-y)/.217);
+			vec2 atlas = (clamp(patch,vec2(.004),vec2(.996))+vec2(float(design==8),0.0))*.5;
 			vec4 mark = texture(club_prints,atlas);
 			float border = step(0.0,min(patch.x,patch.y))*step(max(patch.x,patch.y),1.0);
+			// Keep the bottom row of cloth swatches out of the badge mips.
+			border *= 1.0-smoothstep(.935,.97,patch.y);
 			base = mix(base,mark.rgb,mark.a*border*back*.86);
 			height += .0008*mark.a*border;
 		}
-		if (!distant) {
+		if (portrait) {
 			float lower = 1.0-smoothstep(1.02,1.255,y);
 			float flank = smoothstep(.085,.18,side);
 			float bias = sin(53.0*p.x+1.6*sin(17.0*y+seed*3.0));
@@ -113,7 +135,11 @@ void fragment() {
 			height += .0019*lower*bias + .0013*flank*pinch;
 			base *= 1.0+.042*lower*bias+.039*flank*pinch;
 		}
-	} else if (!distant && (surface == 11 || surface == 12)) {
+	} else if (surface == 9 && design == 6) {
+		float cream = seam(mod(p.y,.034)-.017,.007,aa);
+		base = mix(base,texelFetch(wardrobe,ivec2(22,int(identity+.5)),0).rgb,
+				mix(cream,.41,smoothstep(.003,.014,aa)));
+	} else if (portrait && (surface == 11 || surface == 12)) {
 		float seam_outer = seam(p.z-.023,.0019,aa)*smoothstep(.126,.157,side);
 		float rest_y = design == 1 ? .635 : .129;
 		float edge = seam(p.y-rest_y,.0016,aa);
@@ -123,23 +149,39 @@ void fragment() {
 		base *= 1.0-.27*seam_outer-.15*edge+.059*ripple*gathers;
 	} else if (surface == 0) {
 		if (!distant && p.y > 1.48) {
-			vec2 cheek = (vec2(side,p.y)-vec2(.057,1.577))/vec2(.028,.021);
-			vec2 socket = (vec2(side,p.y)-vec2(.037,1.613))/vec2(.026,.015);
+			vec2 cheek = (vec2(side,p.y)-vec2(.057,1.55))/vec2(.028,.021);
+			vec2 socket = (vec2(side,p.y)-vec2(.037,1.586))/vec2(.026,.015);
 			base *= mix(vec3(1.0),vec3(1.11,.84,.78),.69*exp(-dot(cheek,cheek))*front);
 			base *= 1.0-.27*exp(-dot(socket,socket))*front;
+			if (portrait && (design == 6 || design == 8 || design == 9 || design == 10)) {
+				vec2 cell = vec2(p.x,p.y)*vec2(180.0,210.0);
+				vec2 dot_pos = fract(sin(mat2(vec2(17.2,32.1),vec2(23.7,51.8))*floor(cell))*541.7);
+				float grain = 1.0-smoothstep(.09,.12+aa*180.0,length(fract(cell)-.6*dot_pos-.2));
+				base *= 1.0-.42*grain*exp(-dot(cheek,cheek))*front*(1.0-smoothstep(.00045,.0017,aa));
+			}
 		}
 		gloss = .64;
-	} else if (surface < 7 || surface == 16 || surface == 20) {
-		gloss = surface == 16 ? .31 : .51;
+	} else if (surface == 16 || surface == 23 || surface == 31) {
+		gloss = .32;
+	} else if (surface < 7 || surface == 20) {
+		gloss = surface == 4 ? .33 : .54;
 	} else if (surface == 13 || surface == 14 || surface == 17) {
 		gloss = surface == 14 ? .86 : .60;
 	}
 	float cloth = float(surface >= 8 && surface <= 12);
-	if (!distant && cloth > .5) {
-		vec2 weave=vec2(p.x+.61*p.z,p.y)*vec2(318.0,274.0);
-		float frequency=max(fwidth(weave.x),fwidth(weave.y));
-		float visibility=1.0-smoothstep(.12,.48,frequency);
-		base*=1.0+.036*visibility*cos(TAU*weave.x)*cos(TAU*weave.y);
+	if (portrait && cloth > .5) {
+		vec2 weave=vec2(p.x+.61*p.z,p.y+.26*p.z)*1.95;
+		vec2 textile=textureGrad(club_prints,fract(weave)*.5+vec2(0.,.5),
+				dFdx(weave)*.5,dFdy(weave)*.5).gb;
+		float thread = (surface == 11 ? textile.y : textile.x)-.48;
+		float grain = thread*(1.0-smoothstep(.002,.006,aa));
+		base *= 1.0+.67*grain;
+		gloss -= .19*grain;
+		height += .00065*grain;
+		if (design == 8 && surface == 10) {
+			// Soft leather sleeves, lower sheen at the striped cuffs.
+			gloss = mix(gloss,.48+.21*grain,smoothstep(.94,.97,p.y));
+		}
 		vec3 dx = dFdx(VERTEX), dy = dFdy(VERTEX);
 		vec3 n = normalize(NORMAL);
 		vec3 axis_x = cross(dy,n), axis_y = cross(n,dx);
@@ -150,7 +192,7 @@ void fragment() {
 	ALBEDO=base;
 	ROUGHNESS=gloss;
 	SPECULAR=.36;
-	METALLIC=surface == 16 ? .58 : 0.0;
+	METALLIC=(surface == 16 || surface == 23 || surface == 31) ? .65 : 0.0;
 	BACKLIGHT=base*skin*vec3(.28,.136,.092);
 	float sky_facing = smoothstep(-.45,.82,(INV_VIEW_MATRIX*vec4(NORMAL,0.0)).y);
 	EMISSION=base*city_twilight*(.011+skin*(.035+.067*sky_facing))*vec3(.87,.98,1.10);

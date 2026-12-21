@@ -15,7 +15,7 @@ const Clock := preload("res://scripts/world/time_of_day.gd")
 const Overlay := preload("res://scripts/game/session/overlay.gd")
 const Soundscape := preload("res://scripts/audio/soundscape.gd")
 const AudioWarmup := preload("res://scripts/game/session/audio_warmup.gd")
-const WALK := "WASD • ходьба    Shift • бег    Пробел • прыжок"
+const WALK := "WASD • ходьба    Shift • бег    Пробел • прыжок    C • сменить одежду"
 const DRIVE := "W/S • газ / тормоз    A/D • руль    Пробел • ручник"
 
 var player: Player

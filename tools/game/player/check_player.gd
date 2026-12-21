@@ -44,6 +44,12 @@ func _walk() -> void:
 	var capsule := _player._capsule.shape as CapsuleShape3D
 	_expect(is_equal_approx(capsule.height, 1.8) and is_equal_approx(capsule.radius, 0.36), "Wrong capsule dimensions")
 	_expect(_player.is_on_floor() and _player.camera.current, "Expected floor and current camera")
+	for cut in [9, 10, 8]:
+		_tap(KEY_C)
+		await _ticks(2)
+		for style in [8, 9, 10]:
+			var outfit := _player._avatar.get_node("Look%d" % style) as MultiMeshInstance3D
+			_expect(outfit.multimesh.visible_instance_count == int(style == cut), "Only the selected outfit is drawn")
 	var thigh := _player._avatar._rig._poses.get_pixel(14, 0)
 	_key(KEY_W, true)
 	await _ticks(30)
@@ -129,6 +135,8 @@ func _car() -> void:
 	await _ticks(24)
 	_expect(_player.vehicle == car and car._occupied, "F should board the car")
 	_expect(_player._capsule.disabled and not _player._avatar.visible, "Walker active in car")
+	_tap(KEY_C)
+	_expect(_player._avatar._outfit == 0, "No wardrobe changes while driving")
 	_tap(KEY_V)
 	await _ticks(3)
 	var eye := car.to_global(car.camera_info().eye)

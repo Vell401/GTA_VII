@@ -132,7 +132,12 @@ func _routes() -> void:
 	camera.position.x = 8000
 	motion._draw(.1)
 	motion._physics_process(.02)
-	_expect(wheels.visible_instance_count == 0 and motion._crowd.near_count() == 0, "Far camera sheds detail")
+	_expect(motion._crowd.near_count() == 0, "Far camera releases pedestrian poses")
+	for batch: MultiMeshInstance3D in motion._crowd.get_children():
+		_expect(batch.multimesh.visible_instance_count == 0, "No offsite pedestrians in " + batch.name)
+	# Traffic wheels use interpolated transforms, published at render time.
+	motion._process(.01)
+	_expect(wheels.visible_instance_count == 0, "Far camera releases wheels after presentation")
 	camera.look_at_from_position(Vector3(38, 45, 70), Vector3(38, 0, 0))
 	doc.remove("road", 1)
 	motion.refresh(doc, camera, player)

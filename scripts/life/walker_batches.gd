@@ -7,7 +7,23 @@ const PRINTS := preload("res://assets/people/club_prints.png")
 const CONTACT := preload("res://scripts/life/shoe_contact.gdshader")
 const POSE_CAPACITY := 96
 const JOINTS := 14
-const COLORS := 21
+const COLORS := 32
+# Ordered like BODIES in make_walker_models.py. The last three are the
+# player's wardrobe and share a single haircut, independent of the crowd.
+enum Look { CLUB, BRETON, VARSITY, CREW, COURIER, MARKET, LEA, NIKO, BAY, SHORE, GARAGE }
+const PLAYER_HAIR := 9
+const CLOSE_LIMIT := 4
+# Upper layer, inner layer, trim, trousers, thread, shoes, sole, accent.
+const WARDROBE := {
+	Look.CREW: ["ef762a", "414c6c", "efdfbf", "394763", "897660", "c48338", "4a362c", "798199"],
+	Look.COURIER: ["86a79a", "f4ebd8", "618175", "38353e", "645d59", "b9b1a3", "3a393d", "3d6864"],
+	Look.MARKET: ["efc46d", "eab85e", "45607e", "496681", "6f8ba6", "98562f", "4f382d", "ffe096"],
+	Look.LEA: ["b64a36", "24374c", "e9c78b", "293750", "b28b59", "a23f30", "f3dec1", "7c3029"],
+	Look.NIKO: ["2b696a", "fff0db", "588183", "d7b589", "9f754d", "855032", "43302a", "1f484b"],
+	Look.BAY: ["862638", "f6eee0", "f1d1a3", "303a55", "b99467", "b29073", "eed9b7", "451926"],
+	Look.SHORE: ["b7c9d3", "fff4de", "385777", "cba071", "946435", "304762", "eed9b7", "879eaf"],
+	Look.GARAGE: ["46534c", "c45544", "7f7761", "413f44", "75634c", "b67637", "49352b", "323c37"],
+}
 const HIP_REST := Vector3(0, 0.906, 0.006)
 const CHEST_REST := Vector3(0, 1.13, 0.0)
 const HEAD_REST := Vector3(0, 1.471, -0.013)
@@ -30,6 +46,35 @@ class Appearance:
 	var outfit: int
 	var activity: int
 	var seated: bool
+	var close_up := false
+
+	func wear(style: int) -> void:
+		look = style
+		workwear = style == Look.CREW
+		close_up = style >= Look.BAY
+		haircut = mini(style + 1, PLAYER_HAIR)
+		top = Color(WARDROBE[style][0])
+		lower = Color(WARDROBE[style][3])
+		bag = 0
+		match style:
+			Look.CREW:
+				hair = Color("#493638")
+				skin = Color("#bc805e")
+			Look.COURIER:
+				hair = Color("#2c2327")
+				skin = Color("#895032")
+			Look.MARKET:
+				hair = Color("#d5c9b9")
+				skin = Color("#ce916d")
+			Look.LEA:
+				hair = Color("#63352b")
+				skin = Color("#cf8660")
+			Look.NIKO:
+				hair = Color("#332428")
+				skin = Color("#a65d39")
+			_:
+				hair = Color("#482b28")
+				skin = Color("#d8966c")
 
 	func instance_data(row: int, phase: float, gait: float) -> Color:
 		if idle:
@@ -79,6 +124,8 @@ var near_count := 0
 var _all: Array[Batch] = []
 var _close_body: Array[Batch] = []
 var _close_hair: Array[Batch] = []
+var _mid_body: Array[Batch] = []
+var _mid_hair: Array[Batch] = []
 var distant := Distant.new()
 var _bags: Array[Batch] = []
 var _handheld: Array[Batch] = []
@@ -89,14 +136,19 @@ var _pose_texture: ImageTexture
 var _fixed_bounds: AABB
 
 
-func setup(parent: Node3D, people: Array, fixed_bounds := AABB()) -> void:
+func setup(parent: Node3D, people: Array, fixed_bounds := AABB(), max_poses := POSE_CAPACITY) -> void:
 	_fixed_bounds = fixed_bounds
 	var catalog := CAST.instantiate()
-	_poses = Image.create_empty(JOINTS * 2, POSE_CAPACITY, false, Image.FORMAT_RGBAF)
+	# Pose rows are uploaded every tick. A single speaker needs one row,
+	# as does the player, who wears only one of the three outfits at a time.
+	var capacity := clampi(people.size(), 1, max_poses)
+	_poses = Image.create_empty(JOINTS * 2, capacity, false, Image.FORMAT_RGBAF)
 	_pose_texture = ImageTexture.create_from_image(_poses)
 	var dyes := Image.create_empty(COLORS, maxi(1, people.size()), false, Image.FORMAT_RGBA8)
-	var looks := PackedInt32Array([0, 0, 0, 0])
-	var haircuts := PackedInt32Array([0, 0, 0, 0, 0])
+	var looks := PackedInt32Array()
+	looks.resize(Look.size())
+	var haircuts := PackedInt32Array()
+	haircuts.resize(PLAYER_HAIR + 1)
 	for i in people.size():
 		var person: Appearance = people[i]
 		looks[person.look] += 1
@@ -105,33 +157,32 @@ func setup(parent: Node3D, people: Array, fixed_bounds := AABB()) -> void:
 		for slot in COLORS:
 			dyes.set_pixel(slot, i, colors[slot])
 	_wardrobe = ImageTexture.create_from_image(dyes)
-	for far: bool in [false, true]:
-		var prefix := "Far" if far else ""
-		for design in looks.size():
-			var body := catalog.get_node(prefix + "Look" + str(design)) as MeshInstance3D
-			var group := _batch(parent, body, looks[design], far, CLOTHING, design)
-			if far:
-				distant.body.append(group)
-			else:
-				_close_body.append(group)
-		for design in haircuts.size():
-			var hair := catalog.get_node(prefix + "Hair" + str(design)) as MeshInstance3D
-			var group := _batch(parent, hair, haircuts[design], far, HAIR, design)
-			if far:
-				distant.hair.append(group)
-			else:
-				_close_hair.append(group)
+	# Empty cuts cost no RenderingServer instances. Only the player uses
+	# the three last cuts, which never need a second or third distance tier.
+	for prefix: String in ["", "Mid", "Far"]:
+		var bodies := _close_body if prefix.is_empty() else (_mid_body if prefix == "Mid" else distant.body)
+		var hair := _close_hair if prefix.is_empty() else (_mid_hair if prefix == "Mid" else distant.hair)
+		bodies.resize(looks.size())
+		hair.resize(haircuts.size())
+		for design in (looks.size() if prefix.is_empty() else Look.BAY):
+			if looks[design]:
+				var asset := catalog.get_node(prefix + "Look" + str(design)) as MeshInstance3D
+				bodies[design] = _batch(parent, asset, looks[design], prefix == "Far", CLOTHING, design)
+		for design in (haircuts.size() if prefix.is_empty() else PLAYER_HAIR):
+			if haircuts[design]:
+				var asset := catalog.get_node(prefix + "Hair" + str(design)) as MeshInstance3D
+				hair[design] = _batch(parent, asset, haircuts[design], prefix == "Far", HAIR, design)
 	for asset: String in ["Carry1", "Carry2"]:
-		_bags.append(_batch(parent, catalog.get_node(asset), POSE_CAPACITY, false, CLOTHING, 0))
+		_bags.append(_batch(parent, catalog.get_node(asset), capacity, false, CLOTHING, 0))
 		distant.bags.append(_batch(parent, catalog.get_node(asset), people.size(), true, CLOTHING, 0))
 	for asset: String in ["Coffee", "Camera", "Phone"]:
-		_handheld.append(_batch(parent, catalog.get_node(asset), POSE_CAPACITY, false, CLOTHING, 0))
+		_handheld.append(_batch(parent, catalog.get_node(asset), capacity, false, CLOTHING, 0))
 	var card := PlaneMesh.new()
 	card.size = Vector2.ONE
 	var mat := ShaderMaterial.new()
 	mat.shader = CONTACT
 	mat.render_priority = -20
-	_contact = _add_batch(parent, "SoleContacts", card, mat, POSE_CAPACITY * 2, false)
+	_contact = _add_batch(parent, "SoleContacts", card, mat, capacity * 2, false)
 	catalog.free()
 
 
@@ -142,6 +193,8 @@ func _batch(parent: Node3D, asset: MeshInstance3D, users: int, far: bool, shader
 	material.set_shader_parameter("joint_poses", _pose_texture)
 	material.set_shader_parameter("distant", far)
 	material.set_shader_parameter("design", design)
+	material.set_shader_parameter("portrait", not far and not String(asset.name).begins_with("Mid"))
+	material.set_shader_parameter("vary_head", design < (4 if shader == HAIR else 3))
 	if shader == CLOTHING:
 		material.set_shader_parameter("club_prints", PRINTS)
 	var title := "Far" + String(asset.name) if far and not String(asset.name).begins_with("Far") else String(asset.name)
@@ -185,10 +238,27 @@ static func _palette(person: Appearance) -> Array:
 		shoe = Color("#70563e")
 	var iris: Color = [Color("#665142"), Color("#58716c"), Color("#554840")][index % 3]
 	var satchel: Color = [Color("#77513f"), Color("#466468"), Color("#a16e51")][index % 3]
-	return [skin, skin.lerp(Color("#ad5963"), 0.47), hair.darkened(0.26), Color("#cfc2b3"),
+	var colors := [skin, skin.lerp(Color("#aa4648"), 0.55), hair.darkened(0.32), Color("#ede3d8"),
 		iris, Color("#33292c"), Color("#f5ddbd"), hair, top, inner, trim, pants,
 		pants.lightened(0.16), shoe, Color("#d2cbb8"), Color("#344656"), Color("#bcb5a0"),
-		satchel, cream, Color("#e4b85e"), skin.darkened(0.43)]
+		satchel, cream, Color("#ffb932"), skin.darkened(0.43), Color("#241f25"), Color("#fff2db"),
+		Color("#e9a43e"), Color("#593629"), Color.WHITE, hair.darkened(.24), hair.lightened(.12),
+		skin.darkened(.20), skin.lerp(Color("#c25543"), .36), trim, Color("#a5aaad")]
+	if WARDROBE.has(person.look):
+		var swatch: Array = WARDROBE[person.look]
+		for i in 7:
+			colors[8 + i] = Color(swatch[i])
+		colors[8] = top
+		colors[11] = pants
+		colors[30] = Color(swatch[7])
+		if person.look == Look.COURIER:
+			colors[17] = Color("#f7b733")
+		elif person.look == Look.MARKET:
+			colors[17] = Color("#e1aa65")
+			colors[18] = Color("#f8d18c")
+		if person.look >= Look.LEA:
+			colors[4] = Color("#784530")
+	return colors
 
 
 func begin() -> void:
@@ -248,8 +318,12 @@ func draw(person: Appearance, at: Transform3D, phase: float, gait: float, close:
 		person.draw_distant(distant, at, phase, gait, show_bag)
 		return
 	var data := person.instance_data(near_count, phase, gait)
-	_close_body[person.look].put(at, data)
-	_close_hair[person.haircut].put(at, data)
+	if person.close_up:
+		_close_body[person.look].put(at, data)
+		_close_hair[person.haircut].put(at, data)
+	else:
+		_mid_body[person.look].put(at, data)
+		_mid_hair[person.haircut].put(at, data)
 	if person.bag > 0 and not person.workwear:
 		_bags[person.bag - 1].put(at, data)
 	if person.prop >= 0:

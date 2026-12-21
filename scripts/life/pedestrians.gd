@@ -61,6 +61,7 @@ class Walker extends Cast.Appearance:
 			eye_distance_sq = dist_sq
 			nearby.append(self)
 		else:
+			close_up = false
 			detour = 0.0
 			draw_distant(distant, transform_at(point, along_route), cycle, motion, dist_sq < 65.0 * 65.0)
 
@@ -74,6 +75,7 @@ var _viewer: Node3D
 var _controlled := false
 var _people: Array[Walker] = []
 var _nearby: Array[Walker] = []
+var _portraits: Array[Walker] = []
 var _batches := Cast.new()
 var _time := 0.0
 var _frame := 0
@@ -143,19 +145,32 @@ func _dress(routes: Array[Dictionary], seed_value := 104551, actor_keys := Packe
 			person.outfit = route.get("outfit", person.outfit)
 			person.top = route.get("top", person.top)
 			person.seated = route.get("seated", false)
-			if person.workwear:
-				person.top = [Color("#de9850"), Color("#a5ad6a"), Color("#cfa65b")][i % 3]
-				person.lower = Color("#40545b")
-				person.outfit = 0
-			elif actor_keys.is_empty() and not person.idle and not route.has("outfit"):
+			if not person.workwear and actor_keys.is_empty() and not person.idle and not route.has("outfit"):
 				# Neighbours can arrive together on short walks. Rotate three
 				# garment cuts from an independently seeded starting look.
 				if i % 3 == 0:
 					first_cut = person.outfit
 				person.outfit = (first_cut + i % 3) % 3
 			person.index = _people.size()
-			person.look = 3 if person.workwear else person.outfit
-			person.haircut = 4 if person.workwear else person.hair_style
+			person.look = person.outfit
+			person.haircut = person.hair_style
+			# Select the specialty silhouettes without shifting the random
+			# sequence used for route progress, speeds and gestures.
+			if person.workwear:
+				person.wear(Cast.Look.CREW)
+				person.top = [person.top, Color("#a5ad6a"), Color("#cfa65b")][i % 3]
+				person.outfit = 0
+			elif not person.idle and not route.has("outfit") and not route.has("top"):
+				var variation := posmod(hash([person.phase, person.pause]), 8)
+				if variation < 2:
+					var dye := person.top
+					var complexion := person.skin
+					person.wear(Cast.Look.COURIER if variation == 0 else Cast.Look.MARKET)
+					if person.hair_style != 0:
+						person.top = person.top.lerp(dye, .61)
+						person.skin = person.skin.lerp(complexion, .5)
+					person.width = lerpf(1.0, person.width, .6)
+					person.scale = lerpf(1.02 if variation == 0 else .92, person.scale, .5)
 			if person.idle:
 				person.prop = {2: 0, 4: 1, 5: 2}.get(person.activity, -1)
 			_people.append(person)
@@ -225,7 +240,28 @@ func draw_walker(index: int, at: Vector3, heading: Vector3, metres: float, speed
 	_people[index].submit(at, heading, metres, speed, dist_sq, _nearby, _batches.distant, reaction)
 
 
+## Rank only candidates inside the short range. Keep the existing pose
+## order intact for contacts, shoe traces and the crowd avoidance solver.
+func _choose_portraits() -> void:
+	_portraits.clear()
+	for person in _nearby:
+		var limit := 64.0 if person.close_up else 36.0
+		person.close_up = false
+		if person.eye_distance_sq > limit:
+			continue
+		var slot := _portraits.size()
+		while slot > 0 and _portraits[slot - 1].eye_distance_sq > person.eye_distance_sq:
+			slot -= 1
+		if slot < Cast.CLOSE_LIMIT:
+			_portraits.insert(slot, person)
+			if _portraits.size() > Cast.CLOSE_LIMIT:
+				_portraits.pop_back()
+	for person in _portraits:
+		person.close_up = true
+
+
 func finish_walkers(eye: Vector3, step_time: float) -> void:
+	_choose_portraits()
 	var space := get_world_3d().direct_space_state
 	# Each pair of soles queries the same space with the same exclusion.
 	var ignored := explorer.get_rid() if is_instance_valid(explorer) else RID()
@@ -337,13 +373,27 @@ func _pose_walker(person: Walker, pose: Transform3D, phase: float, gait: float,
 		var hand_rest := Vector3(side * 0.286, 0.880, -0.025)
 		var shoulder := chest + chest_rotation * (shoulder_rest - CHEST_REST)
 		var swing := cos(phase + PI * i + 0.25) * gait
+		var carrying := person.look == Cast.Look.MARKET and i == 0
+		if carrying:
+			swing *= .28
 		var upper_angle := -0.072 - 0.43 * swing
 		var fore_angle := 0.21 - 0.39 * swing + 0.060 * gait
+		if carrying:
+			# The loaded basket hangs close to vertical under the hand.
+			upper_angle *= .55
+			fore_angle *= .34
+		elif person.look == Cast.Look.COURIER:
+			fore_angle += .23 * gait
+		elif person.look == Cast.Look.CREW:
+			upper_angle *= .80
 		var elbow := shoulder + Basis(Vector3.RIGHT, upper_angle) * (elbow_rest - shoulder_rest)
 		var hand := elbow + Basis(Vector3.RIGHT, fore_angle) * (hand_rest - elbow_rest)
 		# Bring the relaxed arms closer to the body than the garment modelling pose.
 		elbow.x -= side * 0.018
 		hand.x -= side * (0.027 + 0.012 * maxf(0.0, -swing))
+		if person.look == Cast.Look.CREW or person.look == Cast.Look.MARKET:
+			elbow.x += side * .025
+			hand.x += side * .037
 		if person.seated:
 			hand += Vector3(-side * 0.025, 0.11, -0.19)
 		var gesture := 0.0

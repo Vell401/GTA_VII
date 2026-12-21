@@ -5,7 +5,8 @@ const Cast := preload("res://scripts/life/walker_batches.gd")
 const Reaction := preload("res://scripts/life/reaction.gd")
 const Footsteps := preload("res://scripts/game/player/footsteps.gd")
 
-var _look := Crowd.Walker.new()
+var _wardrobe: Array[Crowd.Walker] = []
+var _outfit := 0
 var _rig := Cast.new()
 var _parts: Array[MultiMeshInstance3D] = []
 var _steps := Footsteps.new()
@@ -20,18 +21,20 @@ var _shadow_only := false
 
 
 func _ready() -> void:
-	_look.look = 2
-	_look.outfit = 2
-	_look.haircut = 2
-	_look.top = Color("#a53830")
-	_look.lower = Color("#263944")
-	_look.skin = Color("#cf926a")
-	_look.hair = Color("#3d2c28")
-	scale = Vector3(1.105, 1.027, 1.045)
-	_rig.setup(self, [_look], AABB(Vector3(-1.1, -0.5, -1.1), Vector3(2.2, 2.6, 2.2)))
+	for cut: int in [Cast.Look.BAY, Cast.Look.SHORE, Cast.Look.GARAGE]:
+		var look := Crowd.Walker.new()
+		look.index = _wardrobe.size()
+		look.wear(cut)
+		_wardrobe.append(look)
+	scale = Vector3(1.02, 1.018, 1.025)
+	_rig.setup(self, _wardrobe, AABB(Vector3(-1.1, -0.5, -1.1), Vector3(2.2, 2.6, 2.2)), 1)
 	_parts.assign(get_children())
 	add_child(_steps)
 	visibility_changed.connect(_steps.reset)
+
+
+func next_outfit() -> void:
+	_outfit = (_outfit + 1) % _wardrobe.size()
 
 
 func shadows_only(value: bool) -> void:
@@ -100,7 +103,9 @@ func _pose(stride: float, grounded: bool, reaction: Reaction = null) -> void:
 	var stance := lerpf(Crowd.STANCE, 0.285, _run)
 	var hip_y := 0.904 - 0.015 * cos(_phase * 2.0) * gait - _landing
 	hip_y -= _run * gait * (0.023 + 0.03 * cos(_phase * 2.0 - 1.45))
-	var shift := lerpf(0.015 * sin(_clock * 1.35), 0.018 * sin(_phase), gait)
+	var resting := (1.0 - _gait) * (1.0 - _air)
+	var settle := sin(_clock * .82 + .89)
+	var shift := .029 * settle * resting + .018 * sin(_phase) * gait
 	var ankles := PackedVector3Array()
 	var shoes: Array[Quaternion] = []
 	for i in 2:
@@ -145,9 +150,12 @@ func _pose(stride: float, grounded: bool, reaction: Reaction = null) -> void:
 	var chest := pelvis + hips * (Crowd.CHEST_REST - Crowd.HIP_REST)
 	chest.y += sin(_clock * 1.8) * 0.004
 	var torso := Quaternion(Vector3.UP, 0.14 * twist)
+	torso *= Quaternion(Vector3.FORWARD, -.043 * settle * resting)
+	torso *= Quaternion(Vector3.UP, .078 * resting)
 	torso *= Quaternion(Vector3.RIGHT, -(0.045 + 0.22 * _run) * gait - 0.16 * _air - _landing)
 	var head := chest + torso * (Crowd.HEAD_REST - Crowd.CHEST_REST)
 	var look := Quaternion(Vector3.UP, 0.045 * twist + sin(_clock * 0.72) * 0.12 * (1.0 - _gait))
+	look *= Quaternion(Vector3.RIGHT, -.042 * sin(_clock * 1.1 + .6) * resting)
 	_rig.joint(0, 0, Crowd.HIP_REST, pelvis, hips)
 	_rig.joint(0, 1, Crowd.CHEST_REST, chest, torso)
 	_rig.joint(0, 2, Crowd.HEAD_REST, head, look)
@@ -168,6 +176,8 @@ func _pose(stride: float, grounded: bool, reaction: Reaction = null) -> void:
 		var swing := cos(_phase + PI * i + 0.25) * gait - side * _lead * _air
 		var upper := -0.07 - 0.32 * _run - (0.42 + 0.36 * _run) * swing
 		var forearm := 0.2 + 0.75 * _run + 0.45 * _air - 0.46 * swing
+		upper -= resting * (.096 + .06 * side + .028 * settle)
+		forearm += resting * (.175 + .092 * side + .035 * settle)
 		var middle := arm + Basis(Vector3.RIGHT, upper) * (elbow - shoulder)
 		middle.x += side * (0.12 * _air - 0.014)
 		var hand := middle + Basis(Vector3.RIGHT, forearm) * (wrist - elbow)
@@ -176,7 +186,7 @@ func _pose(stride: float, grounded: bool, reaction: Reaction = null) -> void:
 		_segment(4 + i * 2, elbow, wrist, middle, hand)
 	if reaction and reaction.active:
 		reaction.pose(_rig, global_transform, get_world_3d().direct_space_state)
-	_rig.draw(_look, Transform3D.IDENTITY, _phase, gait, true, true)
+	_rig.draw(_wardrobe[_outfit], Transform3D.IDENTITY, _phase, gait, true, true)
 	_rig.finish()
 
 

@@ -70,10 +70,12 @@ func _run() -> void:
 		crowd._draw_people(1.0 / 30.0)
 		var body_count := 0
 		var hair_count := 0
-		for i in 4:
-			body_count += (crowd.get_node("Look"+str(i)) as MultiMeshInstance3D).multimesh.visible_instance_count
-		for i in 5:
-			hair_count += (crowd.get_node("Hair"+str(i)) as MultiMeshInstance3D).multimesh.visible_instance_count
+		for node: MultiMeshInstance3D in crowd.get_children():
+			var title := String(node.name).trim_prefix("Mid")
+			if title.begins_with("Look"):
+				body_count += node.multimesh.visible_instance_count
+			if title.begins_with("Hair"):
+				hair_count += node.multimesh.visible_instance_count
 		_expect(body_count > 0 and body_count == hair_count and body_count == crowd.near_count(),
 			"Hair and clothing must follow the same pedestrian LOD")
 		counts.append(body_count)
@@ -90,12 +92,14 @@ func _run() -> void:
 		if node is MultiMeshInstance3D:
 			_expect(node.multimesh.visible_instance_count == 0, "Offsite crowd geometry must be culled")
 	_check_batch_bounds(stage, player)
+	_check_detail_budget(stage)
+	var crossing := _crossing_triangles(stage)
 	_check_wardrobe(stage)
 	await _check_foot_support(stage)
 	for problem in problems:
 		push_error(problem)
 	print("PEDESTRIAN_MODEL_CHECK ", JSON.stringify({"passed": problems.is_empty(), "walkers": crowd._people.size(),
-		"routes": report.routes, "body_triangles": [count_near, count_far],
+		"routes": report.routes, "body_triangles": [count_near, count_far], "crossing_triangles": crossing,
 		"thigh_rotation_degrees": rad_to_deg(first_pose.angle_to(second_pose)), "nearby_on_three_paths": counts}))
 	quit(0 if problems.is_empty() else 1)
 
@@ -135,6 +139,83 @@ func _check_wardrobe(stage: Node3D) -> void:
 						"Current wardrobe in rig %d, batch %s" % [index, batch.name])
 	for owner in owners:
 		owner.free()
+
+
+func _check_detail_budget(stage: Node3D) -> void:
+	var group := Crowd.new()
+	stage.add_child(group)
+	group.setup_controlled(8, null)
+	for pass_id in 3:
+		group.begin_walkers(.016)
+		var count := 8 if pass_id == 0 else 1
+		for i in count:
+			# Closest walkers arrive last. Keep the last one's high LOD at
+			# seven metres, then check it releases outside the exit margin.
+			var d := (5.0 - i * .5) if pass_id == 0 else (7.0 if pass_id == 1 else 8.5)
+			group.draw_walker(i if pass_id == 0 else 7, Vector3(0, 0, d), Vector3.FORWARD, .3, 1., d*d)
+		group.finish_walkers(Vector3.ZERO, .016)
+		for person in group._nearby:
+			_expect(person.close_up == (person.index >= 4 and pass_id < 2), "Closest four with LOD hysteresis")
+		var active := {}
+		for batch: MultiMeshInstance3D in group.get_children():
+			var title := String(batch.name).rstrip("0123456789")
+			active[title] = active.get(title, 0) + batch.multimesh.visible_instance_count
+		var close_count: int = [4, 1, 0][pass_id]
+		_expect(active.get("Look", 0) == close_count and active.get("Hair", 0) == close_count
+				and active.get("MidLook", 0) == count-close_count and active.get("MidHair", 0) == count-close_count,
+				"No duplicate body or hair across detail tiers")
+	group.free()
+	var catalog := Crowd.Cast.CAST.instantiate()
+	for i in Crowd.Cast.Look.size():
+		var hair := mini(i + 1, Crowd.Cast.PLAYER_HAIR) if i >= 3 else i
+		var tiers := [""]
+		if i < Crowd.Cast.Look.BAY:
+			tiers.append_array(["Mid", "Far"])
+		var budget := 28000 if i >= Crowd.Cast.Look.LEA else 21000
+		for prefix: String in tiers:
+			var triangles := 0
+			for key in ["Look%d" % i, "Hair%d" % hair]:
+				var mesh := (catalog.get_node(prefix + key) as MeshInstance3D).mesh
+				_expect(mesh.get_surface_count() == 1, "One surface for " + prefix + key)
+				triangles += mesh.get_faces().size() / 3
+			_expect(triangles > 0 and triangles <= budget, "Triangle budget %sLook%d (%d)" % [prefix,i,triangles])
+			budget = mini(triangles - 1, 9500 if prefix == "" else 2500)
+	catalog.free()
+
+
+## Match the concept sheet's sample. Cycle all twelve original combinations
+## twice nearby and three times in the distance. Count submitted meshes,
+## excluding props, contact shadows and any additional lighting passes.
+func _crossing_triangles(stage: Node3D) -> int:
+	var group := Crowd.new()
+	stage.add_child(group)
+	group.set_physics_process(false)
+	for i in 60:
+		var person := Crowd.Walker.new()
+		person.index = i
+		person.look = i % 3
+		person.haircut = i % 4
+		person.scale = 1.
+		person.width = 1.
+		group._people.append(person)
+	group._batches.setup(group, group._people)
+	group.begin_walkers(.016)
+	for i in 60:
+		var d := 2. + i if i < 24 else 36. + i - 24.
+		group.draw_walker(i, Vector3(0, 0, d), Vector3.FORWARD, .5, 1., d*d)
+	group.finish_walkers(Vector3.ZERO, .016)
+	var result := 0
+	for node: MultiMeshInstance3D in group.get_children():
+		if "Look" in node.name or "Hair" in node.name:
+			result += node.multimesh.visible_instance_count * (node.multimesh.mesh.get_faces().size() / 3)
+	var cast := Crowd.Cast.CAST.instantiate()
+	for id in ["Look8", "Hair9", "Look6", "Hair7"]:
+		var item := cast.get_node(id) as MeshInstance3D
+		result += item.mesh.get_faces().size() / 3
+	_expect(result > 0 and result < 300000, "Crossing with 60 walkers, main character and Lea")
+	cast.free()
+	group.free()
+	return result
 
 
 func _check_foot_support(stage: Node3D) -> void:
