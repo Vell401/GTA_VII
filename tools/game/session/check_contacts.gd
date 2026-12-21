@@ -57,6 +57,7 @@ func _meet(actor: Contacts.Contact, mark: Vector3, curb: Vector3, lea: bool) -> 
 	await physics_frame
 	await physics_frame
 	_check(actor.visible and actor.near_count() == 1, title + " is present")
+	_check(actor._focus.length() > actor._head.length(), title + " looks over before turning")
 	var face := (mark - actor.position).normalized()
 	_check(face.dot(-actor.basis.z) > .85, title + " faces the customer")
 	var radius := mark.distance_to(actor.position)
@@ -85,10 +86,31 @@ func _meet(actor: Contacts.Contact, mark: Vector3, curb: Vector3, lea: bool) -> 
 	var idle := actor._batches._poses.get_pixel(12, 0)
 	contacts.greet()
 	contacts.show_contacts(false, false)
-	actor._physics_process(.55)
-	var greeting := actor._batches._poses.get_pixel(12, 0)
-	_check(actor.visible and idle != greeting, title + " responds after the task advances")
-	actor._physics_process(2.0)
+	var previous := idle
+	var peak_turn := 0.
+	var max_blink := 0.
+	var max_jaw := 0.
+	var max_smile := 0.
+	var palm := Vector3.ZERO
+	for tick in 120:
+		actor._physics_process(1./60.)
+		var pose := actor._batches._poses
+		var frame := pose.get_pixel(12, 0)
+		var rotation := Quaternion(frame.r,frame.g,frame.b,frame.a)
+		var before := Quaternion(previous.r,previous.g,previous.b,previous.a)
+		peak_turn = maxf(peak_turn, before.angle_to(rotation))
+		previous = frame
+		var features := pose.get_pixel(Contacts.Crowd.Cast.FACE, 0)
+		max_jaw = maxf(max_jaw, features.a)
+		max_smile = maxf(max_smile, features.b)
+		max_blink = maxf(max_blink, actor._people[0].blink)
+		if tick == 32:
+			palm = rotation * Vector3.LEFT
+			_check(actor.visible and idle != frame, title + " responds after the task advances")
+	_check(peak_turn < .25, title + " continuous wrist rotation, peak radians %f" % peak_turn)
+	_check(palm.dot(Vector3.FORWARD if lea else Vector3.UP) > .52, title + " palm direction")
+	_check(max_blink > .99 and max_jaw > .69 and max_smile > .70, title + " expressive greeting")
+	_check(actor._batches._poses.get_pixel(Contacts.Crowd.Cast.FACE, 0).a == 0., title + " closes mouth")
 	_check(actor.visible and actor._gesture == actor.GREETING, title + " settles without vanishing")
 	player.position = mark + Vector3.BACK * 40
 	await physics_frame

@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
 
 #include "res://scripts/life/walker_rig.gdshaderinc"
+#include "res://scripts/life/expression.gdshaderinc"
 global uniform float city_twilight;
 uniform sampler2D club_prints : source_color, filter_linear_mipmap, repeat_disable;
 
@@ -10,14 +11,14 @@ void vertex() {
 	surface = int(floor(UV.x*32.0));
 	identity = INSTANCE_CUSTOM.x;
 	pigment = texelFetch(wardrobe,ivec2(surface,int(identity+.5)),0).rgb * UV.y;
-	// Blink under the upper lid. The iris, sclera and catchlights close
-	// completely, leaving just a thin lash line on the original face.
-	if (portrait && surface >= 3 && surface <= 6 && VERTEX.y > 1.543) {
-		float seed = fract(identity*.61803+float(design)*.157);
-		float tick = mod(TIME + seed*3.1, 3.2+seed*1.6);
-		float blink = 1.0-smoothstep(.013,.098,abs(tick-.12));
-		float lid = 1.575+.095*(abs(VERTEX.x)-.037);
-		VERTEX.y = mix(VERTEX.y,lid,blink*(surface==5 ? .85 : .999));
+	if (portrait && VERTEX.y > 1.445 && VERTEX.z < -.047 && int(floor(UV2.x*16.)) == 2) {
+		express_face(VERTEX,rest_point,surface,UV.y,INSTANCE_CUSTOM);
+		if (surface == 2 || surface == 26) {
+			// Rigidly skinned brows reserve the weight fractions for a
+			// UV along the arch. Reuse the rest varying for this surface.
+			rest_point.xy = clamp((fract(UV2*16.)-.02)/.96, vec2(0), vec2(1));
+			rest_point.z = 2.;
+		}
 	}
 	pose_walker(VERTEX,NORMAL,UV2,INSTANCE_CUSTOM);
 }
@@ -55,7 +56,8 @@ void fragment() {
 	float side = abs(p.x);
 	float height = 0.0;
 	float gloss = .77;
-	float skin = surface == 0 ? 1.0 : 0.0;
+	float skin = (surface == 0 || surface == 28 || surface == 29 || surface == 1) ? 1.0 : 0.;
+	float reflection = 0.;
 	if (surface == 8) {
 		vec3 trim = texelFetch(wardrobe,ivec2(10,int(identity+.5)),0).rgb;
 		float y = p.y;
@@ -147,20 +149,52 @@ void fragment() {
 		float ripple = sin(67.0*p.y+46.0*side+4.0*sin(18.0*p.z));
 		height = .0027*ripple*gathers+.0009*seam_outer;
 		base *= 1.0-.27*seam_outer-.15*edge+.059*ripple*gathers;
-	} else if (surface == 0) {
-		if (!distant && p.y > 1.48) {
-			vec2 cheek = (vec2(side,p.y)-vec2(.057,1.55))/vec2(.028,.021);
-			vec2 socket = (vec2(side,p.y)-vec2(.037,1.586))/vec2(.026,.015);
-			base *= mix(vec3(1.0),vec3(1.11,.84,.78),.69*exp(-dot(cheek,cheek))*front);
-			base *= 1.0-.27*exp(-dot(socket,socket))*front;
-			if (portrait && (design == 6 || design == 8 || design == 9 || design == 10)) {
-				vec2 cell = vec2(p.x,p.y)*vec2(180.0,210.0);
-				vec2 dot_pos = fract(sin(mat2(vec2(17.2,32.1),vec2(23.7,51.8))*floor(cell))*541.7);
-				float grain = 1.0-smoothstep(.09,.12+aa*180.0,length(fract(cell)-.6*dot_pos-.2));
-				base *= 1.0-.42*grain*exp(-dot(cheek,cheek))*front*(1.0-smoothstep(.00045,.0017,aa));
+	} else if (portrait && (surface == 2 || surface == 26) && p.z > 1.) {
+		float slant = (surface == 26 ? .025 : .1)*p.y;
+		float comb = 302.*(p.x-slant+.011*sin(29.*p.x+p.y));
+		float hairs = sin(comb)*(.5+.5*cos(.38*comb))*(1.-smoothstep(.47,3.,fwidth(comb)));
+		float edge = surface == 26 ? p.y : abs(p.y*2.-1.);
+		float fade = smoothstep(.52,1.08,edge+.30*hairs);
+		vec3 complexion = texelFetch(wardrobe,ivec2(0,int(identity+.5)),0).rgb;
+		base = mix(base*(1.+.44*hairs),complexion,.019+.34*fade);
+		gloss = .76;
+	} else if (portrait && surface == 3) {
+		base = eye_color(p, base, texelFetch(wardrobe,ivec2(4,int(identity+.5)),0).rgb, reflection);
+		gloss = .55;
+	} else if (skin > .5) {
+		gloss = .61;
+		if (portrait && p.y > 1.444 && p.z < -.045) {
+			vec2 uv = vec2(.5+p.x/.20,(1.658-p.y)/.22);
+			vec3 detail = texture(portrait_detail,uv).rgb;
+			float face = 1.-smoothstep(-.091,-.045,p.z);
+			float grain = (detail.b-.5)*(1.-smoothstep(.00052,.0016,aa));
+			float amount = design == 6 ? 1.13 : .85;
+			// Compatibility applies albedo modulation in sRGB space.
+			if (OUTPUT_IS_SRGB) {
+				amount *= .56;
+				grain *= .58;
+				detail.g *= .65;
+			}
+			base *= mix(vec3(1.), vec3(1.01,.84,.80), detail.g*face);
+			base *= 1.+face*((detail.r-.86)*amount+.55*grain);
+			gloss = .63+.25*grain;
+			if (surface == 28) {
+				base *= .82;
+			}
+			if (surface == 1 || surface == 29) {
+				float grooves = sin(1750.*p.x+sin(1030.*p.x+192.*p.y));
+				base *= 1.+.055*grooves*(1.-smoothstep(.0003,.0013,aa));
+				gloss = surface == 29 ? .4 : .52;
+			}
+			if (surface == 0 && (design == 7 || design == 4)) {
+				float stubble = smoothstep(.021,.060,side)*(1.-smoothstep(1.49,1.55,p.y));
+				base *= 1.-stubble*(.22+.66*grain);
 			}
 		}
-		gloss = .64;
+	} else if (portrait && surface == 21 && p.y >= 2.) {
+		// Upper teeth only appear behind the lips at the peak of a greeting.
+		float teeth = smoothstep(2.23,2.52,p.y)*(1.-smoothstep(.22,.47,p.z));
+		base = mix(vec3(.058,.009,.009),vec3(.39,.30,.24),teeth);
 	} else if (surface == 16 || surface == 23 || surface == 31) {
 		gloss = .32;
 	} else if (surface < 7 || surface == 20) {
@@ -197,6 +231,7 @@ void fragment() {
 	float sky_facing = smoothstep(-.45,.82,(INV_VIEW_MATRIX*vec4(NORMAL,0.0)).y);
 	EMISSION=base*city_twilight*(.011+skin*(.035+.067*sky_facing))*vec3(.87,.98,1.10);
 	EMISSION+=base*(1.0-city_twilight)*skin*vec3(.059,.046,.039);
+	EMISSION += vec3(1.5,1.38,1.23)*reflection;
 	if (surface == 6) {
 		// The pinpoint catchlights on the iris remain visible under an awning.
 		EMISSION+=base*mix(.36,.055,city_twilight);

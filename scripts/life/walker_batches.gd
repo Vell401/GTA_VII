@@ -4,9 +4,11 @@ const CAST := preload("res://assets/people/boardwalk.glb")
 const CLOTHING := preload("res://scripts/life/garment.gdshader")
 const HAIR := preload("res://scripts/life/head_detail.gdshader")
 const PRINTS := preload("res://assets/people/club_prints.png")
+const FEATURES := preload("res://assets/people/portrait_detail.png")
 const CONTACT := preload("res://scripts/life/shoe_contact.gdshader")
 const POSE_CAPACITY := 96
 const JOINTS := 14
+const FACE := JOINTS * 2
 const COLORS := 32
 # Ordered like BODIES in make_walker_models.py. The last three are the
 # player's wardrobe and share a single haircut, independent of the crowd.
@@ -47,6 +49,35 @@ class Appearance:
 	var activity: int
 	var seated: bool
 	var close_up := false
+	var eyes := Vector2.ZERO
+	var blink := 0.0
+	var brow := 0.0
+	var smile := 0.0
+	var jaw := 0.0
+
+	static func eyelids(t: float) -> float:
+		# A fast downstroke, a short hold and a slower release.
+		return smoothstep(0., .064, t) * (1. - smoothstep(.081, .196, t))
+
+	func express(clock: float, pace: float, strain := 0.0) -> void:
+		# Sample the simulation clock, even after a camera cut. A clothing
+		# change must not change the player's expression or blink schedule.
+		var seed := 2.77 if look >= Look.BAY else float(index)*1.734 + float(look)*.791
+		var t := clock + seed
+		var cycle := fposmod(t, 12.7 + .84 * sin(seed))
+		blink = maxf(eyelids(cycle-.98), maxf(eyelids(cycle-5.31), eyelids(cycle-8.64)))
+		if sin(seed) < -.38:
+			blink = maxf(blink, eyelids(cycle-8.96))
+		var beat := t * (.69 + .08 * sin(seed))
+		var fixation := floorf(beat)
+		var jump := smoothstep(0., .065, beat-fixation)
+		var scan := lerpf(sin(fixation*3.89), sin((fixation+1.)*3.89), jump)
+		eyes = Vector2((.145-.08*pace)*scan, -.036*pace + .043*cos(t*1.72))
+		if idle and activity == 5:
+			eyes.y -= .16
+		smile = (.10 + .13 * sin(.92*t) + .09*scan) * (1.-strain)
+		brow = .14*scan - .43*strain
+		jaw = strain * (.31 + .15*cos(t*6.4))
 
 	func wear(style: int) -> void:
 		look = style
@@ -67,14 +98,14 @@ class Appearance:
 				hair = Color("#d5c9b9")
 				skin = Color("#ce916d")
 			Look.LEA:
-				hair = Color("#63352b")
-				skin = Color("#cf8660")
+				hair = Color("#51332a")
+				skin = Color("#b17c5c")
 			Look.NIKO:
 				hair = Color("#332428")
-				skin = Color("#a65d39")
+				skin = Color("#975f43")
 			_:
 				hair = Color("#482b28")
-				skin = Color("#d8966c")
+				skin = Color("#cc9069")
 
 	func instance_data(row: int, phase: float, gait: float) -> Color:
 		if idle:
@@ -142,7 +173,7 @@ func setup(parent: Node3D, people: Array, fixed_bounds := AABB(), max_poses := P
 	# Pose rows are uploaded every tick. A single speaker needs one row,
 	# as does the player, who wears only one of the three outfits at a time.
 	var capacity := clampi(people.size(), 1, max_poses)
-	_poses = Image.create_empty(JOINTS * 2, capacity, false, Image.FORMAT_RGBAF)
+	_poses = Image.create_empty(FACE + 1, capacity, false, Image.FORMAT_RGBAF)
 	_pose_texture = ImageTexture.create_from_image(_poses)
 	var dyes := Image.create_empty(COLORS, maxi(1, people.size()), false, Image.FORMAT_RGBA8)
 	var looks := PackedInt32Array()
@@ -197,6 +228,7 @@ func _batch(parent: Node3D, asset: MeshInstance3D, users: int, far: bool, shader
 	material.set_shader_parameter("vary_head", design < (4 if shader == HAIR else 3))
 	if shader == CLOTHING:
 		material.set_shader_parameter("club_prints", PRINTS)
+		material.set_shader_parameter("portrait_detail", FEATURES)
 	var title := "Far" + String(asset.name) if far and not String(asset.name).begins_with("Far") else String(asset.name)
 	return _add_batch(parent, title, asset.mesh, material, users if far else mini(POSE_CAPACITY, users), true)
 
@@ -238,12 +270,12 @@ static func _palette(person: Appearance) -> Array:
 		shoe = Color("#70563e")
 	var iris: Color = [Color("#665142"), Color("#58716c"), Color("#554840")][index % 3]
 	var satchel: Color = [Color("#77513f"), Color("#466468"), Color("#a16e51")][index % 3]
-	var colors := [skin, skin.lerp(Color("#aa4648"), 0.55), hair.darkened(0.32), Color("#ede3d8"),
+	var colors := [skin, skin.lerp(Color("#a44745"), .56), hair.darkened(.22), Color("#c4bab1"),
 		iris, Color("#33292c"), Color("#f5ddbd"), hair, top, inner, trim, pants,
 		pants.lightened(0.16), shoe, Color("#d2cbb8"), Color("#344656"), Color("#bcb5a0"),
 		satchel, cream, Color("#ffb932"), skin.darkened(0.43), Color("#241f25"), Color("#fff2db"),
 		Color("#e9a43e"), Color("#593629"), Color.WHITE, hair.darkened(.24), hair.lightened(.12),
-		skin.darkened(.20), skin.lerp(Color("#c25543"), .36), trim, Color("#a5aaad")]
+		skin.lerp(Color("#9e5240"),.18), skin.lerp(Color("#bf6458"), .49), trim, Color("#a5aaad")]
 	if WARDROBE.has(person.look):
 		var swatch: Array = WARDROBE[person.look]
 		for i in 7:
@@ -304,13 +336,13 @@ func posed_point(id: int, point: Vector3) -> Vector3:
 	return joint_rotation(id) * point + Vector3(shift.r, shift.g, shift.b)
 
 
-func shoe_contact(at: Vector3, normal: Vector3, heel: Vector3, scale_y: float, lift: float) -> void:
+func shoe_contact(at: Vector3, normal: Vector3, heel: Vector3, scale_y: float, lift: float, weight := 1.) -> void:
 	var back := (heel - normal * heel.dot(normal)).normalized()
 	var spread := 1.0 + 1.9 * lift
 	var across := normal.cross(back) * (0.27 * scale_y * spread)
 	var length := back * (0.45 * scale_y * spread)
 	var contact := Transform3D(Basis(across, normal, length), at + normal * 0.006)
-	_contact.put(contact, Color(1.0 - smoothstep(0.0, 0.13, lift) * 0.72, 0, 0, 1))
+	_contact.put(contact, Color(weight * (1.0 - smoothstep(0.0, 0.13, lift) * 0.72), 0, 0, 1))
 
 
 func draw(person: Appearance, at: Transform3D, phase: float, gait: float, close: bool, show_bag: bool) -> void:
@@ -319,6 +351,11 @@ func draw(person: Appearance, at: Transform3D, phase: float, gait: float, close:
 		return
 	var data := person.instance_data(near_count, phase, gait)
 	if person.close_up:
+		# Only distant geometry uses custom.zw for the stride. Use those
+		# lanes for eyelids and brows, plus one texel in the same upload.
+		data.b = person.blink
+		data.a = person.brow
+		_poses.set_pixel(FACE, near_count, Color(person.eyes.x, person.eyes.y, person.smile, person.jaw))
 		_close_body[person.look].put(at, data)
 		_close_hair[person.haircut].put(at, data)
 	else:

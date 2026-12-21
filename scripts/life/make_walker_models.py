@@ -246,7 +246,7 @@ def hairstyle(style, detail):
 
 def sleeves_and_hands(mesh,s,style,detail):
     bones=lambda p:arm_skin(s,p[1])
-    n=18 if detail else (12 if mesh.name.startswith("Mid") else 8)
+    n=18 if detail else (10 if mesh.name.startswith("Mid") else 8)
     def rings(rows):
         return [(y,s*x,z,rx,rz) for y,x,z,rx,rz in rows]
     forearm=[(.880,.286,-.025,.030,.029),(.908,.285,-.020,.030,.028),
@@ -256,7 +256,8 @@ def sleeves_and_hands(mesh,s,style,detail):
              (1.287,.222,.004,.057,.055),(1.345,.198,.001,.067,.062),
              (1.374,.183,.002,.048,.052)]
     if style!=2:
-        mesh.profile(rings(forearm),SKIN,bones,n)
+        # Stop just inside the sleeve, past the last elbow blend.
+        mesh.profile(rings(forearm[:9]),SKIN,bones,n)
     path=[(.882,.288,-.025,.039,.037),(.901,.287,-.022,.045,.042),(.946,.280,-.012,.045,.043),
           (1.005,.272,.000,.055,.048),(1.069,.263,.015,.055,.053),(1.093,.261,.017,.061,.055),
           (1.118,.259,.004,.052,.054),(1.142,.255,.007,.062,.060),(1.192,.243,.006,.064,.062),
@@ -291,7 +292,7 @@ def sleeves_and_hands(mesh,s,style,detail):
 
 
 def bottoms(mesh,s,style,detail):
-    n=20 if detail else (12 if mesh.name.startswith("Mid") else 8)
+    n=20 if detail else (10 if mesh.name.startswith("Mid") else 8)
     bones=lambda p:leg_skin(s,p[1])
     def leg(rows):
         return [(y,s*x,z,rx,rz) for y,x,z,rx,rz in rows]
@@ -341,11 +342,13 @@ def bottoms(mesh,s,style,detail):
     def toe(p,a,_i):
         x,y,z=p
         return x + s*(-.010*cos(a)), y+.011*max(0,cos(a))**4, z
-    mesh.profile(leg(sole),SOLE,foot,n,toe)
+    mesh.profile(leg(sole if detail else [sole[0],sole[2],sole[3]]),SOLE,foot,n,toe)
     upper=[(.039,.09,-.028,.063,.142),(.050,.09,-.028,.063,.141),
            (.061,.09,-.024,.062,.135),(.073,.09,-.007,.056,.117),
            (.087,.09,.009,.051,.099),(.107,.09,.023,.048,.076),
            (.129,.09,.028,.044,.059),(.166 if boot else .135,.09,.028,.040,.054)]
+    if not detail:
+        upper=[upper[i] for i in [0,2,4,5,7]]
     mesh.profile(leg(upper),SHOE,foot,n,toe)
     if detail:
         for j in range(4):
@@ -580,9 +583,9 @@ def bake_folds(mesh):
             blocked = np.maximum(blocked, hit*(1-distance/12))
         occlusion[ids] += blocked*weight[ids]
     uv = np.asarray(mesh.uv)
-    # Preserve the whites, irises and glints beneath the eyelids.
+    # Eyelid dye also encodes distance to the lash line for the blink.
     slots = (uv[:,0]*32).astype(int)
-    uv[:,1] *= np.where((slots>=3)&(slots<=6), 1, np.clip(1-occlusion*.105,.38,1))
+    uv[:,1] *= np.where(((slots>=3)&(slots<=6))|(slots==28), 1, np.clip(1-occlusion*.105,.38,1))
     mesh.uv = uv
 
 
@@ -729,6 +732,66 @@ def apparel_prints():
     image.save(OUT.with_name("club_prints.png"),optimize=True)
 
 
+def portrait_detail():
+    """Linear masks shared by all faces. Coordinates in mm from the eye line.
+
+    R: soft planes and creases, G: warm areas, B: freckles and fine relief.
+    Pigment stays in the wardrobe, so each complexion keeps its own values.
+    """
+    size = 512
+    y,x = np.indices((size,size),dtype=float)
+    x = (x+.5)*200/size-100
+    y = 80-(y+.5)*220/size
+    a = abs(x)
+    rng = np.random.default_rng(312)
+
+    def field(n):
+        tile = Image.fromarray(rng.standard_normal((n,n)).astype("f"))
+        return np.asarray(tile.resize((size,size), Image.Resampling.BICUBIC))
+
+    def mound(x0,y0,rx,ry):
+        return np.exp(-((a-x0)/rx)**2-((y-y0)/ry)**2)
+
+    # Orbit, inner canthus, eye bag and brow ridge.
+    orbital = mound(35,4,22,12)
+    bag = -13+.010*(a-35)**2+.105*(a-35)
+    shade = .86-.41*orbital-.12*mound(19,-1,6,6)
+    shade -= .14*mound(33,bag,16,1.9)
+    shade -= .08*mound(51,-5+.28*(a-49),7,1.1)
+    shade += .07*mound(45,bag+3,18,3) + .049*mound(36,16,22,4)
+    # Cheek plane, temples, underside of the nostril, philtrum and chin.
+    shade += .061*mound(48,-23,18,9)-.094*mound(71,12,16,38)
+    shade -= .26*mound(7,-43,12,4)+.11*mound(16,-38,3,7)
+    shade -= .092*mound(0,-51,3.8,6)+.11*mound(31,-63,4,5)
+    shade += .046*mound(6,-51,3.6,7)-.14*mound(0,-74,15,4)
+    shade -= .10*mound(48,-58-.48*(a-48),24,15)+.15*mound(13,50,68,22)
+    # Soft return under the hairline and the fold that runs from the
+    # side of the nose past the mouth. The corners follow the cheek lift.
+    shade -= .24*mound(0,72+.10*a,53,10)
+    fold = 17 + .64*(-y-38) - .009*(y+45)**2
+    shade -= .10*mound(fold,-56,2.9,14) + .13*mound(31,-62,2.3,3.8)
+    shade += .052*mound(fold+4,-50,3.8,13)
+    shade += .037*mound(1,-89,20,10)
+    shade += .012*field(20)+.012*field(82)+.014*field(280)
+    roses = .81*mound(52,-31,24,16)+.69*mound(4,-33,17,14)
+    roses += .39*orbital + .33*mound(0,-63,31,11)+.13*mound(16,25,48,32)
+    roses += .052*field(26)+.032*field(64)
+    # Irregular clusters rather than an evenly spaced grid.
+    pores = .5+.083*field(512)+.047*field(196)
+    for i in range(360):
+        cx = rng.uniform(-68,68)
+        cy = rng.normal(-17-.17*abs(cx), 7.3)
+        r = rng.uniform(.26,.94)
+        u,v = round((cx+100)*size/200),round((80-cy)*size/220)
+        patch = np.s_[v-6:v+7,u-6:u+7]
+        spot = np.exp(-((x[patch]-cx)/r)**2-((y[patch]-cy)/(.82*r))**2)
+        shade[patch] -= spot*rng.uniform(.09,.36)
+        roses[patch] += spot*.14
+    pack = np.stack((shade,roses,pores),axis=2)
+    Image.fromarray(np.uint8(np.clip(pack*255,0,255))).save(OUT.with_name("portrait_detail.png"))
+
+
 if __name__=="__main__":
     export(list(models()))
     apparel_prints()
+    portrait_detail()

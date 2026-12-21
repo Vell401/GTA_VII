@@ -13,7 +13,9 @@ class Contact extends Crowd:
 	var _lea: bool
 	var _wanted := false
 	var _body := StaticBody3D.new()
-	var _gaze := 0.0
+	var _focus := Vector2.ZERO
+	var _head := Vector2.ZERO
+	var _attention := 0.0
 	var _gesture := GREETING
 
 	func dress(player: CharacterBody3D, mark: Vector3, offset: Vector3, lea: bool) -> void:
@@ -40,8 +42,8 @@ class Contact extends Crowd:
 		var entry := OmniLight3D.new()
 		entry.name = "DoorLight"
 		entry.position = Vector3(1.12 if lea else -1.32, 2.48, -1.13)
-		entry.light_color = Color("#ffcf9c")
-		entry.light_energy = 1.6 if lea else 2.7
+		entry.light_color = Color("#ffe4c7")
+		entry.light_energy = .84 if lea else 1.65
 		entry.omni_range = 3.9
 		entry.distance_fade_enabled = true
 		entry.distance_fade_begin = 9.
@@ -88,9 +90,15 @@ class Contact extends Crowd:
 		_gesture = minf(_gesture + delta, GREETING)
 		if distance > CLOSE_EXIT * CLOSE_EXIT and not _people[0].detailed and _frame > 0:
 			return
-		var aim := clampf(atan2(-local.x, -local.z), -.96, .96)
-		var attention := 1.0 - smoothstep(4.0, 9.0, sqrt(distance))
-		_gaze = move_toward(_gaze, aim * attention, delta * 2.5)
+		# Eyes acquire a visitor first. Release the target at the side of
+		# the doorway, well before atan2 crosses the back of the head.
+		var yaw := atan2(-local.x, -local.z)
+		var pitch := atan2(local.y+1.65 - 1.578*_people[0].scale, maxf(.45, Vector2(local.x,local.z).length()))
+		var attention := (1.-smoothstep(3.2, 7.5, sqrt(distance))) * (1.-smoothstep(.85, 1.8, absf(yaw)))
+		_attention = lerpf(_attention, attention, 1.-exp(-5.*delta))
+		var aim := Vector2(clampf(yaw, -.95, .95), clampf(pitch, -.3, .32)) * attention
+		_focus = _focus.lerp(aim, 1.-exp(-24.*delta))
+		_head = _head.lerp(_focus * .77, 1.-exp(-6.1*delta))
 		_frame += 1
 		begin_walkers(delta)
 		draw_walker(0, Vector3.ZERO, Vector3.FORWARD, 0, 0, distance)
@@ -103,12 +111,23 @@ class Contact extends Crowd:
 			space: PhysicsDirectSpaceState3D, check_floor: bool) -> void:
 		super(person, pose, phase, gait, space, check_floor)
 		var weight := smoothstep(0, .38, _gesture) * (1.0 - smoothstep(1.02, GREETING, _gesture))
-		var nod := -.12 * sin(_gesture * 8.0) * weight
+		var lift := smoothstep(.015,.16,_gesture)*(1.-smoothstep(.22,.62,_gesture))
+		var nod := smoothstep(.15,.43,_gesture)*(1.-smoothstep(.43,.88,_gesture))
 		var breath := sin(_time*1.14 + person.phase)
-		var pitch := (.095 if _lea else -.02) + .012 * breath
-		var look := Quaternion(Vector3.UP, _gaze) * Quaternion(Vector3.RIGHT, nod + pitch)
-		look *= Quaternion(Vector3.FORWARD, .025 * breath + (.047 if _lea else -.026))
-		_batches.blend_joint(2, HEAD_REST, _batches.posed_point(2, HEAD_REST), look, .88)
+		var pitch := _head.y + .012*breath + .043*lift - (.10 if _lea else .15)*nod
+		var look := Quaternion(Vector3.UP, _head.x) * Quaternion(Vector3.RIGHT, pitch)
+		look *= Quaternion(Vector3.FORWARD, .023*breath + (.062 if _lea else -.045)*(_attention+weight))
+		_batches.blend_joint(2, HEAD_REST, _batches.posed_point(2, HEAD_REST), look, .50+.50*_attention)
+		if person.close_up:
+			# Express gaze in head space. A nod shouldn't break eye contact.
+			var offset := Vector2(_head.x-_focus.x, _focus.y-pitch)
+			person.eyes = (person.eyes*(1.-.82*_attention) + offset).limit_length(.33)
+			person.smile = clampf(.13 + person.smile*.4 + (.34 if _lea else .21)*_attention + .48*weight, 0., 1.)
+			person.brow = .16*_attention + .69*lift - .16*nod + .11*breath
+			person.blink = maxf(person.blink, Walker.eyelids(_gesture - (.41 if _lea else .32)))
+			# Two short mouth beats timed to the acknowledgement, then rest.
+			person.jaw = .72*smoothstep(.15,.31,_gesture)*(1.-smoothstep(.31,.52,_gesture))
+			person.jaw += .38*smoothstep(.54,.65,_gesture)*(1.-smoothstep(.65,.9,_gesture))
 		if weight == 0.0:
 			return
 		# Lea waves, Niko reaches to take the roll. Bend the elbow in the
@@ -117,11 +136,26 @@ class Contact extends Crowd:
 		var elbow := Vector3(.254, 1.123, .010)
 		var wrist := Vector3(.286, .880, -.025)
 		var start := _batches.posed_point(5, shoulder)
-		var target := Vector3(.37 + .072 * sin(15.0 * _gesture), 1.5, -.27) if _lea else Vector3(.17, 1.20, -.45)
+		var wave := sin(13.0 * _gesture)
+		var target := Vector3(.358 + .042*wave, 1.533+.021*lift, -.223) if _lea else Vector3(.17, 1.21, -.43)
 		var hand := _batches.posed_point(6, wrist).lerp(target, weight)
-		var middle := Cast.bend(start, hand, Vector3(.58, -1, .34), .256, .248)
+		hand.z -= .085 * weight * (1.-weight) * 4.
+		var raised := Vector3(.63, -.51, -.81) if _lea else Vector3(.33, -1, .12)
+		var pole := Vector3(.56 if _lea else .33, -.88, .53).lerp(raised, weight)
+		var middle := Cast.bend(start, hand, pole, .256, .248)
 		_bone_segment(0, 5, shoulder, elbow, start, middle)
-		_bone_segment(0, 6, elbow, wrist, middle, hand)
+		# Blend roll in a common frame. Projecting the desired palm onto
+		# the moving arm would flip it as the wrist passes the shoulder.
+		var axis := (hand - middle).normalized()
+		var rest := (wrist - elbow).normalized()
+		var idle := _batches.joint_rotation(6)
+		var flat := Quaternion(idle * rest, Vector3.FORWARD) * idle
+		var goal := (target - Cast.bend(start, target, raised, .256, .248)).normalized()
+		var back := Vector3(.26+.19*wave, 0., 1.) if _lea else Vector3(.55, -.83, 0.)
+		var normal := Quaternion(goal, Vector3.FORWARD) * back.slide(goal)
+		var roll := (flat * Vector3.RIGHT).slide(Vector3.FORWARD).signed_angle_to(normal, Vector3.FORWARD)
+		var turn := Quaternion(Vector3.FORWARD, axis) * Quaternion(Vector3.FORWARD, roll*weight) * flat
+		_batches.joint(0, 6, elbow, middle, turn)
 
 
 var _lea := Contact.new()

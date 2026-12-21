@@ -15,6 +15,8 @@ const Steps := preload("res://scripts/game/player/footsteps.gd")
 const Sounds := preload("res://scripts/audio/sounds.gd")
 const CLOSE_ENTER := 29.0
 const CLOSE_EXIT := 34.0
+const SOLE_FADE := 13.0
+const SOLE_EXIT := 16.0
 const HIP_REST := Cast.HIP_REST
 const CHEST_REST := Cast.CHEST_REST
 const HEAD_REST := Cast.HEAD_REST
@@ -28,6 +30,9 @@ class Walker extends Cast.Appearance:
 	var stride_phase: float
 	var last_contact := -1
 	var gait: float
+	var drive := -1.0
+	var arm_drive := 0.0
+	var effort := .5
 	var eye_distance_sq: float
 	var path: Curve3D
 	var length: float
@@ -58,10 +63,12 @@ class Walker extends Cast.Appearance:
 			heading = along_route
 			stride_phase = cycle
 			gait = motion
+			effort = smoothstep(.72, 1.76, pace if on_route else speed)
 			eye_distance_sq = dist_sq
 			nearby.append(self)
 		else:
 			close_up = false
+			drive = -1.0
 			detour = 0.0
 			draw_distant(distant, transform_at(point, along_route), cycle, motion, dist_sq < 65.0 * 65.0)
 
@@ -204,8 +211,13 @@ func _draw_routes(eye: Vector3, radius: float, _step_time: float) -> void:
 		var clock := _time + person.pause
 		var cycle := fposmod(clock, 24.0)
 		var has_pause := person.pause >= 10.0 and person.pause <= 16.0
-		var hold := clampf(cycle - 10.0, 0.0, 2.0) + floorf(clock / 24.0) * 2.0
-		var travel := _time - hold if has_pause else _time
+		var travel := _time
+		var gait := 0.0 if person.idle else 1.0
+		if has_pause and not person.idle:
+			# Integrate the same speed envelope that drives the feet. Preserve
+			# the two seconds of lost travel per 24 s, including after a cut.
+			travel -= floorf(clock / 24.0) * 2.0 + _ramp(cycle-10., .45) - _ramp(cycle-12., .55)
+			gait = 1.0 - smoothstep(9.775, 10.225, cycle) + smoothstep(11.725, 12.275, cycle)
 		var offset := 0.0 if person.idle else fposmod(person.along + travel * person.speed, person.length * 2.0)
 		var mirror := offset > person.length
 		var d := person.length * 2.0 - offset if mirror else offset
@@ -223,10 +235,15 @@ func _draw_routes(eye: Vector3, radius: float, _step_time: float) -> void:
 		if mirror:
 			along = -along
 		var dist_sq := p.distance_squared_to(eye)
-		var gait := 0.0 if person.idle else 1.0
-		if has_pause:
-			gait *= 1.0 - smoothstep(9.55, 10.0, cycle) * (1.0 - smoothstep(12.0, 12.55, cycle))
 		person.submit(p, along, travel * person.speed, gait, dist_sq, _nearby, _batches.distant, null, false)
+
+
+## Integral of smoothstep over a window centred on zero.
+static func _ramp(t: float, width: float) -> float:
+	if t >= .5 * width:
+		return t
+	var u := maxf(0.0, t / width + .5)
+	return width * u*u*u * (1.0 - .5*u)
 
 
 func begin_walkers(delta: float) -> void:
@@ -271,6 +288,15 @@ func finish_walkers(eye: Vector3, step_time: float) -> void:
 	var audible := is_instance_valid(explorer) and explorer.has_method(&"board") and explorer.get("vehicle") == null
 	var budget := 3
 	for person in _nearby:
+		# Route contacts may arrest a walker in one tick. Settle the stance
+		# first, then let the shoulders and hands finish the last swing.
+		if not _controlled or person.drive < 0.0 or person.reaction or step_time <= 0.0:
+			person.drive = person.gait
+			person.arm_drive = person.gait
+		else:
+			person.drive = move_toward(person.drive, person.gait, step_time * 5.2)
+			person.arm_drive = lerpf(person.arm_drive, person.drive, minf(1., step_time * 9.5))
+			person.gait = person.drive
 		var at := person.at
 		if not _controlled and not person.idle and (person.eye_distance_sq < 225.0 or person.detour != 0.0):
 			at = _make_room(person, at, person.heading.cross(Vector3.UP), eye, space, step_time)
@@ -291,7 +317,10 @@ func finish_walkers(eye: Vector3, step_time: float) -> void:
 			Sounds.nearby(host, host.to_local(to_global(at)), id, Steps.PASSER_DB, 8.0)
 			budget -= 1
 		person.last_contact = contact
-		_pose_walker(person, pose, person.stride_phase, person.gait, space, not person.reaction and person.eye_distance_sq < 625.0)
+		if person.close_up:
+			person.express(_time, person.gait, 1.0 if person.reaction else 0.0)
+		_pose_walker(person, pose, person.stride_phase, person.gait, space,
+				not person.reaction and person.eye_distance_sq < SOLE_EXIT * SOLE_EXIT)
 		if person.reaction:
 			person.reaction.pose(_batches, global_transform * pose, space, pose, person.eye_distance_sq)
 		_batches.draw(person, pose, person.stride_phase, person.gait, true, true)
@@ -308,122 +337,240 @@ func _pose_walker(person: Walker, pose: Transform3D, phase: float, gait: float,
 	var left_ankle: Vector3
 	var right_ankle: Vector3
 	var shoe_pitch := Vector2.ZERO
-	var weight_shift := 0.017 * sin(phase + 0.16) * gait + 0.015 * sin(person.phase) * (1.0 - gait)
-	var hip_y := 0.906 - 0.014 * cos(phase * 2.0) * gait
-	var breathe := 0.004 * sin(person.phase + _time * 1.8)
+	var seed := sin(person.phase)
+	var rest := 1.0 - gait
+	var effort := person.effort
+	var loaded := person.look == Cast.Look.MARKET
+	var walking := person.arm_drive
+	var clock := _time * (1.0 + .086 * seed) + person.phase
+	var breath := sin(clock * 1.62)
+	var settle := sin(clock * .591 + person.phase)
+	settle *= 1.42 - .42 * settle * settle
+	var gesture := _idle_beat(person.activity, clock) if person.idle else 0.0
+	# Left heel strike is phase zero. The weight crosses towards -X as
+	# support passes to that leg, with the opposite side of the pelvis lower.
+	var sn := sin(phase)
+	var cs := cos(phase)
+	var support := .22 * cs - .976 * sn
+	var reach := .96 * cs + .28 * sn
+	var sway := support * gait
+	var weight_shift := (.028 + .004*seed) * sway + (.041*settle + .009*seed) * rest
+	if loaded:
+		weight_shift += .009
+	if person.seated:
+		weight_shift *= .26
+	var hip_rotation := Quaternion.from_euler(Vector3(0, -.088*reach*gait + .063*seed*rest,
+			.040*sway + .049*settle*rest))
+	var hip_axis := hip_rotation * Vector3(.090, 0, 0)
+	var bounce := cos(phase * 2.0 - .29)
+	var hip_y := lerpf(.897, .881 - (.017 + .003*effort)*bounce, gait)
+	# Blend into the route height before dropping the two ground rays
+	# and transparent sole cards. Keep the same heel roll at every range.
+	var support_weight := 1. - smoothstep(SOLE_FADE*SOLE_FADE, SOLE_EXIT*SOLE_EXIT, person.eye_distance_sq)
 	for i in 2:
 		var side := float(i * 2 - 1)
 		var cycle := fposmod(phase / TAU + 0.5 * i, 1.0)
 		var step := _footfall(cycle) * gait
-		var rest := side * 0.067 * (1.0 - gait)
-		var at := Vector3(side * (0.092 + 0.023 * (1.0 - gait)), 0.105 + step.y, 0.018 + step.x + rest)
+		step.y *= .82 + .28 * effort
+		var stance := side * (.056 + .024*seed) * rest
+		var at := Vector3(side * (.081 + .034 * rest), .105 + step.y, .018 + step.x + stance)
 		shoe_pitch[i] = _shoe_angle(cycle) * gait
 		var pitch := shoe_pitch[i]
-		var contact := 0.09 if pitch > 0.0 else -0.17
-		at.y += maxf(0.0, contact * sin(pitch) - 0.100 * (1.0 - cos(pitch)))
+		var contact := .09 if pitch > 0.0 else -.17
+		# Roll the ankle about the fixed heel or toe, including the fore-aft
+		# arc. This keeps the leading leg inside reach at heel strike.
+		var tilt := sin(pitch)
+		var lift := 1.0 - cos(pitch)
+		at.y += maxf(0.0, contact * tilt - .100 * lift)
+		at.z += .100 * tilt + contact * lift
 		if person.seated:
-			at.z -= 0.365
+			at.z -= .365
 		if check_floor:
-			var sole := pose * Vector3(at.x, 0.0, at.z - 0.046 + pitch * 0.11)
+			var sole := pose * Vector3(at.x, 0.0, at.z - .046 + pitch * .11)
 			var floor_hit := _support(space, sole)
 			if not floor_hit.is_empty():
-				at.y += clampf((floor_hit.position.y - sole.y) / person.scale, -0.33, 0.26)
-				_batches.shoe_contact(floor_hit.position, floor_hit.normal, pose.basis.z, person.scale, step.y)
+				at.y += support_weight * clampf((floor_hit.position.y - sole.y) / person.scale, -.33, .26)
+				_batches.shoe_contact(floor_hit.position, floor_hit.normal, pose.basis.z, person.scale, step.y, support_weight)
 		if i == 0:
 			left_ankle = at
 		else:
 			right_ankle = at
-		# Keep the hip within reach of both planted soles, including the heel roll.
-		var horizontal := Vector2(weight_shift + side * 0.09 - at.x, 0.006 - at.z)
-		hip_y = minf(hip_y, at.y + sqrt(maxf(0.0, 0.803 * 0.803 - horizontal.length_squared())))
+		var span := Vector2(weight_shift + side*hip_axis.x - at.x, .006 + side*hip_axis.z - at.z)
+		hip_y = minf(hip_y, at.y - side*hip_axis.y + sqrt(maxf(0., .803*.803 - span.length_squared())))
 	if person.seated:
-		hip_y = 0.478
-	var pelvis := Vector3(weight_shift, hip_y, 0.006)
-	var hip_rotation := Quaternion(Vector3.UP, -0.067 * sin(phase + 0.6) * gait)
-	hip_rotation *= Quaternion(Vector3.FORWARD, 0.035 * sin(phase) * gait + weight_shift * 0.40)
-	var chest := pelvis + hip_rotation * (CHEST_REST - HIP_REST) + Vector3.UP * breathe
-	var counter := 0.113 * sin(phase + 0.6) * gait
-	var chest_rotation := Quaternion(Vector3.UP, counter)
-	chest_rotation *= Quaternion(Vector3.RIGHT, -0.046 * gait - (0.070 if person.seated else 0.0))
-	chest_rotation *= Quaternion(Vector3.FORWARD, -weight_shift * 0.78)
+		hip_y = .478
+	var pelvis := Vector3(weight_shift, hip_y, .006)
+	var chest := pelvis + hip_rotation * (CHEST_REST - HIP_REST)
+	chest.y += .004 * breath
+	# Let the ribcage follow a step a fraction later than the hips. Carrying
+	# the basket loads one shoulder and restrains the turn of the chest.
+	var counter := (.078 if loaded else .108 + .020*effort) * (.90*cs + .43*sn) * walking
+	counter += (.084*seed - .051*settle + .061*gesture) * rest
+	var lean := -.024 - (.032 + .036*effort) * gait + .008*breath
+	lean += .092 * (walking - gait)
+	if person.seated:
+		lean -= .094
+	elif loaded:
+		lean -= .041
+	var roll := .031 * sway + .067 * settle * rest - (.034 if loaded else 0.)
+	var chest_rotation := Quaternion.from_euler(Vector3(lean, counter, -roll))
 	var head := chest + chest_rotation * (HEAD_REST - CHEST_REST)
-	var glance := 0.14 * sin(_time * 0.71 + person.phase * 1.8)
-	var look := Quaternion(Vector3.UP, glance + counter * 0.32)
-	var nod := -0.014 * cos(phase * 2.0) * gait
-	if person.activity == 5:
-		nod -= 0.21
-	look *= Quaternion(Vector3.RIGHT, nod)
+	var look := _head_turn(person, clock, counter, roll, bounce, breath, gesture)
 	_batches.joint(row, 0, HIP_REST, pelvis, hip_rotation)
 	_batches.joint(row, 1, CHEST_REST, chest, chest_rotation)
 	_batches.joint(row, 2, HEAD_REST, head, look)
 	for i in 2:
 		var side := float(i * 2 - 1)
-		var hip_rest := Vector3(side * 0.09, 0.906, 0.006)
-		var knee_rest := Vector3(side * 0.095, 0.50, -0.022)
-		var ankle_rest := Vector3(side * 0.09, 0.105, 0.018)
-		var hip := pelvis + hip_rotation * (hip_rest - HIP_REST)
+		var hip_rest := Vector3(side * .09, .906, .006)
+		var knee_rest := Vector3(side * .095, .50, -.022)
+		var ankle_rest := Vector3(side * .09, .105, .018)
+		var hip := pelvis + side * hip_axis
 		var ankle := left_ankle if i == 0 else right_ankle
-		var knee := Cast.bend(hip, ankle, Vector3(side * 0.065, 0, -1), 0.407, 0.397)
+		var knee := Cast.bend(hip, ankle, Vector3(side * (.074 + .08*rest), 0, -1), .407, .397)
 		var leg := 7 + i * 3
 		_bone_segment(row, leg, hip_rest, knee_rest, hip, knee)
 		_bone_segment(row, leg + 1, knee_rest, ankle_rest, knee, ankle)
-		_batches.joint(row, leg + 2, ankle_rest, ankle, Quaternion(Vector3.RIGHT, shoe_pitch[i]))
-		var shoulder_rest := Vector3(side * 0.193, 1.372, 0.001)
-		var elbow_rest := Vector3(side * 0.254, 1.123, 0.010)
-		var hand_rest := Vector3(side * 0.286, 0.880, -0.025)
-		var shoulder := chest + chest_rotation * (shoulder_rest - CHEST_REST)
-		var swing := cos(phase + PI * i + 0.25) * gait
-		var carrying := person.look == Cast.Look.MARKET and i == 0
-		if carrying:
-			swing *= .28
-		var upper_angle := -0.072 - 0.43 * swing
-		var fore_angle := 0.21 - 0.39 * swing + 0.060 * gait
-		if carrying:
-			# The loaded basket hangs close to vertical under the hand.
-			upper_angle *= .55
-			fore_angle *= .34
-		elif person.look == Cast.Look.COURIER:
-			fore_angle += .23 * gait
-		elif person.look == Cast.Look.CREW:
-			upper_angle *= .80
-		var elbow := shoulder + Basis(Vector3.RIGHT, upper_angle) * (elbow_rest - shoulder_rest)
-		var hand := elbow + Basis(Vector3.RIGHT, fore_angle) * (hand_rest - elbow_rest)
-		# Bring the relaxed arms closer to the body than the garment modelling pose.
-		elbow.x -= side * 0.018
-		hand.x -= side * (0.027 + 0.012 * maxf(0.0, -swing))
-		if person.look == Cast.Look.CREW or person.look == Cast.Look.MARKET:
-			elbow.x += side * .025
-			hand.x += side * .037
-		if person.seated:
-			hand += Vector3(-side * 0.025, 0.11, -0.19)
-		var gesture := 0.0
-		if person.idle and i == 1:
-			gesture = 0.5 + 0.5 * sin(person.phase + _time * (1.45 if person.activity == 2 else 1.05))
-			hand = _idle_hand(hand, person.activity, gesture)
-		if person.activity == 4:
-			hand = head + look * Vector3(side * 0.068, 0.052, -0.145)
-		if person.idle or person.seated:
-			var reach := hand - shoulder
-			hand = shoulder + reach.limit_length(0.498)
-			elbow = Cast.bend(shoulder, hand, Vector3(side * 0.53, -0.85, 0.55), 0.256, 0.248)
-		var arm := 3 + i * 2
-		_bone_segment(row, arm, shoulder_rest, elbow_rest, shoulder, elbow)
-		_bone_segment(row, arm + 1, elbow_rest, hand_rest, elbow, hand)
-		if i == 1 and person.prop >= 0:
-			var held := hand + Vector3(-0.027, -0.033, -0.044)
-			var angle := Quaternion.IDENTITY
-			if person.prop == 0:
-				angle = Quaternion(Vector3.RIGHT, -0.48 * smoothstep(0.60, 0.99, gesture))
-			elif person.prop == 1:
-				held = head + look * Vector3(0, 0.069, -0.167)
-				angle = look
-			else:
-				angle = Quaternion(Vector3.RIGHT, -0.33)
-			_batches.joint(row, 13, Vector3.ZERO, held, angle)
+		var foot := Quaternion.from_euler(Vector3(shoe_pitch[i], -side*(.056 + .058*rest + .018*seed), 0))
+		_batches.joint(row, leg + 2, ankle_rest, ankle, foot)
+		_pose_arm(person, row, side, chest, chest_rotation, head, look, reach, sn, settle, breath, gesture)
 
 
-func _bone_segment(row: int, joint_id: int, a: Vector3, b: Vector3, start: Vector3, end: Vector3) -> void:
-	var turn := Quaternion((b - a).normalized(), (end - start).normalized())
+## Short glances with a hold between them. The head cancels most of the
+## shoulder rotation and follows a raised cup, camera or phone.
+static func _head_turn(person: Walker, clock: float, counter: float, roll: float,
+		bounce: float, breath: float, gesture: float) -> Quaternion:
+	var scan := fposmod(clock + person.phase, 10.8)
+	var glance := .24 * (smoothstep(.90, 1.36, scan) - smoothstep(2.40, 3.08, scan))
+	glance -= .18 * (smoothstep(6.11, 6.46, scan) - smoothstep(7.10, 7.73, scan))
+	var yaw := glance + .20*counter
+	var pitch := -.022 + .013*breath - .015*bounce*person.gait
+	var bank := .20*roll + .021*breath
+	if person.idle:
+		match person.activity:
+			2:
+				yaw *= 1.0 - gesture
+				pitch += .082*gesture
+			4:
+				yaw *= .52
+				pitch += .048*gesture
+			5:
+				yaw = -.18 + .04*breath
+				pitch = -.38 + .043*gesture
+			_:
+				bank += .052*gesture
+				pitch -= .065*gesture
+	return Quaternion.from_euler(Vector3(pitch, yaw, -bank))
+
+
+func _pose_arm(person: Walker, row: int, side: float, chest: Vector3, torso: Quaternion,
+		head: Vector3, look: Quaternion, reach: float, sn: float, settle: float,
+		breath: float, gesture: float) -> void:
+	var right := side > 0.
+	var shoulder_rest := Vector3(side * .193, 1.372, .001)
+	var elbow_rest := Vector3(side * .254, 1.123, .010)
+	var hand_rest := Vector3(side * .286, .880, -.025)
+	var shoulder := chest + torso * (shoulder_rest - CHEST_REST)
+	var basket := person.look == Cast.Look.MARKET and not right
+	var courier := person.look == Cast.Look.COURIER
+	var crew := person.look == Cast.Look.CREW
+	var wide := crew or person.look == Cast.Look.MARKET
+	var rest := 1.0 - person.arm_drive
+	var swing := -side * person.arm_drive * reach
+	var amplitude := (.235 + .137*person.effort) * (.82 if wide else 1.0)
+	var trailing := .85 * swing - side * .31 * sn * person.arm_drive
+	var flex := (.10 + .062*side + .040*settle) * rest
+	var upper := -.093 - amplitude*swing - flex
+	var fore := .18 + .083*person.effort - amplitude*trailing + 1.62*flex
+	if basket:
+		shoulder.y -= .009
+		upper = -.050 - .097*swing
+		fore = -.035 - .068*trailing
+	elif courier:
+		fore += .175
+	elif crew:
+		fore += .07
+	# The elbow leads on the return and the wrist swings in towards the
+	# centre as it passes the thigh. Keep space beside wide cargo pockets.
+	var spread := (.066 if wide else .045) + .008*side*settle
+	var elbow := shoulder + Vector3(side*spread,-.249,.009).rotated(Vector3.RIGHT, upper)
+	var inset := .031 if wide else .012
+	var hand := elbow + Vector3(side*(inset + .019*minf(0., swing)), -.243, -.035).rotated(Vector3.RIGHT, fore)
+	var twist := side * (.15 + .12*trailing + .064*breath)
+	var bend := 0.0
+	var hint := Vector3(side*.56, -.88, .53)
+	if person.seated:
+		hand = chest + torso * Vector3(side*.141, -.107, -.295)
+		bend = 1.0
+	elif courier and right:
+		# Keep the messenger's palm on the webbing as the chest twists.
+		hand = chest + torso * Vector3(.140, .128 + .007*breath, -.140)
+		hint = torso * Vector3(.49, -1., .03)
+		twist = -.30
+		bend = 1.0
+	elif not right and rest > .001 and (crew or person.look == Cast.Look.NIKO):
+		# Rest a hand at the hip with the elbow back. Keep the palm just
+		# outside the pocket instead of pulling it through the shirt flap.
+		var pocket := Vector3(-.243,-.117,-.136) if crew else Vector3(-.212,-.159,-.095)
+		hand = hand.lerp(chest + torso * pocket, rest)
+		hint = Vector3(-.56, -.59, .98)
+		twist -= .28*rest
+		bend = rest
+	if person.idle and right:
+		match person.activity:
+			1:
+				var accent := chest + torso * Vector3(.182-.044*gesture, -.099+.096*gesture, -.248-.060*gesture)
+				if person.look == Cast.Look.NIKO:
+					hand = hand.lerp(accent, .70*gesture)
+					hint.x = .33
+				else:
+					hand = accent
+				twist = -.37 - .55 * gesture
+			2:
+				var lower := chest + torso * Vector3(.180, -.014, -.238)
+				hand = lower.lerp(head + look * Vector3(.095, -.046, -.175), gesture)
+				hand.z -= .066 * gesture * (1.-gesture) * 4.
+				# Lead with the elbow as the cup rises. A fixed pole passes
+				# through the shoulder-wrist axis at the top of the sip.
+				hint = hint.lerp(Vector3(.48, -.72, -.90), gesture)
+				twist = -.23
+			5:
+				hand = chest + torso * Vector3(.119, .073 + .033*gesture, -.281)
+				twist = -.34
+			_:
+				hand = chest + torso * Vector3(.221+.110*gesture, -.077+.159*gesture, -.230-.077*gesture)
+				twist = -.32 - .62*gesture
+		bend = 1.0
+	if person.activity == 4:
+		hand = head + look * Vector3(side*.094, .035, -.143)
+		hint = Vector3(side*.87, -.77, .08)
+		twist = -side*.29
+		bend = 1.0
+	if bend > 0.0:
+		hand = shoulder + (hand - shoulder).limit_length(.498)
+		elbow = elbow.lerp(Cast.bend(shoulder, hand, hint, .256, .248), bend)
+	var arm := 5 if right else 3
+	_bone_segment(row, arm, shoulder_rest, elbow_rest, shoulder, elbow)
+	_bone_segment(row, arm + 1, elbow_rest, hand_rest, elbow, hand, twist if person.close_up else 0.)
+	if right and person.prop >= 0:
+		var held := hand + Vector3(-.027, -.033, -.044)
+		var angle := Quaternion.IDENTITY
+		if person.prop == 0:
+			held = held.lerp(hand + look * Vector3(-.077, .053, -.002), gesture)
+			angle = angle.slerp(look * Quaternion(Vector3.RIGHT, .42), gesture)
+		elif person.prop == 1:
+			held = head + look * Vector3(0, .069, -.167)
+			angle = look
+		else:
+			angle = Quaternion(Vector3.RIGHT, -.33)
+		_batches.joint(row, 13, Vector3.ZERO, held, angle)
+
+
+func _bone_segment(row: int, joint_id: int, a: Vector3, b: Vector3, start: Vector3, end: Vector3,
+		twist := 0.0) -> void:
+	var axis := (end - start).normalized()
+	var turn := Quaternion((b - a).normalized(), axis)
+	if twist != 0.0:
+		turn = Quaternion(axis, twist) * turn
 	_batches.joint(row, joint_id, a, start, turn)
 
 
@@ -521,14 +668,10 @@ static func _footfall(phase: float) -> Vector2:
 	return Vector2(lerpf(reach, -reach, smoothstep(0.0, 1.0, swing)), 0.080 * sin(swing * PI))
 
 
-static func _idle_hand(rest: Vector3, activity: int, gesture: float) -> Vector3:
-	match activity:
-		1:
-			return rest + Vector3(-0.02, 0.16 + gesture * 0.035, -0.19)
-		2:
-			var sip := smoothstep(0.54, 0.94, gesture)
-			return rest + Vector3(-0.10 * sip, 0.16 + 0.46 * sip, -0.10 - 0.10 * sip)
-		5:
-			return rest + Vector3(-0.035, 0.24 + gesture * 0.045, -0.16)
-		_:
-			return rest + Vector3(0.06 + gesture * 0.05, 0.21 + gesture * 0.11, -0.11 - gesture * 0.14)
+static func _idle_beat(activity: int, clock: float) -> float:
+	if activity == 2:
+		var sip := fposmod(clock, 7.8)
+		return smoothstep(2.3, 3.27, sip) - smoothstep(4.01, 5.13, sip)
+	var t := fposmod(clock, 5.4)
+	var accent := smoothstep(.44, .96, t) - smoothstep(1.13, 1.85, t)
+	return accent + .62 * (smoothstep(2.31, 2.73, t) - smoothstep(2.87, 3.71, t))

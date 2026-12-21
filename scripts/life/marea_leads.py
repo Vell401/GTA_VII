@@ -229,10 +229,16 @@ def _arm(mesh, role, side, detail):
                 return (h,side*(.287-.004*t),-.025+.005*t,.0435+.003*t,.0445+.003*t)
             for h in (.889,.912):
                 mesh.profile([wrist(h),wrist(h+.010)],m.TRIM,bone,n)
-    if short:
-        mesh.patch([[cloth(1.118,a,d) + (0,rise,0) for a in np.linspace(0,tau,n,endpoint=False)]
-                    for d,rise in [(-.030,.018),(-.012,.003),(0,0)]],
-                   color,bone,.50,True,side<0)
+    if short or lea:
+        # Return the hem into the arm, even on the inside of a waving elbow.
+        # Keep the inner ring under the skin, independent of the cloth folds.
+        angles = np.linspace(0,tau,n,endpoint=False)
+        y,x,z,r = (.968,.277,-.010,.014) if lea else (1.141,.251,.009,.019)
+        lining = [[(side*(x+r*sin(a)),y,z-r*cos(a)) for a in angles]]
+        if short:
+            lining.append([cloth(1.118,a,-.012)+(0,.003,0) for a in angles])
+        lining.append([cloth(heights[0],a) for a in angles])
+        mesh.patch(lining,color,bone,.36,wrap=True,reverse=side<0)
     if detail:
         edge = 1.151 if short else 1.012 if lea else .952
         if detail==2 or short:
@@ -638,7 +644,10 @@ def _jacket(mesh, role, detail):
         if role=="shore":
             return .344-.103*m.smooth(.996,1.26,y)+.42*m.smooth(1.294,1.42,y)
         if lea:
-            return .847-.529*m.smooth(.912,1.235,y)+.39*m.smooth(1.278,1.42,y)
+            # Turn the jacket's last two rings back under the standing collar
+            # so the front corners clear the moving neck above the lapels.
+            opening = .847-.529*m.smooth(.912,1.235,y)+.39*m.smooth(1.278,1.42,y)
+            return opening+.61*m.smooth(1.397,1.417,y)
         return .574-.297*m.smooth(.919,1.211,y)+.45*m.smooth(1.284,1.42,y)
     def cloth(y,a,lift=0):
         w,d,z = silhouette(y)

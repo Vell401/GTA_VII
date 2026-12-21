@@ -156,6 +156,11 @@ func _check_detail_budget(stage: Node3D) -> void:
 		group.finish_walkers(Vector3.ZERO, .016)
 		for person in group._nearby:
 			_expect(person.close_up == (person.index >= 4 and pass_id < 2), "Closest four with LOD hysteresis")
+			if pass_id == 0:
+				var sample := group._batches._poses.get_pixel(Crowd.Cast.FACE, person.index)
+				var gaze := Vector2(sample.r, sample.g)
+				_expect(gaze.is_equal_approx(person.eyes) and (gaze != Vector2.ZERO) == person.close_up,
+						"Only portrait rows receive eye motion")
 		var active := {}
 		for batch: MultiMeshInstance3D in group.get_children():
 			var title := String(batch.name).rstrip("0123456789")
@@ -212,7 +217,7 @@ func _crossing_triangles(stage: Node3D) -> int:
 	for id in ["Look8", "Hair9", "Look6", "Hair7"]:
 		var item := cast.get_node(id) as MeshInstance3D
 		result += item.mesh.get_faces().size() / 3
-	_expect(result > 0 and result < 300000, "Crossing with 60 walkers, main character and Lea")
+	_expect(result > 0 and result <= 267960, "Crossing with 60 walkers, main character and Lea")
 	cast.free()
 	group.free()
 	return result
@@ -245,6 +250,12 @@ func _check_foot_support(stage: Node3D) -> void:
 		_expect(not original.is_empty() and not support.is_empty() and support.position == original.position
 				and support.normal == original.normal and (support.collider == explorer) == (player == null),
 				"Foot support follows the current explorer exclusion after a change of player")
+	for distance: float in [12., 14.5, 17.]:
+		crowd.begin_walkers(.016)
+		crowd.draw_walker(0, sole, Vector3.FORWARD, .3, 1.0, distance*distance)
+		crowd.finish_walkers(sole + Vector3.BACK*distance, .016)
+		var contacts := crowd._batches._contact.mesh.visible_instance_count
+		_expect(contacts == (2 if distance < Crowd.SOLE_EXIT else 0), "Fade and release sole cards")
 	crowd.free()
 	explorer.free()
 

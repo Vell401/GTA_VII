@@ -4,6 +4,9 @@ const Crowd := preload("res://scripts/life/pedestrians.gd")
 const Cast := preload("res://scripts/life/walker_batches.gd")
 const Reaction := preload("res://scripts/life/reaction.gd")
 const Footsteps := preload("res://scripts/game/player/footsteps.gd")
+const RUN_STRIDE := 3.14
+const RUN_STANCE := .285
+const LEG_REACH := .800
 
 var _wardrobe: Array[Crowd.Walker] = []
 var _outfit := 0
@@ -14,13 +17,22 @@ var _clock := 0.0
 var _phase := 0.0
 var _gait := 0.0
 var _run := 0.0
+var _speed := 0.0
+var _drive := 0.0
+var _turn := 0.0
 var _air := 0.0
-var _landing := 0.0
+var _vertical := 0.0
+var _impact := 0.0
+var _recovery := 1.0
 var _lead := 1.0
 var _shadow_only := false
+var _ankles: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var _shoes: Array[Quaternion] = [Quaternion.IDENTITY, Quaternion.IDENTITY]
+var _foot_ray := PhysicsRayQueryParameters3D.new()
 
 
 func _ready() -> void:
+	_foot_ray.collision_mask = 3
 	for cut: int in [Cast.Look.BAY, Cast.Look.SHORE, Cast.Look.GARAGE]:
 		var look := Crowd.Walker.new()
 		look.index = _wardrobe.size()
@@ -55,8 +67,14 @@ func reset(yaw: float) -> void:
 	_phase = 0.0
 	_gait = 0.0
 	_run = 0.0
+	_speed = 0.0
+	_drive = 0.0
+	_turn = 0.0
 	_air = 0.0
-	_landing = 0.0
+	_vertical = 0.0
+	_impact = 0.0
+	_recovery = 1.0
+	_lead = 1.0
 	animate(Vector3.ZERO, true, 0.0)
 
 
@@ -66,130 +84,223 @@ func animate(motion: Vector3, grounded: bool, delta: float, reaction: Reaction =
 	var falling := reaction and reaction.locked
 	if falling:
 		speed = 0.0
+	var before := rotation.y
 	if speed > 0.12 and (not reaction or not reaction.active or reaction.age > .28):
 		var yaw := atan2(-motion.x, -motion.z)
 		rotation.y = rotate_toward(rotation.y, yaw, 12.0 * delta)
+	# Follow the capsule without filtering the distance used for footsteps.
+	# A brief forward lean leads the first step, then settles at cruise.
+	if delta > 0.0:
+		var response := 1.0 - exp(-10.0 * delta)
+		var acceleration := (speed - _speed) / (19.0 * delta)
+		_drive = lerpf(_drive, clampf(acceleration, -1.0, 1.0), response)
+		_turn = lerpf(_turn, angle_difference(before, rotation.y) / (12.0 * delta), response)
+	_speed = speed
 	_gait = move_toward(_gait, smoothstep(0.08, 1.1, speed), delta * 7.5)
 	_run = move_toward(_run, smoothstep(1.95, 5.85, speed), delta * 4.5)
 	if falling and grounded and reaction.take_landing():
 		Footsteps.Sounds.one(_steps, "land1", Footsteps.LAND_DB, .93)
-	if not falling and grounded and _air > 0.8:
-		if _landing == 0.0:
-			_steps.contact(_run, true)
-		_landing = 0.095
+	if not falling and grounded and _air > .8 and _vertical < 0.0:
+		_steps.contact(_run, true)
+		_impact = smoothstep(1.0, 7.2, -_vertical)
+		_recovery = 0.0
 	if not falling and not grounded and _air == 0.0:
 		if motion.y > 1.0:
 			_steps.takeoff()
 		else:
 			_steps.stop()
-		_lead = signf(cos(_phase))
-	_air = move_toward(_air, 0.0 if grounded else 1.0, delta * 8.0)
-	_landing = move_toward(_landing, 0.0, 0.52 * delta)
+		_lead = 1.0 if cos(_phase + .16) >= 0.0 else -1.0
+	_vertical = 0.0 if grounded else motion.y
+	_air = move_toward(_air, 0.0 if grounded else 1.0, delta * 9.0)
+	_recovery = minf(1.0, _recovery + delta / .31)
 	# Keep the sole fixed during stance. Stride and stance time both
 	# change with speed, leaving a flight phase between running steps.
-	var stride := lerpf(Crowd.STRIDE, 3.14, _run)
+	var stride := lerpf(Crowd.STRIDE, RUN_STRIDE, _run)
 	if grounded:
 		var previous := _phase
 		_phase = fposmod(_phase + speed * delta * TAU / (stride * scale.z), TAU)
 		# Each ankle begins stance at cycle zero, half a stride apart.
 		if (_phase >= PI) != (previous >= PI) and _air == 0.0 and speed > 0.25:
 			_steps.contact(_run, false)
+	elif _air == 1.0 and _vertical < 0.0:
+		# The gait has faded out completely. Resume at heel strike on the
+		# foot that led the jump, rather than landing halfway through swing.
+		_phase = 0.0 if _lead > 0.0 else PI
 	_pose(stride, grounded and (not reaction or not reaction.active), reaction)
 
 
 func _pose(stride: float, grounded: bool, reaction: Reaction = null) -> void:
 	_rig.begin()
-	var gait := _gait * (1.0 - _air)
-	var stance := lerpf(Crowd.STANCE, 0.285, _run)
-	var hip_y := 0.904 - 0.015 * cos(_phase * 2.0) * gait - _landing
-	hip_y -= _run * gait * (0.023 + 0.03 * cos(_phase * 2.0 - 1.45))
-	var resting := (1.0 - _gait) * (1.0 - _air)
-	var settle := sin(_clock * .82 + .89)
-	var shift := .029 * settle * resting + .018 * sin(_phase) * gait
-	var ankles := PackedVector3Array()
-	var shoes: Array[Quaternion] = []
+	var airborne := smoothstep(0.0, 1.0, _air)
+	var gait := smoothstep(0.0, 1.0, _gait) * (1.0 - airborne)
+	var rest := 1.0 - gait - airborne
+	var fall := 1.0 if grounded else smoothstep(0.0, 5.9, -_vertical)
+	var rise := smoothstep(0.0, 5.8, _vertical)
+	# Reach for the first contact during descent. Keep the arms and spine
+	# in recovery for longer than the feet so the legs take the impact.
+	var flight := airborne * (1.0 - fall)
+	var stride_weight := smoothstep(0.0, 1.0, _gait) * (1.0 - flight)
+	var tuck := flight * (1.0 - .66 * rise)
+	var load := _impact * smoothstep(0.0, .28, _recovery) * (1.0 - smoothstep(.28, 1.0, _recovery))
+	var breath := sin(_clock * 1.76 + .31 * sin(_clock * .64))
+	var settle := .78 * sin(.76 * _clock + 1.24) + .22 * sin(1.39 * _clock + .63)
+	var support := sin(_phase - .23)
+	var reach := cos(_phase - .10)
+	# The loaded hip moves over the planted shoe. The free hip drops and
+	# swings forward, with the rib cage turning in the opposite direction.
+	var shift := rest * (.013 + .034 * settle) - gait * lerpf(.030, .014, _run) * support
+	var roll := (.042 * support + .012 * sin(_phase * 2.0)) * gait - rest * .075 * settle
+	var hips := Quaternion(Vector3.UP, -.105 * gait * reach - .10 * rest - .085 * _lead * tuck)
+	hips *= Quaternion(Vector3.FORWARD, roll)
+	var pelvis := Vector3(shift, .894, .006 + .016 * rest - .024 * _drive)
+	var walk_y := .878 - .018 * cos(2.0 * _phase - .51)
+	var run_y := .839 - .038 * cos(2.0 * _phase - 1.57)
+	pelvis.y += gait * (lerpf(walk_y, run_y, _run) - .894)
+	pelvis.y -= .106 * load + .025 * tuck + .010 * absf(_drive)
+	# Blend the contact distance, not just its duration. Otherwise a
+	# half-run would overextend the knee more than a full sprint.
+	var stance := lerpf(Crowd.STRIDE * Crowd.STANCE, RUN_STRIDE * RUN_STANCE, _run) / stride
+	var side_axis := hips * Vector3.RIGHT * .09
 	for i in 2:
-		var side := float(i * 2 - 1)
-		var cycle := fposmod(_phase / TAU + 0.5 * i, 1.0)
-		var swing := maxf(0.0, (cycle - stance) / (1.0 - stance))
-		var reach := stride * stance * 0.5
-		var travel := cycle * stride - reach
-		if swing > 0.0:
-			travel = lerpf(reach, -reach, smoothstep(0.0, 1.0, swing))
-			travel += sin(TAU * swing) * 0.1 * _run
-		var lift := sin(swing * PI) * (0.08 + _run * (0.21 + 0.12 * cos(PI * swing)))
-		var step := Vector3(side * (0.116 - 0.026 * gait), 0.105 + lift * gait,
-			0.018 + travel * gait + side * 0.06 * (1.0 - gait))
-		var roll := minf(1.0, cycle / stance) * Crowd.STANCE + swing * (1.0 - Crowd.STANCE)
-		var tilt := Crowd._shoe_angle(roll) * gait
-		step.y += maxf(0.0, (0.09 if tilt > 0.0 else -0.17) * sin(tilt) - 0.1 * (1.0 - cos(tilt)))
-		if _air > 0.0:
-			var front := side * _lead < 0.0
-			step.z += (-0.25 if front else 0.18) * _air
-			step.y += (0.22 if front else 0.12) * _air
-			tilt -= (0.22 if front else 0.64) * _air
-		var slope := Quaternion.IDENTITY
-		if grounded:
-			var sole := to_global(Vector3(step.x, 0, step.z - 0.046 + tilt * 0.11))
-			var query := PhysicsRayQueryParameters3D.create(sole + Vector3.UP * 0.36, sole - Vector3.UP * 0.42, 3)
-			var hit := get_world_3d().direct_space_state.intersect_ray(query)
-			if not hit.is_empty() and hit.normal.y > 0.68:
-				var normal := (global_basis.transposed() * Vector3(hit.normal)).normalized()
-				var contact := to_local(hit.position)
-				step.y += contact.y
-				slope = Quaternion(Vector3.UP, normal)
-				_rig.shoe_contact(contact, normal, Vector3.BACK, 1.0, lift * gait + _air * 0.16)
-		ankles.append(step)
-		shoes.append(slope * Quaternion(Vector3.RIGHT, tilt))
-		var span := Vector2(shift + side * 0.09 - step.x, 0.006 - step.z)
-		hip_y = minf(hip_y, step.y + sqrt(maxf(0.0, 0.803 * 0.803 - span.length_squared())))
+		_foot(i, stride, stance, stride_weight, flight, tuck, grounded)
+		var offset := side_axis * float(i * 2 - 1)
+		var span := pelvis + offset - _ankles[i]
+		var height := sqrt(maxf(0.0, LEG_REACH * LEG_REACH - span.x * span.x - span.z * span.z))
+		pelvis.y = minf(pelvis.y, _ankles[i].y - offset.y + height)
 
-	var pelvis := Vector3(shift, hip_y, 0.006)
-	var twist := sin(_phase + 0.6) * gait
-	var hips := Quaternion(Vector3.UP, -0.067 * twist) * Quaternion(Vector3.FORWARD, shift * 1.8)
 	var chest := pelvis + hips * (Crowd.CHEST_REST - Crowd.HIP_REST)
-	chest.y += sin(_clock * 1.8) * 0.004
-	var torso := Quaternion(Vector3.UP, 0.14 * twist)
-	torso *= Quaternion(Vector3.FORWARD, -.043 * settle * resting)
-	torso *= Quaternion(Vector3.UP, .078 * resting)
-	torso *= Quaternion(Vector3.RIGHT, -(0.045 + 0.22 * _run) * gait - 0.16 * _air - _landing)
+	chest.y += breath * (.002 + .004 * rest)
+	var twist := (.118 + .055 * _run) * cos(_phase - .24) * gait
+	twist += (.087 + .021 * sin(_clock * .64)) * rest + .16 * _lead * tuck
+	var lean := (.054 + .143 * _run) * gait + .13 * _drive + .17 * load + .19 * tuck
+	lean += (.036 - .014 * breath) * rest
+	var torso := Quaternion(Vector3.UP, twist + .135 * _turn)
+	torso *= Quaternion(Vector3.FORWARD, -.74 * roll - .155 * _turn)
+	torso *= Quaternion(Vector3.RIGHT, -lean)
 	var head := chest + torso * (Crowd.HEAD_REST - Crowd.CHEST_REST)
-	var look := Quaternion(Vector3.UP, 0.045 * twist + sin(_clock * 0.72) * 0.12 * (1.0 - _gait))
-	look *= Quaternion(Vector3.RIGHT, -.042 * sin(_clock * 1.1 + .6) * resting)
+	var look := Quaternion(Vector3.UP, .24 * _turn + .12 * sin(_clock * .72) * rest + .16 * twist)
+	look *= Quaternion(Vector3.RIGHT, -.037 * sin(_clock * 1.1 + .6) * rest - .06 * load - .045 * tuck)
+	look *= Quaternion(Vector3.FORWARD, -.25 * roll - .056 * _turn)
 	_rig.joint(0, 0, Crowd.HIP_REST, pelvis, hips)
 	_rig.joint(0, 1, Crowd.CHEST_REST, chest, torso)
 	_rig.joint(0, 2, Crowd.HEAD_REST, head, look)
 	for i in 2:
 		var side := float(i * 2 - 1)
-		var hip := Crowd.HIP_REST + Vector3.RIGHT * side * 0.09
-		var start := pelvis + hips * (hip - Crowd.HIP_REST)
-		var knee := Vector3(side * 0.095, 0.50, -0.022)
-		var ankle := Vector3(side * 0.09, 0.105, 0.018)
-		var bend := Cast.bend(start, ankles[i], Vector3(side * 0.08, 0, -1), 0.407, 0.397)
+		var hip := Crowd.HIP_REST + Vector3.RIGHT * side * .09
+		var start := pelvis + side_axis * side
+		var knee := Vector3(side * .095, .50, -.022)
+		var ankle := Vector3(side * .09, .105, .018)
+		var bend := Cast.bend(start, _ankles[i], Vector3(side * (.097 + .19 * rest), 0, -1), .407, .397)
 		_segment(7 + i * 3, hip, knee, start, bend)
-		_segment(8 + i * 3, knee, ankle, bend, ankles[i])
-		_rig.joint(0, 9 + i * 3, ankle, ankles[i], shoes[i])
-		var shoulder := Vector3(side * 0.193, 1.372, 0.001)
-		var elbow := Vector3(side * 0.254, 1.123, 0.010)
-		var wrist := Vector3(side * 0.286, 0.880, -0.025)
-		var arm := chest + torso * (shoulder - Crowd.CHEST_REST)
-		var swing := cos(_phase + PI * i + 0.25) * gait - side * _lead * _air
-		var upper := -0.07 - 0.32 * _run - (0.42 + 0.36 * _run) * swing
-		var forearm := 0.2 + 0.75 * _run + 0.45 * _air - 0.46 * swing
-		upper -= resting * (.096 + .06 * side + .028 * settle)
-		forearm += resting * (.175 + .092 * side + .035 * settle)
-		var middle := arm + Basis(Vector3.RIGHT, upper) * (elbow - shoulder)
-		middle.x += side * (0.12 * _air - 0.014)
-		var hand := middle + Basis(Vector3.RIGHT, forearm) * (wrist - elbow)
-		hand.x -= side * (0.02 + _run * 0.05)
-		_segment(3 + i * 2, shoulder, elbow, arm, middle)
-		_segment(4 + i * 2, elbow, wrist, middle, hand)
+		_segment(8 + i * 3, knee, ankle, bend, _ankles[i])
+		_rig.joint(0, 9 + i * 3, ankle, _ankles[i], _shoes[i])
+		_arm(i, chest, torso, gait, rest, airborne, tuck, load, settle)
 	if reaction and reaction.active:
 		reaction.pose(_rig, global_transform, get_world_3d().direct_space_state)
+	_wardrobe[_outfit].express(_clock, gait, maxf(_run, _air) if not (reaction and reaction.active) else 1.0)
 	_rig.draw(_wardrobe[_outfit], Transform3D.IDENTITY, _phase, gait, true, true)
 	_rig.finish()
 
 
-func _segment(id: int, a: Vector3, b: Vector3, start: Vector3, end: Vector3) -> void:
-	var turn := Quaternion((b - a).normalized(), (end - start).normalized())
+func _foot(i: int, stride: float, stance: float, gait: float, flight: float, tuck: float,
+		grounded: bool) -> void:
+	var side := float(i * 2 - 1)
+	var cycle := fposmod(_phase / TAU + .5 * i, 1.0)
+	var swing := maxf(0.0, (cycle - stance) / (1.0 - stance))
+	var reach := stride * stance * .5
+	var travel := cycle * stride - reach
+	var lift := 0.0
+	if swing > 0.0:
+		# Carry the push-off velocity into swing, fold the knee early and
+		# let the heel approach the ground before loading the leading leg.
+		var arc := sin(PI * swing)
+		var back := 1.0 - swing
+		travel = lerpf(reach, -reach, smoothstep(0.0, 1.0, swing))
+		travel += stride * (1.0 - stance) * swing * back * (back * back - .36 * swing * swing)
+		lift = arc * (.065 + _run * (.237 + .15 * cos(PI * swing)))
+	var roll := minf(1.0, cycle / stance) * Crowd.STANCE + swing * (1.0 - Crowd.STANCE)
+	var tilt := Crowd._shoe_angle(roll)
+	tilt *= gait * (1.0 + _run * (.41 if tilt < 0.0 else -.42))
+	var rest := 1.0 - gait - flight
+	var width := lerpf(.084, .067, _run)
+	var step := Vector3(side * (.115 * rest + width * gait + .108 * flight), .105,
+			.018 + travel * gait + side * .066 * rest)
+	lift *= gait
+	# Unweight the reaching foot as the two shoes open or close their
+	# stance. The opposite sole stays down for the weight transfer.
+	if rest > 0.0 and gait > 0.0:
+		lift += .17 * rest * gait * smoothstep(.0, .24, -travel)
+	if flight > 0.0:
+		var front := side * _lead < 0.0
+		step.z += (-.16 if front else .23) * flight + (-.061 if front else .128) * tuck
+		lift += (.236 if front else .14) * tuck + (.012 if front else .065) * flight
+		tilt -= (.20 if front else .74) * flight
+	# The unrotated ground point travels exactly one stride per cycle.
+	# Rotate the ankle about the heel or toe, keeping that pivot stationary.
+	var pivot := .090 if tilt > 0.0 else -.170
+	var foot_yaw := Quaternion(Vector3.UP, -side * (.148 * rest + .042 * gait))
+	var pitch := Quaternion(Vector3.RIGHT, tilt)
+	var anchor := Vector3(0, -.100, pivot)
+	var roll_offset := foot_yaw * (anchor - pitch * anchor)
+	var slope := Quaternion.IDENTITY
+	if grounded:
+		var sole := Vector3(step.x, 0, step.z) + foot_yaw * Vector3(0, 0, -.046 + tilt * .11)
+		step += roll_offset
+		var at := to_global(sole)
+		_foot_ray.from = at + Vector3.UP * .36
+		_foot_ray.to = at - Vector3.UP * .42
+		var hit := get_world_3d().direct_space_state.intersect_ray(_foot_ray)
+		if not hit.is_empty() and hit.normal.y > .68:
+			var normal := (global_basis.transposed() * Vector3(hit.normal)).normalized()
+			var contact := to_local(hit.position)
+			slope = Quaternion(Vector3.UP, normal)
+			step = contact + slope * (step - sole)
+			_rig.shoe_contact(contact, normal, foot_yaw * Vector3.BACK, 1.0, lift)
+	else:
+		step += roll_offset
+	step.y += lift
+	_ankles[i] = step
+	_shoes[i] = slope * foot_yaw * pitch
+
+
+func _arm(i: int, chest: Vector3, torso: Quaternion, gait: float, rest: float, airborne: float,
+		tuck: float, load: float, settle: float) -> void:
+	var side := float(i * 2 - 1)
+	var shoulder := Vector3(side * .193, 1.372, .001)
+	var elbow := Vector3(side * .254, 1.123, .010)
+	var wrist := Vector3(side * .286, .880, -.025)
+	var arm := chest + torso * (shoulder - Crowd.CHEST_REST)
+	# The elbow leads the wrist. Flex it on the forward swing and draw
+	# the hand inward, keeping the rear hand clear of the hip.
+	var swing := -side * cos(_phase - .14)
+	var lag := -side * cos(_phase - .49)
+	var upper := (-.13 - .23 * _run - (.39 + .32 * _run) * swing) * gait
+	var fore := (.30 + .86 * _run - (.46 + .24 * _run) * lag) * gait
+	upper -= (.18 + .09 * side + .044 * settle) * rest
+	fore += (.42 + .151 * side + .049 * sin(_clock * 1.64 + side)) * rest
+	upper += side * _lead * (.58 + .04 * _vertical) * tuck - .21 * airborne - .32 * load
+	fore += (.74 + side * _lead * .52) * airborne + .23 * tuck + .21 * load
+	var flare := .044 + .077 * airborne + .038 * load + rest * (.006 - .011 * side)
+	var inward := gait * (.035 + .050 * _run) * (1.0 - lag) * .5
+	var reach := rest * (.012 - .023 * side) + .018 * gait - inward - .043 * tuck
+	var middle := arm + _arm_vector(side * flare, upper, .2566)
+	var hand := middle + _arm_vector(side * reach, fore, .2476)
+	_segment(3 + i * 2, shoulder, elbow, arm, middle)
+	# Rotate around the forearm itself. This turns the palm inward on the
+	# forward swing without changing wrist position or adding a hand bone.
+	var pronation := .17 + rest * (.07 + .11 * side) + .17 * tuck
+	pronation += (.10 + .18 * _run) * gait * (1.0 - lag) * .5
+	_segment(4 + i * 2, elbow, wrist, middle, hand, -side * pronation)
+
+
+static func _arm_vector(across: float, angle: float, length: float) -> Vector3:
+	var reach := sqrt(length * length - across * across)
+	return Vector3(across, -cos(angle) * reach, -sin(angle) * reach)
+
+
+func _segment(id: int, a: Vector3, b: Vector3, start: Vector3, end: Vector3, twist := 0.0) -> void:
+	var axis := start.direction_to(end)
+	var turn := Quaternion(a.direction_to(b), axis)
+	if twist != 0.0:
+		turn = Quaternion(axis, twist) * turn
 	_rig.joint(0, id, a, start, turn)

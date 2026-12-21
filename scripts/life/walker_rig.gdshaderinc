@@ -20,65 +20,140 @@ vec3 pitch(vec3 p, float angle) {
 	return vec3(p.x, c*p.y-s*p.z, s*p.y+c*p.z);
 }
 
+// The same stance, heel roll and ankle path as the close rig, solved in
+// the sagittal plane. A direction pair replaces per-joint inverse angles.
+vec3 far_pitch(vec3 value, vec2 turn) {
+	return vec3(value.x, turn.x*value.y-turn.y*value.z, turn.y*value.y+turn.x*value.z);
+}
+
+void far_leg(int joint, vec3 p, vec3 n, float phase, float moving, bool sitting,
+		vec3 hips, out vec3 posed, out vec3 normal) {
+	bool right = joint >= 10;
+	int part = right ? joint-10 : joint-7;
+	float side = right ? 1.0 : -1.0;
+	float t = fract(phase/TAU + (right ? .5 : 0.0));
+	float swing = clamp((t-.62)/.38, 0.0, 1.0);
+	float arc = 4.0*swing*(1.0-swing);
+	float travel = t < .62 ? 1.16*t-.3596 : .3596-.7192*smoothstep(0.0,1.0,swing);
+	float roll = .25*(1.0-smoothstep(0.0,.1426,t)) - .53*smoothstep(.4154,.62,t)
+			+ .78*smoothstep(0.0,.88,swing);
+	roll *= moving;
+	vec2 turn = vec2(cos(roll), sin(roll));
+	float contact = roll > 0.0 ? .09 : -.17;
+	vec3 ankle = vec3(side*(.115-.034*moving), .105+.077*arc*moving,
+			.018 + travel*moving + side*.056*(1.0-moving) - (sitting ? .365 : 0.0));
+	ankle.y += max(0.0, contact*turn.y - .10*(1.0-turn.x));
+	ankle.z += .10*turn.y + contact*(1.0-turn.x);
+	vec3 pivot = vec3(side*.090,.105,.018);
+	vec3 dest = ankle;
+	if (part < 2) {
+		vec2 delta = ankle.yz - hips.yz;
+		float square = dot(delta, delta);
+		float inv = inversesqrt(max(.001,square));
+		vec2 axis = delta*inv;
+		float along = min(.407, (square+.00804)*.5*inv);
+		vec2 thigh = axis*along + vec2(-axis.y,axis.x)*sqrt(max(0.0,.165649-along*along));
+		vec2 dir;
+		vec2 rest;
+		if (part == 0) {
+			pivot = vec3(side*.090,.906,.006);
+			dest = hips;
+			dir = thigh / .407;
+			rest = vec2(-.99763,-.06880);
+		} else {
+			pivot = vec3(side*.095,.500,-.022);
+			dest = vec3(.5*(hips.x+ankle.x)+side*.005, hips.yz + thigh);
+			dir = normalize(delta-thigh);
+			rest = vec2(-.99491,.10075);
+		}
+		turn = vec2(dot(rest,dir), rest.x*dir.y-rest.y*dir.x);
+	}
+	posed = dest + far_pitch(p-pivot,turn);
+	normal = far_pitch(n,turn);
+}
+
 void far_joint(int joint, vec3 p, vec3 n, float phase, float gait, out vec3 posed, out vec3 normal) {
 	bool sitting = gait <= -8.0;
 	int activity = int(max(0.0,-gait)) % 8;
 	float moving = max(gait, 0.0);
-	float bob = -.012*cos(2.0*phase)*moving - (sitting ? .424 : 0.0);
-	vec3 pivot = vec3(0.0, .906, .006);
-	vec3 shift = vec3(.014*sin(phase)*moving, bob, 0.0);
-	float angle = 0.0;
+	float sn = sin(phase), cs = cos(phase);
+	float sway = (.22*cs-.976*sn)*moving;
+	float reach = (.96*cs+.28*sn)*moving;
+	float bounce = (.958*(cs*cs-sn*sn)+.572*cs*sn)*moving;
+	float settle = moving < 1.0 ? (1.0-moving)*sin(.59*TIME + phase) : 0.0;
+	vec3 shift = vec3(.028*sway+.034*settle, -.009-.016*moving-.019*bounce, 0.0);
+	if (sitting) {
+		shift.y = -.428;
+		shift.x *= .26;
+	}
 	if (joint >= 7 && joint < 13) {
-		bool right = joint >= 10;
-		int part = right ? joint-10 : joint-7;
-		float side = right ? 1.0 : -1.0;
-		float cycle = fract(phase/TAU + (right ? .5 : 0.0));
-		float wave = cos(TAU*(cycle+.04))*moving;
-		float lift = max(0.0, sin(PI*clamp((cycle-.62)/.38,0.0,1.0)))*moving;
-		float thigh = sitting ? 1.46 : .47*wave + .14*moving + .24*lift;
-		float shin = sitting ? -.04 : .47*wave - .09*moving - .47*lift;
-		vec3 hip = vec3(side*.090,.906,.006);
-		vec3 knee = vec3(side*.095,.500,-.022);
-		vec3 ankle = vec3(side*.090,.105,.018);
-		pivot = hip;
-		angle = thigh;
-		if (part > 0) {
-			shift += hip + pitch(knee-hip,thigh) - knee;
-			pivot = knee;
-			angle = shin;
-		}
-		if (part == 2) {
-			shift += knee + pitch(ankle-knee,shin) - ankle;
-			pivot = ankle;
-			angle = .12*wave;
-		}
-	} else if (joint >= 3 && joint <= 6) {
+		float side = joint >= 10 ? 1.0 : -1.0;
+		vec3 hip = vec3(side*.090,.906+side*.0036*sway,.006+side*.008*reach) + shift;
+		far_leg(joint,p,n,phase,moving,sitting,hip,posed,normal);
+		return;
+	}
+	// The angles at the hips and shoulders stay small. Apply their linear
+	// rotation to both the body and its attachment points, including hair.
+	vec3 pelvis = vec3(0.0,.906,.006);
+	vec3 ribs = vec3(0.0,1.13,0.0);
+	vec3 hips = vec3(0.0,-.088*reach,.040*sway+.049*settle);
+	vec3 torso = vec3(sitting ? -.118 : -.024-.05*moving,.112*reach-.05*settle,-.031*sway-.067*settle);
+	if (joint >= 1) {
+		shift += cross(hips,ribs-pelvis);
+	}
+	if (joint >= 3 && joint <= 6) {
 		bool right = joint >= 5;
 		bool forearm = joint == 4 || joint == 6;
 		float side = right ? 1.0 : -1.0;
-		float wave = cos(phase+.25) * moving * (right ? -1.0 : 1.0);
-		vec3 shoulder = vec3(side*.193,1.372,.001);
-		vec3 elbow = vec3(side*.254,1.123,.010);
-		float upper = sitting ? .31 : -.38*wave - .075;
-		float fore = sitting ? .98 : -.36*wave + .24;
-		if ((right && activity != 0) || activity == 4) {
-			float gesture = .5+.5*sin(phase*.24);
-			upper = activity == 4 ? .98 : .27+.25*gesture;
+		float wave = -side*reach;
+		float upper = sitting ? .31 : -.093-.31*wave;
+		float fore = sitting ? .98 : .22-.27*wave+.09*side*sn*moving;
+		bool on_strap = right && design == 4 && activity == 0;
+		if (design == 5 && !right) {
+			upper = -.05-.097*wave;
+			fore = -.035-.068*wave;
+		} else if (on_strap) {
+			upper = .02;
+			fore = 1.79;
+		} else if ((right && activity != 0) || activity == 4) {
+			float gesture = .5+.5*sin(TIME+phase);
+			upper = activity == 4 ? .98 : .15+.23*gesture;
 			fore = activity == 2 ? .72+1.5*smoothstep(.55,.95,gesture) : .90+.46*gesture;
 			if (activity == 4) {
 				fore = 2.15;
 			}
 		}
-		pivot = shoulder;
-		angle = upper;
+		vec3 shoulder = vec3(side*.193,1.372,.001);
+		vec3 elbow = vec3(side*.254,1.123,.010);
+		shift += cross(torso, shoulder-ribs);
+		vec3 pivot = shoulder;
 		if (forearm) {
 			shift += shoulder + pitch(elbow-shoulder,upper) - elbow;
 			pivot = elbow;
-			angle = fore;
+		}
+		float angle = forearm ? fore : upper;
+		vec2 turn = vec2(cos(angle), sin(angle));
+		posed = far_pitch(p-pivot,turn);
+		normal = far_pitch(n,turn);
+		if (on_strap && forearm) {
+			posed.xz = mat2(vec2(.8,-.6),vec2(.6,.8))*posed.xz;
+			normal.xz = mat2(vec2(.8,-.6),vec2(.6,.8))*normal.xz;
+		}
+		posed += pivot+shift;
+		return;
+	}
+	vec3 pivot = joint == 0 ? pelvis : ribs;
+	vec3 spin = joint == 0 ? hips : torso;
+	if (joint == 2) {
+		pivot = vec3(0.0,1.471,-.013);
+		shift += cross(torso, pivot-ribs);
+		spin = vec3(-.022-.015*bounce, .022*reach+.105*settle, -.014*settle);
+		if (activity == 5) {
+			spin.x = -.3;
 		}
 	}
-	posed = pivot + pitch(p-pivot, angle) + shift;
-	normal = pitch(n, angle);
+	posed = p + shift + cross(spin,p-pivot);
+	normal = n + cross(spin,n);
 }
 
 void pose_joint(int joint, int row, vec3 p, vec3 n, vec4 motion, out vec3 posed, out vec3 normal) {
@@ -87,6 +162,14 @@ void pose_joint(int joint, int row, vec3 p, vec3 n, vec4 motion, out vec3 posed,
 	} else {
 		vec4 q = texelFetch(joint_poses, ivec2(joint*2,row), 0);
 		vec3 shift = texelFetch(joint_poses, ivec2(joint*2+1,row), 0).xyz;
+		// Uncurl the fingertips as Lea raises her forearm, leaving the
+		// thumb pad, wrist and cuff attached. Reuse the forearm rotation.
+		if (design == 6 && joint == 6 && p.y < .817) {
+			float raised = smoothstep(.44,.94,turn_quat(q,vec3(0,-1,0)).y);
+			float spread = raised * smoothstep(.0,.063,.817-p.y);
+			p.x += .020*spread;
+			p.z += .30*(p.z+.027)*spread;
+		}
 		posed = turn_quat(q,p) + shift;
 		normal = turn_quat(q,n);
 	}
