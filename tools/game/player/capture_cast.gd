@@ -1,0 +1,203 @@
+extends SceneTree
+
+## godot --path . --script res://tools/game/player/capture_cast.gd
+## Render the actual batched, posed meshes under a single studio light rig.
+const Crowd := preload("res://scripts/life/pedestrians.gd")
+const Look := Crowd.Cast.Look
+const ROLES := [Look.BAY, Look.LEA, Look.NIKO, Look.CREW, Look.COURIER, Look.MARKET]
+const HEIGHTS := [1.02, .95, 1.05, .97, 1.04, .92]
+const SIZE := Vector2i(2000, 900)
+const WARM := 8
+var screen := SubViewport.new()
+var camera: Camera3D
+var stage: Node3D
+var directory: String
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _light(direction: Vector3, color: Color, power: float, shadows: bool) -> void:
+	var light := DirectionalLight3D.new()
+	light.light_color = color
+	light.light_energy = power * (.52 if RenderingServer.get_current_rendering_method() == "gl_compatibility" else 1.)
+	light.shadow_enabled = shadows
+	light.directional_shadow_max_distance = 15
+	light.shadow_normal_bias = .5
+	light.light_angular_distance = 0.0
+	screen.add_child(light)
+	light.look_at(direction)
+
+
+func _run() -> void:
+	if DisplayServer.get_name() == "headless":
+		quit(1)
+		return
+	var renderer := RenderingServer.get_current_rendering_method()
+	directory = "res://.godot/cast/" + renderer + "/"
+	DirAccess.make_dir_recursive_absolute(directory)
+	screen.size = SIZE
+	screen.msaa_3d = Viewport.MSAA_4X
+	screen.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(screen)
+	if "--street" in OS.get_cmdline_user_args():
+		await _street()
+		return
+	stage = Node3D.new()
+	camera = Camera3D.new()
+	screen.add_child(stage)
+	screen.add_child(camera)
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color("#b6c1c4")
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color("#eff3ff")
+	env.ambient_light_energy = .45
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = .79
+	env.ssao_enabled = renderer == "forward_plus"
+	env.ssao_radius = .38
+	env.ssao_intensity = 2.
+	camera.environment = env
+	_light(Vector3(-1,-.82,.77), Color("#ffe8cd"), 1.55, true)
+	_light(Vector3(.54,-.22,-1), Color("#ffdfb2"), 1.9, false)
+	var floor_mesh := MeshInstance3D.new()
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color("#859197")
+	mat.roughness = 1.
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(180, 180)
+	plane.material = mat
+	floor_mesh.mesh = plane
+	screen.add_child(floor_mesh)
+	var ground := StaticBody3D.new()
+	var collision := CollisionShape3D.new()
+	collision.shape = WorldBoundaryShape3D.new()
+	ground.add_child(collision)
+	screen.add_child(ground)
+	await physics_frame
+	await physics_frame
+	for i in ROLES.size():
+		_actor(ROLES[i], (2.5-i)*.81, HEIGHTS[i], [2.67,.26,-.36,.22,-.76,.41][i], 1., true)
+	await _shoot("cast", 5.12, .95)
+	_clear()
+	for i in 3:
+		_actor(ROLES[i], (1-i)*.47, 1., .42 if i==1 else -.25)
+	await _shoot("portraits", 1.47, 1.533)
+	_clear()
+	for i in 3:
+		_actor(ROLES[i+3], (1-i)*.46, 1., -.18 if i==1 else .26)
+	await _shoot("neighbors", 1.42, 1.54)
+	_clear()
+	for i in 6:
+		_actor(Look.BAY + i/2, (2.5-i)*.758, 1., .07 if i%2==0 else PI-.12)
+	await _shoot("wardrobe", 4.66, .90)
+	_clear()
+	for i in 6:
+		_actor(i, (2.5-i)*.81, 1., .14, 14.)
+	await _shoot("mid", 5.12, .91)
+	_clear()
+	for i in 6:
+		_actor(i, (2.5-i)*.81, 1., .14, 48.)
+	await _shoot("far", 5.12, .91)
+	print("CAST_CAPTURE ", renderer, " ", SIZE, " ", RenderingServer.get_video_adapter_name(), " warmup=", WARM)
+	quit()
+
+
+func _street() -> void:
+	const District := preload("res://scripts/game/session/district.gd")
+	const Contacts := preload("res://scripts/game/jobs/contacts.gd")
+	var lighting := preload("res://scripts/world/coastal_lighting.gd").new()
+	var player := District.Player.new()
+	var district := District.new()
+	var contacts := Contacts.new()
+	var jobs := preload("res://scripts/game/jobs/jobs.gd").new()
+	screen.size = Vector2i(1920, 1080)
+	screen.msaa_3d = Viewport.MSAA_2X
+	screen.add_child(lighting)
+	screen.add_child(player)
+	screen.add_child(district)
+	if district.build(null, District.Fleet.new(), player) != OK:
+		quit(1)
+		return
+	player.set_process_unhandled_input(false)
+	camera = player.camera
+	lighting.follow(camera, [], district, district.fixtures)
+	var home := district.home
+	player.spawn_at(home.origin, home.origin + Vector3.UP*1.65 - home.basis.z*12.)
+	await _save("home")
+	player.set_physics_process(false)
+	for i in 30:
+		player._avatar.animate(-home.basis.z * 1.75, true, 1./60.)
+	camera.fov = 35
+	camera.look_at_from_position(home.origin-home.basis.z*2.7+home.basis.x*.85+Vector3.UP*1.48,
+			home.origin+Vector3.UP*1.12)
+	await _save("player")
+	district.add_child(contacts)
+	contacts.configure(player, jobs.place("records"), jobs.place("clock"))
+	for lea in [true, false]:
+		var mark := jobs.place("records" if lea else "clock")
+		player.global_position = mark
+		player._avatar.hide()
+		var target := contacts._lea if lea else contacts._niko
+		contacts.show_contacts(lea, not lea)
+		camera.fov = 39.
+		camera.look_at_from_position(mark+Vector3.UP*1.65, target.global_position+Vector3.UP*(1.39 if lea else 1.52))
+		lighting.set_evening(false)
+		await _save("lea" if lea else "niko")
+		lighting.set_evening(true)
+		await _save("lea-evening" if lea else "niko-evening")
+	print("STREET_CAPTURE ", RenderingServer.get_current_rendering_method(), " ", screen.size, " ",
+			RenderingServer.get_video_adapter_name(), " warmup=", WARM)
+	quit()
+
+
+func _actor(cut: int, x: float, height: float, yaw: float, distance := 1., moving := false) -> void:
+	var crowd := Crowd.new()
+	stage.add_child(crowd)
+	crowd.set_physics_process(false)
+	var person := Crowd.Walker.new()
+	if cut >= Look.CREW:
+		person.wear(cut)
+	else:
+		person.look = cut
+		person.outfit = cut
+		person.haircut = cut
+		person.top = Crowd.COLORS[cut]
+		person.lower = Crowd.PANTS[cut]
+		person.skin = Crowd.SKINS[cut]
+		person.hair = Crowd.HAIR[cut]
+	person.scale = height
+	person.width = 1.
+	person.phase = cut*.35
+	if moving and cut == Look.LEA:
+		person.idle = true
+		person.activity = 1
+	person.index = 0
+	crowd._people.append(person)
+	crowd._batches.setup(crowd, crowd._people)
+	crowd.begin_walkers(.15)
+	var pace := 1.2 if moving and cut in [Look.BAY, Look.COURIER, Look.MARKET] else 0.
+	crowd.draw_walker(0, Vector3(x,0,0), Vector3.FORWARD.rotated(Vector3.UP, yaw), .57 if moving else 0., pace, distance*distance)
+	crowd.finish_walkers(Vector3(0,1.65,-4), .016)
+
+
+func _clear() -> void:
+	for child in stage.get_children():
+		child.free()
+
+
+func _shoot(id: String, width: float, height: float) -> void:
+	camera.fov = 16
+	var distance := width*.5*SIZE.y/SIZE.x / tan(deg_to_rad(camera.fov*.5))
+	camera.look_at_from_position(Vector3(0, height+.07, -distance), Vector3(0, height, 0))
+	await _save(id)
+
+
+func _save(id: String) -> void:
+	for _frame in WARM:
+		await RenderingServer.frame_post_draw
+	var result := screen.get_texture().get_image().save_jpg(directory + id + ".jpg", .97)
+	if result != OK:
+		push_error("Cannot save " + id)
