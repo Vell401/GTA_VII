@@ -41,7 +41,7 @@ func _run() -> void:
 	screen.msaa_3d = Viewport.MSAA_4X
 	screen.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	root.add_child(screen)
-	if "--street" in OS.get_cmdline_user_args():
+	if "--street" in OS.get_cmdline_user_args() or "--reel" in OS.get_cmdline_user_args():
 		await _street()
 		return
 	stage = Node3D.new()
@@ -113,7 +113,8 @@ func _street() -> void:
 	var district := District.new()
 	var contacts := Contacts.new()
 	var jobs := preload("res://scripts/game/jobs/jobs.gd").new()
-	screen.size = Vector2i(1920, 1080)
+	var reel := "--reel" in OS.get_cmdline_user_args()
+	screen.size = Vector2i(1280,720) if reel else Vector2i(1920, 1080)
 	screen.msaa_3d = Viewport.MSAA_2X
 	screen.add_child(lighting)
 	screen.add_child(player)
@@ -126,6 +127,11 @@ func _street() -> void:
 	lighting.follow(camera, [], district, district.fixtures)
 	var home := district.home
 	player.spawn_at(home.origin, home.origin + Vector3.UP*1.65 - home.basis.z*12.)
+	district.add_child(contacts)
+	contacts.configure(player, jobs.place("records"), jobs.place("clock"))
+	if reel:
+		await _reel(player, lighting, contacts, jobs)
+		return
 	await _save("home")
 	player.set_physics_process(false)
 	for i in 30:
@@ -134,8 +140,6 @@ func _street() -> void:
 	camera.look_at_from_position(home.origin-home.basis.z*2.7+home.basis.x*.85+Vector3.UP*1.48,
 			home.origin+Vector3.UP*1.12)
 	await _save("player")
-	district.add_child(contacts)
-	contacts.configure(player, jobs.place("records"), jobs.place("clock"))
 	for lea in [true, false]:
 		var mark := jobs.place("records" if lea else "clock")
 		player.global_position = mark
@@ -145,11 +149,87 @@ func _street() -> void:
 		camera.fov = 39.
 		camera.look_at_from_position(mark+Vector3.UP*1.65, target.global_position+Vector3.UP*(1.39 if lea else 1.52))
 		lighting.set_evening(false)
+		for i in 50:
+			await physics_frame
 		await _save("lea" if lea else "niko")
+		if lea:
+			# Inspect eyelids, hairline and lip seam at the scale of sheet B.
+			var standing := camera.global_transform
+			player.global_position = mark + target.basis.x*.25
+			camera.fov = 21.
+			camera.look_at_from_position(player.global_position+target.basis.x*.22+Vector3.UP*1.516,
+					target.global_position+Vector3.UP*1.479)
+			for i in 111:
+				await physics_frame
+			await _save("lea-detail")
+			player.global_position = mark
+			camera.global_transform = standing
+			camera.fov = 39.
 		lighting.set_evening(true)
 		await _save("lea-evening" if lea else "niko-evening")
 	print("STREET_CAPTURE ", RenderingServer.get_current_rendering_method(), " ", screen.size, " ",
 			RenderingServer.get_video_adapter_name(), " warmup=", WARM)
+	quit()
+
+
+## Run at --fixed-fps 60. Save alternate frames for a 30 fps sequence.
+## With --proof, sample only the critical phases of the same gestures.
+func _reel(player, lighting, contacts, jobs) -> void:
+	var proof := "--proof" in OS.get_cmdline_user_args()
+	directory += "motion/"
+	DirAccess.make_dir_recursive_absolute(directory)
+	player.set_physics_process(false)
+	player._avatar.hide()
+	var frame := 0
+	for shot in 3:
+		var lead := shot == 0
+		var walking := shot == 2
+		var mark: Vector3 = jobs.place("records" if lead else "clock")
+		lighting.set_evening(shot == 1)
+		if walking:
+			mark = Vector3(-50.7,.15,12.98)
+			player.spawn_at(mark, mark + Vector3(3.,1.65,0))
+		else:
+			player.global_position = mark
+			contacts.show_contacts(lead, not lead)
+		var subject: Node3D = contacts._lea if lead else contacts._niko
+		# Let dynamic lighting and the temporal antialiasing history settle.
+		for i in range(-18, 336 if walking else 216):
+			var t := maxf(i,0)/60.
+			await physics_frame
+			if walking:
+				if i == 206:
+					player._jump = .13
+				var stride := 1. if i > 24 and i < 288 else 0.
+				player._move(Vector3.RIGHT * stride, i >= 145 and i < 268, 1./60.)
+				var feet: Vector3 = player.global_position
+				feet.y = mark.y
+				var yaw := lerpf(.84,-.64, smoothstep(.18,5.,t))
+				camera.fov = 59.
+				var arc := smoothstep(3.23,3.8,t)*(1.-smoothstep(3.88,4.52,t))
+				camera.look_at_from_position(feet+Vector3(2.6*sin(yaw),1.27,-2.6*cos(yaw)),feet+Vector3(.1,1.14+.32*arc,0))
+			else:
+				if i == 63:
+					contacts.greet()
+				var widen := smoothstep(.18,1.43,t)
+				var focus_y := lerpf(1.48,1.403,widen) if lead else lerpf(1.635,1.47,widen)
+				var focus: Vector3 = subject.global_position+Vector3.UP*focus_y
+				var side := (mark-subject.global_position).normalized().cross(Vector3.UP)
+				var offset := side*lerpf(-.38,.34,smoothstep(.04,3.54,t))
+				player.global_position = mark+offset
+				camera.fov = 24.+24.*widen-8.*smoothstep(2.23,3.53,t)
+				camera.look_at_from_position(mark+offset+Vector3.UP*1.65,focus+side*(.014+.038*widen))
+			await RenderingServer.frame_post_draw
+			if i < 0 or i%2:
+				continue
+			if not proof or i in [0,48,72,82,88,96,108,136,172,212,226,240,254,296]:
+				var file := directory + "%04d.jpg" % frame
+				if screen.get_texture().get_image().save_jpg(file,.96) != OK:
+					push_error("Cannot save " + file)
+					quit(1)
+					return
+			frame += 1
+	print("PEOPLE_MOTION ", frame, " ", screen.size, " ", RenderingServer.get_video_adapter_name())
 	quit()
 
 
