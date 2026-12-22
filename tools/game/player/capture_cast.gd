@@ -114,7 +114,7 @@ func _street() -> void:
 	var contacts := Contacts.new()
 	var jobs := preload("res://scripts/game/jobs/jobs.gd").new()
 	var reel := "--reel" in OS.get_cmdline_user_args()
-	screen.size = Vector2i(1280,720) if reel else Vector2i(1920, 1080)
+	screen.size = Vector2i(1920, 1080)
 	screen.msaa_3d = Viewport.MSAA_2X
 	screen.add_child(lighting)
 	screen.add_child(player)
@@ -162,6 +162,16 @@ func _street() -> void:
 			for i in 111:
 				await physics_frame
 			await _save("lea-detail")
+			# Additional lens study. Preserve the normal gameplay lens for
+			# the control shot above and all other street comparisons.
+			var eye := mark + target.basis.x*.71 + Vector3.UP*1.516
+			var face := target.global_position+Vector3.UP*1.48
+			camera.look_at_from_position(eye,face)
+			camera.fov = 18.5
+			_portrait_lens(eye.distance_to(face))
+			lighting.set_time_minutes(17*60+15)
+			await _save("lea-portrait")
+			camera.attributes = null
 			player.global_position = mark
 			camera.global_transform = standing
 			camera.fov = 39.
@@ -172,11 +182,21 @@ func _street() -> void:
 	quit()
 
 
+func _portrait_lens(distance: float) -> void:
+	if RenderingServer.get_current_rendering_method() == "forward_plus":
+		var lens := CameraAttributesPractical.new()
+		lens.dof_blur_far_enabled = true
+		lens.dof_blur_far_distance = distance+.21
+		lens.dof_blur_far_transition = 2.
+		lens.dof_blur_amount = .22
+		camera.attributes = lens
+
+
 ## Run at --fixed-fps 60. Save alternate frames for a 30 fps sequence.
 ## With --proof, sample only the critical phases of the same gestures.
 func _reel(player, lighting, contacts, jobs) -> void:
 	var proof := "--proof" in OS.get_cmdline_user_args()
-	directory += "motion/"
+	directory += "proof/" if proof else "motion/"
 	DirAccess.make_dir_recursive_absolute(directory)
 	player.set_physics_process(false)
 	player._avatar.hide()
@@ -187,12 +207,15 @@ func _reel(player, lighting, contacts, jobs) -> void:
 		var mark: Vector3 = jobs.place("records" if lead else "clock")
 		lighting.set_evening(shot == 1)
 		if walking:
+			camera.attributes = null
 			mark = Vector3(-50.7,.15,12.98)
 			player.spawn_at(mark, mark + Vector3(3.,1.65,0))
 		else:
 			player.global_position = mark
 			contacts.show_contacts(lead, not lead)
 		var subject: Node3D = contacts._lea if lead else contacts._niko
+		if not walking:
+			_portrait_lens(subject.global_position.distance_to(mark)+.15)
 		# Let dynamic lighting and the temporal antialiasing history settle.
 		for i in range(-18, 336 if walking else 216):
 			var t := maxf(i,0)/60.
@@ -211,14 +234,18 @@ func _reel(player, lighting, contacts, jobs) -> void:
 			else:
 				if i == 63:
 					contacts.greet()
-				var widen := smoothstep(.18,1.43,t)
+				var widen := smoothstep(.49,1.58,t)
+				var settle := smoothstep(2.14,3.53,t)
 				var focus_y := lerpf(1.48,1.403,widen) if lead else lerpf(1.635,1.47,widen)
+				focus_y = lerpf(focus_y,1.462 if lead else 1.596,settle)
 				var focus: Vector3 = subject.global_position+Vector3.UP*focus_y
 				var side := (mark-subject.global_position).normalized().cross(Vector3.UP)
-				var offset := side*lerpf(-.38,.34,smoothstep(.04,3.54,t))
+				var offset := side*lerpf(.31,-.27,smoothstep(.04,3.54,t))
 				player.global_position = mark+offset
-				camera.fov = 24.+24.*widen-8.*smoothstep(2.23,3.53,t)
-				camera.look_at_from_position(mark+offset+Vector3.UP*1.65,focus+side*(.014+.038*widen))
+				camera.fov = 22.+26.*widen-19.*settle
+				var height := lerpf(1.52 if lead else 1.65,1.65,widen)
+				var eye := mark+offset+Vector3.UP*height+side*.31*(1.-widen)
+				camera.look_at_from_position(eye,focus+side*(.014+.038*widen))
 			await RenderingServer.frame_post_draw
 			if i < 0 or i%2:
 				continue
