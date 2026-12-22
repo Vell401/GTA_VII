@@ -20,6 +20,18 @@ const SOLE_EXIT := 16.0
 const HIP_REST := Cast.HIP_REST
 const CHEST_REST := Cast.CHEST_REST
 const HEAD_REST := Cast.HEAD_REST
+# Mirror the right-hand rest chain at pose time. Reuse the unit vectors
+# instead of reconstructing and normalizing eight identical bones per frame.
+const HIP := Vector3(.090, .906, .006)
+const KNEE := Vector3(.095, .500, -.022)
+const ANKLE := Vector3(.090, .105, .018)
+const SHOULDER := Vector3(.193, 1.372, .001)
+const ELBOW := Vector3(.254, 1.123, .010)
+const WRIST := Vector3(.286, .880, -.025)
+static var _thigh_axis := (KNEE - HIP).normalized()
+static var _shin_axis := (ANKLE - KNEE).normalized()
+static var _arm_axis := (ELBOW - SHOULDER).normalized()
+static var _forearm_axis := (WRIST - ELBOW).normalized()
 
 
 class Walker extends Cast.Appearance:
@@ -46,6 +58,11 @@ class Walker extends Cast.Appearance:
 	var pause: float
 	var hair_style: int
 	var reaction: Reaction
+	var last_glance := -INF
+	var _facing := Vector3.INF
+	var _last_width := 0.0
+	var _last_scale := 0.0
+	var _basis := Basis.IDENTITY
 
 	# Route walkers supply speed in metres per second. Free walks have
 	# already blended the pause into the gait value.
@@ -73,8 +90,13 @@ class Walker extends Cast.Appearance:
 			draw_distant(distant, transform_at(point, along_route), cycle, motion, dist_sq < 65.0 * 65.0)
 
 	func transform_at(point: Vector3, along_route: Vector3) -> Transform3D:
-		var yaw := Basis(Vector3.UP, atan2(-along_route.x, -along_route.z))
-		return Transform3D(yaw.scaled_local(Vector3(width, 1.0, 1.0) * scale), point)
+		if _facing != along_route or _last_width != width or _last_scale != scale:
+			_facing = along_route
+			_last_width = width
+			_last_scale = scale
+			var yaw := Basis(Vector3.UP, atan2(-along_route.x, -along_route.z))
+			_basis = yaw.scaled_local(Vector3(width, 1., 1.) * scale)
+		return Transform3D(_basis, point)
 
 
 var explorer: CharacterBody3D
@@ -88,6 +110,9 @@ var _time := 0.0
 var _frame := 0
 var _foot_ray := PhysicsRayQueryParameters3D.new()
 var _ignored := RID()
+var _glancing: Walker
+var _glance_aim := Vector2.ZERO
+var _next_glance := 0.0
 
 
 var surface_height: Callable
@@ -277,6 +302,37 @@ func _choose_portraits() -> void:
 		person.close_up = true
 
 
+## One brief look per encounter. Sample the player's position once so a
+## passing stranger never tracks a camera orbit or a turn behind their back.
+func _notice_player(player: Vector3) -> void:
+	for person in _portraits:
+		if person.gait < .56 or person.idle or person.seated or person.prop >= 0 or person.reaction \
+				or person.look >= Cast.Look.LEA or person.phase > 4.65 or _time-person.last_glance < 12.:
+			continue
+		var delta := player - person.at
+		var ahead := delta.dot(person.heading)
+		if absf(delta.y) > .72 or ahead < .78 or ahead > 3.55:
+			continue
+		var across := delta.dot(person.heading.cross(Vector3.UP)) - person.detour
+		if absf(across) > minf(1.76, ahead):
+			continue
+		var distance := sqrt(ahead*ahead + across*across)
+		var rise := delta.y + 1.65 - 1.578 * person.scale
+		# Only test the first eligible walker, once per encounter. A
+		# nearby wall or a shop window must break eye contact.
+		var origin := person.at + Vector3.UP * (1.578 * person.scale)
+		var sight := PhysicsRayQueryParameters3D.create(to_global(origin),
+				to_global(player + Vector3.UP * 1.65), 3, [explorer.get_rid()])
+		if not get_world_3d().direct_space_state.intersect_ray(sight).is_empty():
+			_next_glance = _time + .5
+			return
+		_glance_aim = Vector2(atan2(-across, ahead), clampf(atan2(rise, distance), -.26, .26))
+		_glancing = person
+		person.last_glance = _time
+		_next_glance = _time + 2.7 + .13 * person.phase
+		break
+
+
 func finish_walkers(eye: Vector3, step_time: float) -> void:
 	_choose_portraits()
 	var space := get_world_3d().direct_space_state
@@ -285,7 +341,14 @@ func finish_walkers(eye: Vector3, step_time: float) -> void:
 	if ignored != _ignored:
 		_ignored = ignored
 		_foot_ray.exclude = [ignored] if ignored.is_valid() else []
-	var audible := is_instance_valid(explorer) and explorer.has_method(&"board") and explorer.get("vehicle") == null
+	var player := is_instance_valid(explorer) and explorer.is_inside_tree()
+	var playable := player and explorer.has_method(&"board")
+	var on_foot := player and (not playable or explorer.get("vehicle") == null)
+	var audible := playable and on_foot
+	if not on_foot or (_glancing and _time-_glancing.last_glance > 1.35):
+		_glancing = null
+	if on_foot and _time >= _next_glance and not _portraits.is_empty():
+		_notice_player(to_local(explorer.global_position))
 	var budget := 3
 	for person in _nearby:
 		# Route contacts may arrest a walker in one tick. Settle the stance
@@ -293,7 +356,7 @@ func finish_walkers(eye: Vector3, step_time: float) -> void:
 		if not _controlled or person.drive < 0.0 or person.reaction or step_time <= 0.0:
 			person.drive = person.gait
 			person.arm_drive = person.gait
-		else:
+		elif person.drive != person.gait or person.arm_drive != person.drive:
 			person.drive = move_toward(person.drive, person.gait, step_time * 5.2)
 			person.arm_drive = lerpf(person.arm_drive, person.drive, minf(1., step_time * 9.5))
 			person.gait = person.drive
@@ -421,23 +484,21 @@ func _pose_walker(person: Walker, pose: Transform3D, phase: float, gait: float,
 	_batches.joint(row, 2, HEAD_REST, head, look)
 	for i in 2:
 		var side := float(i * 2 - 1)
-		var hip_rest := Vector3(side * .09, .906, .006)
-		var knee_rest := Vector3(side * .095, .50, -.022)
-		var ankle_rest := Vector3(side * .09, .105, .018)
+		var mirror := Vector3(side, 1., 1.)
 		var hip := pelvis + side * hip_axis
 		var ankle := left_ankle if i == 0 else right_ankle
 		var knee := Cast.bend(hip, ankle, Vector3(side * (.074 + .08*rest), 0, -1), .407, .397)
 		var leg := 7 + i * 3
-		_bone_segment(row, leg, hip_rest, knee_rest, hip, knee)
-		_bone_segment(row, leg + 1, knee_rest, ankle_rest, knee, ankle)
+		_batches.joint(row, leg, HIP*mirror, hip, Quaternion(_thigh_axis*mirror, hip.direction_to(knee)))
+		_batches.joint(row, leg+1, KNEE*mirror, knee, Quaternion(_shin_axis*mirror, knee.direction_to(ankle)))
 		var foot := Quaternion.from_euler(Vector3(shoe_pitch[i], -side*(.056 + .058*rest + .018*seed), 0))
-		_batches.joint(row, leg + 2, ankle_rest, ankle, foot)
+		_batches.joint(row, leg + 2, ANKLE*mirror, ankle, foot)
 		_pose_arm(person, row, side, chest, chest_rotation, head, look, reach, sn, settle, breath, gesture)
 
 
 ## Short glances with a hold between them. The head cancels most of the
 ## shoulder rotation and follows a raised cup, camera or phone.
-static func _head_turn(person: Walker, clock: float, counter: float, roll: float,
+func _head_turn(person: Walker, clock: float, counter: float, roll: float,
 		bounce: float, breath: float, gesture: float) -> Quaternion:
 	var scan := fposmod(clock + person.phase, 10.8)
 	var glance := .24 * (smoothstep(.90, 1.36, scan) - smoothstep(2.40, 3.08, scan))
@@ -445,7 +506,21 @@ static func _head_turn(person: Walker, clock: float, counter: float, roll: float
 	var yaw := glance + .20*counter
 	var pitch := -.022 + .013*breath - .015*bounce*person.gait
 	var bank := .20*roll + .021*breath
-	if person.idle:
+	if person == _glancing and not person.reaction and not person.idle:
+		var t := _time - person.last_glance
+		# The eyes lead the turn. Compensate for neck rotation in head space,
+		# then return to the path before resuming the ambient glances.
+		var acquire := smoothstep(.085, .31, t)
+		var follow := acquire * (1.-smoothstep(.42,.79,t))
+		yaw -= glance * (acquire - smoothstep(.96,1.35,t))
+		yaw = lerpf(yaw, .67*_glance_aim.x, follow)
+		pitch = lerpf(pitch, .62*_glance_aim.y, follow)
+		if person.close_up:
+			var focus := smoothstep(.016,.097,t) * (1.-smoothstep(.37,.54,t))
+			var residual := Vector2(yaw-_glance_aim.x, _glance_aim.y-pitch)
+			person.eyes = person.eyes.lerp(residual.limit_length(.32), focus)
+			person.brow += .085*focus
+	elif person.idle:
 		match person.activity:
 			2:
 				yaw *= 1.0 - gesture
@@ -466,9 +541,9 @@ func _pose_arm(person: Walker, row: int, side: float, chest: Vector3, torso: Qua
 		head: Vector3, look: Quaternion, reach: float, sn: float, settle: float,
 		breath: float, gesture: float) -> void:
 	var right := side > 0.
-	var shoulder_rest := Vector3(side * .193, 1.372, .001)
-	var elbow_rest := Vector3(side * .254, 1.123, .010)
-	var hand_rest := Vector3(side * .286, .880, -.025)
+	var mirror := Vector3(side, 1., 1.)
+	var shoulder_rest := SHOULDER * mirror
+	var elbow_rest := ELBOW * mirror
 	var shoulder := chest + torso * (shoulder_rest - CHEST_REST)
 	var basket := person.look == Cast.Look.MARKET and not right
 	var courier := person.look == Cast.Look.COURIER
@@ -549,8 +624,12 @@ func _pose_arm(person: Walker, row: int, side: float, chest: Vector3, torso: Qua
 		hand = shoulder + (hand - shoulder).limit_length(.498)
 		elbow = elbow.lerp(Cast.bend(shoulder, hand, hint, .256, .248), bend)
 	var arm := 5 if right else 3
-	_bone_segment(row, arm, shoulder_rest, elbow_rest, shoulder, elbow)
-	_bone_segment(row, arm + 1, elbow_rest, hand_rest, elbow, hand, twist if person.close_up else 0.)
+	_batches.joint(row, arm, shoulder_rest, shoulder, Quaternion(_arm_axis*mirror, shoulder.direction_to(elbow)))
+	var direction := elbow.direction_to(hand)
+	var forearm := Quaternion(_forearm_axis*mirror, direction)
+	if person.close_up:
+		forearm = Quaternion(direction, twist) * forearm
+	_batches.joint(row, arm+1, elbow_rest, elbow, forearm)
 	if right and person.prop >= 0:
 		var held := hand + Vector3(-.027, -.033, -.044)
 		var angle := Quaternion.IDENTITY

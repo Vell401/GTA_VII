@@ -91,6 +91,7 @@ func _meet(actor: Contacts.Contact, mark: Vector3, curb: Vector3, lea: bool) -> 
 	var max_blink := 0.
 	var max_jaw := 0.
 	var max_smile := 0.
+	var max_sway := 0.
 	var palm := Vector3.ZERO
 	for tick in 120:
 		actor._physics_process(1./60.)
@@ -103,6 +104,8 @@ func _meet(actor: Contacts.Contact, mark: Vector3, curb: Vector3, lea: bool) -> 
 		var features := pose.get_pixel(Contacts.Crowd.Cast.FACE, 0)
 		max_jaw = maxf(max_jaw, features.a)
 		max_smile = maxf(max_smile, features.b)
+		var swing := Vector2(pose.get_pixel(3,0).a-1., pose.get_pixel(5,0).a-1.)
+		max_sway = maxf(max_sway, swing.length())
 		max_blink = maxf(max_blink, actor._people[0].blink)
 		if tick == 32:
 			palm = rotation * Vector3.LEFT
@@ -110,6 +113,7 @@ func _meet(actor: Contacts.Contact, mark: Vector3, curb: Vector3, lea: bool) -> 
 	_check(peak_turn < .25, title + " continuous wrist rotation, peak radians %f" % peak_turn)
 	_check(palm.dot(Vector3.FORWARD if lea else Vector3.UP) > .52, title + " palm direction")
 	_check(max_blink > .99 and max_jaw > .69 and max_smile > .70, title + " expressive greeting")
+	_check(max_sway <= .01801 and (max_sway > .001) == lea, title + " loose curls react within limits")
 	_check(actor._batches._poses.get_pixel(Contacts.Crowd.Cast.FACE, 0).a == 0., title + " closes mouth")
 	_check(actor.visible and actor._gesture == actor.GREETING, title + " settles without vanishing")
 	player.position = mark + Vector3.BACK * 40

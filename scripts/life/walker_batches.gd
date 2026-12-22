@@ -3,6 +3,8 @@ extends RefCounted
 const CAST := preload("res://assets/people/boardwalk.glb")
 const CLOTHING := preload("res://scripts/life/garment.gdshader")
 const HAIR := preload("res://scripts/life/head_detail.gdshader")
+const STREET_HAIR := preload("res://scripts/life/head_distance.gdshader")
+const STRANDS := preload("res://assets/people/strand_detail.png")
 const PRINTS := preload("res://assets/people/club_prints.png")
 const FEATURES := preload("res://assets/people/portrait_detail.png")
 const CONTACT := preload("res://scripts/life/shoe_contact.gdshader")
@@ -202,7 +204,8 @@ func setup(parent: Node3D, people: Array, fixed_bounds := AABB(), max_poses := P
 		for design in (haircuts.size() if prefix.is_empty() else PLAYER_HAIR):
 			if haircuts[design]:
 				var asset := catalog.get_node(prefix + "Hair" + str(design)) as MeshInstance3D
-				hair[design] = _batch(parent, asset, haircuts[design], prefix == "Far", HAIR, design)
+				var shader := HAIR if prefix.is_empty() else STREET_HAIR
+				hair[design] = _batch(parent, asset, haircuts[design], prefix == "Far", shader, design)
 	for asset: String in ["Carry1", "Carry2"]:
 		_bags.append(_batch(parent, catalog.get_node(asset), capacity, false, CLOTHING, 0))
 		distant.bags.append(_batch(parent, catalog.get_node(asset), people.size(), true, CLOTHING, 0))
@@ -225,7 +228,9 @@ func _batch(parent: Node3D, asset: MeshInstance3D, users: int, far: bool, shader
 	material.set_shader_parameter("distant", far)
 	material.set_shader_parameter("design", design)
 	material.set_shader_parameter("portrait", not far and not String(asset.name).begins_with("Mid"))
-	material.set_shader_parameter("vary_head", design < (4 if shader == HAIR else 3))
+	material.set_shader_parameter("vary_head", design < (3 if shader == CLOTHING else 4))
+	if shader == HAIR:
+		material.set_shader_parameter("strand_detail", STRANDS)
 	if shader == CLOTHING:
 		material.set_shader_parameter("club_prints", PRINTS)
 		material.set_shader_parameter("portrait_detail", FEATURES)
@@ -329,6 +334,16 @@ static func bend(start: Vector3, end: Vector3, hint: Vector3, upper: float, lowe
 func joint_rotation(id: int) -> Quaternion:
 	var q := _poses.get_pixel(id * 2, near_count)
 	return Quaternion(q.r, q.g, q.b, q.a)
+
+
+func loose_hair(offset: Vector2) -> void:
+	# Pose translations use XYZ only. Keep 1.0 as the rest value in W
+	# so writing a regular chest/head pose also clears any previous offset.
+	for i in 2:
+		var pixel := 3 + 2*i
+		var shift := _poses.get_pixel(pixel, near_count)
+		shift.a = 1. + offset[i]
+		_poses.set_pixel(pixel, near_count, shift)
 
 
 func posed_point(id: int, point: Vector3) -> Vector3:

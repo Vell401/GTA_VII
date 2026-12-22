@@ -50,12 +50,13 @@ float sail_badge(vec2 p, float aa) {
 void fragment() {
 	vec3 base = pigment;
 	vec3 p = rest_point;
-	float aa = max(.0004,max(fwidth(p.x),fwidth(p.y)));
+	float aa = max(.0002,max(fwidth(p.x),fwidth(p.y)));
 	float front = 1.0-smoothstep(-.075,-.022,p.z);
 	float back = smoothstep(.045,.085,p.z);
 	float side = abs(p.x);
 	float height = 0.0;
 	float gloss = .77;
+	float reflectivity = .36;
 	float skin = (surface == 0 || surface == 28 || surface == 29 || surface == 1) ? 1.0 : 0.;
 	float reflection = 0.;
 	if (surface == 8) {
@@ -154,37 +155,54 @@ void fragment() {
 		float comb = 302.*(p.x-slant+.011*sin(29.*p.x+p.y));
 		float hairs = sin(comb)*(.5+.5*cos(.38*comb))*(1.-smoothstep(.47,3.,fwidth(comb)));
 		float edge = surface == 26 ? p.y : abs(p.y*2.-1.);
-		float fade = smoothstep(.52,1.08,edge+.30*hairs);
+		float fade = smoothstep(.50,1.05,edge+.38*hairs);
+		if (surface == 2) {
+			// The shortest hairs point up at the bridge of the nose.
+			fade = max(fade,1.-smoothstep(-.02,.16,p.x+.038*hairs));
+		}
 		vec3 complexion = texelFetch(wardrobe,ivec2(0,int(identity+.5)),0).rgb;
-		base = mix(base*(1.+.44*hairs),complexion,.019+.34*fade);
+		base = mix(base*(1.+.63*hairs),complexion,.025+.39*fade);
 		gloss = .76;
 	} else if (portrait && surface == 3) {
 		base = eye_color(p, base, texelFetch(wardrobe,ivec2(4,int(identity+.5)),0).rgb, reflection);
-		gloss = .55;
+		gloss = .38;
+		reflectivity = .18;
 	} else if (skin > .5) {
 		gloss = .61;
 		if (portrait && p.y > 1.444 && p.z < -.045) {
 			vec2 uv = vec2(.5+p.x/.20,(1.658-p.y)/.22);
-			vec3 detail = texture(portrait_detail,uv).rgb;
+			vec4 detail = texture(portrait_detail,uv);
 			float face = 1.-smoothstep(-.091,-.045,p.z);
-			float grain = (detail.b-.5)*(1.-smoothstep(.00052,.0016,aa));
-			float amount = design == 6 ? 1.13 : .85;
+			float near = 1.-smoothstep(.0006,.0019,aa);
+			float grain = (detail.b-.5)*near;
+			float amount = design == 6 ? 1.02 : .82;
+			float centre = (1.-smoothstep(.009,.039,side))*smoothstep(1.528,1.552,p.y);
+			float relief = detail.a-.5;
+			height = (.00059*relief+.000058*grain)*face*near;
 			// Compatibility applies albedo modulation in sRGB space.
 			if (OUTPUT_IS_SRGB) {
 				amount *= .56;
 				grain *= .58;
 				detail.g *= .65;
 			}
-			base *= mix(vec3(1.), vec3(1.01,.84,.80), detail.g*face);
-			base *= 1.+face*((detail.r-.86)*amount+.55*grain);
-			gloss = .63+.25*grain;
+			base *= mix(vec3(1.),vec3(1.,.85,.78),detail.g*face);
+			// Keep the shadowed side of the nose warm, with a cooler
+			// glancing reflection on the brow, cheek and lower eyelid.
+			float shade = (detail.r-.86)*amount+.33*grain;
+			base *= max(vec3(.09),1.+face*(shade*vec3(.92,1.,1.09)));
+			gloss = .61-.087*centre+.21*grain;
+			reflectivity = .28;
 			if (surface == 28) {
-				base *= .82;
+				base *= vec3(.79,.71,.67);
+				gloss = .56;
+				height *= .4;
 			}
 			if (surface == 1 || surface == 29) {
-				float grooves = sin(1750.*p.x+sin(1030.*p.x+192.*p.y));
-				base *= 1.+.055*grooves*(1.-smoothstep(.0003,.0013,aa));
-				gloss = surface == 29 ? .4 : .52;
+				float grooves = sin(2160.*p.x+sin(1030.*p.x+192.*p.y)+94.*p.y);
+				base *= 1.+.07*grooves*near;
+				height = (.000026*grooves+.000052*grain)*near;
+				gloss = surface == 29 ? .34 : .47;
+				reflectivity = .38;
 			}
 			if (surface == 0 && (design == 7 || design == 4)) {
 				float stubble = smoothstep(.021,.060,side)*(1.-smoothstep(1.49,1.55,p.y));
@@ -209,13 +227,15 @@ void fragment() {
 				dFdx(weave)*.5,dFdy(weave)*.5).gb;
 		float thread = (surface == 11 ? textile.y : textile.x)-.48;
 		float grain = thread*(1.0-smoothstep(.002,.006,aa));
-		base *= 1.0+.67*grain;
+		base *= 1.0+.80*grain;
 		gloss -= .19*grain;
-		height += .00065*grain;
+		height += .00088*grain;
 		if (design == 8 && surface == 10) {
 			// Soft leather sleeves, lower sheen at the striped cuffs.
 			gloss = mix(gloss,.48+.21*grain,smoothstep(.94,.97,p.y));
 		}
+	}
+	if (portrait && (cloth > .5 || (skin > .5 && p.y > 1.444 && p.z < -.045))) {
 		vec3 dx = dFdx(VERTEX), dy = dFdy(VERTEX);
 		vec3 n = normalize(NORMAL);
 		vec3 axis_x = cross(dy,n), axis_y = cross(n,dx);
@@ -225,9 +245,9 @@ void fragment() {
 	}
 	ALBEDO=base;
 	ROUGHNESS=gloss;
-	SPECULAR=.36;
+	SPECULAR=reflectivity;
 	METALLIC=(surface == 16 || surface == 23 || surface == 31) ? .65 : 0.0;
-	BACKLIGHT=base*skin*vec3(.28,.136,.092);
+	BACKLIGHT=base*skin*vec3(.29,.146,.11);
 	float sky_facing = smoothstep(-.45,.82,(INV_VIEW_MATRIX*vec4(NORMAL,0.0)).y);
 	EMISSION=base*city_twilight*(.011+skin*(.035+.067*sky_facing))*vec3(.87,.98,1.10);
 	EMISSION+=base*(1.0-city_twilight)*skin*vec3(.059,.046,.039);

@@ -95,6 +95,7 @@ func _run() -> void:
 	_check_detail_budget(stage)
 	var crossing := _crossing_triangles(stage)
 	_check_wardrobe(stage)
+	await _check_glance(stage)
 	await _check_foot_support(stage)
 	for problem in problems:
 		push_error(problem)
@@ -182,6 +183,10 @@ func _check_detail_budget(stage: Node3D) -> void:
 			for key in ["Look%d" % i, "Hair%d" % hair]:
 				var mesh := (catalog.get_node(prefix + key) as MeshInstance3D).mesh
 				_expect(mesh.get_surface_count() == 1, "One surface for " + prefix + key)
+				if key.begins_with("Hair") and prefix.is_empty() and hair >= 4:
+					var format := (mesh as ArrayMesh).surface_get_format(0)
+					_expect((format & Mesh.ARRAY_FORMAT_TANGENT) != 0,
+							"Close hair needs a strand direction: " + key)
 				triangles += mesh.get_faces().size() / 3
 			_expect(triangles > 0 and triangles <= budget, "Triangle budget %sLook%d (%d)" % [prefix,i,triangles])
 			budget = mini(triangles - 1, 9500 if prefix == "" else 2500)
@@ -217,10 +222,51 @@ func _crossing_triangles(stage: Node3D) -> int:
 	for id in ["Look8", "Hair9", "Look6", "Hair7"]:
 		var item := cast.get_node(id) as MeshInstance3D
 		result += item.mesh.get_faces().size() / 3
-	_expect(result > 0 and result <= 267960, "Crossing with 60 walkers, main character and Lea")
+	_expect(result > 0 and result <= 258774, "Crossing with 60 walkers, main character and Lea")
 	cast.free()
 	group.free()
 	return result
+
+
+func _check_glance(stage: Node3D) -> void:
+	var player := CharacterBody3D.new()
+	var group := Crowd.new()
+	stage.add_child(player)
+	stage.add_child(group)
+	group.position = Vector3(30, 0, 0)
+	group.rotation.y = .8
+	group.setup_controlled(2, player)
+	player.global_position = group.to_global(Vector3(1.25, 0, 0))
+	for person in group._people:
+		person.phase = 0.
+	var wall := StaticBody3D.new()
+	var obstacle := CollisionShape3D.new()
+	obstacle.shape = BoxShape3D.new()
+	wall.add_child(obstacle)
+	stage.add_child(wall)
+	wall.position = group.to_global(Vector3(.63,1.58,1.05))
+	await physics_frame
+	for dt: float in [0., .55, .10, .22, .55]:
+		group.begin_walkers(dt)
+		for i in 2:
+			group.draw_walker(i, Vector3(0,0,2.1+.2*i), Vector3.FORWARD, 0., 1.2, 9.)
+		# The camera and player are on opposite sides of the walker.
+		group.finish_walkers(Vector3(-2,1.65,0), dt)
+		var turn := (_joint_rotation(group,0,2)*Vector3.FORWARD).x
+		if dt == 0.:
+			_expect(group._glancing == null, "No glances through a wall")
+			wall.free()
+			await physics_frame
+		elif dt == .10:
+			_expect(group._people[0].eyes.x > .15 and absf(turn)<.08, "Eyes lead toward player")
+			player.global_position = group.to_global(Vector3(-1.25,0,0))
+		elif dt == .22:
+			var other := (_joint_rotation(group,1,2)*Vector3.FORWARD).x
+			_expect(turn > .21 and absf(other)<.08, "One head turns without tracking the camera")
+		elif group._time > 1.:
+			_expect(absf(turn)<.08, "Look ahead again")
+	group.free()
+	player.free()
 
 
 func _check_foot_support(stage: Node3D) -> void:

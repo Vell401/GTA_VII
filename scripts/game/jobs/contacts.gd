@@ -16,6 +16,9 @@ class Contact extends Crowd:
 	var _focus := Vector2.ZERO
 	var _head := Vector2.ZERO
 	var _attention := 0.0
+	var _curl_angle := Vector2.ZERO
+	var _curl_speed := Vector2.ZERO
+	var _elapsed := 0.0
 	var _gesture := GREETING
 
 	func dress(player: CharacterBody3D, mark: Vector3, offset: Vector3, lea: bool) -> void:
@@ -41,9 +44,12 @@ class Contact extends Crowd:
 		# light fixed at the door, with no shadow pass or distant influence.
 		var entry := OmniLight3D.new()
 		entry.name = "DoorLight"
-		entry.position = Vector3(1.12 if lea else -1.32, 2.48, -1.13)
-		entry.light_color = Color("#ffe4c7")
-		entry.light_energy = .84 if lea else 1.65
+		# Warm spill from the record shop grazes the hair and jacket edge.
+		# The arcade needs more frontal fill behind the brass frames.
+		entry.position = Vector3(.80,2.19,.84) if lea else Vector3(-1.16,2.37,-1.28)
+		entry.light_color = Color("#ffdaac" if lea else "#ffe4c7")
+		entry.light_energy = 1.86 if lea else 1.92
+		entry.light_specular = .62
 		entry.omni_range = 3.9
 		entry.distance_fade_enabled = true
 		entry.distance_fade_begin = 9.
@@ -99,6 +105,7 @@ class Contact extends Crowd:
 		var aim := Vector2(clampf(yaw, -.95, .95), clampf(pitch, -.3, .32)) * attention
 		_focus = _focus.lerp(aim, 1.-exp(-24.*delta))
 		_head = _head.lerp(_focus * .77, 1.-exp(-6.1*delta))
+		_elapsed = delta
 		_frame += 1
 		begin_walkers(delta)
 		draw_walker(0, Vector3.ZERO, Vector3.FORWARD, 0, 0, distance)
@@ -118,6 +125,22 @@ class Contact extends Crowd:
 		var look := Quaternion(Vector3.UP, _head.x) * Quaternion(Vector3.RIGHT, pitch)
 		look *= Quaternion(Vector3.FORWARD, .023*breath + (.062 if _lea else -.045)*(_attention+weight))
 		_batches.blend_joint(2, HEAD_REST, _batches.posed_point(2, HEAD_REST), look, .50+.50*_attention)
+		if _lea and person.close_up:
+			# Critically damped response of the two loose temple curls.
+			# Evaluate in seconds and reset after a cut or a long pause.
+			var target_angle := Vector2(_head.x,pitch)
+			if _elapsed > .15:
+				_curl_angle = target_angle
+				_curl_speed = Vector2.ZERO
+			var error := _curl_angle - target_angle
+			var decay := exp(-18.*_elapsed)
+			var impulse := (_curl_speed+18.*error)*_elapsed
+			_curl_angle = target_angle + (error+impulse)*decay
+			_curl_speed = (_curl_speed-18.*impulse)*decay
+			_batches.loose_hair(((target_angle-_curl_angle)*.077).limit_length(.018))
+		elif _lea:
+			_curl_angle = Vector2(_head.x,pitch)
+			_curl_speed = Vector2.ZERO
 		if person.close_up:
 			# Express gaze in head space. A nod shouldn't break eye contact.
 			var offset := Vector2(_head.x-_focus.x, _focus.y-pitch)
