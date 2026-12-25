@@ -133,6 +133,7 @@ func apply(rig: Cast, age: float, room: float, reach: float, floor_rotation: Qua
 	weight *= smoothstep(.42, .93, room) * (1.0 - smoothstep(.04, .16, age - _time))
 	weight *= 1.0 - smoothstep(NEAR * NEAR, FAR * FAR, distance_sq)
 	if weight <= 0.0:
+		_previous.clear()
 		return
 	# Calibrate each rotation in the native bind frame. Rebuild the chains
 	# with Boardwalk's own segment lengths, without adding solver travel.
@@ -140,6 +141,7 @@ func apply(rig: Cast, age: float, room: float, reach: float, floor_rotation: Qua
 	var brace := smoothstep(.14, .43, age) * smoothstep(.45, .95, -_direction.z)
 	var lateral := smoothstep(.57, .98, absf(_direction.x))
 	var inverse := floor_rotation.inverse()
+	var entering := _previous.is_empty()
 	for i in MAP.size():
 		var turn := _rotation(_frames, MAP[i]) * _rotation(_rest, MAP[i]).inverse()
 		# Reach out before a face-first landing. On a side impact start
@@ -150,6 +152,10 @@ func apply(rig: Cast, age: float, room: float, reach: float, floor_rotation: Qua
 		elif i >= 3:
 			amount *= 1.0 - brace * .91
 		var base := inverse * rig.joint_rotation(i)
+		# A delayed first step (or a catch-up after a full fade) has no
+		# previous solver pose. Limit its turn from the procedural pose.
+		if entering:
+			_previous.append(base)
 		rotations.append(base.slerp(turn, amount).normalized())
 	var pelvis := inverse * rig.posed_point(0, Cast.HIP_REST)
 	var side := absf((rotations[0] * Vector3.RIGHT).y)
@@ -173,10 +179,9 @@ func apply(rig: Cast, age: float, room: float, reach: float, floor_rotation: Qua
 			rotations[i] = _support(rotations[i], REST[i + 1] - REST[i], point.y, .078)
 		elif i in [7, 10]:
 			_plant(rotations, i, point)
-		if not _previous.is_empty():
-			var angle := _previous[i].angle_to(rotations[i])
-			if angle > .36:
-				rotations[i] = _previous[i].slerp(rotations[i], .36 / angle).normalized()
+		var angle := _previous[i].angle_to(rotations[i])
+		if angle > .36:
+			rotations[i] = _previous[i].slerp(rotations[i], .36 / angle).normalized()
 		if i in [4, 6]:
 			var wrist := Vector3(-.286 if i == 4 else .286, .88, -.025)
 			rotations[i] = _support(rotations[i], wrist - REST[i], point.y, .12)

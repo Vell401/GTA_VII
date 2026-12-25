@@ -40,6 +40,8 @@ func _run() -> void:
 	_expect(Native._free.size() == (Native.LIMIT if _enabled else 0), "Could not prepare native worlds")
 	await _falls(player)
 	player.free()
+	if _enabled:
+		await _budget_gap()
 	await _slope()
 	await _reenter()
 	_stage.free()
@@ -63,6 +65,9 @@ func _falls(player: Player) -> void:
 	var crowd := Crowd.new()
 	_stage.add_child(crowd)
 	crowd.setup_controlled(3, player)
+	if not _enabled:
+		# Compare the same resting chest pose while the hit is still blending in.
+		crowd._people[0].phase = crowd._people[1].phase
 	var near := Reaction.new()
 	var far := Reaction.new()
 	var extra := Reaction.new()
@@ -112,6 +117,47 @@ func _falls(player: Player) -> void:
 		_expect(changed > .12 and best_match >= 8, "No measurable transfer from the real part_frames")
 	else:
 		_expect(changed < .01, "Near and far fallback poses diverged")
+	crowd.free()
+
+
+## Exhaust the shared budget before the second walker gets its first sample,
+## then long enough to fade out entirely. Use the real solver on other ticks.
+func _budget_gap() -> void:
+	var crowd := Crowd.new()
+	_stage.add_child(crowd)
+	crowd.setup_controlled(2, null)
+	var hit := Reaction.new()
+	hit.hit(Vector3.BACK * 7.)
+	var previous: Array[Quaternion] = []
+	var peak := 0.
+	for tick in 46:
+		await physics_frame
+		hit.advance(DT)
+		var blocked := tick < 3 or (tick >= 13 and tick < 24)
+		if blocked or tick == 3:
+			# Model one slot already used on the first recovery tick. Exactly
+			# one real sample can run, regardless of the machine's speed.
+			Native._tick = Engine.get_physics_frames()
+			Native._steps = 0 if blocked else Native.LIMIT - 1
+			Native._usec = Native.BUDGET_USEC if blocked else 0
+		crowd.begin_walkers(DT)
+		crowd.draw_walker(1, Vector3(0, 0, 5), Vector3.FORWARD, 0., 0., 25., hit)
+		crowd.finish_walkers(Vector3.ZERO, DT)
+		_expect(Native._steps <= (0 if blocked else Native.LIMIT), "Skipped or catch-up step exceeded budget")
+		if tick == 2 or tick == 3:
+			var solved := 0. if blocked else Native.STEP
+			_expect(hit._native and hit._native._time == solved, "Expected delayed first sample")
+		elif tick == 23:
+			_expect(hit._native and hit._native._previous.is_empty(), "Retained a stale pose after a full fade")
+		for i in 13:
+			var q := _rotation(crowd._batches._poses, i, 0)
+			if tick == 0:
+				previous.append(q)
+			else:
+				peak = maxf(peak, previous[i].angle_to(q))
+				previous[i] = q
+	_report.budget_joint_step_deg = rad_to_deg(peak)
+	_expect(peak < deg_to_rad(34), "Discontinuity after exhausting the native step budget")
 	crowd.free()
 
 
