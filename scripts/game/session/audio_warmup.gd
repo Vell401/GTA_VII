@@ -57,7 +57,7 @@ func _vehicle(model: String, driver: bool) -> void:
 		_request("track")
 		return
 	if driver:
-		for id in ["car_in", "car_out", "shut", "reverse", "air_car", "road", "rubber", "scrub",
+		for id in ["car_in", "car_out", "shut", "reverse", "air_car", "road_car", "rubber", "scrub",
 				"loose", "bite", "shock", "impact"]:
 			_request(id)
 	else:
@@ -83,9 +83,10 @@ func _vehicle(model: String, driver: bool) -> void:
 	_request("coast_" + engine.coast)
 	_request("shift")
 	_request("launch_" + engine.pipe)
-	_request("depart_" + engine.pipe)
-	_request(Sounds.Profiles.STARTERS[profile].clip)
-	if profile in ["rally", "sport"]:
+	var key := Sounds.Profiles.startup(model)
+	_request(key.depart)
+	_request(key.clip)
+	if profile in Sounds.Profiles.TURBO_PROFILES:
 		_request("spill")
 		_request("vent")
 	elif profile in ["super", "heritage"]:

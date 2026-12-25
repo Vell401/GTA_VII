@@ -27,10 +27,17 @@ func _check(ok: bool, label: String) -> void:
 func _run() -> void:
 	var fleet := Fleet.new()
 	var profiles := {}
+	var keys := {}
+	var departures := {}
+	var cars := 0
 	for id in fleet.entries:
 		var profile := Sounds.Profiles.for_model(id)
 		_check(not profile.is_empty(), id)
 		profiles[profile] = true
+		if fleet.entries[id].group == "vehicle":
+			cars += 1
+			var tune: Vector3 = Sounds.Profiles.TUNES.get(id, Vector3.ZERO)
+			_check(tune.is_finite() and tune[tune.min_axis_index()] > 0, id + " has a vehicle tune")
 		_loop("motor_" + profile)
 		if fleet.entries[id].group != "vehicle":
 			_loop(TransitAudio.detail_for(profile))
@@ -41,17 +48,29 @@ func _run() -> void:
 			_loop("exhaust_" + engine.pipe)
 			_loop("intake_" + engine.pipe)
 			_loop("coast_" + engine.coast)
-			var key: Dictionary = Sounds.Profiles.STARTERS[profile]
+			var key := Sounds.Profiles.startup(id)
+			_check(not keys.has(key.clip), id + " has its own starter and idle")
+			keys[key.clip] = true
 			var starter := Sounds.clip(key.clip) as AudioStreamWAV
 			var idle_at := float(starter.loop_begin) / starter.mix_rate
+			var idle_end := float(starter.loop_end) / starter.mix_rate
 			_check(starter.loop_mode == AudioStreamWAV.LOOP_FORWARD and idle_at > key.catch
-					and starter.get_length() > idle_at + .75, id + " loops after ignition")
+					and idle_end > idle_at + .75, "%s idle loop after ignition (mode %d, %.3f–%.3f s)" %
+					[id, starter.loop_mode, idle_at, idle_end])
 			var launch := Sounds.clip("launch_" + engine.pipe) as AudioStreamWAV
-			var gentle := Sounds.clip("depart_" + engine.pipe) as AudioStreamWAV
+			var gentle := Sounds.clip(key.depart) as AudioStreamWAV
+			for take: AudioStreamWAV in [starter, gentle, launch]:
+				_check(take.format == AudioStreamWAV.FORMAT_16_BITS, take.resource_path + " imported as PCM16")
+			_check(not departures.has(key.depart), id + " has its own gentle start")
+			departures[key.depart] = true
 			_check(launch.loop_mode == AudioStreamWAV.LOOP_DISABLED, id + " throttle attack ends")
 			_check(gentle.loop_mode == AudioStreamWAV.LOOP_DISABLED and gentle != launch
 					and gentle.get_length() > 1.8, id + " independent gentle pull-away")
-	for key in ["road", "rubber", "wake", "track", "wind", "passby", "reverse",
+	_check(cars == Sounds.Profiles.TUNES.size(), "No orphan vehicle tunes")
+	_check(keys.size() == Sounds.Profiles.STARTERS.size() + Sounds.Profiles.STARTER_OVERRIDES.size(),
+			"No orphan startup pairs")
+	_check(Sounds.Profiles.for_model("meridian_gt") == "super", "Meridian GT uses the V12 bank")
+	for key in ["road", "road_car", "rubber", "wake", "track", "wind", "passby", "reverse",
 			"fountain", "wheel", "waterline", "loose", "scrub", "air_car", "ev_approach", "hydraulic"]:
 		_loop(key)
 	for one in ["bite", "shift", "spill", "vent", "lift0", "lift1", "contactor",
@@ -61,6 +80,7 @@ func _run() -> void:
 	_check(Sounds.clip("rubber").get_length() >= 7.0, "Sustained tyre slip has no short repeat")
 	_check_driving(fleet)
 	_check_first_gear(fleet)
+	_check_shared_bank(fleet)
 	_check_limiter(fleet)
 	for id in Sounds.STEREO:
 		var bed := Sounds.clip(id) as AudioStreamOggVorbis
@@ -121,6 +141,7 @@ func _run() -> void:
 	var car_sound := scene._traffic[actor]
 	_check(car_sound._gear == 1 and car_sound._tail.position.dot(actor.forward) < 0
 			and car_sound._load.position.dot(actor.forward) > 0, "Traffic upshift and separated exhaust")
+	_check(car_sound._shift_cut == 0.0, "No false gear cut when traffic enters earshot")
 	scene._move_traffic(.25, false, actor.forward * 6.0)
 	var approaching := car_sound._tail.volume_linear
 	scene._move_traffic(.25, false, -actor.forward * 6.0)
@@ -133,6 +154,9 @@ func _run() -> void:
 	actor.speed = 2.5
 	scene._move_traffic(.1, false, Vector3.ZERO)
 	_check(car_sound._gear == 0, "Traffic downshift")
+	actor.speed = 8.5
+	scene._move_traffic(.1, false, Vector3.ZERO)
+	_check(car_sound._shift_cut > 0.0, "Traffic momentarily unloads on upshift")
 	var ev := Actor.new()
 	ev.vehicle_size("arcflash")
 	ev.mode = "car"
@@ -179,6 +203,7 @@ func _check_driving(fleet: Fleet) -> void:
 	root.add_child(car)
 	car.set_driver(true)
 	var tyres := car._audio._tyres
+	_check(tyres._road.stream == Sounds.clip("road_car"), "Road tyres are separate from aircraft gear")
 	for wheel in car.wheels:
 		wheel.grounded = true
 		wheel.rolling_speed = 15.0
@@ -197,6 +222,7 @@ func _check_driving(fleet: Fleet) -> void:
 	_check(not tyres._squeal.playing, "No squeal at parking speed")
 	tyres.update(.1, car.wheels, 15, 1, false)
 	_check(tyres._squeal.playing and tyres._scrub.playing, "Rear wheels locked on asphalt")
+	_check(not tyres._bite.playing, "Handbrake lock has no repeated breakaway chirp")
 	var left := tyres._squeal.stream as AudioStreamWAV
 	var right := tyres._right.stream as AudioStreamWAV
 	_check(tyres._right.playing and left.stereo and right.stereo and left.loop_end < right.loop_begin,
@@ -204,9 +230,11 @@ func _check_driving(fleet: Fleet) -> void:
 	var offset := tyres._offset
 	for wheel in car.wheels:
 		wheel.lateral_speed = 12.0
+		wheel.rolling_speed = 0.0
 	for i in 65:
 		tyres.update(1.0 / 60, car.wheels, 15, 0, false)
 	_check(not tyres._released and tyres._offset == offset, "Slide sustains without triggering again")
+	_check(not tyres._road.playing and tyres._scrub.playing, "Sideways skid loses rolling tread noise")
 	var tone := Vector2(tyres._squeal.volume_linear, tyres._right.volume_linear).length()
 	_check(tone > .03 and tone < .65 * tyres._scrub.volume_linear,
 			"Friction outlasts the sharper tone during a sustained skid")
@@ -224,6 +252,8 @@ func _check_driving(fleet: Fleet) -> void:
 		wheel.loose_surface = false
 	tyres.update(.1, car.wheels, 15, 0, false)
 	_check(tyres._offset != offset, "New turn starts elsewhere in the recording")
+	_check(tyres._bite.playing and tyres._bite.volume_linear < .03,
+			"Sudden lateral breakaway without a lock adds a quiet attack")
 	var motor := car._audio
 	_check(motor._motor.playing and motor._motor.stream == Sounds.clip("key")
 			and motor._motor.bus == Sounds.CABIN, "One continuous key and engine recording")
@@ -232,6 +262,7 @@ func _check_driving(fleet: Fleet) -> void:
 		car.drive({"throttle": 1.0, "brake": true}, 1.0 / 60)
 	_check(motor._rpm > .36 and motor._exhaust.playing, "Powered slide still opens the throttle")
 	_check(motor._ignition == 0.0 and not motor._launch_ready, "First throttle takes up drive")
+	_check(not motor._launch.playing, "Revving against the handbrake cannot play a moving launch")
 	_check(car._thrust == 0.0, "Sound does not alter wheel torque")
 	for i in 90:
 		motor.update(1.0 / 60, car, .22, .97, .97, 0, false)
@@ -281,6 +312,8 @@ func _check_driving(fleet: Fleet) -> void:
 	root.add_child(ev)
 	ev.set_driver(true)
 	_check(not ev._audio._launch and not ev._audio._motor.playing, "No combustion on EV entry")
+	ev.drive({"throttle": 1.0, "brake": true}, .1)
+	_check(not ev._audio._approach.playing and not ev._audio._motor.playing, "No EV hum at rest")
 	ev.linear_velocity = Vector3.FORWARD * 3.5
 	ev._audio.update(.1, ev, .08, .92, .92, 0, false)
 	_check(ev._audio._approach.playing, "Quiet EV warning at low speed")
@@ -323,19 +356,48 @@ func _check_first_gear(fleet: Fleet) -> void:
 	car.free()
 
 
+func _check_shared_bank(fleet: Fleet) -> void:
+	# Same speed as a fraction of each vehicle's range, different final drive.
+	var family := fleet.create("juniper", Transform3D.IDENTITY) as Fleet.Car
+	var taxi := fleet.create("sunline_taxi", Transform3D.IDENTITY) as Fleet.Car
+	for car: Fleet.Car in [family, taxi]:
+		root.add_child(car)
+		car.set_driver(true)
+		for i in 90:
+			car._audio.update(1.0 / 60, car, .15, 1, 1, 0, false)
+		var motor := car._audio
+		_check(motor._mid.playing and motor._pull.playing and is_equal_approx(
+				motor._mid.pitch_scale, motor._pull.pitch_scale * Sounds.Profiles.PULL_RATIO),
+				"Both recorded ranges share one firing rate")
+		for i in 90:
+			car._audio.update(1.0 / 60, car, .24, 1, 1, 0, false)
+	_check(family._audio._mid.stream == taxi._audio._mid.stream
+			and family._audio._gear == 0 and taxi._audio._gear == 1,
+			"Shared engine bank retains model-specific gearing")
+	_check(taxi._audio._motor.stream == Sounds.clip("key_sunline_taxi")
+			and taxi._audio._gentle == Sounds.clip("depart_sunline_taxi")
+			and family._audio._gentle == Sounds.clip("depart_four")
+			and family._audio._hard == taxi._audio._hard, "Model starts share only the hard launch")
+	for car: Fleet.Car in [family, taxi]:
+		car.set_driver(false)
+		car.free()
+
+
 func _check_limiter(fleet: Fleet) -> void:
 	const DT := 1.0 / 60
 	_loop("limiter_kestrel")
 	var sibling := fleet.create("tamarack", Transform3D.IDENTITY) as Fleet.Car
 	root.add_child(sibling)
 	sibling.prepare_audio()
-	_check(not sibling._audio._limiter, "Other cars sharing the sport bank keep their own sound")
+	_check(not sibling._audio._limiter, "Other sport models keep their own sound")
 	sibling.free()
 	var car := fleet.create("kestrel", Transform3D.IDENTITY) as Fleet.Car
 	root.add_child(car)
 	car.set_driver(true)
 	var motor := car._audio
 	var limiter := motor._limiter
+	_check(motor._motor.stream == Sounds.clip("hot_key") and motor._hard == Sounds.clip("launch_turbo"),
+			"Kestrel uses its own start and acceleration bank")
 	for i in 90:
 		car.drive({"throttle": .7, "brake": true}, DT)
 	_check(not limiter.playing, "Partial pedal cannot trigger the limiter")

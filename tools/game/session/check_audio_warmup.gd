@@ -44,13 +44,25 @@ func _run() -> void:
 	_check(not Sounds._cache.has("step_wood0"), "Unplayed clips stay out of the shared cache")
 	prepared = Warmup.new(district)
 	prepared._vehicle("kestrel", false)
+	_check(prepared._pending.has("motor_hot") and prepared._pending.has("exhaust_turbo")
+			and not prepared._pending.has("hot_key"), "Traffic requests the Kestrel running sound only")
 	_check(not prepared._pending.has("limiter_kestrel"), "Traffic skips the player's limiter")
 	prepared._vehicle("kestrel", true)
+	prepared._vehicle("sunline_taxi", false)
+	_check(not prepared._pending.has("key_sunline_taxi") and not prepared._pending.has("depart_sunline_taxi"),
+			"Traffic omits driver-specific ignition and launch")
+	prepared._vehicle("sunline_taxi", true)
+	_check(prepared._pending.has("key_sunline_taxi") and prepared._pending.has("depart_sunline_taxi")
+			and not prepared._pending.has("key") and not prepared._pending.has("depart_four"),
+			"Taxi requests its own start pair without loading the family default")
 	_check(prepared._pending.has("limiter_kestrel"), "Kestrel prepares its limiter before entry")
+	for id in ["hot_key", "load_hot", "pull_hot", "intake_turbo", "launch_turbo", "depart_turbo",
+			"spill", "vent", "road_car"]:
+		_check(prepared._pending.has(id), "Kestrel ready for loading " + id)
 	for model in ["arcflash", "corona", "alta_rally"]:
 		prepared._vehicle(model, true)
 	for id in ["ev_approach", "intake_twelve", "coast_sport", "super_key", "exhaust_boxer",
-			"intake_boxer", "coast_light", "rally_key", "vent", "contactor", "launch_boxer",
+			"intake_boxer", "coast_deep", "rally_key", "vent", "contactor", "launch_boxer",
 			"launch_twelve", "depart_boxer", "depart_twelve"]:
 		_check(prepared._pending.has(id), "Driver sound ready for loading " + id)
 	prepared.finish()
@@ -90,8 +102,8 @@ func _play(plan: Session.Document) -> void:
 			_check(marks.multimesh and marks.multimesh.visible_instance_count == 0,
 					"Tyre strips are allocated before driving without marking the pavement")
 		_check(session.district.parked.size() == 2, "Playable cars")
-		for id in ["district", "step_concrete1", "road", "rubber", "key", "pull_sedan",
-				"shift", "launch_four", "intake_four", "exhaust_four", "compact_key"]:
+		for id in ["district", "step_concrete1", "road_car", "rubber", "key", "pull_sedan", "coast_light",
+				"shift", "launch_four", "intake_four", "exhaust_four", "key_mistral", "depart_mistral"]:
 			_check(ResourceLoader.has_cached(Sounds.clip_path(id)), "Ready at resume " + id)
 		if session.district.parked.size() == 2:
 			var cars := session.district.parked.duplicate()

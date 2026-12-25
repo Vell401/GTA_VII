@@ -42,6 +42,11 @@ static func layer(player: AudioStreamPlayer, gain: float, pitch: float, dt: floa
 			return
 		player.pitch_scale = pitch
 		player.volume_db = -70
+		# A shared clock can outlive short loops. Keep offsets that address
+		# a distinct loop region (starter intro, second tyre) untouched.
+		var length := player.stream.get_length()
+		if offset >= length and length > 0.0:
+			offset = fmod(offset, length)
 		player.play(offset)
 	var tau := attack if gain > player.volume_linear else release
 	blend(player, gain, pitch, 1.0 - exp(-dt / tau))

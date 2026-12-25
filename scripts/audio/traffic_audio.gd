@@ -12,6 +12,8 @@ var _roll: AudioStreamPlayer3D
 var _load: AudioStreamPlayer3D
 var _tail: AudioStreamPlayer3D
 var _pipe_rate := 1.0
+var _tune := Vector3.ONE
+var _shift_cut := 0.0
 var _last_range := -1.0
 var _last_speed := 0.0
 var _acceleration := 0.0
@@ -23,6 +25,7 @@ var _electric := false
 func configure(actor: Actor, profile: String, rng: RandomNumberGenerator) -> void:
 	_rail = actor.mode == "rail"
 	_electric = profile in ["arc", "kelp"]
+	_tune = Sounds.Profiles.TUNES.get(actor.id, Vector3.ONE)
 	_last_speed = absf(actor.speed)
 	position = actor.at + Vector3.UP * .68
 	_engine = _start("motor_" + profile, rng)
@@ -30,10 +33,13 @@ func configure(actor: Actor, profile: String, rng: RandomNumberGenerator) -> voi
 	if _electric:
 		_load = _start("ev_approach", rng)
 	elif not _rail:
+		# A car entering earshot at speed already has the right gear.
+		while _gear < SHIFT_AT.size() - 1 and _last_speed > SHIFT_AT[_gear] * _tune.z:
+			_gear += 1
 		var engine: Dictionary = Sounds.Profiles.ENGINES[profile]
 		_load = _start("load_" + profile, rng)
 		_tail = _start("exhaust_" + engine.pipe, rng)
-		_pipe_rate = clampf(float(engine.hz) / Sounds.Profiles.EXHAUST_HZ[engine.pipe], .9, 1.08)
+		_pipe_rate = float(engine.hz) / Sounds.Profiles.EXHAUST_HZ[engine.pipe]
 
 
 func _start(id: String, rng: RandomNumberGenerator) -> AudioStreamPlayer3D:
@@ -53,18 +59,21 @@ func follow(actor: Actor, eye: Vector3, dt: float, inside: bool) -> void:
 		closing = 0.0
 	_last_range = distance
 	var doppler := 343.0 / (343.0 - clampf(closing, -55.0, 55.0))
-	_acceleration = lerpf(_acceleration, (speed - _last_speed) / maxf(.001, dt), blend)
+	var delta_speed := clampf((speed - _last_speed) / maxf(.001, dt), -8.0, 8.0)
+	_acceleration = lerpf(_acceleration, delta_speed, blend)
 	_last_speed = speed
 	var rolling := smoothstep(.18, 12.0, speed)
 	var gain := .35 if inside else 1.0
 	var engine := .09 * (1.0 - smoothstep(1.2, 6.0, speed))
-	var pitch := .97 + .13 * rolling
-	if _rail or _electric:
-		engine = rolling * (.19 if _rail else .109)
+	var pitch := _tune.x * (.98 + .10 * rolling)
+	if _rail:
+		engine = rolling * .19
 		pitch = .49 + .95 * smoothstep(.0, 23, speed)
 	if _electric:
+		engine = smoothstep(.32, 6.0, speed) * .085 * _tune.y
+		pitch = _tune.x * (.91 + .23 * smoothstep(0, 29, speed))
 		var alert := smoothstep(.12, 1.6, speed) * (1.0 - smoothstep(4, 9, speed))
-		_apply(_load, gain * .039 * alert, (.93 + .014 * speed) * doppler, blend)
+		_apply(_load, gain * .035 * alert, (.97 + .006 * speed) * doppler, blend)
 	if _tail:
 		# The power unit approaches first. Let the exhaust carry the low
 		# firing order as the rear of the car turns towards the listener.
@@ -73,16 +82,21 @@ func follow(actor: Actor, eye: Vector3, dt: float, inside: bool) -> void:
 		_load.position = _engine.position
 		_tail.position = -axle
 		var throttle := smoothstep(-.75, 2.25, _acceleration)
-		while _gear < SHIFT_AT.size() - 1 and speed > SHIFT_AT[_gear]:
+		var geared := speed / _tune.z
+		_shift_cut = maxf(0.0, _shift_cut - dt)
+		while _gear < SHIFT_AT.size() - 1 and geared > SHIFT_AT[_gear]:
 			_gear += 1
-		while _gear > 0 and speed < .72 * SHIFT_AT[_gear - 1]:
+			_shift_cut = .18
+		while _gear > 0 and geared < .72 * SHIFT_AT[_gear - 1]:
 			_gear -= 1
-		var ratio := minf(1.13, speed / float(SHIFT_AT[_gear]))
-		var rpm := .83 + .25 * ratio + .12 * throttle
+		var ratio := minf(1.13, geared / float(SHIFT_AT[_gear]))
+		var rpm := _tune.x * (.865 + .26 * ratio + .085 * throttle)
 		var rear := .5 + .5 * actor.forward.dot(eye.direction_to(position))
 		var amount := (.058 + .117 * throttle) * smoothstep(.18, 5, speed)
+		amount *= 1.0 - .52 * smoothstep(0.0, .14, _shift_cut)
 		_apply(_load, gain * amount * (1.0 - .34 * rear), rpm * doppler, blend)
-		_apply(_tail, gain * amount * (.52 + .74 * rear), maxf(.82, rpm * _pipe_rate) * doppler, blend)
+		var tail := amount * (.52 + .74 * rear) * _tune.y * Sounds.Profiles.shared_weight(rpm * _pipe_rate)
+		_apply(_tail, gain * tail, rpm * _pipe_rate * doppler, blend)
 	_apply(_engine, gain * engine, pitch * doppler, blend)
 	_apply(_roll, gain * .156 * rolling, (.75 + .34 * rolling) * doppler, blend)
 	if actor.mode == "bus":

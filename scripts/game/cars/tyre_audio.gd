@@ -23,7 +23,7 @@ var _wear := 0.0
 
 func _init(car: RigidBody3D, size: float, model_id := "") -> void:
 	_pitch = size
-	_road = Sounds.voice(car, "road", Sounds.CABIN)
+	_road = Sounds.voice(car, "road_car", Sounds.CABIN)
 	_wind = Sounds.voice(car, "air_car", Sounds.CABIN)
 	_scrub = Sounds.voice(car, "scrub", Sounds.CABIN)
 	_squeal = Sounds.voice(car, "rubber", Sounds.CABIN)
@@ -56,6 +56,7 @@ func reset() -> void:
 
 func update(dt: float, wheels: Array[Wheel], speed: float, brake: float, cabin: bool) -> void:
 	var road := 0.0
+	var rotation := 0.0
 	var dirt := 0.0
 	var friction := 0.0
 	var squeal := Vector2.ZERO
@@ -79,6 +80,9 @@ func update(dt: float, wheels: Array[Wheel], speed: float, brake: float, cabin: 
 			gravel += rough
 		else:
 			road += pressure
+			# A locked rear or sideways slide loses its normal rolling sound
+			# while the body and airflow still travel at chassis speed.
+			rotation += (roll - lock) * pressure
 			friction += rough
 			var index := 0 if wheel.mount.x < 0.0 else 1
 			# Tread scuffs first. A small sideways scrub has no pitched note.
@@ -92,13 +96,16 @@ func update(dt: float, wheels: Array[Wheel], speed: float, brake: float, cabin: 
 	var can_catch := road > 2.5 and dirt < .05 and fast > .24 and brake < .25
 	_slide(dt, squeal, lateral, speed, fast, brake, near, can_catch)
 	var drag := minf(1, friction * .39) * smoothstep(2.45, 8.6, speed)
-	var rasp := .73 + .17 * fast + .08 * drag + .09 * _wear
-	Sounds.layer(_scrub, drag * (.13 + .014 * _wear) * near, rasp, dt, .031, .114)
+	var rasp := .78 + .13 * fast + .09 * smoothstep(13, 35, speed) + .08 * drag + .04 * _wear
+	rasp *= lerpf(1.0, _pitch, .55)
+	Sounds.layer(_scrub, drag * (.13 + .014 * _wear) * near, rasp, dt, .031, .114, _offset)
 	var travel := smoothstep(.25, 4.0, speed) * (.17 + .83 * smoothstep(1, 33, speed))
 	var stones := minf(1, .28 * dirt) * travel + .19 * gravel * smoothstep(2, 8, speed)
-	Sounds.layer(_loose, stones * .20 * near, .77 + .27 * fast, dt, .047, .104)
-	var rolling := .18 * minf(1, .30 * road) * travel * (1.0 - .41 * drag)
-	Sounds.layer(_road, rolling * near, .76 + .47 * smoothstep(0, 48, speed), dt, .12, .09)
+	Sounds.layer(_loose, stones * .20 * near, .82 + .28 * travel, dt, .047, .104, _offset)
+	var tread := minf(speed, rotation / maxf(.01, road))
+	var rolling := .18 * minf(1, .30 * road) * travel * sqrt(tread / maxf(.1, speed))
+	rolling *= 1.0 - .27 * drag
+	Sounds.layer(_road, rolling * near, .80 + .39 * smoothstep(0, 48, tread), dt, .12, .09, _offset)
 	var air := smoothstep(8.0, 56.0, speed) * (.081 if cabin else .125)
 	Sounds.layer(_wind, air, .84 + .33 * smoothstep(7, 63, speed), dt, .20, .31)
 
@@ -117,28 +124,30 @@ func _slide(dt: float, squeal: Vector2, lateral: Vector2, speed: float, fast: fl
 	var stress := minf(1, level * .64) * fast
 	_wear = lerpf(_wear, stress, 1.0 - exp(-dt * 3.4))
 	# Let the dry scuff carry a held slide and outlast the sharper tone.
-	var tone := .13 - .058 * smoothstep(.45, 1.0, _wear)
+	var tone := .12 - .052 * smoothstep(.32, .94, _wear)
 	var gains := squeal * (tone * stress * near / maxf(.001, level))
-	var pitch := .849 + .108 * fast + .064 * brake - .112 * _wear
-	var left := _pitch * (pitch + .132 * smoothstep(1.0, 15.0, lateral.x))
-	var right := _pitch * (pitch + .119 * smoothstep(1.0, 15.0, lateral.y))
+	var pitch := .86 + .08 * fast + .065 * smoothstep(12, 42, speed) + .036 * brake - .064 * _wear
+	var transfer := clampf((squeal.x - squeal.y) * .45, -1.0, 1.0)
+	var left := _pitch * (pitch + .10 * smoothstep(1.0, 15.0, lateral.x) - .026 * transfer)
+	var right := _pitch * (pitch + .10 * smoothstep(1.0, 15.0, lateral.y) + .026 * transfer)
 	Sounds.layer(_squeal, gains.x, left, dt, .065, .054, _offset)
-	Sounds.layer(_right, gains.y, right, dt, .065, .054, _period + _offset)
+	var opposite := fmod(_offset + .37 * _period, _period)
+	Sounds.layer(_right, gains.y, right, dt, .065, .054, _period + opposite)
 
-	# A sudden breakaway chirps once. Only the rough tail returns on a loaded
-	# asphalt catch, never when losing contact or running onto gravel.
+	# Let a handbrake lock build from the continuous tyre recordings alone.
+	# Reserve the short attack for a sudden side breakaway on rolling wheels.
 	if _released and stress > .54:
 		_released = false
 		_catch = true
-		var onset := smoothstep(.08, .38, stress - _wear)
-		if onset > .04:
-			_bite.volume_linear = .079 * onset * near
-			_bite.pitch_scale = _pitch * (.96 + .015 * _offset)
+		var onset := smoothstep(.12, .45, stress - _wear)
+		if brake < .05 and lateral.length() > 6.2 and onset > .10:
+			_bite.volume_linear = .024 * onset * near
+			_bite.pitch_scale = _pitch * (.92 + .12 * onset + .04 * transfer)
 			_bite.play()
 	elif not _released and stress < .13:
 		if _catch and can_catch and _wear > .33 and not _bite.playing:
-			_bite.volume_linear = .075 * _wear * near
+			_bite.volume_linear = .056 * _wear * near
 			_bite.pitch_scale = _pitch * (.77 + .12 * fast)
-			_bite.play(.113)
+			_bite.play(.14)
 		_catch = false
 		_released = _wear < .13
