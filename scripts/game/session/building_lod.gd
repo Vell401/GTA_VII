@@ -168,6 +168,10 @@ func play_copy():
 	return copy
 
 
+func release(source: ArrayMesh) -> void:
+	_cache.erase(source)
+
+
 func attach(building: Node3D) -> void:
 	_attach(building, false)
 

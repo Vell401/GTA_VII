@@ -6,6 +6,7 @@ const BuildingLod := preload("res://scripts/game/session/building_lod.gd")
 const Catalog := Document.Catalog
 var buildings := BuildingLod.new(true)
 var _objects := -1
+var _placements: Dictionary[ArrayMesh, Array] = {}
 var _surfaces := -1
 var _groups := {}
 var _active: MeshInstance3D
@@ -26,16 +27,22 @@ func refresh(plan: Document) -> void:
 			if row.id in Catalog.PLANTS:
 				Catalog.Streetscape.configure_large_plant(model, Catalog.PLANTS[row.id])
 				continue
-			if plan.catalog.entry(row.id).get("group") == "architecture":
+			var building: bool = plan.catalog.entry(row.id).get("group") == "architecture"
+			if not building and not Catalog.Furniture.MODELS.has(row.id):
+				continue
+			# Capture only source meshes, before attaching generated levels.
+			for part: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+				if part.mesh is ArrayMesh:
+					_placements.get_or_add(part.mesh, []).append(part)
+			if building:
 				_walls(model)
 				buildings.attach(model)
-			elif Catalog.Streetscape.Furniture.Library.MODELS.has(row.id):
-				buildings.attach_prop(model)
 			else:
-				continue
+				buildings.attach_prop(model)
 			model.set_meta(&"preview_scale", model.basis.x.length())
+		_release_unused()
 		if is_inside_tree():
-			_enable_culling()
+			_sync_culling()
 	if _surfaces != plan.surface_revision:
 		_surfaces = plan.surface_revision
 		_active = null
@@ -46,6 +53,20 @@ func refresh(plan: Document) -> void:
 			group.free()
 		_groups.clear()
 		_paving(plan)
+
+
+## Deletion frees the authored nodes. A temporary detach, such as a
+## play session, must not invalidate templates used by a live placement.
+func _release_unused() -> void:
+	for source: ArrayMesh in _placements.keys():
+		var parts: Array = _placements[source]
+		for i in range(parts.size() - 1, -1, -1):
+			if not is_instance_valid(parts[i]):
+				parts.remove_at(i)
+		if parts.is_empty():
+			_placements.erase(source)
+			_occluders.erase(source)
+			buildings.release(source)
 
 
 ## Scaling in the inspector changes the existing root, including on undo.

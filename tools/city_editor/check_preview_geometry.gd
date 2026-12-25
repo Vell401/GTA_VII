@@ -83,6 +83,7 @@ func _run() -> void:
 	_check(doc.undo() and not first.visible and not second.visible, "Undo restores both meshes to one group")
 	doc.select("surface", 0)
 	_check(doc.remove("surface", 0) and second.visible and doc.undo(), "Removal and undo leave the right instances")
+	_release_last_placement(app, book, previous)
 	_check(doc.new_empty() == OK and not is_instance_valid(app._geometry) and doc.preview_buildings == null
 			and app.viewport.use_occlusion_culling == previous,
 			"Loading a fresh plan releases all preview resources and restores the viewport")
@@ -90,6 +91,27 @@ func _run() -> void:
 	await preload("res://tools/game/finish_audio.gd").drain(self)
 	print("PREVIEW_GEOMETRY_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))
 	quit(0 if errors.is_empty() else 1)
+
+
+func _release_last_placement(app: Editor, book: int, previous: bool) -> void:
+	var doc := app.doc
+	var model := doc.node_for("object", book)
+	var first := model.find_child("StreetBuilding", true, false) as MeshInstance3D
+	var wall := model.find_children("*", "OccluderInstance3D", true, false).front() as OccluderInstance3D
+	var mesh_ref: WeakRef = weakref(first.mesh)
+	var wall_ref: WeakRef = weakref(wall.occluder)
+	var other := doc.add_object("paper_nautilus", Vector3(-80, 0, -40))
+	var second := doc.node_for("object", other).find_child("StreetBuilding", true, false) as MeshInstance3D
+	_check(second.mesh == first.mesh and doc.remove("object", other)
+			and mesh_ref.get_ref() == first.mesh and wall_ref.get_ref() == wall.occluder,
+			"Keep shared levels and walls until the final placement is gone")
+	_check(doc.remove("object", book) and doc.preview_buildings._cache.is_empty()
+			and app._geometry._occluders.is_empty() and not mesh_ref.get_ref() and not wall_ref.get_ref()
+			and app.viewport.use_occlusion_culling == previous,
+			"Removing the last building releases derived meshes, walls and owned culling")
+	_check(doc.undo() and app.viewport.use_occlusion_culling
+			and doc.node_for("object", book).find_child("StreetBuilding", true, false) != null,
+			"Undo recreates the released geometry")
 
 
 func _play_copy(app: Editor, book: int, item: int) -> void:

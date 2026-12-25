@@ -19,17 +19,23 @@ func prepare(plan: Document) -> void:
 
 func _enter_tree() -> void:
 	# The district can be detached during a transfer to the airport or port.
-	_enable_culling()
+	_sync_culling()
 
 
-func _enable_culling() -> void:
+func _sync_culling() -> void:
 	var view := get_viewport()
-	if not view.use_occlusion_culling and not _occluders.is_empty():
+	if _occluders.is_empty():
+		_release_culling()
+	elif not view.use_occlusion_culling:
 		_restore_culling = true
 		view.use_occlusion_culling = true
 
 
 func _exit_tree() -> void:
+	_release_culling()
+
+
+func _release_culling() -> void:
 	if _restore_culling:
 		get_viewport().use_occlusion_culling = false
 		_restore_culling = false
