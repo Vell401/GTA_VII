@@ -14,7 +14,7 @@ class PlayRoutes extends Network:
 	var _snapshot: Layout
 	var _lights: Array[Dictionary] = []
 
-	func _init(layout: Layout, prepared: Network) -> void:
+	func _init(layout: Layout, prepared: Network, fixtures: Array[Dictionary]) -> void:
 		if prepared:
 			_graphs = prepared._graphs.duplicate()
 			if _graphs.has("walk") and _graphs.has("car"):
@@ -22,7 +22,7 @@ class PlayRoutes extends Network:
 			_sections = prepared._sections.duplicate()
 			_joints = prepared._joints.duplicate()
 		if not _graphs.has("walk"):
-			_lights = Layout.RoadLights.placements(layout.pieces, Layout.routes_for)
+			_lights = fixtures if not fixtures.is_empty() else Layout.RoadLights.placements(layout.pieces, Layout.routes_for)
 		if not prepared:
 			_snapshot = Layout.new()
 			_snapshot.joints = layout.joints.duplicate()
@@ -35,10 +35,17 @@ class PlayRoutes extends Network:
 		if _snapshot:
 			build(_snapshot)
 			_snapshot = null
+			_pieces.clear()
+			_templates.clear()
+			_curves.clear()
 		if mode == "walk" and not _graphs.has(mode):
 			_graphs[mode] = Graph.new(mode, _sections, _joints, _posts, _lights)
 			_lights = []
-		return super(mode)
+		var result := super(mode)
+		if not _sections.is_empty() and _graphs.has("walk") and _graphs.has("car"):
+			_sections.clear()
+			_joints.clear()
+		return result
 
 
 ## Read the result only after joining the worker. A second request can
@@ -95,11 +102,12 @@ var _search: Search
 var _superseded := false
 
 
-func _init(layout: Layout, start: Vector3, network: Network = null, background := false) -> void:
+func _init(layout: Layout, start: Vector3, network: Network = null, background := false,
+		fixtures: Array[Dictionary] = []) -> void:
 	_layout = layout
 	origin = start
 	_background = background and layout.pieces.size() >= Network.PARALLEL_SECTIONS and not OS.has_feature("web")
-	_network = PlayRoutes.new(layout, network) if _background else network
+	_network = PlayRoutes.new(layout, network, fixtures) if _background else network
 
 
 static func _xz(v: Vector3) -> Vector2:

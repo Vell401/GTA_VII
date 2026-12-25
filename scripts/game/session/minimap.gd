@@ -81,7 +81,12 @@ func configure(plan: Data.Document, start: Vector3, network: Navigation.Network 
 	_city = Data.new(plan.title, start)
 	_city.collect_plan(plan)
 	_chart.configure(_city)
-	navigation = Navigation.new(plan.layout, start, network, is_inside_tree())
+	var fixtures: Array[Dictionary] = []
+	if is_instance_valid(plan._content):
+		var lights := plan._content.get_node_or_null(^"RoadLighting") as Navigation.Layout.RoadLights
+		if lights:
+			fixtures = lights.pending_placements
+	navigation = Navigation.new(plan.layout, start, network, is_inside_tree(), fixtures)
 	set_process(false)
 	_port_id = 0
 	_patrol = Vector2.INF

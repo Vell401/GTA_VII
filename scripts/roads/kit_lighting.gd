@@ -21,6 +21,7 @@ const WALK_LEVEL := .15
 			_notify_networks()
 
 var _standalone: CoastalLighting
+var pending_placements: Array[Dictionary] = []
 var _boulevard_mesh: Mesh
 var _mast_shape: CylinderShape3D
 var _lightmap := Lightmap.new()
@@ -111,8 +112,20 @@ static func _vector(value: Variant) -> Vector3:
 	return Vector3(value[0], value[1], value[2])
 
 
+func _release_placements() -> void:
+	# A walker graph may still own the array. Only drop our reference.
+	pending_placements = []
+
+
 func _populate(fixtures: Node3D, pieces: Array, routes_for: Callable, scene_owner: Node) -> void:
-	for light in placements(pieces, routes_for):
+	var lights := placements(pieces, routes_for)
+	# The minimap is configured in the same build. Hand off the survey
+	# without keeping it resident in editors, exports or warmed plans.
+	pending_placements = []
+	if not scene_owner and pieces.size() >= Streets.LARGE_PLAN:
+		pending_placements = lights
+		_release_placements.call_deferred()
+	for light in lights:
 		if light.has("beam"):
 			var marker := _marker(fixtures, light.base, light.beam, "tunnel", scene_owner)
 			marker.set_meta(&"road_piece", light.piece)

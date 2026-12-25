@@ -228,9 +228,19 @@ func _background() -> void:
 	nav.track(lane, "car", false, .016)
 	map.set_waypoint(Vector2(160, 5.2))
 	_check(nav.pending(), "Request still outstanding at exit")
+	var stage := Node3D.new()
+	root.add_child(stage)
+	_check(plan.bind_stage(stage) == OK, "Construct real road lighting for a cold map")
+	var lighting := plan._content.get_node("RoadLighting") as Navigation.Layout.RoadLights
 	map.configure(plan, start)
 	_check(not nav.pending() and not network._graphs.has("car"), "Do not extend the borrowed graph cache")
 	nav = map.navigation
+	var routes := nav._network as Navigation.PlayRoutes
+	_check(not routes._lights.is_empty() and is_same(routes._lights, lighting.pending_placements),
+			"Reuse the current light survey when no walking graph is available")
+	await process_frame
+	_check(not routes._lights.is_empty() and lighting.pending_placements.is_empty(),
+			"Only the map retains the survey until the first walking query")
 	_check(nav._network._graphs.is_empty() and nav._network._sections.is_empty(),
 			"A traffic-free plan defers its graph and track samples")
 	map.set_waypoint(Vector2(1600, 9))
@@ -240,8 +250,16 @@ func _background() -> void:
 	map.set_waypoint(Vector2(80, 5.2))
 	await _settle(nav)
 	_check(not nav.points.is_empty() and nav.points[0].distance_to(lane) < 1.0, "Build the missing vehicle graph")
+	_check(routes._lights.is_empty() and routes._pieces.is_empty() and routes._sections.is_empty()
+			and routes._joints.is_empty(), "Release build inputs after both graphs are ready")
+	map.configure(plan, start, routes)
+	nav = map.navigation
+	_check(nav._network._graphs == routes._graphs and nav._network._sections.is_empty(),
+			"Reuse two warm graphs without rebuilding tracks")
 	map.set_waypoint(Vector2(190, 5.2))
 	map.free()
+	plan.bind_stage(null)
+	stage.free()
 	_check(not nav.pending(), "Closing the map joins the outstanding request")
 
 
