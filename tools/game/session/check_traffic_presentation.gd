@@ -178,6 +178,73 @@ func _verify(force_snap := false) -> void:
 	_frames += 1
 
 
+func _queue() -> void:
+	# One car rolls past a stopped neighbour. Keep its brake lights,
+	# wheels and paint through a slot swap, a camera cut and a restart.
+	var fleet := Motion.Fleet.new()
+	root.add_child(fleet)
+	var road := Actor.Course.new({"mode": "car", "loop": false, "signals": [], "stops": PackedFloat32Array(),
+			"points": PackedVector3Array([Vector3.ZERO, Vector3(80, 4, 0)])})
+	var moving := Actor.new()
+	var stopped := Actor.new()
+	for actor: Actor in [moving, stopped]:
+		actor.vehicle_size("mistral")
+		actor.path = road
+		actor.forward = road.heading(10, 1)
+		actor.along = 18.0 if actor == moving else 10.0
+		actor.at = road.sample(actor.along)
+		fleet.reserve(actor)
+	fleet._paint[moving] = Color(.8, .2, .1)
+	fleet._paint[stopped] = Color(.1, .2, .8)
+	fleet.prepare()
+	var model := fleet._models[stopped.id]
+	# Reuse the same distant slot and brake state after a period with
+	# no distant cars. Motion vector buffers can lose the hidden tail.
+	stopped.braking = true
+	fleet.draw(stopped, 10000.0, 0.0)
+	stopped.presented = true
+	fleet.finish()
+	await RenderingServer.frame_post_draw
+	stopped.brake_light_left = 0.0
+	for frame in 20:
+		var previous := stopped.at
+		var travel := stopped.metres
+		stopped.braking = frame == 2
+		if frame == 5:
+			fleet.retire(moving)
+			moving.presented = false
+		var far := frame == 8 or frame == 9
+		for actor: Actor in [moving, stopped]:
+			if actor == moving and frame >= 5:
+				continue
+			actor.speed = 6.0 if actor == moving or frame == 17 else 0.0
+			actor.metres += actor.speed / 60.0
+			actor.along += actor.speed / 60.0
+			actor.at = road.sample(actor.along)
+			fleet.draw(actor, 10000.0 if far else 100.0, 1.0 / 60.0, frame)
+			actor.presented = true
+		fleet.finish(.25)
+		fleet.present(.75)
+		await RenderingServer.frame_post_draw
+		var slot := 1 if frame < 5 else 0
+		var body := model.distant.mesh if far else model.body.mesh
+		var pose := Transform3D(Basis.looking_at(stopped.forward), previous.lerp(stopped.at, .75))
+		var alpha := .75 if frame >= 2 and frame <= 12 else .65
+		var state := body.get_instance_custom_data(slot)
+		_check(body.visible_instance_count == slot + 1 and body.get_instance_transform(slot).is_equal_approx(pose)
+				and absf(state.r - .1) < .003 and absf(state.a - alpha) < .003, "Queue body, paint or brake state")
+		var wheels := model.wheels.mesh
+		_check(wheels.visible_instance_count == (0 if far else (slot + 1) * 4), "Queue wheel count")
+		if not far:
+			var roll := Basis(Vector3.RIGHT, -lerpf(travel, stopped.metres, .75) / float(stopped.model.radius))
+			for j in 4:
+				var i := slot * 4 + j
+				var wheel := pose * Transform3D(roll, model.mounts[j])
+				_check(wheels.get_instance_transform(i).is_equal_approx(wheel)
+						and absf(wheels.get_instance_custom_data(i).a - alpha) < .003, "Queue wheel pose or brake state")
+	fleet.free()
+
+
 func _run() -> void:
 	if DisplayServer.get_name() == "headless":
 		push_error("TRAFFIC_PRESENTATION_CHECK requires GPU instance readback")
@@ -217,6 +284,7 @@ func _run() -> void:
 		_verify(_lane.tick == resumed)
 	Engine.physics_ticks_per_second = hz
 	_check(multiple, "Did not exercise two complete ticks in one frame")
+	await _queue()
 	print("TRAFFIC_PRESENTATION_CHECK ", JSON.stringify({"gpu": RenderingServer.get_video_adapter_name(),
 			"frames": _frames, "moving": _moving, "lod": _changes, "retired": _hidden, "wheels": _wheels,
 			"parallel_pixels_1080p": _max_x - _min_x, "errors": _errors}))

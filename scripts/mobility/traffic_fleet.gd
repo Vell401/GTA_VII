@@ -18,6 +18,10 @@ class Batch:
 	var used := 0
 	var _local: AABB
 	var _bounds: AABB
+	# Slots belong to the batch. A different actor can inherit a slot on
+	# any frame, so compare paint against the slot, not the previous actor.
+	var _data := PackedColorArray()
+	var _boxes: Array[AABB] = []
 
 	func _init(parent: Node3D, title: String, geometry: Mesh, count: int, finish: Material = null) -> void:
 		_local = geometry.get_aabb()
@@ -25,6 +29,9 @@ class Batch:
 		mesh.use_custom_data = true
 		mesh.mesh = geometry
 		mesh.instance_count = count
+		_data.resize(count)
+		_data.fill(Color.TRANSPARENT)
+		_boxes.resize(count)
 		mesh.visible_instance_count = 0
 		var node := MultiMeshInstance3D.new()
 		node.name = title
@@ -41,10 +48,22 @@ class Batch:
 
 	func put(pose: Transform3D, data: Color) -> void:
 		var box := pose * _local
-		_bounds = box if used == 0 else _bounds.merge(box)
+		_boxes[used] = box
 		mesh.set_instance_transform(used, pose)
-		mesh.set_instance_custom_data(used, data)
+		_append(box, data)
+
+	func _append(box: AABB, data: Color) -> void:
+		_bounds = box if used == 0 else _bounds.merge(box)
+		if _data[used] != data:
+			mesh.set_instance_custom_data(used, data)
+			_data[used] = data
 		used += 1
+
+	func retain(data: Color, count: int) -> void:
+		# A stationary vehicle can still switch its brake lights and must
+		# still contribute to culling bounds when its neighbours move.
+		for i in count:
+			_append(_boxes[used], data)
 
 	func move(slot: int, pose: Transform3D) -> void:
 		# A later slot can force a refit while this one is still inside
@@ -61,6 +80,10 @@ class Batch:
 		if used and (changed or not mesh.custom_aabb.encloses(_bounds)):
 			mesh.custom_aabb = _bounds.grow(1.0)
 		if changed:
+			# With motion vectors the renderer can discard the hidden tail
+			# when it swaps buffers. Resend even unchanged colours on return.
+			for i in range(used, mesh.visible_instance_count):
+				_data[i] = Color.TRANSPARENT
 			mesh.visible_instance_count = used
 		used = 0
 
@@ -69,6 +92,7 @@ class Model:
 	var body: Batch
 	var wheels: Batch
 	var distant: Batch
+	var bodies: Array[Batch] = []
 	var mounts: PackedVector3Array
 
 	func _init(parent: Node3D, id: String, count: int, finish: Material) -> void:
@@ -80,6 +104,7 @@ class Model:
 		wheels = Batch.new(parent, id + "_Wheels", spec.wheel, count * mounts.size())
 		# Keep the catalogue's shared mesh and its parked material untouched.
 		distant = Batch.new(parent, id + "_Distant", spec.distant, count, finish)
+		bodies.assign([body, distant])
 
 
 ## Consecutive solved poses belong to an actor. A slot may be reassigned
@@ -103,13 +128,25 @@ class Sample:
 	var speed := 0.0
 	var tick := -1
 	var continuous := false
+	var settled := false
+	var facing := Vector3.ZERO
 
 	func reset() -> void:
 		tick = -1
 		continuous = false
 		steered = false
+		settled = false
 
 	func capture(actor: Actor, delta: float, frame: int) -> void:
+		# An interpolated car still needs one final fill at its solved
+		# position when it stops. Only then can that pose be retained.
+		if settled and actor.at == after.origin and actor.forward == facing \
+				and actor.metres == end_metres and actor.along == end_along:
+			tick = frame
+			speed = actor.speed
+			return
+		settled = false
+		facing = actor.forward
 		before = after
 		after = Transform3D(Basis.looking_at(actor.forward), actor.at)
 		start_metres = end_metres
@@ -133,6 +170,9 @@ class Sample:
 		return clampf(forward.signed_angle_to(ahead, Vector3.UP), -.55, .55)
 
 	func bind(actor: Actor, group: Model, slots: Batch) -> void:
+		if settled and batch == slots and slot == slots.used:
+			return
+		settled = false
 		model = group
 		batch = slots
 		slot = slots.used
@@ -144,6 +184,12 @@ class Sample:
 			steered = true
 
 	func write(weight: float, filling := false, data := Color()) -> void:
+		if settled:
+			batch.retain(data, 1)
+			if wheel >= 0:
+				model.wheels.retain(data, model.mounts.size())
+			return
+		settled = not continuous
 		var pose := before.interpolate_with(after, weight) if continuous else after
 		if filling:
 			batch.put(pose, data)
@@ -167,6 +213,7 @@ class Sample:
 var pending := false
 var _samples: Dictionary[Actor, Sample] = {}
 var _moving: Array[Sample] = []
+var _moving_count := 0
 var _models: Dictionary[String, Model] = {}
 var _capacity := {}
 var _paint: Dictionary[Actor, Color] = {}
@@ -194,6 +241,7 @@ func reserve(actor: Actor) -> void:
 ## Reserve all slots before allocating the shared meshes. Their visible
 ## counts stay at zero until the camera approaches an active vehicle.
 func prepare() -> void:
+	_moving.resize(_samples.size())
 	for id: String in _capacity:
 		if not _models.has(id):
 			_models[id] = Model.new(self, id, _capacity[id], _distant_finish)
@@ -209,13 +257,16 @@ func retire(actor: Actor) -> void:
 
 
 func draw(actor: Actor, dist_sq: float, delta: float, frame := -1) -> void:
-	if not _models.has(actor.id):
-		prepare()
-	var group := _models[actor.id]
+	var sample := _samples[actor]
+	var group := sample.model
+	if not group:
+		if not _models.has(actor.id):
+			prepare()
+		group = _models[actor.id]
 	if not group.body:
 		return
 	if frame >= 0:
-		_samples[actor].capture(actor, delta, frame)
+		sample.capture(actor, delta, frame)
 	# Braking can pulse every other physics step in a slow queue. Light
 	# immediately and debounce only the release, independent of the model.
 	actor.brake_light_left = BRAKE_HOLD if actor.braking else maxf(0.0, actor.brake_light_left - delta)
@@ -228,7 +279,7 @@ func draw(actor: Actor, dist_sq: float, delta: float, frame := -1) -> void:
 		var old := group.body if actor.detailed else group.distant
 		old.remove(actor)
 	if not actor.presented and frame < 0:
-		_samples[actor].reset()
+		sample.reset()
 	actor.detailed = detailed
 	var batch := group.body if detailed else group.distant
 	batch.actors.append(actor)
@@ -237,25 +288,25 @@ func draw(actor: Actor, dist_sq: float, delta: float, frame := -1) -> void:
 func reset_samples() -> void:
 	for actor in _samples:
 		_samples[actor].reset()
-	_moving.clear()
+	_moving_count = 0
 
 
 func present(fraction: float, changed := false) -> void:
 	if pending or changed:
 		finish(fraction)
 	else:
-		for sample in _moving:
-			sample.write(fraction)
+		for i in _moving_count:
+			_moving[i].write(fraction)
 
 
 func finish(fraction := -1.0) -> void:
 	pending = false
-	_moving.clear()
+	_moving_count = 0
 	for id in _models:
 		var group := _models[id]
 		if not group.body:
 			continue
-		for batch: Batch in [group.body, group.distant]:
+		for batch in group.bodies:
 			for actor in batch.actors:
 				var data := _paint[actor]
 				data.a = .75 if actor.brake_light_left > 0 else .65
@@ -265,6 +316,7 @@ func finish(fraction := -1.0) -> void:
 				sample.bind(actor, group, batch)
 				sample.write(fraction, true, data)
 				if sample.continuous:
-					_moving.append(sample)
+					_moving[_moving_count] = sample
+					_moving_count += 1
 			batch.finish()
 		group.wheels.finish()
