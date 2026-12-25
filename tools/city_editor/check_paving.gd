@@ -199,6 +199,11 @@ func _files() -> void:
 	_check(doc.add_surface({"style":"lawn","points":[[-5,0,0],[-1,0,0],[-1,1,6],[-5,1,6]]}) == 4, "Per-vertex ground elevation")
 	var folded := Patch.decode({"style":"stone","points":[[12,0,20],[15,0,20],[15,1,24],[12,0,24]]})
 	_check(Patch.overlaps(folded, folded), "Repeated non-planar paving cannot flicker along a shared facet")
+	var tile := Patch.decode({"style":"stone", "points":[[483.33569,106.01773],
+			[474.3485,106.49786], [475.54401,128.87594], [492.75946,127.95624]]})
+	var saved_tile := Patch.decode(JSON.parse_string(JSON.stringify(Patch.encode(tile))))
+	_check(not saved_tile.is_empty() and tile.pose == saved_tile.pose and tile.ring == saved_tile.ring,
+			"Slanted paving keeps its shared vertices after saving and reopening")
 	_check(doc.add_surface({"style":"bad","rect":[0,0,1,1]}) < 0 and
 			doc.add_surface({"style":"stone","points":[[0,0],[6,6],[0,6],[6,0]]}) < 0 and
 			doc.add_surface({"style":"stone","rect":[0,0,0,4]}) < 0, "Bad style, bow-tie and zero area are rejected")

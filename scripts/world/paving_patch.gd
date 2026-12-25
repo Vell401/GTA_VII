@@ -181,8 +181,13 @@ static func hits_trail(path: Dictionary, world: Vector3) -> bool:
 
 static func _rounded(value: float) -> Variant:
 	var units := roundi(value * 10000.0)
+	# Keep short coordinates when they give back the same Godot vertex.
+	# Rounding adjacent oblique edges independently can break a valid plan.
+	var rounded := units / 10000.0
+	if Vector2(rounded, 0).x != value:
+		return value
 	if units % 10000 == 0: return roundi(value)
-	return units / 10000.0
+	return rounded
 
 
 static func encode(row: Dictionary) -> Dictionary:

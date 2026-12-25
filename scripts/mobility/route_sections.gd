@@ -26,6 +26,7 @@ const AVENUE_ROOM := AVENUE_WALK - AVENUE.x - WALK_RADIUS - .26
 const ZEBRA_ROOM := .62
 
 var tracks: Array[Dictionary] = []
+var _pier_side := 0
 var _ports: Array
 var _id: String
 
@@ -65,6 +66,9 @@ func _init(piece: Dictionary) -> void:
 	var frames: Array[Transform3D]
 	if drawn:
 		var curve := Layout.alignment(piece)
+		# Rail splits can have ordinary avenue sockets at either or both ends.
+		if curve.profile == "rail":
+			_pier_side = -1 if curve.backwards else 1
 		var count := ceili(curve.length / STEP)
 		for i in range(count + 1):
 			frames.append(curve.frame_at(curve.length * i / count))
@@ -234,6 +238,8 @@ static func _pavement(width: float) -> float:
 func _walk_room(profile: String, side: int) -> float:
 	# These profiles have less clear slab behind the walking line because of
 	# railings, columns, seating or boarding equipment.
+	if side == _pier_side:
+		return .34
 	if profile == "alley":
 		return 0.0
 	match _id:

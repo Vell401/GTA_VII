@@ -11,7 +11,7 @@ const PreviewWalkers := preload("res://tools/city_editor/preview_walkers.gd")
 const MotionStep := preload("res://scripts/mobility/motion_step.gd")
 const Fleet := preload("res://scripts/mobility/traffic_fleet.gd")
 const Train := preload("res://scripts/mobility/line_train.gd")
-const CAPACITY := {"walk": 224, "car": 192, "bus": 64, "rail": 8}
+const CAPACITY := {"walk": 224, "car": 352, "bus": 64, "rail": 8}
 const PREVIEW_MIN_ACTORS := 48
 const RANGE_MARGIN := 12.0
 
