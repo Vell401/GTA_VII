@@ -8,6 +8,8 @@ const Reaction := preload("res://scripts/life/reaction.gd")
 const Native := preload("res://scripts/life/native_fall.gd")
 const Audio := preload("res://tools/game/finish_audio.gd")
 const DT := 1.0 / 60.0
+const MATCH_FIRST := 9
+const MATCH_LAST := 20
 var _stage := Node3D.new()
 var _errors := PackedStringArray()
 var _report := {}
@@ -80,7 +82,13 @@ func _falls(player: Player) -> void:
 	var previous: Array[Quaternion] = []
 	for tick in 124:
 		await physics_frame
-		player._move(Vector3.ZERO, false, DT)
+		# The player claims the first world on tick zero. Give the measured
+		# walker first use of each subsequent tick through raw readback.
+		# Otherwise a slow player step can legitimately fade the walker
+		# towards the procedural pose, which is tested in _budget_gap.
+		var walker_first := _enabled and tick > 0 and tick <= MATCH_LAST
+		if not walker_first:
+			player._move(Vector3.ZERO, false, DT)
 		for who: Reaction in [near, far, extra]:
 			who.advance(DT)
 		# Draw the far pedestrian first so even an available slot is refused.
@@ -89,6 +97,8 @@ func _falls(player: Player) -> void:
 		crowd.draw_walker(1, Vector3(0, 0, 5), Vector3.FORWARD, 0.0, 0.0, 25, near)
 		crowd.draw_walker(2, Vector3(0, 0, 7), Vector3.FORWARD, 0.0, 0.0, 49, extra)
 		crowd.finish_walkers(Vector3.ZERO, DT)
+		if walker_first:
+			player._move(Vector3.ZERO, false, DT)
 		_expect(not far._native and not extra._native, "Distant or over-budget native actor")
 		var poses := crowd._batches._poses
 		for i in 13:
@@ -103,7 +113,8 @@ func _falls(player: Player) -> void:
 					"Missing local pose on player or nearest route walker")
 			_expect(Native._steps <= Native.LIMIT, "Native catch-up exceeded the step cap")
 			changed = maxf(changed, _rotation(poses, 1, 0).angle_to(_rotation(poses, 1, 1)))
-			if near._native and tick >= 9 and tick <= 20:
+			if near._native and tick >= MATCH_FIRST and tick <= MATCH_LAST:
+				_expect(near.age - near._native._time <= DT + .00001, "Late sample during native readback")
 				best_match = maxi(best_match, _compare_frames(near._native, poses))
 		if tick == 45:
 			_expect(not near._native and not player._reaction._native, "Retained the solver during get-up")
@@ -127,12 +138,15 @@ func _budget_gap() -> void:
 	_stage.add_child(crowd)
 	crowd.setup_controlled(2, null)
 	var hit := Reaction.new()
+	var fallback := Reaction.new()
 	hit.hit(Vector3.BACK * 7.)
+	fallback.hit(Vector3.BACK * 7.)
 	var previous: Array[Quaternion] = []
 	var peak := 0.
 	for tick in 46:
 		await physics_frame
 		hit.advance(DT)
+		fallback.advance(DT)
 		var blocked := tick < 3 or (tick >= 13 and tick < 24)
 		if blocked or tick == 3:
 			# Model one slot already used on the first recovery tick. Exactly
@@ -142,6 +156,7 @@ func _budget_gap() -> void:
 			Native._usec = Native.BUDGET_USEC if blocked else 0
 		crowd.begin_walkers(DT)
 		crowd.draw_walker(1, Vector3(0, 0, 5), Vector3.FORWARD, 0., 0., 25., hit)
+		crowd.draw_walker(0, Vector3(20, 0, 0), Vector3.FORWARD, 0., 0., 400., fallback)
 		crowd.finish_walkers(Vector3.ZERO, DT)
 		_expect(Native._steps <= (0 if blocked else Native.LIMIT), "Skipped or catch-up step exceeded budget")
 		if tick == 2 or tick == 3:
@@ -151,6 +166,9 @@ func _budget_gap() -> void:
 			_expect(hit._native and hit._native._previous.is_empty(), "Retained a stale pose after a full fade")
 		for i in 13:
 			var q := _rotation(crowd._batches._poses, i, 0)
+			if tick == 23:
+				_expect(q.angle_to(_rotation(crowd._batches._poses, i, 1)) < .01,
+						"Budget fallback diverged at joint %d" % i)
 			if tick == 0:
 				previous.append(q)
 			else:
