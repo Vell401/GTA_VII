@@ -1,7 +1,7 @@
 extends SceneTree
 
 ## Full island integration test. Run separately because it instantiates all
-## 939 sections and walks the actual stair geometry in the physics world.
+## 939 sections and tests stairs, crosswalks, courtyards and both landings.
 const Session := preload("res://scripts/game/session.gd")
 const Doc := preload("res://tools/city_editor/document.gd")
 const PLAN := "res://locations/luma_bay/island.json"
@@ -51,12 +51,22 @@ func _run() -> void:
 	_check(actors.get("car", 0) >= 1 and actors.get("bus", 0) >= 1 and actors.get("walk", 0) >= 1,
 			"Resolve the traffic circuits and station walks")
 	# Probe the static scene between ticks. Traffic obeys its own signal test.
-	_scan(doc.presentation.walkers)
+	_check(not district.ground.has_node("CentroSkyline"), "Empty lots should remain clear")
+	for mode in ["car", "bus", "walk"]:
+		var expected := 0
+		for route in doc.routes:
+			if route.mode == mode:
+				expected += int(route.get("count", 1))
+		_check(actors.get(mode, 0) == expected, "All scheduled participants on %s routes" % mode)
+	_caleta(district.plan)
+	_occidente()
 	_station(district.plan.node_for("road", 888), district.plan.node_for("road", 64))
 	_return_trip("Pool", [_at(185, -107), _at(185, -119.7), _at(242, -119.7),
 			_at(242, -138), _at(185, -138), _at(185, -107)])
 	_return_trip("Shops", [_at(140, -6.1), _at(174, -5.95), _at(206, -6.4),
 			_at(236, -6.2), _at(265, -6.4), _at(303, -6.8)])
+	print("ISLAND_WALKS ", paths, " pedestrian paths ", doc.presentation.walkers.size())
+	_scan(doc.presentation.walkers)
 	_check(game.select_vehicle("juniper") and game.player.vehicle != null
 			and game.player.vehicle.global_position.distance_to(start) < 80, "Drive from the avenue near the bank")
 	print("CENTRO_CHECK ", JSON.stringify({"actors": actors, "walks": paths, "samples": samples, "errors": errors}))
@@ -72,13 +82,7 @@ func _station(station: Node3D, junction: Node3D) -> void:
 	var paths_to_track: Array = Doc.Layout.Parts.PARTS.avenue_monorail_station.platform_paths
 	for side in paths_to_track.size():
 		for east: bool in [true, false]:
-			var path := PackedVector3Array()
-			for xyz in paths_to_track[side]:
-				var p := Doc.Layout.point(xyz)
-				if east:
-					p.x = 96.0 - p.x
-				path.append(station.to_global(p))
-			path.reverse()
+			var path := _descent(station, side, east)
 			if east:
 				# Use the eastern zebra crossing, away from the pier line.
 				for p in [station.to_global(Vector3(95.6, .15, 9.72)),
@@ -94,6 +98,86 @@ func _station(station: Node3D, junction: Node3D) -> void:
 						_at(204, -23), _at(204, -6), _at(193, -6), _at(193, -8)]:
 					path.append(p)
 			_return_trip("Platform %d %s" % [side + 1, "east" if east else "west"], path)
+
+
+func _descent(station: Node3D, side: int, east: bool) -> PackedVector3Array:
+	var path := PackedVector3Array()
+	var exits: Array = Doc.Layout.Parts.PARTS.avenue_monorail_station.platform_paths
+	for xyz in exits[side]:
+		var p := Doc.Layout.point(xyz)
+		if east:
+			p.x = 96.0 - p.x
+		path.append(station.to_global(p))
+	path.reverse()
+	return path
+
+
+func _caleta(plan: Doc) -> void:
+	var station := plan.node_for("road", 890)
+	for side in Doc.Layout.Parts.PARTS.avenue_monorail_station.platform_paths.size():
+		for east: bool in [true, false]:
+			var steps := _descent(station, side, east)
+			var junction := plan.node_for("road", 95 if east else 276)
+			# Pass the pier and the lamp on the inside of the sidewalk,
+			# then cross at the zebra. The western junction faces west.
+			var across := steps.duplicate()
+			var sign_z := 1.0 if east else -1.0
+			for dx in [.4, -5.0, -12.0]:
+				across.append(station.to_global(Vector3(96.0 - dx if east else dx, .15,
+						9.72 if dx > 0 else 8.65)))
+			for p in [Vector3(-24, .15, 9.72), Vector3(-21, .15, 8.6), Vector3(-16, .15, 8.6),
+					Vector3(-11.185, .15, 9.72), Vector3(-11.185, .15, -9.72)]:
+				across.append(junction.to_global(Vector3(p.x, p.y, p.z * sign_z)))
+			if east:
+				across.append_array(PackedVector3Array([_at(563.95, 171.61), _at(573.94, 171.08),
+						_at(572.92, 133.28), _at(562.55, 133.83), _at(562.06, 124.64)]))
+			else:
+				across.append_array(PackedVector3Array([_at(407.17, 179.99), _at(485.06, 175.825),
+						_at(482.52, 128.19)]))
+			_return_trip("Caleta %d to %s" % [side + 1, "Pelagia" if east else "Embarcadero"], across)
+			# Continue off the stair landing into the pedestrian precinct.
+			steps.resize(steps.size() - 1)
+			if east:
+				steps.append_array(PackedVector3Array([_at(503.35, 210.77), _at(504.88, 239.43),
+						_at(514.79, 246.92), _at(516.93, 286.86), _at(518.63, 318.81)]))
+			else:
+				steps.append_array(PackedVector3Array([_at(470.4, 212.54), _at(472.34, 248.98)]))
+			_return_trip("Caleta %d %s" % [side + 1, "shops" if east else "baths"], steps)
+	_return_trip("Observatory", [_at(-2.338, 327.916), _at(17.102, 327.78),
+			_at(28.437, 327.593), _at(28.665, 338.591), _at(50.66, 338.134), _at(60.658, 337.926)])
+	_return_trip("Cafe court", [_at(181.13, 263.21), _at(209.14, 263.13), _at(236.12, 262.27),
+			_at(266.13, 262.34), _at(273.24, 262.6)])
+	_return_trip("Bus to Pelican Quay", [_at(-103, 486), _at(-115, 490), _at(-125, 501),
+			_at(-129, 521), _at(-129, 544), _at(-128, 550)])
+	_return_trip("Bay promenade", [_at(-92, 523), _at(-94, 552), _at(-88, 565),
+			_at(-50, 571), _at(-28, 571), _at(-26, 585), _at(-8, 585)])
+	_return_trip("Pelican landing", [Vector3(-115.86, .355, 581.54), _at(-116.54, 586.29),
+			_at(-118.4, 599.36), _at(-122.77, 630.05)])
+	_return_trip("Boatyard landing", [_at(-240.72, 567.4), _at(-240.94, 572.2),
+			_at(-241.54, 585.39), _at(-242.96, 616.35)])
+	_check(game.district.transfer_at(_at(-119.37, 627.5)) == "lucerna_flybridge",
+			"Reach the yacht from the timber landing")
+
+
+func _occidente() -> void:
+	_return_trip("Bluefin gallery", [_at(-375, -98.8), _at(-375, -131), _at(-375, -152.5),
+			_at(-375, -173.2)])
+	_return_trip("Market to Coastlight", [_at(-375, -130), _at(-375, -101.25),
+			_at(-363.46, -100.45), _at(-363.46, -96.854), _at(-363.99, -76.861), _at(-366.2, -76.5),
+			_at(-366.4, -70.7), _at(-367.1976, -48.0436), _at(-368.4573, -12.0657),
+			_at(-368.1427, -1.0479), _at(-365.3824, 5.8529), _at(-359.4176, 6.9623),
+			_at(-359.5926, 11.9592), _at(-320.0168, 13.3449)])
+	_return_trip("Paseo del Disco", [_at(-264.9681, 15.7727), _at(-291.6517, 14.8384),
+			_at(-319.6276, 13.6588), _at(-320.777, 23.6246), _at(-321.1759, 35.0177)])
+	_return_trip("Paseo to the gardens", [_at(-338.8728, 191.7944), _at(-372.852, 190.6046),
+			_at(-373.546, 195.931), _at(-374.075, 215.924), _at(-370.1, 216.04), _at(-370.1102, 221.7469),
+			_at(-369.7266, 248.0703), _at(-371.125, 265.0469), _at(-371.3125, 273.0469),
+			_at(-342.8125, 273.7148), _at(-343.3984, 298.7148)])
+	_return_trip("Arbol school", [_at(-425.7414, 341.3094), _at(-426.2652, 363.6594)])
+	_return_trip("Solano courtyard", [_at(-272.075, 401.8422), _at(-296.8008, 402.3633),
+			_at(-310.8477, 404.0352), _at(-344.3125, 401.75), _at(-373.3359, 402.0703),
+			_at(-401.3359, 401.4141), _at(-403.7422, 397.3555), _at(-403.5313, 388.3555),
+			_at(-400.0313, 388.4375)])
 
 
 func _return_trip(label: String, points: PackedVector3Array) -> void:
