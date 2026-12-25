@@ -25,6 +25,7 @@ var _vertical := 0.0
 var _impact := 0.0
 var _recovery := 1.0
 var _lead := 1.0
+var _rest_lead := 1.0
 var _shadow_only := false
 var _ankles: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _shoes: Array[Quaternion] = [Quaternion.IDENTITY, Quaternion.IDENTITY]
@@ -75,6 +76,7 @@ func reset(yaw: float) -> void:
 	_impact = 0.0
 	_recovery = 1.0
 	_lead = 1.0
+	_rest_lead = 1.0
 	animate(Vector3.ZERO, true, 0.0)
 
 
@@ -96,7 +98,12 @@ func animate(motion: Vector3, grounded: bool, delta: float, reaction: Reaction =
 		_drive = lerpf(_drive, clampf(acceleration, -1.0, 1.0), response)
 		_turn = lerpf(_turn, angle_difference(before, rotation.y) / (12.0 * delta), response)
 	_speed = speed
-	_gait = move_toward(_gait, smoothstep(0.08, 1.1, speed), delta * 7.5)
+	var target := smoothstep(.08, 1.1, speed)
+	var stopping := grounded and not falling and target < _gait
+	if stopping and _gait == 1.0:
+		# Keep whichever heel leads as braking starts, even at a wall.
+		_rest_lead = 1.0 if cos(_phase - .28) >= 0. else -1.0
+	_gait = move_toward(_gait, target, delta * (4.8 if stopping else 7.5))
 	_run = move_toward(_run, smoothstep(1.95, 5.85, speed), delta * 4.5)
 	if falling and grounded and reaction.take_landing():
 		Footsteps.Sounds.one(_steps, "land1", Footsteps.LAND_DB, .93)
@@ -153,6 +160,9 @@ func _pose(stride: float, grounded: bool, reaction: Reaction = null) -> void:
 	var hips := Quaternion(Vector3.UP, -.105 * gait * reach - .10 * rest - .085 * _lead * tuck)
 	hips *= Quaternion(Vector3.FORWARD, roll)
 	var pelvis := Vector3(shift, .894, .006 + .016 * rest - .024 * _drive)
+	# Move the loaded hip over the front foot before heel strike, so the
+	# trailing shin can recover without a snap at full extension.
+	pelvis.z -= gait * (.016 + .032 * _run)
 	var walk_y := .878 - .018 * cos(2.0 * _phase - .51)
 	var run_y := .839 - .038 * cos(2.0 * _phase - 1.57)
 	pelvis.y += gait * (lerpf(walk_y, run_y, _run) - .894)
@@ -202,6 +212,20 @@ func _pose(stride: float, grounded: bool, reaction: Reaction = null) -> void:
 	_rig.finish()
 
 
+## The distance clock remains in the capsule. Match its ground speed and
+## zero vertical velocity at both ends of the airborne part of each step.
+static func _swing_path(u: float, stride: float, stance: float, run: float) -> Vector2:
+	var back := 1.0 - u
+	var arc := sin(PI*u)
+	arc *= arc * (2.5 - 1.5*arc)
+	var travel := stride*stance * (.5 - smoothstep(0., 1., u))
+	# A runner sweeps the foot down close to the body before extending
+	# the heel. Shorten both end tangents away from the contact points.
+	var tangent := lerpf(back*back - u*u, back**4 - u**10, run)
+	travel += stride * (1.-stance) * u * back * tangent
+	return Vector2(travel, arc * (.065 + run*(.237 + .15*cos(PI*u))))
+
+
 func _foot(i: int, stride: float, stance: float, gait: float, flight: float, tuck: float,
 		grounded: bool) -> void:
 	var side := float(i * 2 - 1)
@@ -211,25 +235,21 @@ func _foot(i: int, stride: float, stance: float, gait: float, flight: float, tuc
 	var travel := cycle * stride - reach
 	var lift := 0.0
 	if swing > 0.0:
-		# Carry the push-off velocity into swing, fold the knee early and
-		# let the heel approach the ground before loading the leading leg.
-		var arc := sin(PI * swing)
-		var back := 1.0 - swing
-		travel = lerpf(reach, -reach, smoothstep(0.0, 1.0, swing))
-		travel += stride * (1.0 - stance) * swing * back * (back * back - .36 * swing * swing)
-		lift = arc * (.065 + _run * (.237 + .15 * cos(PI * swing)))
+		var path := _swing_path(swing, stride, stance, _run)
+		travel = path.x
+		lift = path.y
 	var roll := minf(1.0, cycle / stance) * Crowd.STANCE + swing * (1.0 - Crowd.STANCE)
 	var tilt := Crowd._shoe_angle(roll)
 	tilt *= gait * (1.0 + _run * (.41 if tilt < 0.0 else -.42))
 	var rest := 1.0 - gait - flight
 	var width := lerpf(.084, .067, _run)
 	var step := Vector3(side * (.115 * rest + width * gait + .108 * flight), .105,
-			.018 + travel * gait + side * .066 * rest)
+			.018 + travel * gait + side * .066 * rest * _rest_lead)
 	lift *= gait
 	# Unweight the reaching foot as the two shoes open or close their
 	# stance. The opposite sole stays down for the weight transfer.
 	if rest > 0.0 and gait > 0.0:
-		lift += .17 * rest * gait * smoothstep(.0, .24, -travel)
+		lift += .17 * rest * gait * smoothstep(.0, .24, travel if _drive < 0.0 else -travel)
 	if flight > 0.0:
 		var front := side * _lead < 0.0
 		step.z += (-.16 if front else .23) * flight + (-.061 if front else .128) * tuck

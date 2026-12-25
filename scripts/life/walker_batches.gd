@@ -19,11 +19,11 @@ const PLAYER_HAIR := 9
 const CLOSE_LIMIT := 4
 # Upper layer, inner layer, trim, trousers, thread, shoes, sole, accent.
 const WARDROBE := {
-	Look.CREW: ["ef762a", "414c6c", "efdfbf", "394763", "897660", "c48338", "4a362c", "798199"],
+	Look.CREW: ["e67830", "424e66", "efdfbf", "40506a", "a49378", "be8038", "4a362c", "798199"],
 	Look.COURIER: ["86a79a", "f4ebd8", "618175", "38353e", "645d59", "b9b1a3", "3a393d", "3d6864"],
-	Look.MARKET: ["efc46d", "eab85e", "45607e", "496681", "6f8ba6", "98562f", "4f382d", "ffe096"],
+	Look.MARKET: ["e8b866", "eab85e", "344e6a", "496681", "6f8ba6", "98562f", "4f382d", "f7cc7c"],
 	Look.LEA: ["b64a36", "24374c", "e9c78b", "293750", "b28b59", "a23f30", "f3dec1", "7c3029"],
-	Look.NIKO: ["2b696a", "fff0db", "588183", "d7b589", "9f754d", "855032", "43302a", "1f484b"],
+	Look.NIKO: ["396365", "f6ead8", "567b78", "d1b288", "9f754d", "855032", "43302a", "29494b"],
 	Look.BAY: ["862638", "f6eee0", "f1d1a3", "303a55", "b99467", "b29073", "eed9b7", "451926"],
 	Look.SHORE: ["b7c9d3", "fff4de", "385777", "cba071", "946435", "304762", "eed9b7", "879eaf"],
 	Look.GARAGE: ["46534c", "c45544", "7f7761", "413f44", "75634c", "b67637", "49352b", "323c37"],
@@ -279,7 +279,7 @@ static func _palette(person: Appearance) -> Array:
 		iris, Color("#33292c"), Color("#f5ddbd"), hair, top, inner, trim, pants,
 		pants.lightened(0.16), shoe, Color("#d2cbb8"), Color("#344656"), Color("#bcb5a0"),
 		satchel, cream, Color("#ffb932"), skin.darkened(0.43), Color("#241f25"), Color("#fff2db"),
-		Color("#e9a43e"), Color("#593629"), Color.WHITE, hair.darkened(.24), hair.lightened(.12),
+		Color("#e9a43e"), Color("#593629"), Color.WHITE, hair.darkened(.24), hair.lightened(.018),
 		skin.lerp(Color("#9e5240"),.18), skin.lerp(Color("#bf6458"), .49), trim, Color("#a5aaad")]
 	if WARDROBE.has(person.look):
 		var swatch: Array = WARDROBE[person.look]
@@ -293,8 +293,12 @@ static func _palette(person: Appearance) -> Array:
 		elif person.look == Look.MARKET:
 			colors[17] = Color("#e1aa65")
 			colors[18] = Color("#f8d18c")
-		if person.look >= Look.LEA:
-			colors[4] = Color("#784530")
+		if person.look >= Look.BAY:
+			colors[4] = Color("#746041")
+		elif person.look == Look.LEA:
+			colors[4] = Color("#68412b")
+		elif person.look == Look.NIKO or person.look == Look.COURIER:
+			colors[4] = Color("#51352a")
 	return colors
 
 

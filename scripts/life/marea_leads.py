@@ -98,48 +98,95 @@ def _pocket(mesh, surface, low, high, left, right, side, slot, thread, bones, de
 
 def _hand(mesh, role, side, detail):
     bone = m.skin(4 if side < 0 else 6)
-    scale = .89 if role == "lea" else 1
-    # The palm widens at the base of the thumb. Knuckles step down towards
-    # the little finger and the tips curl slightly towards the thigh.
+    lea = role == "lea"
+    # Leave room for the wrist-driven spread and uncurl in walker_rig.
+    open_hand = lea and side > 0
+    scale = .94 if lea else 1
+
     def point(x, y, z):
-        return (side*(.286+x*scale), .88+(y-.88)*scale, -.025+z*scale)
+        return np.array([side*(.286+x*scale), .88+(y-.88)*scale, -.025+z*scale])
+
     def section(y, x, z, w, d):
         px, py, pz = point(x, y, z)
         return py, px, pz, w*scale, d*scale
+
+    def cap(start,n):
+        for i in range(1,n-1):
+            mesh.index.extend((start,start+i,start+i+1))
+
     if not detail:
         mesh.profile([section(.748, -.016, .009, .008, .016),
                       section(.80, -.002, 0, .018, .037),
                       section(.842, 0, -.004, .022, .044),
                       section(.90, .001, 0, .026, .028)], m.SKIN, bone, 6)
         return
+
+    def palm(p,a,i):
+        x,y,z = p
+        # A cupped palm, thenar and hypothenar pads, and an oblique row of
+        # knuckles. The outer metacarpals sit slightly behind the index.
+        knuckles = m.smooth(.84,.80,y)
+        t = cos(a)
+        pad = max(0,-side*sin(a))
+        hollow = exp(-((y-.839)/.020)**2)
+        x += side*(.004*hollow*pad*(1-2.7*t*t) - .006*knuckles*t*t)
+        x -= side*.009*pad*max(0,t)*hollow
+        x += side*.002*cos(3*pi*t)*knuckles*abs(sin(a))
+        y += knuckles*(.009*t*t-.004*t+.002*sin(3*pi*t))
+        return x,y,z
+
+    start = len(mesh.pos)
+    segments = 16 if detail==2 else 8
     mesh.profile([section(*r) for r in [
-        (.796, -.001, .002, .010, .025), (.805, 0, .001, .016, .036),
-        (.82, 0, -.002, .019, .042), (.844, -.003, -.005, .022, .041),
-        (.866, -.001, -.003, .023, .033), (.881, 0, 0, .024, .028),
-        (.90, 0, .003, .025, .028)]], m.SKIN, bone, 14 if detail == 2 else 8)
-    for i, length in enumerate((.070, .078, .074, .059)):
-        base = .816-i*.002
-        z = -.031+i*.019
-        w = (.0107-.0006*i)*scale
-        curl = .023+i*.004
-        joints = [(0, 0, 0, .93), (.15, .001, .000, 1), (.4, -.001, .001, .91),
-                  (.63, -.20*curl, .002, .82), (.89, -.61*curl, .004, .74),
-                  (.98, -.90*curl, .005, .55), (1, -curl, .006, .18)]
-        if detail == 1:
-            joints = joints[::2]
-        mesh.stroke([point(x, base-t*length, z+dz) for t, x, dz, _ in joints],
-                    [w*r for _, _, _, r in joints], m.SKIN, bone, .97, 8 if detail == 2 else 5)
-        if detail == 2:
-            mesh.patch([[point(x, base-length*t, z+dz+sign*width)
-                         for sign in (-1, 1)] for x, t, dz, width in [
-                             (-.44*curl+w*.81, .78, .003, .0035),
-                             (-.60*curl+w*.82, .88, .004, .0046),
-                             (-.73*curl+w*.66, .94, .005, .0034)]],
-                       BLUSH, bone, reverse=side > 0)
-    mesh.stroke([point(*p) for p in [(-.007,.855,-.018),(-.010,.84,-.032),
-                (-.014,.823,-.046),(-.020,.809,-.054),(-.026,.793,-.053),
-                (-.029,.789,-.050)]], [r*scale for r in [.016,.017,.013,.011,.009,.003]],
-                m.SKIN, bone, .96, 9 if detail == 2 else 6)
+        (.791,-.001,.001,.010,.030),(.800,.001,0,.015,.039),
+        (.814,.002,-.001,.018,.042),(.838,-.003,-.003,.021,.040),
+        (.862,-.002,-.003,.022,.033),(.877,0,0,.022,.028),
+        (.894,0,.002,.024,.027)]],m.SKIN,bone,segments,palm,
+        shade=lambda i,p:.98-.12*exp(-((p[1]-.803)/.009)**2))
+    cap(start,segments)
+
+    # Each row follows a different knuckle, proximal and distal bend. The
+    # thumbnail side of each finger rolls out of sight as the fingers curl.
+    # base height, depth, length, radius, fan, relaxed curl
+    fingers = [(.812,-.030,.076,.0105,-.011,.020),
+               (.809,-.009,.083,.0104,-.002,.027),
+               (.813,.011,.078,.0095,.003,.034),
+               (.821,.029,.065,.0083,.013,.039)]
+    for i,(base,z,length,width,fan,curl) in enumerate(fingers):
+        if open_hand:
+            curl = (.022,.025,.032,.038)[i]
+            fan *= .67
+        else:
+            fan *= .32
+            length -= .004*i
+        def center(t):
+            bend = .22*t + .43*max(0,t-.36)/.64 + .35*max(0,t-.72)/.28
+            depth = z + fan*t + .002*sin(t*pi+i*.3)
+            return point(.001-.004*(z/.030)**2-curl*bend,base-t*length,depth)
+        keys = [(0,.99),(.22,.96),(.43,.91),(.62,.81),(.78,.76),(.91,.70),(.98,.49),(1,.11)]
+        if detail==1:
+            keys = keys[::2]+keys[-1:]
+        path = [center(t) for t,_ in keys]
+        n = 7 if detail==2 else 5
+        mesh.stroke(path,[w*width*scale for _,w in keys],m.SKIN,bone,
+                    lambda j,p:.85+.15*m.smooth(.808,.79,p[1]),n,flat=.94)
+        cap(len(mesh.pos)-n,n)
+        if detail==2:
+            axis = m.norm(path[-2]-path[-4])
+            rim = m.norm(np.cross(axis,[side,0,0]))
+            back = m.norm(np.cross(rim,axis))
+            nail = [[center(t)+width*scale*(back*height+rim*sign*size) for sign in (-1,1)]
+                    for t,height,size in [(.77,.74,.34),(.88,.734,.49),(.965,.58,.34)]]
+            mesh.patch(nail,BLUSH,bone,reverse=True)
+    # Opposed thumb grows from the palm pad, first metacarpal angled out.
+    spread = .009 if open_hand else 0
+    thumb = [(-.009,.854,-.017),(-.012,.839,-.033),(-.017,.824,-.044-spread*.44),
+             (-.023,.814,-.052-spread*.81),(-.030,.801,-.054-spread),
+             (-.032,.797,-.053-spread),(-.033,.795,-.051-spread)]
+    n = 8 if detail==2 else 5
+    mesh.stroke([point(*p) for p in thumb],[r*scale for r in [.016,.016,.013,.011,.010,.007,.002]],
+                m.SKIN,bone,.96,n)
+    cap(len(mesh.pos)-n,n)
 
 
 def _arm(mesh, role, side, detail):
@@ -170,6 +217,9 @@ def _arm(mesh, role, side, detail):
         if detail == 2:
             at = center+axis*.015
             _seam(mesh,[at+(-.006,.007,.005),at,at+(.007,.009,-.006)],.0011,BELT,bone)
+            for t in (0,pi*.5,pi,pi*1.5):
+                mark = np.array([-.76*cos(t),sin(t),.65*cos(t)])
+                _seam(mesh,[at+.011*mark,at+.013*mark],.00075,BELT,bone)
     long = [(.880,.286,-.025,.032,.033),(.888,.286,-.025,.038,.038),
             (.941,.282,-.018,.042,.043),(.95,.282,-.019,.055,.052),
             (.966,.281,-.017,.067,.062),(.986,.279,-.013,.071,.064),
@@ -197,7 +247,7 @@ def _arm(mesh, role, side, detail):
         strength = m.smooth(.939,1.005,y)*(1-m.smooth(1.19,1.317,y))
         # Bias the leather compression folds across the bent elbow, pulling
         # down towards the inner elbow and gathering fabric over the cuff.
-        drift = .015*sin(a+side*.4+(y-1)*21)+.007*cos(3*a-8*y)
+        drift = .016*sin(a+side*.4+(y-1)*21)+.006*cos(3*a-8*y)
         relief = (.006*cos(4*a+11*y)+.005*sin(2*a+53*y+side))*strength
         relief += .0033*sin(6*a+8*y)*m.smooth(.944,1.002,y)
         if short:
@@ -206,13 +256,17 @@ def _arm(mesh, role, side, detail):
             strength = 1-m.smooth(1.12,1.3,y)
         shoulder = m.smooth(1.1,1.33,y)
         x -= (.025 if lea else .014)*shoulder
-        w *= (1-.074*shoulder)*(.93 if lea else 1)
+        w *= (1-.119*shoulder)*(.91 if lea else 1)
+        # A long tension fold runs from the armpit onto the front of the
+        # biceps. Its edge flattens under the weight of the hanging sleeve.
+        relief += .006*sin(45*(y-1.228)+4.2*sin(a)+.38*side)*max(0,cos(a))**2*exp(-((y-1.233)/.10)**2)
+        d += .005*exp(-((y-1.275)/.069)**2)*cos(a)
         cap_taper = 1-m.smooth(1.334,1.397,y)
         relief *= cap_taper
-        slope = (.011+.009*sin(a)*cap_taper)*shoulder
+        slope = (.014+.014*sin(a)*cap_taper)*shoulder
         return np.array([side*(x+(w+lift+relief)*sin(a)),y+drift*strength-slope,
                          z-(d+lift+relief)*cos(a)])
-    n = [7,12,20 if short else 22][detail]
+    n = [7,12,20][detail]
     heights = [r[0] for r in rows]
     if detail < 2:
         heights = sorted(set(heights[::2 if detail else 4]+[rows[-1][0],rows[2][0]]))
@@ -248,8 +302,8 @@ def _arm(mesh, role, side, detail):
         if detail == 2:
             da = tau/n
             outer = round(1.42/da)*da
-            _seam(mesh,[cloth(y,outer,.0004) for y in heights if edge<=y<=1.387],
-                  .0016,color,bone,.70)
+            _strip(mesh,cloth,[y for y in heights if edge<=y<=1.387],outer-.025,outer+.025,
+                   1,color,bone,side,.0012,.66)
             if role in ("bay","lea","niko"):
                 # Set-in sleeve seam follows the cap from front to back.
                 cap_edge = [(1.254,-2*da),(1.306,-da),(1.346,0),(1.372,da)]
@@ -281,17 +335,23 @@ def _shoe(mesh, role, side, detail):
         x,y,z = p
         out = (x-side*.09)*side
         u = cos(a)
-        out = out*width*(.96+.12*u+.14*u*u) + .008*u
+        out = out*width*(.93+.09*u+.23*u*u) + .008*u
+        # A sculpted medial arch, a broader ball and a low toe spring.
+        waist = exp(-((z+.004)/.041)**2)
+        out *= 1 - waist * (.14 if out<0 else .046)
+        rise = (.011 if not canvas else .004)*waist*(1-m.smooth(.006,.035,y))
         z = (z-.018)*length+.018
-        roll = .014*max(0,u)**5+.003*max(0,-u)**7
-        return side*(.09+out),y+roll*(1-m.smooth(.066,.115,y)),z
+        roll = .012*max(0,u)**6+.003*max(0,-u)**7
+        return side*(.09+out),y+rise+roll*(1-m.smooth(.066,.115,y)),z
     def shape(rows, slot, shade=1):
         mesh.profile([(y,side*.09,z,w,d) for y,z,w,d in rows],slot,foot,n,last,shade)
     bottom = [(.005,-.029,.056,.132),(.009,-.029,.061,.137),
-              (thickness-.004,-.029,.063,.139),(thickness,-.029,.061,.138)]
-    shape(bottom if detail else bottom[::3],m.SOLE)
-    # Close the underside. Stitching a flat fan onto the side normals would
-    # darken the foxing, so reuse only the contour and give the tread a flat normal.
+              (.014,-.029,.062,.138),(thickness-.004,-.029,.063,.139),
+              (thickness,-.029,.061,.138)]
+    shape(bottom if detail else bottom[::4],m.SOLE,
+          lambda i,p:.63+.37*m.smooth(.008,.023,p[1]))
+    # Join corresponding points of the medial and lateral sole contours so
+    # the bottom follows the arch, including when a raised heel faces camera.
     if detail:
         ix = len(mesh.pos)-n*len(bottom)
         start = len(mesh.pos)
@@ -300,8 +360,13 @@ def _shoe(mesh, role, side, detail):
             mesh.normal.append((0,-1,0))
             mesh.rig.append(mesh.rig[ix+i])
             mesh.uv.append(((m.SOLE+.5)/32,.54))
-        for i in range(1,n-1):
-            mesh.index.extend((start,start+i,start+i+1))
+        for i in range(n//2):
+            left = start+i
+            right = start+(-i)%n
+            if i:
+                mesh.index.extend((left,right-1,right))
+            if i+1<n//2:
+                mesh.index.extend((left,left+1,start+n-i-1))
     rows = [(thickness-.002,-.029,.060,.137),(.048,-.029,.061,.136),
             (.06,-.027,.060,.132),(.072,-.018,.057,.121),
             (.081,-.007,.055,.107),(.098,.011,.051,.086),
@@ -322,7 +387,6 @@ def _shoe(mesh, role, side, detail):
                     for a in np.linspace(-1.06,1.06,n//2+1)] for y,z,w,d in rows[:4]],
                    m.SOLE,foot)
         if detail == 2:
-            shape([(.010,-.029,.062,.138),(.014,-.029,.0625,.1385)],m.SOLE,.76)
             for flank in (-1,1):
                 edge = [last((side*.09+(w+.0008)*sin(t),y,z-(d+.0008)*cos(t)),t,0)
                         for (y,z,w,d),a in zip(rows,[1.12,1.20,1.30,1.41,1.50,1.57,1.61])
@@ -339,6 +403,9 @@ def _shoe(mesh, role, side, detail):
             _seam(mesh,seam,.0027,m.SHOE,foot,.60)
         mesh.patch([[(side*.09+u*.049,y-.018*u*u,z) for u in np.linspace(-1,1,7)]
                     for y,z in [(.087,-.098),(.102,-.078),(.108,-.063)]],BELT,foot)
+        if detail==2:
+            _seam(mesh,[(side*.09+u*.027,.106-.007*u*u,-.077) for u in (-1,0,1)],
+                  .0024,GOLD,foot,.80)
         return
     if boot:
         shape([(.040,-.029,.064,.139),(.046,-.029,.064,.139)],m.SHOE,.70)
@@ -364,7 +431,15 @@ def _shoe(mesh, role, side, detail):
                 dy = .002+.003*sin(t*pi)
                 dz = .002+(.003+flank*.001)*sin(t*pi)
                 path.append(vamp(i,a,dy,dz)*(1-t)+vamp(i+1,a,dy,dz)*t)
-            _seam(mesh,path,.0026,GOLD if boot else color,foot,.98)
+            # Flat canvas laces arch over the tongue. Their two edges sit
+            # lower than the centre braid, catching light on either side.
+            rows_lace = []
+            for idx,p in enumerate(path):
+                axis = m.norm(path[min(idx+1,len(path)-1)]-path[max(0,idx-1)])
+                normal = m.norm(np.array([0,.66,-.75]))
+                across = m.norm(np.cross(normal,axis))*.0034
+                rows_lace.append([p-across,p+normal*.0017,p+across])
+            mesh.patch(rows_lace,GOLD if boot else color,foot,.98)
             if detail==2:
                 _stud(mesh,path[0],.0042,m.METAL,foot,(flank*.33,.72,-.70),6)
 
@@ -381,7 +456,7 @@ def _trousers(mesh, role, side, detail):
     loose = role in ("bay","garage")
     lea = role=="lea"
     waisty = _waist(role)
-    n = [8,14,20 if role in ("lea","niko") else 24][detail]
+    n = [8,14,20][detail]
     def bones(p):
         x,y,z = p
         if y > .74:
@@ -426,9 +501,9 @@ def _trousers(mesh, role, side, detail):
                     (.207,.098,.014,.082,.087),(.23,.099,.016,.085,.091),
                     (.25,.098,.016,.078,.083)] + rows[10:]
     else:
-        rows = [(.115,.092,.017,.066,.079),(.122,.092,.017,.071,.083),
-                (.154,.092,.016,.072,.084),(.163,.092,.013,.067,.078),
-                (.207,.094,.014,.071,.079),(.318,.096,.018,.074,.081),
+        rows = [(.115,.092,.017,.065,.078),(.122,.092,.017,.073,.085),
+                (.154,.092,.016,.073,.086),(.163,.092,.013,.065,.077),
+                (.207,.094,.014,.069,.079),(.318,.096,.018,.074,.081),
                 (.415,.096,.004,.073,.081),(.461,.095,-.009,.075,.078),
                 (.497,.095,-.022,.073,.075),(.525,.095,-.020,.076,.083),
                 (.576,.096,-.011,.081,.086),(.688,.095,.001,.087,.095)]
@@ -449,11 +524,18 @@ def _trousers(mesh, role, side, detail):
         knee = exp(-((y-.495)/.070)**2) if not short else 0
         fold = (.003*sin(5*a+4*y)+.0023*cos(3*a+13*y+side))
         fold += boot*(.008*sin(3*a+54*y+.6*side)+.005*cos(4*a-35*y))
-        fold += knee*.005*sin(3*a-37*y+side*.4)
-        shift = boot*(.012*sin(a+23*y)+.006*cos(3*a+side))
-        shift += knee*.021*sin(a*2+12*y+side)
+        # Flexion compresses the hollow behind the knee. The diagonal fold
+        # dies away across the patella and the crease above the shoe is deeper.
+        fold += knee*.008*sin(3*a-49*y+side*.4)*(.82-.36*cos(a))
+        fold += .005*exp(-((y-.620)/.112)**2)*sin(32*y+3*sin(a)+side*.32)*max(0,cos(a))
+        shift = boot*(.016*sin(a+23*y)+.006*cos(3*a+side))
+        shift += knee*.024*sin(a*2+12*y+side)
+        if not loose and not short:
+            shift += .004*sin(a+.37*side)*(1-m.smooth(.15,.23,y))
+            fold -= .005*exp(-((y-.18)/.052)**2)*max(0,sin(a*3+13*y))
+            w += .006*exp(-((y-.683)/.159)**2) if role=="niko" else -.004*exp(-((y-.41)/.13)**2)
         if short:
-            shift += .009*sin(a+1.5)
+            shift += .012*sin(a+1.5)+.004*side*cos(2*a)
         if role=="niko":
             fold += .004*(max(0,cos(a))**20+max(0,-cos(a))**20)
         fold *= 1-m.smooth(.704,.794,y)
@@ -475,9 +557,20 @@ def _trousers(mesh, role, side, detail):
     if not detail:
         levels = [.115,.161,.36,.5,.677,.794,.868,.94,waisty]
     panel = [[cloth(y,a) for a in np.linspace(-pi/2,1.5*pi,n+1)] for y in levels]
-    mesh.patch(panel,m.PANTS,bones,lambda i,p:.96-.10*cos(43*p[1]-p[2]*11)**6,reverse=side<0)
     if not detail:
+        mesh.patch(panel,m.PANTS,bones,reverse=side<0)
         return
+    def denim(i,p):
+        x,y,z = p
+        crease = .11*cos(43*y-z*11)**6
+        compression = .13*exp(-((y-.46)/.043)**2)*m.smooth(.015,.072,z)
+        return .99-crease-compression
+    # The cuff and trouser share a contour. Change material across the row
+    # instead of stacking a separate cylindrical trim over the ankle.
+    edge = 2 if detail==2 else 1
+    cuff_color = m.PANTS if loose or short else m.THREAD
+    mesh.patch(panel[:edge+1],cuff_color,bones,.84 if loose else .95,reverse=side<0)
+    mesh.patch(panel[edge:],m.PANTS,bones,denim,reverse=side<0)
     cuff = rows[0][0]
     # Close the underside of loose fabric around the sock or shoe. The
     # lining stays visible when a kicked-up heel faces the chase camera.
@@ -485,13 +578,12 @@ def _trousers(mesh, role, side, detail):
     mesh.patch([[cloth(cuff,a,depth)+(0,dy,0) for a in np.linspace(-pi/2,1.5*pi,n+1)]
                 for depth,dy in [(inner,.023),(-.012,.003),(0,0)]],
                m.PANTS,bones,.45,reverse=side<0)
-    _strip(mesh,cloth,[cuff+.005,rows[2][0]],-pi/2,1.5*pi,n,
-           m.PANTS,bones,side,.0016,.79)
     if detail==2:
-        path = [cloth(y,1.54,.001) for y in levels if y<waisty-.02]
-        _seam(mesh,path,.0014 if loose else .0011,m.THREAD,bones,.75)
-        _seam(mesh,[cloth(rows[2][0],a,.0013) for a in np.linspace(-pi/2,1.5*pi,n+1)],
-              .0012,m.THREAD,bones,.81)
+        # Flat-felled seam and a narrow line of topstitching.
+        _strip(mesh,cloth,[y for y in levels if y<waisty-.02],pi*.5-.014,pi*.5+.014,1,
+               m.THREAD,bones,side,.001,.76)
+        _strip(mesh,cloth,[rows[2][0]-.003,rows[2][0]-.001],-pi/2,1.5*pi,n,
+               m.PANTS if cuff_color==m.THREAD else m.THREAD,bones,side,.0012,.85)
     # The outsides of the work trousers have bellows pockets and knee pads.
     if role=="garage":
         _pocket(mesh,cloth,.575,.770,.55,1.92,side,m.PANTS,m.THREAD,bones,detail,True,.024)
@@ -539,9 +631,13 @@ def _trousers(mesh, role, side, detail):
                a-.042,a+.042,2,m.PANTS,m.skin(m.PELVIS),side,.009)
     if side > 0:
         _seam(mesh,[waist(waisty+y,a,.011) for y,a in
-                   [(-.042,-.16),(-.043,.16),(-.01,.16),(-.009,-.16),(-.044,-.16)]],
-              .0036,GOLD,m.skin(m.PELVIS))
+                   [(-.037,-.172),(-.042,-.146),(-.042,.146),(-.037,.172),
+                    (-.014,.172),(-.009,.146),(-.009,-.146),(-.014,-.172),(-.037,-.172)]],
+              .0029,GOLD,m.skin(m.PELVIS))
         _seam(mesh,[waist(waisty-.025,a,.014) for a in (-.035,.166)],.0026,GOLD,m.skin(m.PELVIS))
+        if detail==2 and role in ("lea","niko","shore"):
+            for a in (.244,.312):
+                _stud(mesh,waist(waisty-.025,a,.006),.0025,BLACK,m.skin(m.PELVIS),n=6)
     if role=="shore" and side < 0:
         # The climbing clip hangs from the front belt loop.
         path = [(-.110,.939,-.107),(-.121,.929,-.108),(-.127,.864,-.106),
@@ -813,6 +909,13 @@ def _jacket(mesh, role, detail):
         fold += drape*(.005*sin(7*a+4*y)+.0028*sin(13*a-6*y))
         fold += pinch*(.006*sin(12*a+18*y)+.004*sin(7*a+51*y))
         fold += .004*front*exp(-((abs(sa)-.5)/.26)**2)*cos(34*y+4*abs(sa))
+        # Pull the fronts towards the nearest pocket. At the back bunch
+        # extra cloth above the elastic, leaving the lettering undistorted.
+        fold += front*.006*exp(-((y-1.144)/.103)**2)*sin(53*y+8*abs(sa)-.7*sa)
+        if rib:
+            fold += .007*max(0,-ca)*sin(49*(y-start)+abs(sa)*6)*exp(-((y-start-.095)/.048)**2)
+        elif lea:
+            fold += .005*front*sin(48*y+4*sa)*exp(-((y-1.262)/.073)**2)
         sag = .006*drape*sin(4*a+10*y)+.008*pinch*cos(7*a+.5)
         sag += shoulder*(.006-.012*underarm)
         if not rib:
@@ -913,7 +1016,9 @@ def _jacket(mesh, role, detail):
                 _stud(mesh,p,.0085 if varsity else .007,m.METAL if varsity else GOLD,
                       _torso,axis,9 if detail==2 else 6)
                 if varsity and side<0 and detail==2:
-                    _stud(mesh,p+np.asarray(axis)*.004,.0038,BLACK,_torso,axis,6)
+                    _stud(mesh,p+np.asarray(axis)*.004,.0046,BLACK,_torso,axis,7)
+                elif not varsity and detail==2:
+                    _stud(mesh,p+np.asarray(axis)*.003,.0024,BELT,_torso,axis,6)
         elif detail==2:
             for y in (.964,1.056,1.151):
                 _seam(mesh,[front(y,u,.007) for u in (.029,.109)],.0015,BELT,_torso)

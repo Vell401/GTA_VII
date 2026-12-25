@@ -13,7 +13,7 @@ import make_walker_models as m
 JOINT = m.skin(m.HEAD)
 EYES_MM = 1578
 CHARCOAL, GOLD, WHITE = 21, 23, 25
-ROOT, SUN, SHADOW, LOWER_LIP = 26, 27, 28, 29
+ROOT, STRANDS, SHADOW, LOWER_LIP = 26, 27, 28, 29
 ROLES = ("bay", "lea", "niko", "crew", "courier", "market")
 
 
@@ -74,16 +74,32 @@ _STATIONS = [
 
 # Width, chin, nasal bridge, tip projection, nose breadth, cheek volume.
 _SCULPT = {
-    "bay":     ( .99,  3, 16, 16,  .98, 5),
-    "lea":     ( .97,  0, 13, 18, 1.00, 7),
-    "niko":    ( .94,  2, 18, 17, 1.07, 6),
-    "crew":    (1.01,  3, 12, 17, 1.12, 9),
-    "courier": ( .95,  1, 10, 16, 1.22, 7),
-    "market":  ( .99,  0, 16, 20,  .91, 6)}
+    "bay":     (1.00,  6, 16, 15,  .95, 5),
+    "lea":     ( .98, -1, 11, 18, 1.02, 8),
+    "niko":    ( .96,  4, 18, 17, 1.08, 7),
+    "crew":    (1.03,  3, 11, 16, 1.13, 9),
+    "courier": ( .96,  1,  9, 15, 1.26, 7),
+    "market":  ( .97, -1, 17, 21,  .94, 5)}
+
+# Individual bone landmarks. The distances are adjustments in millimetres
+# to chin length, chin breadth, jaw angle, zygoma, chin projection, nasal tip.
+_LANDMARKS = {
+    "bay":     ( 2.4, 4.0,  4.6, 1.0, 3.6,  .1),
+    "lea":     (-1.6, -.9, -1.3, 2.0,  .1, 1.1),
+    "niko":    ( 4.0, 2.2,  1.8, 3.2, 5.0,-2.3),
+    "crew":    (-3.0, 1.0,   .3,  .2, -.8, 1.8),
+    "courier": ( 1.4,  .4, -1.5, 4.1, 2.4, 1.0),
+    "market":  (-1.0, -.5, -2.0,  .3,-1.7,-3.3)}
+
+
+def _jaw_height(role,y):
+    return y-_LANDMARKS[role][0]*m.smooth(72,110,-y)
 
 
 def _skull(mesh, role, detail):
     scale, jaw, bridge, tip, breadth, cheek = _SCULPT[role]
+    length, chin, angle, zygoma, projection, tip_y = _LANDMARKS[role]
+    hard = role in ("bay","niko","courier")
     age = {"crew": .6,"niko": .32,"market": 1}.get(role, 0)
     stations = ([0, 3, 7, 13, 19, 23, 26, 28],
                 [0, 2, 4, 7, 9, 11, 13, 16, 19, 21, 23, 25, 27, 28],
@@ -97,44 +113,57 @@ def _skull(mesh, role, detail):
     for i in stations:
         y, width, front, back = _STATIONS[i]
         width = scale*width + jaw*exp(-((y+90)/28)**2)
+        width += (chin*exp(-((y+105)/13)**2)+angle*exp(-((y+75)/19)**2)
+                  + zygoma*exp(-((y+21)/17)**2)+2.5*age*exp(-((y+69)/13)**2))
+        y = _jaw_height(role,y)
         # Tuck the hidden upper skull inside the close-cropped fades and the
         # inner liner of the hard hat, even on the sparse street profile.
         upper = m.smooth(37,99,y)
         width *= 1-.22*upper
         front *= 1-.11*upper
         back *= 1-.24*upper
-        side = -12 - 61*m.smooth(63, 116, -y)
+        side = -12 - 61*m.smooth(63+angle*1.6,116+length,-y)
+        # A broader mandibular plane on BAY and Nico, softer malar pads on
+        # Lea. A small lateral shift keeps the bridge and chin off perfect symmetry.
+        center = .94*exp(-((y+96)/18)**2)*(-1 if role in ("bay","lea") else 1)
+        side_power = 2.13+( .40 if hard else -.06)*m.smooth(44,91,-y)
         row = []
         for a in angles:
-            x = width*sin(a)
+            x = center+width*sin(a)
 
             def hill(cx, cy, rx, ry):
                 return exp(-((abs(x)-cx)/rx)**2-((y-cy)/ry)**2)
 
             # The ridge narrows at the root and fans out over the alae.
             # Leave a shallow valley between the tip and each nostril.
-            nose = (.93*bridge*hill(0,-16, (13-.042*y)*breadth, 30)
-                    + tip*hill(0,-35-age*2, 14.8*breadth, 14 if y>-35 else 9.2)
-                    + 12*hill(14*breadth,-37,6.8*breadth,7.4)
-                    + 6*hill(0,-42,5,4.3)-2.5*hill(10*breadth,-42,5,3.8)
-                    - 1.6*hill(20*breadth,-39,3,7))
+            nose = (.93*bridge*hill(0,-16, (12.7-.048*y)*breadth, 29)
+                    + tip*hill(0,-35+tip_y, 14.8*breadth, 14 if y>-35 else 9.2)
+                    + (10+2*breadth)*hill(14*breadth,-37+tip_y*.55,6.7*breadth,7.1)
+                    + 5.5*hill(0,-42+tip_y*.6,5.6,4.9)-3*hill(10*breadth,-42,4,3.8)
+                    - 2*hill(20*breadth,-39,3.7,7))
             # Brow, infraorbital rim, cheek fat pad, philtrum and chin.
-            socket = (-9*hill(36,2,23,14) + 3.5*hill(33,21,30,11)
-                      - (1.4+age)*hill(31,-12,21,5) + 1.8*hill(29,-9,18,4))
-            cheekbone = (cheek*hill(49,-27-6*age,30,26)
-                         + 3.2*hill(64,-16,20,20) - 1.7*hill(61,-54,19,21))
+            socket = (-(10 if hard else 8.3)*hill(36,2,23,14)
+                      + (5.7 if hard else 3.2)*hill(33,21,30,11)
+                      - (1.7+1.9*age)*hill(31,-12-age*3,21,5)
+                      + (1.7+1.9*age)*hill(29,-9-age*3,18,4))
+            cheekbone = (cheek*hill(49,-27-9*age,30,27)
+                         + (2.1+zygoma)*hill(63,-16,20,16)
+                         - (4.4 if hard else .85)*hill(60,-55,19,19)
+                         - (1.7+age*2.7)*hill(35,-57,8,13))
             jawline = (5*hill(0,-61,34,19)+1.4*hill(5,-52,3.6,7)
                        + 3.6*hill(20,-68,20,25) - 2.4*hill(29,-62,6,6)
-                       + 5.3*hill(0,-94,34,13)-2.2*hill(0,-80,22,6.6)
-                       - (1.3+age*2.5)*hill(23-.48*(y+43),-53,4.2,15))
+                       + (5.1+projection)*hill(0,-94-length,31+chin,13)
+                       - (2.8 if hard else 1.9)*hill(0,-80,22,6.6)
+                       - (1.25+age*3.2)*hill(23-.48*(y+43),-53,4.2,15)
+                       + (1.6 if role in ("lea","courier") else .3)*hill(17,-67,17,14))
             relief = nose + socket + cheekbone + jawline
-            z = side - (front + side + relief)*max(0, 1-abs(sin(a))**2.18)**.46
+            z = side - (front + side + relief)*max(0, 1-abs(sin(a))**side_power)**.46
             row.append((x, y, z))
-        row.extend((width*sin(a), y, side-(back-side)*cos(a)) for a in rear)
+        row.extend((center+width*sin(a),y,side-(back-side)*cos(a)) for a in rear)
         rings.append(row)
     # Turn the underside of the chin in towards the neck. The last ring is
     # inside the neck even when the head turns.
-    rings.insert(0, [(x*.55,-106,-36+.2*(z+74)) for x,_,z in rings[0]])
+    rings.insert(0, [(x*.55,-106-length,-36+.2*(z+74)) for x,_,z in rings[0]])
     start = len(mesh.pos)
     mesh.patch(_metres(rings), m.SKIN, JOINT, wrap=True)
     if detail==2:
@@ -187,28 +216,29 @@ def _disc(mesh, point, x, y, rx, ry, slot, lift, n=10, shade=1):
 def _arch(mesh, point, role, detail, s):
     # A thin feathered medial end, more height over the outside of the iris.
     y0, height, thickness = {
-        "lea": (18.7, 5.2, 3.65), "bay": (16.5, 3.7, 3.85),
-        "niko": (24.7, 3.4, 3.7), "courier": (16, 5.6, 3.6),
-        "crew": (18.8, 4.3, 3.3)}[role]
+        "lea": (17.7, 6.4, 4.30), "bay": (15.8, 3.3, 4.2),
+        "niko": (24.2, 4.4, 3.74), "courier": (15.5, 4.8, 3.92),
+        "crew": (18.8, 4.6, 3.28)}[role]
     def arc(u):
-        return y0 + height*sin(pi*u**1.25) - 6*u**6 - 1.2*s*(.35+u)
-    steps = np.linspace(.003,.998,17 if detail==2 else 7)
+        return y0 + height*sin(pi*u**1.33) - 5*u**6 - 1.17*s*(.35+u)+.37*sin(8*u+s)
+    steps = np.linspace(.016,.998,17 if detail==2 else 7)
     rows = []
     for r in ((-1,0,1) if detail==2 else (-1,1)):
         line = []
         for u in steps:
-            w = thickness*(1-u**1.8)**.72*(1-exp(-38*u))**.45
-            line.append(point(s*(13+50*u), arc(u)+w*r, 1.58+.94*(1-r*r)))
+            w = thickness*(1-u**1.8)**.72*(1-exp(-22*u))**.60*(1+.05*sin(13*u+2*s))
+            inner = 1.75*abs(r)*exp(-19*u)
+            line.append(point(s*(12.3+51*u+inner),arc(u)+w*r,1.35+.82*(1-r*r)))
         rows.append(line)
     mesh.patch(_metres(rows), m.BROW, JOINT,
                lambda i,p: .73+.25*abs(i//len(steps)-1), reverse=s<0)
     if detail==2:
         _face_hair_uv(mesh,rows)
-        for i in range(6):
-            x = 12.5+i*1.35
+        for i in range(2,6):
+            x = 13.3+i*1.47
             y = arc(.025*i)
-            _stripe(mesh,point,[(s*(x-1.6),y+2.6+.5*sin(i),.08),
-                                (s*x,y+.5,.41),(s*(x+3.1),y-2.6,.18)],m.BROW,2.1)
+            _stripe(mesh,point,[(s*(x-1.25),y+1.1+.36*i+.5*sin(i),.045),
+                                (s*x,y+.5,.29),(s*(x+3.1),y-2.1,.10)],m.BROW,2.1)
 
 
 def _eye(mesh, role, detail, point, s):
@@ -225,7 +255,10 @@ def _eye(mesh, role, detail, point, s):
     def edge(t, upper):
         lower = 5.15 if role=="lea" and detail==2 else 4.45
         offset = h*(1-.21*t) if upper else -lower*(1+.16*t)
-        return -.2+1.6*t + offset*(1-t*t)**.80
+        asym = .21*s + (.62 if role=="lea" else -.32)*t
+        lift = 1.37*m.smooth(.08,1,t) if role=="lea" else 0
+        power = .93 if role=="lea" else .80
+        return -.2+1.6*t+lift+(offset+asym)*(1-t*t)**power
 
     def eye(x, y, lift):
         t = (x*s-35)/18
@@ -247,11 +280,11 @@ def _eye(mesh, role, detail, point, s):
         if detail==2:
             # Rounded, bevelled upper lid and a low roll under the eye.
             rows = []
-            for r, lift in ((0,.45),(.19,1.8),(.55,1.45),(1,-.38)):
+            for r, lift in ((0,.39),(.19,1.96),(.55,1.31),(1,-.59)):
                 line = []
                 for t in steps:
                     x = s*(35+18*t+2.8*r*t)
-                    y = edge(t,upper)+(1-.63*t*t)*r*(7.3 if upper else -7.5)
+                    y = edge(t,upper)+(1-.76*t*t)*r*(7.1 if upper else -7.5)
                     inner = eye(s*(35+18*t),edge(t,upper),0)
                     outer = point(x,y)
                     z = outer[2]+(inner[2]-outer[2])*(1-r)-lift*(1-.58*t*t)
@@ -261,30 +294,33 @@ def _eye(mesh, role, detail, point, s):
                        lambda i,p: (.65,.86,.98,1)[i//count],reverse=(s<0)==upper)
             _soft_join(mesh, rows, point, (.28,.33,.62,.97) if upper else (.29,.51,.79,.98))
             if upper:
-                _stripe(mesh,point,[(s*(35+19*t),edge(t,True)+6.8*(1-.57*t*t),
-                                     .075+.42*(1-t*t)) for t in steps[1:-1]],m.SKIN,1,.51)
+                _stripe(mesh,point,[(s*(35+19*t),edge(t,True)+6.8*(1-.65*t*t),
+                                     .06+.42*(1-t*t)) for t in steps[1:-1]],m.SKIN,.93,.56)
+            elif role in ("crew","niko","market"):
+                _stripe(mesh,point,[(s*(36+21*t),edge(t,False)-9*(1-.59*t*t),
+                                     .07+.51*(1-t*t)) for t in steps[2:-1]],m.SKIN,.8,.71)
         lines = []
         for f in (-.22,.78):
             line = []
             for t in steps:
-                width = ((1.85 if female else 1.42) if upper else .51)
-                width *= (.075+.77*(1-t*t)+.64*max(0,t))
-                line.append(lid(t,upper,width*f,1.94 if upper else 1.01))
+                width = ((2.34 if female else 1.41) if upper else .51)
+                width *= (.08+.79*(1-t*t)+(.91 if upper else .53)*max(0,t))
+                line.append(lid(t,upper,width*f,3.55 if upper else 1.41))
             if upper:
-                line.append(point(s*(57 if female else 55),3.7+f*.23,2))
+                line.append(point(s*(58.6 if female else 55),(5.8 if role=='lea' else 3.7)+f*.23,2))
             lines.append(line)
         mesh.patch(_metres(lines),m.LASH,JOINT,reverse=s<0)
     if detail==2:
         # Individual lashes follow the lid at the root and curve upwards,
         # tapering to a much finer tip at the outer corner.
-        for t in ((-.36,-.16,.06,.24,.39,.51,.62,.71,.79,.87)
+        for t in ((-.36,-.16,.06,.24,.39,.49,.58,.65,.71,.77,.82,.87,.92)
                   if female else (.26,.45,.61,.72,.84)):
-            base = np.array(lid(t,True,.6,2))
-            length = (3.85 if female else 2.45)*(.78+.36*t+.08*cos(46*t))
-            bend = .22+.66*t
-            mesh.patch(_metres([[base+[s*(r*width+length*bend*u*u),length*u,-depth]
+            base = np.array(lid(t,True,.55,3.55))
+            length = (4.40 if female else 2.45)*(.80+.36*t+.14*cos(46*t))
+            bend = .16+.71*t
+            mesh.patch(_metres([[base+[s*(r*width+length*bend*u**1.45),length*u,-depth]
                                  for r in (-1,1)] for u,width,depth in
-                                [(0,.33,.06),(.47,.19,1.34),(1,.042,1.71)]]),
+                                [(0,.42,.09),(.49,.26,1.68),(1,.048,2.28)]]),
                        m.LASH,JOINT,reverse=s<0)
     _arch(mesh,point,role,detail,s)
 
@@ -301,10 +337,11 @@ def _lips(mesh, role, detail, point):
             row = []
             for t in steps:
                 w = 1-t*t
-                height = (8.25*w**1.3 if sign<0 else
-                          (4.9+1.65*exp(-((abs(t)-.27)/.17)**2))*w**1.08)
+                height = (8.58*w**1.37 if sign<0 else
+                          (4.72+1.82*exp(-((abs(t)-.28)/.18)**2))*w**1.08)
+                height *= 1+.056*t+.022*cos(11*t+sign)
                 y = -64+2*t*t-.9*t+sign*(.09+.5*w+height*f*fullness)
-                lift = .85+w*(2.45*(1-f)+2.25*sin(f*pi))
+                lift = .71+w*(2.36*(1-f)+(2.45 if sign<0 else 2.04)*sin(f*pi))
                 row.append(point((31 if role=="lea" else 29)*t,y,lift))
             rows.append(row)
         mesh.patch(_metres(rows),m.LIP if sign>0 else LOWER_LIP,JOINT,
@@ -323,20 +360,21 @@ def _whiskers(mesh, role, detail, point, s):
     for r in ((-1,0,1) if detail==2 else (-1,1)):
         line = []
         for t in steps:
-            x = .8+(29 if top else 26)*t
-            w = (3.6 if top else 2.2)*sin(pi*t)**.46*(1.2-.52*t)
-            y = -52-6.2*t**1.58+.4*sin(4*pi*t)+w*r
-            line.append(point(s*x,y,1.25+.83*(1-r*r)))
+            x = .7+(31 if top else 26)*t
+            w = (4.15 if top else 2.2)*(.62+.42*sin(pi*t))*(1-.21*t)
+            w *= (1-.76*t**9)*(1+.12*cos(16*t+s))
+            y = -51.6-7.9*t*t+.48*sin(4*pi*t)+w*r*(1+.11*cos(29*t+s))
+            line.append(point(s*x,y,.79+.69*(1-r*r)))
         rows.append(line)
-    mesh.patch(_metres(rows),m.BROW,JOINT,lambda i,p:.70+.28*abs(i//len(steps)-1),
+    mesh.patch(_metres(rows),m.BROW,JOINT,lambda i,p:.89+.11*abs(i//len(steps)-1),
                reverse=s<0)
     if detail==2:
         _face_hair_uv(mesh,rows)
         for j in range(7):
-            x = 3.3+j*3.1
+            x = 3.3+j*3.5
             y = -50-.16*x+.63*sin(2.42*j)
-            _stripe(mesh,point,[(s*x,y+1.3,.09),(s*(x+1.7),y,.35),
-                                (s*(x+5),y-2,.08)],m.BROW,2.45)
+            _stripe(mesh,point,[(s*x,y+1.3,.055),(s*(x+1.7),y,.19),
+                                (s*(x+4.3),y-2,.06)],m.BROW,1.36)
 
 
 def _smile(mesh, role, detail, point):
@@ -363,14 +401,20 @@ def _smile(mesh, role, detail, point):
         if role in ("niko","courier"):
             _whiskers(mesh,role,detail,point,s)
     if role in ("niko","courier"):
-        cols = np.linspace(-1,1,15 if detail==2 else 6)
-        length = 6 if role=="courier" else 2
-        rows = [[(x*18,-106,-60+7*x*x) for x in cols],
-                [(x*21,-110-length+6*x*x,-89+14*x*x) for x in cols]]
-        for y,r,h in [(-106,23,4),(-101,26,4),(-95,25,3),(-90,21,2.4),(-86,17,1.1)]:
-            rows.append([point(x*r,y+(.86*cos(11*x)-6*x*x)*(y+106)/20,h) for x in cols])
+        cols = np.linspace(-1,1,19 if detail==2 else 6)
+        length = 4 if role=="courier" else 1.7
+        rows = [[(x*20,_jaw_height(role,-106),-59+7*x*x) for x in cols],
+                [(x*21,_jaw_height(role,-110)-length+5*x*x,-89+16*x*x) for x in cols]]
+        for y,r,h in [(-107,24,2.5),(-102,28,2.6),(-95,30,2.35),(-88,28,2.2),(-84,25,1.8)]:
+            row = []
+            for x in cols:
+                # The stubble tapers into the jaw, with a higher central patch.
+                edge = .48*cos(12*x)+.36*sin(24*x)+1.4*exp(-(x/.41)**2)-4.5*x*x
+                y1 = _jaw_height(role,y+edge*((y+107)/23)**2)
+                row.append(point(x*r,y1,h*(1-.17*x*x)+.17*sin(21*x)))
+            rows.append(row)
         mesh.patch(_metres(rows),ROOT,JOINT,
-                   lambda i,p: .49+.48*cos(240*p[0]+53*p[1])**2)
+                   lambda i,p: .77+.22*cos(240*p[0]+53*p[1])**2)
         if detail==2:
             _face_hair_uv(mesh,rows)
 
@@ -385,10 +429,14 @@ def _ears(mesh, role, detail, s):
     mesh.patch(_metres([[(s*x+rx*sin(a),y,z-rz*cos(a)) for a in np.arange(n)*tau/n]
                         for y,x,z,rx,rz in stations]),m.SKIN,JOINT,.91,wrap=True)
     if detail == 2:
-        _egg(mesh,(s*89,-19,-16),(4.5,15,7),m.SKIN,7,5,.62)
-        _stroke(mesh,[(s*x,y,z) for x,y,z in [(84,-33,-20),(90,-19,-19),
-                (91,-7,-17),(87,1,-12),(91,-3,-1),(94,-16,-4),(90,-25,-10)]],
-                [1,2.4,3,3.3,3,2.8,.4],m.SKIN,5)
+        _egg(mesh,(s*90,-19,-13),(4.6,15,8.5),m.SKIN,7,5,.60)
+        _stroke(mesh,[(s*x,y,z) for x,y,z in [(84,-34,-20),(89,-23,-22),
+                (91,-12,-20),(90,-3,-16),(87,3,-10),(89,2,-3),
+                (93,-5,2),(95,-17,-1),(93,-24,-5),(87,-33,-9)]],
+                [.86,2.1,2.55,2.8,2.8,2.7,2.7,2.6,2.2,.4],m.SKIN,5)
+        _stroke(mesh,[(s*x,y,z) for x,y,z in [(92,-8,-14),(94,-14,-9),
+                (94,-20,-11),(91,-24,-16),(92,-29,-14)]],
+                [.5,1.9,1.8,1.7,.45],m.SKIN,5,.91)
     if role in ("lea", "crew", "market", "courier", "bay"):
         if role == "bay" and s < 0:
             return
@@ -493,6 +541,42 @@ def _curve(path, subdivide):
     return guide
 
 
+def _card(mesh, path, width, shade=1, origin=(0,18,-8), loose=False):
+    """A clipped strand strip. Follow the surface from root to tip, U across."""
+    guide = np.asarray(path,dtype=float)
+    if len(guide)>4:
+        guide[1:-1] = .16*guide[:-2]+.68*guide[1:-1]+.16*guide[2:]
+    lengths = np.r_[0,np.cumsum(np.linalg.norm(np.diff(guide,axis=0),axis=1))]
+    v = lengths/lengths[-1]
+    rows = []
+    normals = []
+    for i,center in enumerate(guide):
+        tangent = m.norm(guide[min(i+1,len(guide)-1)]-guide[max(0,i-1)])
+        radial = m.norm(center-origin)
+        desired = np.cross(radial,tangent)
+        if i==0:
+            if np.linalg.norm(desired)<.08:
+                desired = np.cross([0,1,0] if abs(tangent[1])<.9 else [1,0,0],tangent)
+            side = m.norm(desired)
+        else:
+            side = m.norm(side-tangent*np.dot(side,tangent))
+            if np.dot(side,desired)>.1:
+                side = m.norm(.62*side+.38*desired)
+        half = width*(.33+.21*sin(v[i]*pi)-.19*v[i]**4)
+        rows.append([center+side*s*half for s in (-1,1)])
+        # A soft radial normal lets the fine overlay follow the larger curls.
+        n = m.norm(np.cross(tangent,side)+radial*.82)
+        normals.extend((n,n))
+    start = len(mesh.pos)
+    mesh.patch(_metres(rows),STRANDS,JOINT,shade)
+    mesh.normal[start:] = normals
+    _surface_uv(mesh,[(u,t) for t in v for u in (0,1)])
+    if loose:
+        mesh.patch(_metres(rows),STRANDS,JOINT,shade,reverse=True)
+        mesh.normal[start+len(normals):] = [-p for p in normals]
+        _surface_uv(mesh,[(u,t) for t in v for u in (0,1)])
+
+
 def _lock(mesh, path, detail, shade=1, slot=m.HAIR, flat=.56, accent=False, smooth=False):
     """Sweep a convex ribbon. Its narrow, shaded underside faces the scalp."""
     if detail<2:
@@ -556,13 +640,25 @@ def _lock(mesh, path, detail, shade=1, slot=m.HAIR, flat=.56, accent=False, smoo
         normals[1:-1] = .17*normals[:-2]+.66*normals[1:-1]+.17*normals[2:]
         normals /= np.maximum(1e-10,np.linalg.norm(normals,axis=2,keepdims=True))
         mesh.normal[start:] = normals.reshape(-1,3)
+        # A lock carries a fine layer just above its convex ridge. Sample
+        # short cropped wisps more sparsely than long facial tendrils.
+        samples = np.rint(np.linspace(0,len(rows)-1,min(len(rows),15 if smooth else 8))).astype(int)
+        overlay = []
+        for i in samples:
+            root = guide[i,:3]
+            radial = m.norm(root-[0,21,-8])
+            # Use a smooth support function instead of jumping to another
+            # vertex when the ribbon turns through a right angle.
+            weights = np.exp(np.dot(np.array(rows[i])-root,radial)*4/max(guide[i,3],.1))
+            layer = np.average(rows[i],axis=0,weights=weights)
+            overlay.append(layer+radial*(.44+1.1*progress[i]+.14*guide[i,3]))
+        _card(mesh,overlay,min(21,4.7+width*.69),.76*shade)
 
 
 def _wisp(mesh, path, width=1.5, shade=.92, smooth=False):
-    """A loose, softly tapered curl with a triangular cross section."""
-    _lock(mesh,[(*p,width*(.08+.96*sin(pi*(.19+.81*t))**.61))
-                for p,t in zip(path,np.linspace(0,1,len(path)))],
-          2,shade,flat=.78,smooth=smooth)
+    """Isolate flyaways from the heavier solid hair beneath them."""
+    guide = _curve([(*p,width) for p in path],smooth)[:,:3]
+    _card(mesh,guide,3.8+width*2.9,.85*shade,loose=True)
 
 
 def _scalp_strip(mesh, points, angles, heights):
@@ -616,6 +712,16 @@ def _roots(mesh, role, scalp):
                 top = root(a+.19*s,13,12)
                 tip = root(a-.036*s,-1.7-1.6*sin(i*1.52),.68)
                 _wisp(mesh,[top,sweep,base,tip],.64+.30*sin(4*i),.74)
+    if role!="crew":
+        # Baby hairs at the part and the temple grow out of the hairline;
+        # their raised ends break the straight edge of the underlying shell.
+        for s in (-1,1):
+            for i in range(10):
+                a = s*(.015+.125*i+.012*sin(3*i))
+                bend = (.06+.07*sin(2*i+1))*s
+                _card(mesh,[root(a,-3.3,.91),root(a+.3*bend,1.1,3.8),
+                            root(a+.86*bend,7.3,8.2),root(a+bend,14,12.7)],
+                      9.5+3*cos(i*7+s),.86)
 
 
 def _cap(mesh, role, detail):
@@ -697,8 +803,14 @@ def _knot(mesh, center, outward, across, size, phase):
     start = len(mesh.pos)
     mesh.patch(_metres(rows),m.HAIR,JOINT,lambda i,p:
                (.47,.74,.85,.96,.81,.55)[i//n]*(.93+.07*cos(phase)),wrap=True,reverse=True)
-    mesh.normal[start:] = lighting
+    for i,light in enumerate(lighting):
+        f = (.68,.35,.08,.02,0,0)[i//n]
+        mesh.normal[start+i] = m.norm(f*mesh.normal[start+i]+(1-f)*light)
     _surface_uv(mesh, [(abs(1-2*c/n),v) for v in (0,.26,.56,.77,.93,1) for c in range(n)])
+    _card(mesh,[center+size*(du*u+dv*v+outward*h) for u,v,h in
+                [(-.75,-.4,.15),(-.61,-.58,.44),(-.39,-.64,.63),(-.07,-.60,.79),
+                 (.25,-.42,.84),(.48,-.17,.85),(.58,.20,.79),(.5,.46,.66),
+                 (.28,.61,.53)]],size*.78,.81)
 
 
 def _coils(mesh, role, detail, scalp):
@@ -706,7 +818,7 @@ def _coils(mesh, role, detail, scalp):
     if not detail:
         _egg(mesh, (0,99,-12), (88,59,103), m.HAIR, 8, 4)
         return
-    counts = (48,) if detail==2 else (4,9,13)
+    counts = (46 if courier else 48,) if detail==2 else (4,9,13)
     for k,count in enumerate(counts):
         for i in range(count):
             if detail==2:
@@ -763,6 +875,14 @@ def _bun(mesh, detail):
                     (79,202,9),(82,176,3),(72,155,0)],2.3,smooth=True)
         _wisp(mesh,[(-31,166,19),(-56,178,4),(-69,175,8),(-71,155,21),
                     (-60,143,39),(-37,136,54)],1.8,smooth=True)
+        # A few fibres leave the gathered coil briefly before tucking back
+        # under the bun. Starting inside the main volume keeps the roots hidden.
+        _wisp(mesh,[(12,191,18),(14,212,15),(35,229,19),(59,224,27),
+                    (73,205,34),(68,189,42)],1.32,smooth=3)
+        _wisp(mesh,[(30,179,13),(52,194,0),(76,196,10),(91,181,31),
+                    (91,161,49),(77,146,63)],1.78,smooth=3)
+        _wisp(mesh,[(-12,187,27),(-19,209,24),(-15,223,38),(3,225,54),
+                    (19,215,68),(26,199,66)],1.07,smooth=3)
     else:
         _egg(mesh,(17,159,68),(74,64,69),ROOT,(8,12)[detail],(4,5)[detail])
         if not detail:
@@ -810,7 +930,7 @@ def _helmet(mesh, detail):
     for s in (-1,1):
         _lock(mesh, [(39*s,57,-75,14), (65*s,40,-87,13), (78*s,25,-81,12),
                      (82*s,9,-66,10), (75*s,-17,-65,8), (85*s,-40,-77,5),
-                     (84*s,-59,-73,2), (77*s,-65,-63,.3)], detail, slot=SUN, smooth=True)
+                     (84*s,-59,-73,2), (77*s,-65,-63,.3)],detail,accent=True,smooth=True)
     if detail == 2:
         for s in (-1,1):
             _wisp(mesh,[(s*x,y,z) for x,y,z in [(51,43,-88),(69,29,-91),

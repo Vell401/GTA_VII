@@ -9,7 +9,7 @@ void vertex() {
 	rest_point = VERTEX;
 	surface = int(floor(UV.x*32.));
 	identity = INSTANCE_CUSTOM.x;
-	pigment = texelFetch(wardrobe,ivec2(surface,int(identity+.5)),0).rgb * UV.y;
+	pigment = texelFetch(wardrobe,ivec2(surface,int(identity+.5)),0).rgb * (OUTPUT_IS_SRGB ? sqrt(UV.y) : UV.y);
 	pose_walker(VERTEX,NORMAL,UV2,INSTANCE_CUSTOM);
 }
 

@@ -93,6 +93,7 @@ func _run() -> void:
 			_expect(node.multimesh.visible_instance_count == 0, "Offsite crowd geometry must be culled")
 	_check_batch_bounds(stage, player)
 	_check_detail_budget(stage)
+	_check_stride()
 	var crossing := _crossing_triangles(stage)
 	_check_wardrobe(stage)
 	await _check_glance(stage)
@@ -222,10 +223,21 @@ func _crossing_triangles(stage: Node3D) -> int:
 	for id in ["Look8", "Hair9", "Look6", "Hair7"]:
 		var item := cast.get_node(id) as MeshInstance3D
 		result += item.mesh.get_faces().size() / 3
-	_expect(result > 0 and result <= 258774, "Crossing with 60 walkers, main character and Lea")
+	_expect(result > 0 and result <= 240675, "Crossing with 60 walkers, main character and Lea")
 	cast.free()
 	group.free()
 	return result
+
+
+func _check_stride() -> void:
+	const EPS := .0001
+	for phase: float in [0., Crowd.STANCE]:
+		var before := Crowd._footfall(fposmod(phase-EPS,1.))
+		var here := Crowd._footfall(phase)
+		var after := Crowd._footfall(phase+EPS)
+		_expect(((here-before)-(after-here)).length()/EPS < .02 and
+				absf((after.x-before.x)/(2.*EPS)-Crowd.STRIDE) < .01,
+				"Match stance velocity at heel strike and toe-off")
 
 
 func _check_glance(stage: Node3D) -> void:

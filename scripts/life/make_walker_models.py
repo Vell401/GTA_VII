@@ -5,6 +5,7 @@ faces, tailoring, haircuts and accessories are constructed here from original
 profiles. Run with Python, NumPy and Pillow to rebuild the GLB and shared print atlas.
 """
 import json
+import io
 import math
 import struct
 from pathlib import Path
@@ -268,223 +269,370 @@ def hairstyle(style, detail):
 
 
 def sleeves_and_hands(mesh,s,style,detail):
-    bones=lambda p:arm_skin(s,p[1])
-    n=18 if detail else (10 if mesh.name.startswith("Mid") else 8)
+    from marea_leads import _hand
+
+    mid = mesh.name.startswith("Mid")
+    n = 15 if detail else 9 if mid else 6
+    bones = lambda p: arm_skin(s,p[1])
     def rings(rows):
-        return [(y,s*x,z,rx,rz) for y,x,z,rx,rz in rows]
-    forearm=[(.880,.286,-.025,.030,.029),(.908,.285,-.020,.030,.028),
-             (.957,.278,-.011,.033,.031),(1.025,.270,.000,.044,.040),
-             (1.073,.261,.008,.046,.043),(1.117,.254,.010,.041,.045),
-             (1.150,.251,.008,.043,.046),(1.213,.242,.007,.046,.053),
-             (1.287,.222,.004,.057,.055),(1.345,.198,.001,.067,.062),
-             (1.374,.183,.002,.048,.052)]
+        return [(y,s*x,z,w,d) for y,x,z,w,d in rows]
     if style!=2:
-        # Stop just inside the sleeve, past the last elbow blend.
-        mesh.profile(rings(forearm[:9]),SKIN,bones,n)
-    path=[(.882,.288,-.025,.039,.037),(.901,.287,-.022,.045,.042),(.946,.280,-.012,.045,.043),
-          (1.005,.272,.000,.055,.048),(1.069,.263,.015,.055,.053),(1.093,.261,.017,.061,.055),
-          (1.118,.259,.004,.052,.054),(1.142,.255,.007,.062,.060),(1.192,.243,.006,.064,.062),
-          (1.227,.238,.003,.073,.067),(1.259,.230,.002,.078,.073),(1.302,.216,0,.073,.077),
-          (1.341,.198,0,.071,.074),(1.371,.183,0,.059,.059),(1.387,.168,0,.037,.036),
-          (1.396,.140,0,.014,.017)]
-    sleeve_start=[8,9,0,7][style]
-    mesh.profile(rings(path[sleeve_start:]),UNDER if style in [2,3] else TOP,bones,n)
-    hem=path[sleeve_start]
-    a,x,z,rx,rz=hem
+        forearm = [(.865,.286,-.025,.024,.026),(.907,.284,-.021,.028,.029),
+                   (.965,.276,-.010,.033,.035),(1.029,.269,.003,.043,.041),
+                   (1.072,.260,.010,.047,.045),(1.114,.254,.012,.042,.044),
+                   (1.154,.248,.007,.044,.047),(1.21,.239,.002,.050,.054),
+                   (1.253,.226,.003,.053,.056)]
+        if style==0:
+            forearm = forearm[:-1]
+        if not detail:
+            forearm = [forearm[i] for i in ([0,2,3,4,5,6,-1] if mid else [0,2,4,5,-1])]
+        mesh.profile(rings(forearm),SKIN,bones,n)
+    # The upper arm rounds into the sloping shoulder. Bury the small
+    # last section under the yoke instead of capping it above the torso.
+    cap = [(1.254,.221,.002,.067,.071),(1.300,.209,.000,.068,.074),
+           (1.342,.188,0,.065,.070),(1.366,.169,.001,.056,.060),
+           (1.383,.151,.002,.037,.042),(1.396,.101,.002,.019,.024)]
     if style==2:
-        cuff=[(.878,.288,-.025,.037,.036),(.885,.288,-.024,.044,.042),(.920,.284,-.019,.044,.041)]
-        mesh.profile(rings(cuff),TRIM,bones,n)
-        mesh.profile(rings([(.892,.287,-.022,.0448,.0426),(.902,.286,-.021,.045,.0424)]),TOP,bones,n)
+        cuff = [(.875,.286,-.025,.034,.033),(.888,.286,-.024,.039,.037),
+                (.905,.285,-.020,.039,.038),(.931,.282,-.016,.040,.041)]
+        fore = [(.944,.281,-.014,.055,.052),(.973,.278,-.011,.061,.056),
+                (1.004,.272,-.004,.054,.052),(1.067,.266,.010,.061,.058),
+                (1.099,.261,.017,.065,.062),(1.122,.255,.008,.057,.058),
+                (1.154,.247,.004,.064,.061),(1.207,.235,.002,.067,.066)]
+        if not detail:
+            cuff = cuff[::3]
+            fore = [fore[i] for i in ([1,2,3,5,6,7] if mid else [1,5,7])]
     else:
-        mesh.profile(rings([(a-.003,x,z,rx*.97,rz*.97),(a+.005,x,z,rx*1.019,rz*1.02),
-                            (a+.020,x-.003,z,rx*1.026,rz*1.02)]),
-                     TRIM if style==1 else (UNDER if style==3 else TOP),bones,n,shade=.92)
-    # Relaxed hand with a fleshy thumb pad, tapered fingers and a curved palm.
-    hand_bone=skin(4 if s<0 else 6)
+        y = 1.165 if style==0 else 1.196
+        x = .244 if style==0 else .236
+        cuff = [(y,x,.006,.064,.069),(y+.006,x,.006,.071,.074),
+                (y+.029,x-.005,.005,.071,.075)]
+        fore = [(y+.034,x-.006,.005,.068,.072)]
+        if not detail:
+            cuff = cuff[::2]
+            fore = []
     if not detail:
-        # Retain finger length and knuckle taper through both LOD changes.
-        palm = [(.767,.270,-.026,.006,.008),(.780,.276,-.023,.012,.026),
-                (.807,.284,-.024,.016,.035),(.84,.286,-.027,.023,.041),
-                (.863,.286,-.026,.023,.037),(.888,.286,-.025,.027,.028)]
-        mesh.profile(rings(palm),SKIN,hand_bone,7 if n==10 else 5,shade=.98)
-        if n==10:
-            mesh.stroke([(s*.278,.853,-.049),(s*.274,.837,-.066),(s*.264,.809,-.064)],
-                        [.014,.013,.005],SKIN,hand_bone,.96,5)
-        return
-    mesh.profile(rings([(.804,.282,-.023,.014,.024),(.818,.283,-.026,.018,.033),
-                       (.841,.286,-.027,.023,.041),(.863,.286,-.026,.023,.037),
-                       (.888,.286,-.025,.027,.028)]),SKIN,hand_bone,n,shade=.98)
+        cap = [cap[i] for i in ([0,1,2,3,5] if mid else [0,2,4])]
+
+    def ring(section):
+        y,x,z,w,d = section
+        c = smooth(1.235,1.359,y)
+        fold = exp(-((y-1.071)/.12)**2) if style==2 else 0
+        line = []
+        for a in np.linspace(0,TAU,n,endpoint=False):
+            pinch = .003*sin(5*a+8*y)*(1-c)+.006*sin(3*a+43*y+s*.5)*fold
+            tilt = -(.006+.011*sin(a))*c
+            tilt += .016*sin(a)*(1-c) if style!=2 else .013*fold*cos(a+27*y)
+            pinch += .004*max(0,cos(a))**2*sin(52*y+4*sin(a))*exp(-((y-1.23)/.092)**2)
+            line.append((s*x+(w+pinch)*s*sin(a),y+tilt,z-(d+pinch)*cos(a)))
+        return line
+    rim = [ring(row) for row in cuff]
+    mesh.patch(rim,TOP if style==0 else TRIM,bones,.84,True,s<0)
+    mesh.patch([rim[-1]]+[ring(row) for row in fore+cap],UNDER if style==2 else TOP,bones,
+               lambda i,p:.96-.10*exp(-((p[1]-1.12)/.054)**2),True,s<0)
+    if detail or mid:
+        y,x,z,w,d = cuff[0]
+        inset = ring((y+.012,x,z,w*.51,d*.51))
+        mesh.patch([inset,rim[0]],UNDER if style==2 else TOP,bones,.41,True,s<0)
     if detail:
-        for j in range(4):
-            z=-.052+.017*j
-            end=.768+.003*abs(j-1)+.010*max(0,j-2)
-            mesh.stroke([(s*.284,.833,z),(s*.284,.812,z+.001),(s*.281,.793,z+.003),
-                         (s*.275,end+.003,z+.007),(s*.269,end,z+.009)],
-                        [.0090,.0095,.0085,.0074,.0047],SKIN,hand_bone,.96,8)
-        mesh.stroke([(s*.278,.853,-.049),(s*.275,.841,-.065),(s*.270,.824,-.070),
-                     (s*.264,.809,-.064)],[.014,.012,.010,.0065],SKIN,hand_bone,.98,9)
+        # Keep the same finger proportions and wrist pivot as the heroes.
+        _hand(mesh, BODIES[style], s, 1)
+    else:
+        palm = [(.749,.263,-.019,.008,.017),(.772,.277,-.022,.013,.031),
+                (.811,.285,-.025,.017,.038),(.843,.286,-.028,.022,.041),
+                (.89,.286,-.025,.025,.028)]
+        hand = skin(4 if s<0 else 6)
+        mesh.profile(rings(palm if mid else [palm[i] for i in [0,2,3,4]]),
+                     SKIN,hand,7 if mid else 5,shade=.95)
+        if mid:
+            mesh.stroke([(s*.278,.850,-.046),(s*.273,.828,-.070),(s*.26,.801,-.076)],
+                        [.014,.013,.006],SKIN,hand,.96,5)
+
+
+def _walking_shoe(mesh,s,style,detail):
+    """The same last, toe spring and contrasting sole through the LOD switch."""
+    mid = mesh.name.startswith("Mid")
+    n = 16 if detail else 10 if mid else 8
+    bone = skin(9 if s<0 else 12)
+    sole = [(.005,-.028,.055,.132),(.010,-.028,.060,.137),
+            (.029,-.028,.061,.139),(.035,-.028,.059,.137)]
+    vamp = [sole[-1],(.049,-.027,.060,.135),(.064,-.024,.059,.130),
+            (.077,-.012,.055,.115),(.091,.001,.051,.097),(.111,.019,.048,.077),
+            (.127,.024,.044,.060),(.123,.025,.031,.048)]
+
+    def last(row,a,extra=0):
+        y,z,w,d = row
+        t = cos(a)
+        # Asymmetric ball, instep, and a heel wide enough to support the ankle.
+        x = (.94+.10*t+.23*t*t)*(w+extra)*sin(a)
+        return np.array([s*(.090+.008*t)+x,y+.012*max(0,t)**6*(1-smooth(.065,.108,y)),
+                         z-(d+extra)*t])
+    def panel(rows,slot,shade):
+        mesh.patch([[last(r,a) for a in np.linspace(0,TAU,n,endpoint=False)]
+                    for r in rows],slot,bone,shade,True)
+    if not detail:
+        sole = [sole[i] for i in ([0,1,3] if mid else [0,3])]
+        vamp = [vamp[i] for i in ([0,2,4,5,6] if mid else [0,2,4,6])]
+    base = len(mesh.pos)
+    panel(sole,SOLE,lambda i,p:.47+.21*smooth(.005,.029,p[1]))
+    if detail or mid:
+        for i in range(1,n-1):
+            mesh.index.extend((base,base+i,base+i+1))
+    panel(vamp,SHOE,.92)
+    if detail:
+        # Lace strips follow the rise of the vamp. Heel and toe overlays
+        # are limited to the visible part of their respective arcs.
+        for j in range(2,6):
+            mesh.patch([[last(vamp[j],a,.003)+(0,dy,0) for a in np.linspace(-.51,.51,5)]
+                        for dy in [0,.004]],TAPE,bone,.98)
+        mesh.patch([[last(vamp[i],a,.002) for a in np.linspace(-1.04,1.04,8)]
+                    for i in range(3)],SOLE if style==1 else SHOE,bone,.81)
+        mesh.patch([[last(vamp[i],a,.002) for a in np.linspace(PI-.51,PI+.51,5)]
+                    for i in [0,2,4,5]],UNDER,bone,.89)
 
 
 def bottoms(mesh,s,style,detail):
-    n=20 if detail else (10 if mesh.name.startswith("Mid") else 8)
-    bones=lambda p:leg_skin(s,p[1])
-    def leg(rows):
-        return [(y,s*x,z,rx,rz) for y,x,z,rx,rz in rows]
-    profile=[(.091,.090,.018,.031,.036),(.138,.091,.014,.034,.039),
-             (.203,.092,.013,.040,.050),(.298,.095,.020,.051,.064),
-             (.358,.096,.018,.059,.071),(.420,.094,.001,.049,.058),
-             (.478,.094,-.020,.049,.051),(.505,.095,-.027,.052,.056),
-             (.543,.094,-.016,.057,.060),(.610,.095,-.009,.063,.071),
-             (.705,.094,-.002,.072,.084),(.788,.093,.003,.079,.094),
-             (.848,.088,.008,.087,.101),(.908,.078,.007,.083,.096)]
-    if style==1:
-        mesh.profile(leg(profile[:11]),SKIN,bones,n)
-        sock=[(.109,.090,.017,.037,.041),(.144,.091,.014,.038,.044),(.176,.091,.012,.040,.047)]
-        mesh.profile(leg(sock),UNDER,bones,n)
-        mesh.profile(leg([(.153,.091,.013,.0398,.0459),(.160,.091,.0125,.0404,.0464)]),TOP,bones,n)
-        pant=leg([(.608,.096,-.009,.075,.082),(.62,.096,-.008,.079,.086),
-                  (.65,.097,-.005,.080,.086),(.706,.095,0,.083,.092),
-                  (.775,.095,.004,.090,.103),(.839,.089,.009,.095,.110),
-                  (.907,.083,.008,.091,.107),(.952,.078,.004,.078,.094)])
+    mid = mesh.name.startswith("Mid")
+    short = style==1
+    n = 18 if detail else 10 if mid else 7
+    first = 7 if s<0 else 10
+    def bones(p):
+        x,y,z = p
+        if y>.747:
+            # Preserve a shared fly while letting each outside hip swing.
+            seat = smooth(.765,.953,y)+smooth(.752,.796,y)*(1-smooth(.014,.073,abs(x)))
+            return skin(first,PELVIS,seat)
+        if y<.17:
+            return skin(first+2,first+1,smooth(.076,.163,y))
+        return leg_skin(s,y)
+    if short:
+        rows = [(.103,.090,.018,.034,.040),(.161,.091,.012,.038,.045),
+                (.196,.091,.011,.041,.048),(.245,.092,.012,.045,.054),
+                (.31,.095,.019,.054,.068),(.362,.095,.020,.057,.070),
+                (.426,.095,.001,.049,.057),(.481,.095,-.022,.050,.054),
+                (.516,.095,-.023,.053,.056),(.568,.095,-.014,.057,.064),
+                (.652,.095,-.005,.068,.079)]
+        profile = [(y,s*x,z,w,d) for y,x,z,w,d in rows]
+        mesh.profile(profile[:3] if detail else profile[0:3:2],UNDER,bones,n,shade=.9)
+        if detail:
+            mesh.profile([(.164,s*.091,.012,.039,.046),(.174,s*.091,.012,.04,.047)],TOP,bones,n)
+        calf = [2,3,4,5,6,7,8,9,10] if detail else [2,4,5,6,8,10]
+        mesh.profile([profile[j] for j in calf],SKIN,bones,n)
+        leg = [(.588,.099,-.010,.081,.090),(.596,.099,-.008,.086,.093),
+               (.618,.099,-.007,.086,.093),(.625,.099,-.005,.082,.090),
+               (.691,.096,-.001,.086,.098),(.749,.095,.004,.091,.104)]
     else:
-        flare=(.012 if style==2 else 0)
-        pant=leg([(.091,.090,.020,.060+flare,.075),(.107,.090,.018,.061+flare,.074),
-                  (.125,.090,.013,.063+flare,.078),(.145,.091,.021,.060+flare,.067),
-                  (.178,.091,.011,.064+flare,.073),(.228,.091,.013,.059+flare,.064),
-                  (.325,.094,.020,.065,.078),(.396,.094,.011,.060,.074),
-                  (.450,.094,-.005,.060,.068),(.475,.094,-.012,.063,.073),
-                  (.497,.094,-.023,.061,.068),(.520,.094,-.019,.064,.074),
-                  (.547,.094,-.010,.066,.079),(.625,.095,-.006,.072,.087),
-                  (.718,.095,.001,.083,.094),(.805,.091,.008,.092,.107),
-                  (.878,.086,.009,.098,.114),(.936,.079,.006,.090,.097)])
-    def crease(p,a,i):
-        x,y,z=p
-        wrinkle=(.0023*sin(6*a+2.6*y)+.0023*cos(4*a+11*y))*(.45+.55*sin(6*y)**2)
-        if style!=1:
-            wrinkle+=.0045*cos(2*a+63*y)*exp(-((y-.14)/.07)**2)
-            wrinkle+=.0033*sin(3*a+55*y)*exp(-((y-.49)/.07)**2)
-        return x+sin(a)*wrinkle,y,z-cos(a)*wrinkle
-    mesh.profile(pant,PANTS,bones,n,crease)
-    if style==1:
-        mesh.profile(leg([(.608,.096,-.009,.077,.084),(.612,.096,-.009,.080,.088),
-                          (.637,.096,-.006,.081,.090)]),THREAD,bones,n,shade=.91)
-
-    foot=skin(9 if s<0 else 12)
-    boot=style==3
-    sole=[(.006,.090,-.026,.055,.132),(.013,.090,-.030,.061,.139),
-          (.027,.090,-.029,.064,.143),(.039,.090,-.028,.063,.143)]
-    def toe(p,a,_i):
-        x,y,z=p
-        return x + s*(-.010*cos(a)), y+.011*max(0,cos(a))**4, z
-    mesh.profile(leg(sole if detail else [sole[0],sole[2],sole[3]]),SOLE,foot,n,toe)
-    upper=[(.039,.09,-.028,.063,.142),(.050,.09,-.028,.063,.141),
-           (.061,.09,-.024,.062,.135),(.073,.09,-.007,.056,.117),
-           (.087,.09,.009,.051,.099),(.107,.09,.023,.048,.076),
-           (.129,.09,.028,.044,.059),(.166 if boot else .135,.09,.028,.040,.054)]
+        leg = [(.097,.090,.020,.065,.082),(.112,.090,.017,.068,.085),
+               (.128,.090,.015,.066,.081),(.15,.093,.017,.071,.082),
+               (.174,.095,.011,.064,.075),(.207,.096,.014,.069,.077),
+               (.32,.096,.018,.070,.081),(.413,.095,.006,.064,.076),
+               (.460,.095,-.012,.065,.072),(.485,.095,-.022,.069,.075),
+               (.511,.095,-.022,.065,.070),(.538,.095,-.017,.070,.078),
+               (.599,.094,-.008,.074,.084),(.70,.094,-.001,.084,.096),
+               (.755,.094,.004,.090,.101)]
     if not detail:
-        upper=[upper[i] for i in [0,2,4,5,7]]
-    mesh.profile(leg(upper),SHOE,foot,n,toe)
+        if short:
+            keep = [0,2,4,5] if mid else [0,2,5]
+        else:
+            keep = [0,2,4,6,7,9,11,13,14] if mid else [0,5,6,9,13]
+        leg = [leg[i] for i in keep]
+    def panel(row):
+        y,x,z,w,d = row
+        calf = exp(-((y-.306)/.222)**2)
+        knee = exp(-((y-.49)/.068)**2)
+        ankle = exp(-((y-.151)/.062)**2)
+        ring = []
+        for a in np.linspace(-PI/2,1.5*PI,n+1):
+            tuck = (.004*sin(5*a+9*y)+.002*cos(3*a-12*y+s))*(1-smooth(.692,.79,y))
+            tuck += .006*ankle*cos(3*a+62*y+s)+.004*knee*sin(2*a+42*y+s)
+            tuck += .006*calf if style==2 else 0
+            bias = .012*sin(a+33*y)*ankle+.016*sin(2*a+13*y+s)*knee
+            if short:
+                bias += .009*sin(a+1.6)*(1-smooth(.62,.768,y))
+            heel = .014*max(0,-cos(a))**2*(1-smooth(.11,.23,y))
+            ring.append(np.array([s*(x+(w+tuck)*sin(a)),y+bias,z-(d+tuck)*cos(a)+heel]))
+        return ring
+
+    # At the crotch each leg opens along the inseam into one half of
+    # the pelvis. The first and last vertex now run up the front and back.
+    def hips(y,w,d,z):
+        return [np.array([s*w*sin(a),y,z-d*cos(a)]) for a in np.linspace(0,PI,n+1)]
+    rings = [panel(r) for r in leg]
+    junction = panel((.793,.093,.007,.093,.109))
+    rings.append(junction)
+    rise = panel((.833,.092,.008,.092,.114))
+    seat = hips(.833,.185,.127,.013)
+    rings.append([p*.47+q*.53 for p,q in zip(rise,seat)])
+    rings.append(hips(.871,.183,.126,.012))
+    if detail or mid:
+        rings.append(hips(.927,.172,.12,.007))
+    if short:
+        rings.append(hips(.983,.153,.113,.002))
+        band = [rings[-1],hips(1.023,.146,.11,0),hips(1.024,.132,.096,0)]
+        mesh.patch(band,THREAD,bones,.90,reverse=s<0)
+    else:
+        rings.append(hips(.968,.160,.114,.004))
+    split = 2 if detail else 1
+    if detail or short or mid:
+        mesh.patch(rings[:split+1],THREAD if short else PANTS,bones,.84,reverse=s<0)
+        rings = rings[split:]
+    mesh.patch(rings,PANTS,bones,lambda i,p:.98-.12*exp(-((p[1]-.489)/.044)**2),reverse=s<0)
     if detail:
-        for j in range(4):
-            z=-.087+j*.020
-            y=.081+j*.008
-            mesh.stroke([(s*.09-.031,y-.005,z+.006),(s*.09-.010,y+.001,z),
-                         (s*.09+.011,y+.001,z+.008),(s*.09+.031,y-.005,z+.002)],
-                        [.0017,.0023,.0023,.0017],TRIM,foot,.97,5)
-        for side in [-1,1]:
-            mesh.stroke([(s*.09+side*.057,.058,-.068),(s*.09+side*.062,.059,-.025),
-                         (s*.09+side*.056,.071,.037),(s*.09+side*.045,.091,.063)],
-                        [.0012,.0038,.0048,.002],UNDER,foot,.85,6)
+        # A returned cuff leaves no hole when the shoe lifts towards camera.
+        y,x,z,w,d = leg[0]
+        mesh.patch([panel((y+.018,x,z,w*.5,d*.5)),panel(leg[0])],
+                   PANTS,bones,.49,reverse=s<0)
+        # Side seams run up the same section angles as the trousers.
+        edge = [[p[n//2]+(s*.001,0,depth) for depth in (-.0016,.0016)] for p in rings]
+        mesh.patch(edge,THREAD,bones,.84,reverse=s<0)
+    if short and (detail or mid):
+        for a in (.37,1.27,2.4):
+            mesh.patch([[(s*w*sin(b),y,z-d*cos(b)) for b in (a-.049,a+.049)]
+                        for y,w,d,z in [(.974,.159,.119,.003),(1.024,.15,.113,0)]],
+                       PANTS,bones,reverse=s<0)
+        if s>0:
+            from marea_leads import _stud
+            _stud(mesh,np.array([0,1.004,-.114]),.006,METAL,bones,n=8)
+        if detail:
+            for back in (False,True):
+                points = []
+                for y,w,d,z in [(.865,.185,.126,.012),(.927,.172,.12,.007),(.977,.155,.114,.002)]:
+                    a = 2.45 if back else 1.06-(y-.865)*3.2
+                    extent = .33 if back else .026
+                    row = [(s*(w+.003)*sin(t),y,z-(d+.003)*cos(t))
+                           for t in np.linspace(a-extent,a+extent,5 if back else 2)]
+                    points.append(row)
+                mesh.patch(points,PANTS if back else THREAD,bones,.81,reverse=s<0)
+    _walking_shoe(mesh,s,style,detail)
 
 
 def torso(mesh,style,detail):
-    bones=lambda p:body_skin(p[1])
-    n=32 if detail else (16 if mesh.name.startswith("Mid") else 12)
-    row=[(.870,.142,.113),(.897,.155,.122),(.935,.155,.122),(.981,.141,.111),
-         (1.028,.132,.107),(1.095,.138,.105),(1.162,.154,.122),(1.220,.170,.130),
-         (1.272,.178,.128),(1.323,.185,.115),(1.357,.193,.094),
-         (1.378,.174,.083),(1.394,.135,.077),(1.410,.095,.061),(1.425,.068,.054)]
-    start=[.863,1.005,.897,.933][style]
-    def expand(y, layer=0):
-        gain=[.012,.0,.017,.020][style]+layer
-        rx=np.interp(y,[r[0] for r in row],[r[1] for r in row])+gain
-        rz=np.interp(y,[r[0] for r in row],[r[2] for r in row])+gain
-        hip_drape=1-smooth(.960,1.096,y)
-        if style!=1:
-            rx+=max(0,.201+layer-rx)*hip_drape
-            rz+=max(0,.153+layer-rz)*hip_drape
-        return rx,rz
-    def shell(y,a,layer=0):
-        rx,rz=expand(y,layer)
-        wrinkle=(.0045*sin(7*a+.8*sin(y*13)+style)+.0028*sin(13*a-y*10))*(
-                  .20+.85*(1-smooth(.94,1.29,y)))
-        # Diagonal tension at the armpit and softer drape near the side waist.
-        wrinkle+=.0045*sin(34*y+3*abs(sin(a)))*abs(sin(a))**3*(1-smooth(.07,.22,abs(y-1.165)))
-        return np.array([(rx+wrinkle)*sin(a),y,.006-.009*smooth(1.06,1.32,y)-(rz+wrinkle)*cos(a)])
-    heights=sorted(set([start,start+.009,start+.027]+[r[0] for r in row if r[0]>start+.03]))
-    # Keep waist, chest, shoulder and collar silhouettes. The extra rows
-    # shaping seam rolls fall below a pixel at these distances.
-    if not detail:
-        levels = ([1.028,1.095,1.220,1.272,1.323,1.357,1.378,1.394,1.410] if n==16
-                  else [1.028,1.095,1.220,1.323,1.357,1.394])
-        heights=[start]+[y for y in levels if y>start+.035]+[1.425]
-    def frontgap(y):
-        if style==0:
-            return .245+.245*smooth(1.06,1.398,y)
-        if style==3:
-            return .12+.31*smooth(1.19,1.42,y)
-        return 0
-    if style in [0,3]:
-        mesh.patch([[shell(y,a,-.011) for a in np.linspace(-.75,.75,12 if detail else 6)]
-                    for y in heights],UNDER,bones)
-    mesh.patch([[shell(y,a) for a in np.linspace(frontgap(y),TAU-frontgap(y),n,endpoint=style in [0,3])]
-                for y in heights],TOP,bones,wrap=style not in [0,3])
-    # The folded collar has thickness and catches the light on either side of the neck.
-    if style in [0,3] and detail:
-        for s in [-1,1]:
-            rows=[[(1.419,.43),(1.405,1.14)],[(1.379,.37),(1.378,.98)],
-                  [(1.327,.44),(1.340,.73)],[(1.300,.51),(1.302,.535)]]
-            mesh.patch([[shell(y,s*a,.007+(.006 if j==1 else 0)) for j,(y,a) in enumerate(r)]
-                        for r in rows],TOP,bones,.90,reverse=s>0)
-            edge=[shell(y,s*(frontgap(y)+.015),.0014) for y in heights]
-            mesh.stroke(edge,[.0021]*len(edge),THREAD,bones,.85,5)
-            if style==0:
-                for y in [1.01,1.105,1.20,1.295]:
-                    dot=shell(y,s*(frontgap(y)+.076),.0025)
-                    if s<0: mesh.oval(dot,(.0042,.0042,.0023),TRIM,bones,.8,7)
-    if style in [1,2]:
-        yy=[1.393,1.405,1.422] if style==1 else [1.396,1.410,1.451]
-        mesh.profile([(y,0,-.005,.073+(yy[-1]-y)*.8,.062+(yy[-1]-y)*.5) for y in yy],
-                     TRIM,bones,24 if detail else 12)
-        hem_y=start
-        for j,(dy,h,slot) in enumerate([(0,.027,TRIM),(.009,.005,TOP)]):
-            mesh.patch([[shell(hem_y+v,a,.0025+j*.0006) for a in np.linspace(0,TAU,n,endpoint=False)]
-                        for v in [dy,dy+h]],slot,bones,wrap=True)
-    if style==2 and detail:
-        for side in [-1,1]:
-            a=side*.035
-            edge=[shell(y,a,.0028) for y in heights]
-            mesh.stroke(edge,[.0023]*len(edge),METAL,bones,.86,6)
-            mesh.stroke([shell(y,side*a,.004) for y,a in [(.995,.87),(1.015,.80),(1.076,.64)]],
-                        [.004,.006,.004],TRIM,bones,.96,6)
-    if style==0 and detail:
-        for s in [-1,1]:
-            mesh.patch([[shell(y,s*a,.0045) for a in [.55,.79,1.03]] for y in [1.162,1.22,1.245]],TOP,
-                       bones,.87,reverse=s<0)
-            mesh.stroke([shell(y,s*a,.006) for a,y in [(.53,1.246),(.78,1.238),(1.04,1.244)]],
-                        [.002,.004,.002],THREAD,bones,.92,6)
-    # Waistband, fly and belt loops remain visible above the tucked Breton top.
-    band=[(.807,0,.011,.106,.086),(.85,0,.012,.154,.112),
-                  (.906,0,.010,.173,.124),(.956,0,.006,.164,.114),
-                  (1.016,0,0,.149,.111),(1.028,0,0,.145,.105)]
-    def inseam(point,a,i):
-        x,y,z = point
-        return x,y+.031*sin(a)**2 if i==0 else y,z
-    mesh.profile(band if style==1 else band[:4],PANTS,skin(PELVIS),n,inseam)
-    if detail and style==1:
-        mesh.profile([(.985,0,.001,.156,.114),(1.008,0,0,.151,.113),(1.022,0,0,.149,.109)],
-                     THREAD,skin(PELVIS),n)
-        mesh.oval((0,1.005,-.113),(.006,.006,.0025),METAL,skin(PELVIS),.86,8)
+    from marea_leads import _stud, _turned_panel
+
+    mid = mesh.name.startswith("Mid")
+    n = 30 if detail else 16 if mid else 10
+    open_shirt = style==0
+    breton = style==1
+    jacket = style==2
+    def bones(p):
+        if open_shirt and p[1]<.93:
+            t = (1-smooth(.798,.93,p[1]))*smooth(.018,.091,abs(p[0]))
+            return skin(PELVIS,7 if p[0]<0 else 10,t)
+        return body_skin(p[1])
+    if breton:
+        hem = [(1.012,.133,.097),(1.022,.138,.101),(1.039,.149,.113),
+               (1.057,.142,.107),(1.102,.139,.108)]
+    elif jacket:
+        hem = [(.923,.184,.146),(.934,.188,.15),(.964,.187,.146),(.974,.181,.140),
+               (.988,.196,.152),(1.02,.191,.147),(1.062,.172,.132)]
+    else:
+        hem = [(.862,.204,.161),(.867,.206,.161),(.885,.204,.159),
+               (.932,.195,.152),(.993,.182,.143),(1.068,.163,.127)]
+    chest = [(1.13,.161,.123),(1.185,.173,.136),(1.236,.185,.142),
+             (1.287,.193,.137),(1.328,.198,.122),(1.35,.196,.107),
+             (1.372,.174,.091),(1.393,.145,.077),(1.411,.095,.063),
+             (1.423,.050,.042)]
+    rows = hem+chest
+    if detail:
+        levels = rows
+    elif mid:
+        levels = [hem[0],hem[2],hem[-1]]+[chest[i] for i in [0,2,3,4,6,7,9]]
+    else:
+        levels = [hem[0],hem[2],hem[-1]]+[chest[i] for i in [2,4,6,7,9]]
+    def shape(row,a,lift=0):
+        y,w,d = row
+        x,z = sin(a),cos(a)
+        underarm = abs(x)**3
+        ease = 1-smooth(1.34,1.418,y)
+        if breton:
+            w -= .015*smooth(1.11,1.204,y)*ease
+            d -= .006*smooth(1.13,1.296,y)*ease
+        elif jacket:
+            w += .012*ease
+            d += .008*ease
+        tuck = .006*cos(6*a+10*y+style)*(1-smooth(1.046,1.27,y))
+        tuck += .006*underarm*sin(48*y+4*z)*exp(-((y-1.153)/.12)**2)
+        tuck += .004*sin(3*a+38*y)*exp(-((y-hem[-1][0])/.075)**2)
+        tilt = -.012*underarm*exp(-((y-1.35)/.048)**2)
+        tilt += .006*sin(4*a+11*y)*(1-smooth(1.019,1.24,y))
+        if breton:
+            tuck *= smooth(1.023,1.045,y)
+            tilt *= smooth(1.023,1.045,y)
+            if y>=1.411:
+                # The last ring tucks under the neck. The outer edge drops
+                # lower on the chest than at the nape.
+                forward = max(0,z)**2
+                sewn = y>1.418
+                return np.array([(.051 if sewn else .093)*x,
+                                 (1.415 if sewn else 1.397)-(.012 if sewn else .025)*forward,
+                                 -(.048 if sewn else .067)*z-(.002 if sewn else .025)*forward])
+        elif jacket:
+            w -= .033*exp(-((y-1.379)/.048)**2)
+        edge = max(0,z)**3*smooth(1.361,1.42,y)
+        neckline = (.044 if breton else .018)*edge
+        return np.array([(w+tuck+lift)*x,y+tilt-neckline,
+                        .005-.008*smooth(1.03,1.31,y)-(d+tuck+lift+.024*edge)*z])
+    def gap(row):
+        return .25+.056*(1-smooth(.93,1.04,row[0]))+.27*smooth(1.264,1.397,row[0])
+    def ring(row):
+        a = gap(row) if open_shirt else 0
+        return [shape(row,t) for t in np.linspace(a,TAU-a,n,endpoint=open_shirt)]
+    if breton and not detail:
+        levels.insert(-1,chest[-2])
+    outer = [ring(row) for row in levels]
+    if breton:
+        mesh.patch(outer[-2:],TRIM,bones,.88,True)
+        outer = outer[:-1]
+    if jacket:
+        edge = 2 if detail else 1
+        mesh.patch(outer[:edge+1],TRIM,bones,.90,True)
+        outer = outer[edge:]
+    mesh.patch(outer,TOP,bones,lambda i,p:.98-.12*smooth(.107,.20,abs(p[0])),wrap=not open_shirt)
+    if open_shirt:
+        # Match the placket exactly at both endpoints. A broader panel
+        # pokes through the coarser facets at the waist in distant views.
+        mesh.patch([[shape(row,t*gap(row),-.008*(1-t*t))
+                     for t in np.linspace(-1,1,7 if detail else 4)]
+                    for row in levels],UNDER,bones)
+        if detail or mid:
+            mesh.profile([(1.389,0,0,.091,.077),(1.417,0,0,.080,.069),
+                          (1.435,0,0,.071,.061),(1.425,0,0,.062,.054)],
+                         TOP,bones,18 if detail else 10,opening=lambda y:.69)
+            for s in (-1,1):
+                def edge(row,offset,d):
+                    return shape(row,s*(gap(row)+offset),d)
+                mesh.patch([[edge(row,u,d) for u,d in [(-.01,-.013),(-.012,.003),(.112,.003)]]
+                            for row in levels[:-1]],TOP,bones,.85,reverse=s<0)
+                # A rolled edge tapers to the turned point at the neck.
+                leaf = np.array([
+                    [[88,1335,-124],[105,1321,-126],[119,1305,-121]],
+                    [[73,1364,-110],[109,1350,-109],[148,1346,-82]],
+                    [[65,1394,-83],[98,1389,-76],[136,1372,-45]],
+                    [[59,1418,-57],[84,1412,-44],[107,1396,-9]],
+                    [[65,1432,-31],[75,1433,-9],[82,1426,19]],
+                ])*(s*.001,.001,.001)
+                _turned_panel(mesh,leaf,s,2 if detail else 1,True)
+                if detail:
+                    for row in (hem[3],hem[4],chest[0],chest[2],chest[3]):
+                        if s<0:
+                            _stud(mesh,edge(row,.056,.005),.0062,METAL,bones,(s*.27,0,-1),7)
+                    pocket = [[shape(row,s*a,.007) for a in np.linspace(.48,.97,5)]
+                              for row in (chest[0],chest[1],chest[2])]
+                    mesh.patch(pocket,TOP,bones,.89,reverse=s<0)
+                    mesh.stroke(pocket[-1],[.0018]*5,TOP,bones,.65,4)
+        return
+    if jacket:
+        rim = [(1.39,0,0,.099,.080),(1.414,0,0,.087,.072),
+               (1.435,0,0,.077,.064),(1.438,0,0,.065,.054)]
+        mesh.profile(rim if detail else rim[::2],TRIM,bones,n)
+        if detail or mid:
+            mesh.patch([[shape(row,a,.003) for a in (-.021,.021)]
+                        for row in levels[:-1]],METAL,bones,.78)
+        if detail or mid:
+            for s in (-1,1):
+                welt = [[shape(row,s*(a+u),.006) for u in (-.048,.048)]
+                        for row,a in [(hem[4],1.015),(hem[5],.914),(hem[6],.817),(chest[0],.70)]]
+                mesh.patch(welt,TRIM,bones,.88,reverse=s<0)
 
 
 # Look indices shared with walker_batches.gd. Keep the existing route cuts
@@ -602,7 +750,12 @@ def bake_folds(mesh, hair=None):
     if hair is not None:
         # Named characters have a fixed cut. Include its shadow on the
         # temples, forehead and ears, without baking it onto swappable heads.
-        indices = np.concatenate((indices, len(vertices) + np.asarray(hair.index)))
+        # A clipped card is mostly empty. Only its solid underlayer may
+        # occlude the forehead and temples in this conservative bake.
+        hair_indices = np.asarray(hair.index).reshape(-1,3)
+        slot = (np.asarray(hair.uv)[:,0]*32).astype(int)
+        solid = hair_indices[slot[hair_indices[:,0]]!=27].flatten()
+        indices = np.concatenate((indices, len(vertices) + solid))
         vertices = np.vstack((vertices, hair.pos))
     points = (vertices - vertices.min(axis=0)) / step + 14
     volume = np.zeros(tuple(np.ceil(points.max(axis=0)).astype(int)+15), dtype=bool)
@@ -638,6 +791,19 @@ def bake_folds(mesh, hair=None):
     slots = (uv[:,0]*32).astype(int)
     uv[:,1] *= np.where(((slots>=3)&(slots<=6))|(slots==28), 1, np.clip(1-occlusion*.105,.38,1))
     mesh.uv = uv
+
+
+def _output(path, data):
+    # Godot watches these paths. A repeat bake should leave unmodified
+    # resources alone, including masks currently in use by the importer.
+    if not path.is_file() or path.read_bytes() != data:
+        path.write_bytes(data)
+
+
+def _png(image, filename, **options):
+    stream = io.BytesIO()
+    image.save(stream, format="PNG", **options)
+    _output(OUT.with_name(filename),stream.getvalue())
 
 
 def export(meshes):
@@ -688,7 +854,7 @@ def export(meshes):
     text=json.dumps(doc,separators=(",",":")).encode()
     text+=b" "*((-len(text))%4)
     OUT.parent.mkdir(exist_ok=True,parents=True)
-    OUT.write_bytes(struct.pack("<4sII",b"glTF",2,28+len(text)+len(data))+
+    _output(OUT,struct.pack("<4sII",b"glTF",2,28+len(text)+len(data))+
                     struct.pack("<I4s",len(text),b"JSON")+text+
                     struct.pack("<I4s",len(data),b"BIN\0")+data)
 
@@ -772,15 +938,26 @@ def apparel_prints():
                                     r=side*20*sin(PI*t)**.65
                                     pen.polygon([leaf(t),leaf(t+.16,r),leaf(t+.049)],fill=218)
                     else:
+                        # Two-tone botanical block print on the market blouse.
+                        # Repeated stems cross the edge of the swatch.
+                        def petal(cx,cy,a,length,width,tone):
+                            def pt(t,w):
+                                return point(cx+t*cos(a)-w*sin(a),cy+t*sin(a)+w*cos(a))
+                            ring = [pt(length*k,side*width*sin(PI*k)**.74)
+                                   for side in (-1,1) for k in (np.linspace(0,1,7) if side<0
+                                                                 else np.linspace(.92,.08,6))]
+                            pen.polygon(ring,fill=tone)
+                            pen.line([pt(1,0),pt(.88*length,.06*width)],fill=56,width=2)
                         for j in range(7):
-                            branch=(-1)**j
-                            tip=point(62*branch-j*3,j*23-38)
-                            pen.line([point(-j*4,j*23),tip],fill=236,width=3)
-                            for leaf in range(3):
-                                a=leaf*.84-1.6
-                                dx,dy=scale*branch*cos(a),scale*sin(a)
-                                pen.polygon([(tip[0]+k*dx-l*dy,tip[1]+k*dy+l*dx)
-                                             for k,l in [(0,0),(14,10),(38,0),(16,-9)]],fill=221)
+                            side = (-1)**j
+                            cx,cy = -j*4, j*23+4
+                            a = -.63 if side>0 else PI+.63
+                            petal(cx,cy,a,79-abs(j-3)*7,15,222)
+                        for cx,cy,r in [(0,-16,48),(73,66,34),(-92,124,39)]:
+                            for j in range(6):
+                                petal(cx,cy,j*TAU/6+.19,r,13 if r>40 else 10,244)
+                            px,py=point(cx,cy)
+                            pen.ellipse([px-7,py-7,px+7,py+7],fill=114,outline=255,width=2)
         # R = leaf print, G = cotton slubs, B = diagonal denim twill. Keep
         # the material channels opaque so the importer retains their RGB.
         rng = np.random.default_rng(42+tile)
@@ -790,24 +967,38 @@ def apparel_prints():
         noise = rng.normal(0, 13, (unit,unit))
         fibre = rng.normal(0, 8, (unit,1)) + rng.normal(0, 6, (1,unit))
         weave = np.cos((v+u)*TAU/8) * np.sin((u-v)*TAU/6.4)
-        cotton = dye(noise + fibre + 20*weave)
-        denim = dye(.7*noise + .55*fibre + 26*np.cos((u+2*v)*TAU/8))
+        if tile==0:
+            cotton = dye(noise + fibre + 20*weave)
+            denim = dye(.7*noise + .55*fibre + 26*np.cos((u+2*v)*TAU/8))
+        else:
+            # Low frequency mottling survives mip filtering; use G and B
+            # in the second swatch to break up worn cuffs, canvas and shoes.
+            def weather(n):
+                samples = rng.standard_normal((n,n))
+                q = np.arange(unit)*n/unit
+                i,j = q.astype(int),(q.astype(int)+1)%n
+                w = q-i
+                h = samples[:,i]*(1-w)+samples[:,j]*w
+                return h[i,:]*(1-w[:,None])+h[j,:]*w[:,None]
+            cotton = dye(21*weather(6)+13*weather(23)+8*weather(56)+.4*noise)
+            denim = dye(17*weather(11)+17*weather(37)+10*weather(110)+.6*noise)
         image.paste(Image.merge("RGB",(ink,cotton,denim)),(tile*unit,unit))
-    image.save(OUT.with_name("club_prints.png"),optimize=True)
+    _png(image,"club_prints.png",optimize=True)
 
 
-def portrait_detail():
-    """Linear masks shared by all faces. Coordinates in mm from the eye line.
+def _complexion(role, size, seed):
+    """Linear masks in mm from the eye line. A shared origin keeps the
+    freckles and creases attached to the rest mesh as the expression changes.
 
     R: pigment and cavity, G: flush, B: pores, A: height for skin normals.
     Pigment stays in the wardrobe, so each complexion keeps its own values.
     """
-    size = 512
+    age = {"crew":.59,"market":1.,"niko":.21,"bay":.07}.get(role,.0)
     y,x = np.indices((size,size),dtype=float)
     x = (x+.5)*200/size-100
     y = 80-(y+.5)*220/size
     a = abs(x)
-    rng = np.random.default_rng(312)
+    rng = np.random.default_rng(seed)
 
     def field(n):
         tile = Image.fromarray(rng.standard_normal((n,n)).astype("f"))
@@ -818,9 +1009,9 @@ def portrait_detail():
 
     # Orbit, inner canthus, eye bag and brow ridge.
     orbital = mound(35,4,22,12)
-    bag = -13+.010*(a-35)**2+.105*(a-35)
+    bag = -12.3-2.8*age+.010*(a-35)**2+.105*(a-35)+.5*np.sin(.18*x)
     shade = .86-.41*orbital-.12*mound(19,-1,6,6)
-    shade -= .14*mound(33,bag,16,1.9)
+    shade -= (.105+.115*age)*mound(33,bag,16,1.9)
     shade -= .08*mound(51,-5+.28*(a-49),7,1.1)
     shade += .07*mound(45,bag+3,18,3) + .049*mound(36,16,22,4)
     # Cheek plane, temples, underside of the nostril, philtrum and chin.
@@ -832,8 +1023,8 @@ def portrait_detail():
     # Soft return under the hairline and the fold that runs from the
     # side of the nose past the mouth. The corners follow the cheek lift.
     shade -= .24*mound(0,72+.10*a,53,10)
-    fold = 17 + .64*(-y-38) - .009*(y+45)**2
-    shade -= .10*mound(fold,-56,2.9,14) + .13*mound(31,-62,2.3,3.8)
+    fold = 18 + .67*(-y-38) - .009*(y+45)**2+age+.47*np.sin(.32*y)
+    shade -= (.08+.13*age)*mound(fold,-56,2.9,14+age*7) + .13*mound(31,-62,2.3,3.8)
     shade += .052*mound(fold+4,-50,3.8,13)
     shade += .037*mound(1,-89,20,10)
     shade += .012*field(20)+.012*field(82)+.014*field(280)
@@ -842,14 +1033,14 @@ def portrait_detail():
     roses += .052*field(26)+.032*field(64)
     # Irregular clusters rather than an evenly spaced grid.
     pores = .5+.083*field(512)+.047*field(196)
-    for i in range(360):
+    for i in range({"lea":470,"bay":220,"crew":185,"market":145,"niko":68,"courier":48}[role]):
         cx = rng.uniform(-68,68)
         cy = rng.normal(-17-.17*abs(cx), 7.3)
-        r = rng.uniform(.26,.94)
+        r = rng.uniform(.25,1.03) * (1+.31*age)
         u,v = round((cx+100)*size/200),round((80-cy)*size/220)
         patch = np.s_[v-6:v+7,u-6:u+7]
         spot = np.exp(-((x[patch]-cx)/r)**2-((y[patch]-cy)/(.82*r))**2)
-        shade[patch] -= spot*rng.uniform(.09,.36)
+        shade[patch] -= spot*rng.uniform(.08,.38)
         roses[patch] += spot*.14
     # Local relief between profile stations. Heights soften the planar
     # cheek into the lower eyelid, nose wing and philtrum under moving light.
@@ -864,28 +1055,79 @@ def portrait_detail():
     for j in range(3):
         track = -4-j*2 + (.33-j*.3)*(a-50) + .52*field(22)
         edge = mound(54,track,7.3,.57)
-        shade -= .11*edge
-        relief -= .076*edge
+        shade -= (.078+.17*age)*edge
+        relief -= (.068+.16*age)*edge
     shade -= .12*mound(37,lid,18,1.35) + .09*mound(24,-7,7,5)
     shade += .09*mound(40,lid-1.6,15,1.3) - .10*mound(36,9,21,6)
     shade -= .13*mound(19,-38,3,7) + .12*mound(32,-61,3,3)
     shade -= .065*mound(52,41,23,26)+.17*mound(62,-49,21,22)
     roses += .14*mound(23,-5,10,7)+.13*mound(46,8,14,12)
-    for _ in range(80):
+    # Sun exposure and glabella folds. Vary their spacing between faces,
+    # and keep the high-frequency relief soft enough for handheld cameras.
+    if age:
+        for i in range(3):
+            line = 33+8*i+.0018*x*x+1.12*np.sin(.12*x+seed+i*.3)+.33*field(41)
+            shade -= age*(.086*mound(14,line,30,1.)-.035*mound(15,line-2,33,1.4))
+            relief -= .13*age*mound(18,line,30,1.3)
+        shade -= age*(.13*mound(7+.15*(y-19),21,1.1,10)+.12*mound(34,-78,2,9))
+        shade -= age*.10*mound(32,bag-4.1,13,1.16)
+        relief -= age*.18*mound(fold,-60,2.8,20)
+        shade += .024*age*field(50)
+    if role in ("bay","niko","courier"):
+        # A cool five-o'clock shadow stops at the border of the lips.
+        beard = np.clip((-y-40+.40*(a-26))/22,0,1)*(1-mound(0,-62,33,13))
+        beard *= {"bay":.42,"niko":1.,"courier":.87}[role]
+        shade -= beard*(.15+.095*field(size))
+        roses *= 1.-.7*beard
+        pores += beard*.084*field(size)
+    if role=="lea":
+        shade -= .10*mound(44,6+.12*(a-40),17,4.2)
+        roses += .12*mound(48,-23,23,9)
+    for _ in range(100 if role in ("lea","crew","market") else 28):
         cx,cy = rng.uniform(-57,57),rng.uniform(23,65)
         u,v = round((cx+100)*size/200),round((80-cy)*size/220)
         patch = np.s_[v-6:v+7,u-6:u+7]
         spot = np.exp(-((x[patch]-cx)**2+(y[patch]-cy)**2)/rng.uniform(.09,.68))
         shade[patch] -= spot*rng.uniform(.09,.27)
     pack = np.stack((shade,roses,pores,relief),axis=2)
-    Image.fromarray(np.uint8(np.clip(pack*255,0,255))).save(OUT.with_name("portrait_detail.png"))
+    return np.uint8(np.clip(pack*255,1,255))
+
+
+def _iris():
+    # Use the remaining cell for the iris stroma. Interrupted radial
+    # fibres and the ring around the pupil are filtered by the same mips.
+    rng = np.random.default_rng(112)
+    y,x = (np.indices((256,256))+.5-128)/120.
+    r = np.hypot(x,y)
+    a = np.arctan2(y,x)
+    def radial(n, delta):
+        samples = rng.normal(0,1,n)
+        return np.interp((a+delta)*n/TAU,np.arange(n),samples,period=n)
+    warp = .012*np.sin(17*a+11*r)+.019*np.sin(4*a-4*r)
+    fibres = radial(243,warp)*.68+radial(123,.43*warp)*.51+radial(49,warp)*.44
+    ring = .53+.039*radial(46,warp)
+    corona = np.exp(-((r-ring)/.075)**2)
+    flecks = np.exp(-((r-.72-.04*fibres)/.11)**2)*np.clip(.4*radial(88,warp),0,1)
+    edge = np.clip((1.-r+.017*fibres)*5.25,0,1)
+    return np.uint8(np.clip(np.stack((.53+.21*fibres,corona,flecks,edge),axis=2)*255,1,255))
+
+
+def portrait_detail():
+    # Three 512px lead portraits, three 256px pedestrians and one iris.
+    atlas = np.empty((1024,1024,4),dtype=np.uint8)
+    for i,role in enumerate(("lea","bay","niko","crew","courier","market")):
+        n = 512 if i<3 else 256
+        x,y = [(0,0),(512,0),(0,512),(512,512),(768,512),(512,768)][i]
+        atlas[y:y+n,x:x+n] = _complexion(role,n,312+141*i)
+    atlas[768:,768:] = _iris()
+    _png(Image.fromarray(atlas),"portrait_detail.png")
 
 
 def strand_detail():
     """Linear strand colour, slope and gloss variation in a single lookup."""
     rng = np.random.default_rng(8149)
-    v,u = np.indices((192,512),dtype=float)
-    v /= 192
+    v,u = np.indices((256,512),dtype=float)
+    v /= 256
     u /= 512
     # Uneven groups of fibres with two independent comb directions.
     def fibres(width, sweep, phase):
@@ -899,8 +1141,25 @@ def strand_detail():
     light = .51+.089*clumps+.165*strands
     slope = .50+.30*np.gradient(.75*clumps+strands,axis=1)
     gloss = .50+.085*clumps+.19*fibres(98,.01,1.1)
-    atlas = np.stack([light,slope,gloss],axis=2)
-    Image.fromarray(np.uint8(np.clip(atlas*255,0,255))).save(OUT.with_name("strand_detail.png"))
+    # Four curved clumps in the spare alpha channel. Root and tip lengths
+    # vary by fibre, leaving openings in the outline without a blend pass.
+    coverage = np.zeros_like(u)+.005
+    for index,count in enumerate((33,24,17,12)):
+        lane = np.s_[:,index*128:(index+1)*128]
+        across = u[lane]*4-index
+        t = v[lane]
+        bend = (.012+.013*index)*np.sin(t*TAU+.4*index)
+        for j in range(count):
+            start = rng.uniform(-.375,.375)
+            end = .40*start + rng.uniform(-.23,.23)
+            length = rng.uniform(.55,.99)
+            track = .5+start+(end-start)*t+bend + rng.uniform(-.13,.13)*np.sin(PI*t)
+            track += .033*np.sin(t*rng.uniform(3.,7.)+rng.uniform(0,TAU))
+            width = rng.uniform(.011,.026)*np.sqrt(np.clip(1.-t/length,0,1))
+            ink = np.clip((width-np.abs(across-track))*112+.45,0,1)*np.clip(36*(length-t),0,1)
+            coverage[lane] = np.maximum(coverage[lane],ink)
+    atlas = np.stack([light,slope,gloss,coverage],axis=2)
+    _png(Image.fromarray(np.uint8(np.clip(atlas*255,0,255))),"strand_detail.png")
 
 
 if __name__=="__main__":

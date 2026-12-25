@@ -10,17 +10,33 @@ void vertex() {
 	rest_point = VERTEX;
 	surface = int(floor(UV.x*32.0));
 	identity = INSTANCE_CUSTOM.x;
-	pigment = texelFetch(wardrobe,ivec2(surface,int(identity+.5)),0).rgb * UV.y;
+	// Occlusion is baked in linear light. Compatibility multiplies
+	// palette colours in sRGB, so compensate before interpolation.
+	float shade = OUTPUT_IS_SRGB ? sqrt(UV.y) : UV.y;
+	pigment = texelFetch(wardrobe,ivec2(surface,int(identity+.5)),0).rgb * shade;
 	if (portrait && VERTEX.y > 1.445 && VERTEX.z < -.047 && int(floor(UV2.x*16.)) == 2) {
 		express_face(VERTEX,rest_point,surface,UV.y,INSTANCE_CUSTOM);
 		if (surface == 2 || surface == 26) {
 			// Rigidly skinned brows reserve the weight fractions for a
 			// UV along the arch. Reuse the rest varying for this surface.
 			rest_point.xy = clamp((fract(UV2*16.)-.02)/.96, vec2(0), vec2(1));
-			rest_point.z = 2.;
+			rest_point.z = VERTEX.y > 1.578 ? 2. : 3.;
 		}
 	}
+	vec3 local = VERTEX;
 	pose_walker(VERTEX,NORMAL,UV2,INSTANCE_CUSTOM);
+	if (design == 7 && portrait) {
+		// Project the view ray onto the curved glasses in head space.
+		// Reuse both UV interpolators after skinning. The lens tint and
+		// sky reflection ride on the opaque face, with no glass draw.
+		vec4 head = texelFetch(joint_poses, ivec2(4,int(INSTANCE_CUSTOM.y+.5)),0);
+		vec3 view = -(MODELVIEW_MATRIX * vec4(VERTEX,1.)).xyz;
+		vec3 ray = turn_quat(vec4(-head.xyz,head.w), normalize(view * mat3(MODELVIEW_MATRIX)));
+		vec3 eye = local-vec3(0.,1.578,0.);
+		float z = -.137+3.6*eye.x*eye.x-.11*eye.y;
+		UV = eye.xy+ray.xy*((eye.z-z)/max(.26,-ray.z));
+		UV2 = vec2(ray.x,ray.y);
+	}
 }
 
 float seam(float x, float half_width, float aa) {
@@ -97,7 +113,7 @@ void fragment() {
 			float pleat = seam(abs(p.x)-(.014+.07*max(0.0,1.31-y)),.0016,aa);
 			base *= 1.0-back*(.24*yoke+.17*pleat*smoothstep(.94,1.04,y));
 		} else if (!distant && design == 2) {
-			vec2 crest = (p.xy-vec2(.083,1.269))/.058;
+			vec2 crest = (p.xy-vec2(.083,1.269))*vec2(-1.,1.)/.058;
 			float letter = max(line_segment(crest,vec2(-.32,.46),vec2(-.36,-.45),.10,aa/.058),
 				line_segment(crest,vec2(-.38,-.46),vec2(.28,-.38),.10,aa/.058));
 			base = mix(base,trim,letter*front);
@@ -106,10 +122,10 @@ void fragment() {
 		} else if (!distant && (design == 5 || design == 9)) {
 			// A repeated pattern in rest space. Sample gradients before
 			// wrapping so a tile boundary doesn't pull a distant mip.
-			vec2 uv = vec2(p.x+.62*p.z, -p.y)*(design==5 ? 3.8 : 2.45);
+			vec2 uv = vec2(p.x+.62*p.z, -p.y)*(design==5 ? 3.15 : 2.45);
 			vec2 tile = vec2(design==5 ? 1.0 : 0.0,1.0);
 			float mask = textureGrad(club_prints,(tile+fract(uv))*.5,dFdx(uv)*.5,dFdy(uv)*.5).r;
-			base = mix(base,trim,mask*(design==5 ? .87 : .66));
+			base = mix(base,trim,mask*(design==5 ? .95 : .66));
 		} else if (design == 10 && back > .05) {
 			vec2 q = vec2(p.x,y-1.256);
 			float disk = 1.0-smoothstep(.078,.078+aa,length(q));
@@ -143,6 +159,9 @@ void fragment() {
 		base = mix(base,texelFetch(wardrobe,ivec2(22,int(identity+.5)),0).rgb,
 				mix(cream,.41,smoothstep(.003,.014,aa)));
 	} else if (portrait && (surface == 11 || surface == 12)) {
+		if (surface == 12 && (design == 6 || design == 7) && p.y < .16) {
+			base = texelFetch(wardrobe,ivec2(11,int(identity+.5)),0).rgb*vec3(1.19,1.18,1.13);
+		}
 		float seam_outer = seam(p.z-.023,.0019,aa)*smoothstep(.126,.157,side);
 		float rest_y = design == 1 ? .635 : .129;
 		float edge = seam(p.y-rest_y,.0016,aa);
@@ -151,26 +170,27 @@ void fragment() {
 		height = .0027*ripple*gathers+.0009*seam_outer;
 		base *= 1.0-.27*seam_outer-.15*edge+.059*ripple*gathers;
 	} else if (portrait && (surface == 2 || surface == 26) && p.z > 1.) {
-		float slant = (surface == 26 ? .025 : .1)*p.y;
-		float comb = 302.*(p.x-slant+.011*sin(29.*p.x+p.y));
-		float hairs = sin(comb)*(.5+.5*cos(.38*comb))*(1.-smoothstep(.47,3.,fwidth(comb)));
-		float edge = surface == 26 ? p.y : abs(p.y*2.-1.);
-		float fade = smoothstep(.50,1.05,edge+.38*hairs);
-		if (surface == 2) {
-			// The shortest hairs point up at the bridge of the nose.
-			fade = max(fade,1.-smoothstep(-.02,.16,p.x+.038*hairs));
-		}
+		bool beard = surface == 26;
+		bool brow = p.z < 2.5;
+		float slant = (beard ? .028 : (brow ? .165 : -.19))*p.y;
+		float comb = 276.*(p.x-slant+.008*sin(29.*p.x+p.y)+.02*slant*p.y);
+		float hairs = sin(comb)*(.64+.36*cos(.38*comb))*(1.-smoothstep(.42,3.,fwidth(comb)));
+		float edge = beard ? max(p.y,abs(2.*p.x-1.)) : abs(p.y*2.-1.);
+		float fade = smoothstep(.38,1.06,edge+.31*hairs);
+		if (!beard) fade = max(fade,1.-smoothstep(-.02,.18,p.x+.057*hairs));
 		vec3 complexion = texelFetch(wardrobe,ivec2(0,int(identity+.5)),0).rgb;
-		base = mix(base*(1.+.63*hairs),complexion,.025+.39*fade);
+		float opacity = brow ? .024+.44*fade : .047+.54*fade;
+		base = mix(base*(1.+.67*hairs),complexion*.78,opacity);
 		gloss = .76;
 	} else if (portrait && surface == 3) {
-		base = eye_color(p, base, texelFetch(wardrobe,ivec2(4,int(identity+.5)),0).rgb, reflection);
+		vec2 angle = clamp(NORMAL.xy-VIEW.xy, vec2(-.55), vec2(.55));
+		base = eye_color(p, base, texelFetch(wardrobe,ivec2(4,int(identity+.5)),0).rgb, angle, city_twilight, reflection);
 		gloss = .38;
 		reflectivity = .18;
 	} else if (skin > .5) {
 		gloss = .61;
 		if (portrait && p.y > 1.444 && p.z < -.045) {
-			vec2 uv = vec2(.5+p.x/.20,(1.658-p.y)/.22);
+			vec2 uv = complexion_uv(p.xy);
 			vec4 detail = texture(portrait_detail,uv);
 			float face = 1.-smoothstep(-.091,-.045,p.z);
 			float near = 1.-smoothstep(.0006,.0019,aa);
@@ -181,9 +201,9 @@ void fragment() {
 			height = (.00059*relief+.000058*grain)*face*near;
 			// Compatibility applies albedo modulation in sRGB space.
 			if (OUTPUT_IS_SRGB) {
-				amount *= .56;
-				grain *= .58;
-				detail.g *= .65;
+				amount *= .48;
+				grain *= .51;
+				detail.g *= .48;
 			}
 			base *= mix(vec3(1.),vec3(1.,.85,.78),detail.g*face);
 			// Keep the shadowed side of the nose warm, with a cooler
@@ -193,7 +213,7 @@ void fragment() {
 			gloss = .61-.087*centre+.21*grain;
 			reflectivity = .28;
 			if (surface == 28) {
-				base *= vec3(.79,.71,.67);
+				base *= OUTPUT_IS_SRGB ? vec3(.90,.86,.84) : vec3(.79,.71,.67);
 				gloss = .56;
 				height *= .4;
 			}
@@ -204,15 +224,20 @@ void fragment() {
 				gloss = surface == 29 ? .34 : .47;
 				reflectivity = .38;
 			}
-			if (surface == 0 && (design == 7 || design == 4)) {
-				float stubble = smoothstep(.021,.060,side)*(1.-smoothstep(1.49,1.55,p.y));
-				base *= 1.-stubble*(.22+.66*grain);
-			}
 		}
 	} else if (portrait && surface == 21 && p.y >= 2.) {
 		// Upper teeth only appear behind the lips at the peak of a greeting.
 		float teeth = smoothstep(2.23,2.52,p.y)*(1.-smoothstep(.22,.47,p.z));
 		base = mix(vec3(.058,.009,.009),vec3(.39,.30,.24),teeth);
+	} else if (portrait && surface == 21 && design == 6 && p.y > 1.20 && p.y < 1.38) {
+		gloss = .26;
+		reflectivity = .6;
+	} else if (portrait && surface == 21 && design == 5 && p.y > 1.51 && p.z < -.11) {
+		// The dark acetate shade has a broad sky reflection across its top.
+		float sky = smoothstep(1.569,1.586,p.y-.004*VIEW.y);
+		base *= vec3(.45,.51,.63);
+		base += vec3(.030,.042,.054)*sky*(1.-city_twilight);
+		gloss = .23;
 	} else if (surface == 16 || surface == 23 || surface == 31) {
 		gloss = .32;
 	} else if (surface < 7 || surface == 20) {
@@ -225,7 +250,7 @@ void fragment() {
 		vec2 weave=vec2(p.x+.61*p.z,p.y+.26*p.z)*1.95;
 		vec2 textile=textureGrad(club_prints,fract(weave)*.5+vec2(0.,.5),
 				dFdx(weave)*.5,dFdy(weave)*.5).gb;
-		float thread = (surface == 11 ? textile.y : textile.x)-.48;
+		float thread = (surface == 11 ? textile.y : textile.x)-(OUTPUT_IS_SRGB ? .718 : .48);
 		float grain = thread*(1.0-smoothstep(.002,.006,aa));
 		base *= 1.0+.80*grain;
 		gloss -= .19*grain;
@@ -234,6 +259,61 @@ void fragment() {
 			// Soft leather sleeves, lower sheen at the striped cuffs.
 			gloss = mix(gloss,.48+.21*grain,smoothstep(.94,.97,p.y));
 		}
+	}
+	if (portrait && ((cloth > .5 && p.y < 1.48) || surface == 13 || surface == 14)) {
+		// One additional filtered swatch provides wear at two scales.
+		// Preserve the dye around recesses, lift it on knees and cuffs.
+		vec2 worn = vec2(p.x+.72*p.z,p.y+.27*p.z)*2.65;
+		vec2 wear = textureGrad(club_prints,.5+.5*fract(worn),dFdx(worn)*.5,dFdy(worn)*.5).gb
+				-(OUTPUT_IS_SRGB ? .718 : .48);
+		float wash = .39*wear.x+.23*wear.y;
+		base *= 1.+wash;
+		if (surface == 11 || surface == 12) {
+			float knee = 1.-smoothstep(.0,.104,abs(p.y-.50+.034*wear.y));
+			float cuff = 1.-smoothstep(.03,.127,abs(p.y-(design == 3 ? .268 : .154)));
+			float denim = design == 7 || design == 9 ? .27 : 1.;
+			float fade = clamp(knee*front*.50+cuff*.37+.13*side,0.,1.)*denim;
+			if (OUTPUT_IS_SRGB) fade *= .54;
+			base *= 1.+fade*(.53+wear.y);
+			base += vec3(.026,.030,.037)*fade;
+			if (design == 3) {
+				float grit = max(0.,wear.y+.66*wear.x+.05)*(knee*front+cuff);
+				base = mix(base,vec3(.27,.166,.081),.58*grit);
+			}
+		} else if (surface == 8 || surface == 9) {
+			float shoulder = smoothstep(1.306,1.431,p.y);
+			float elbow = (1.-smoothstep(.0,.122,abs(p.y-1.122)))*smoothstep(.191,.25,side);
+			base *= 1.+(.16+wear.y*.34)*(shoulder+elbow);
+			if (design == 3) {
+				float dust = smoothstep(.01,.47,wear.x+.31*wear.y);
+				base *= 1.-dust*(.41-.34*smoothstep(.86,1.305,p.y));
+			}
+		} else if (p.y < .23) {
+			float toe = 1.-smoothstep(-.165,-.078,p.z);
+			float grime = clamp(.13+wear.y+.45*wear.x,0.,.75);
+			base = mix(base,vec3(.24,.17,.115),(.25+.51*toe)*grime);
+			gloss = clamp(gloss+.17*wear.x,.4,.9);
+		}
+	}
+	if (portrait && design == 5 && (surface == 17 || surface == 18 || surface == 10) && p.y < .61) {
+		// Crossed willow canes alternate over and under the horizontal braid.
+		vec2 q = vec2(p.z+.51*p.x,p.y)*vec2(113.,209.);
+		float braid = cos(TAU*q.y+.76*sin(PI*q.x))*.5 + .5*cos(PI*q.x)*sin(PI*q.y);
+		braid *= 1.-smoothstep(.0012,.0052,aa);
+		base *= 1.+.32*braid;
+		height = .00085*braid;
+		cloth = 1.;
+	}
+	if (portrait && design == 7 && (skin > .5 || surface == 2 || surface == 3 || surface == 5)) {
+		vec2 q = vec2((abs(UV.x)-.042)/.028,(UV.y-.001)/.017);
+		q.x -= .10*q.y;
+		float rim = length(q*q);
+		float lens = (1.-smoothstep(.76,1.,rim))*(1.-smoothstep(.57,.84,length(UV2)));
+		vec2 reflected = UV2 - vec2(5.8*UV.x,4.2*UV.y);
+		float skyline = smoothstep(-.10,.10,reflected.y-.24*reflected.x);
+		float streak = 1.-smoothstep(.0,.062,abs(reflected.x+.52*reflected.y-.35));
+		base *= mix(vec3(1.),vec3(.93,.90,.85),lens);
+		base += lens*vec3(.016,.026,.037)*(skyline+.39*streak)*(1.-.62*city_twilight);
 	}
 	if (portrait && (cloth > .5 || (skin > .5 && p.y > 1.444 && p.z < -.045))) {
 		vec3 dx = dFdx(VERTEX), dy = dFdy(VERTEX);

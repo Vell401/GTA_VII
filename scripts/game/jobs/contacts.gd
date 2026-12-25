@@ -105,6 +105,10 @@ class Contact extends Crowd:
 		var aim := Vector2(clampf(yaw, -.95, .95), clampf(pitch, -.3, .32)) * attention
 		_focus = _focus.lerp(aim, 1.-exp(-24.*delta))
 		_head = _head.lerp(_focus * .77, 1.-exp(-6.1*delta))
+		# The eyes catch the player first, then the neck, then the upper
+		# body. The shoulders keep settling as the hand comes back down.
+		var speaker := _people[0]
+		speaker.torso_turn = lerpf(speaker.torso_turn, .37*_head.x, 1.-exp(-3.9*delta))
 		_elapsed = delta
 		_frame += 1
 		begin_walkers(delta)
@@ -120,8 +124,9 @@ class Contact extends Crowd:
 		var weight := smoothstep(0, .38, _gesture) * (1.0 - smoothstep(1.02, GREETING, _gesture))
 		var lift := smoothstep(.015,.16,_gesture)*(1.-smoothstep(.22,.62,_gesture))
 		var nod := smoothstep(.15,.43,_gesture)*(1.-smoothstep(.43,.88,_gesture))
+		var exchange := 0. if _lea else smoothstep(.38,.57,_gesture)*(1.-smoothstep(.78,.97,_gesture))
 		var breath := sin(_time*1.14 + person.phase)
-		var pitch := _head.y + .012*breath + .043*lift - (.10 if _lea else .15)*nod
+		var pitch := _head.y + .012*breath + .043*lift - (.10 if _lea else .15)*nod - .069*exchange
 		var look := Quaternion(Vector3.UP, _head.x) * Quaternion(Vector3.RIGHT, pitch)
 		look *= Quaternion(Vector3.FORWARD, .023*breath + (.062 if _lea else -.045)*(_attention+weight))
 		_batches.blend_joint(2, HEAD_REST, _batches.posed_point(2, HEAD_REST), look, .50+.50*_attention)
@@ -142,15 +147,20 @@ class Contact extends Crowd:
 			_curl_angle = Vector2(_head.x,pitch)
 			_curl_speed = Vector2.ZERO
 		if person.close_up:
-			# Express gaze in head space. A nod shouldn't break eye contact.
+			# Niko checks the handoff briefly before meeting the player's
+			# eyes again. Lea keeps eye contact through the wave.
 			var offset := Vector2(_head.x-_focus.x, _focus.y-pitch)
+			offset = offset.lerp(Vector2(.071,-.22),exchange)
 			person.eyes = (person.eyes*(1.-.82*_attention) + offset).limit_length(.33)
-			person.smile = clampf(.13 + person.smile*.4 + (.34 if _lea else .21)*_attention + .48*weight, 0., 1.)
-			person.brow = .16*_attention + .69*lift - .16*nod + .11*breath
+			var pleased := smoothstep(.06,.32,_gesture)*(1.-smoothstep(.92,1.56,_gesture))
+			person.smile = clampf(.068 + person.smile*.58 + (.36 if _lea else .22)*_attention
+					+ .55*pleased - .11*exchange, 0., 1.)
+			person.brow = .13*_attention + .69*lift - .16*nod + .11*breath - .16*exchange
 			person.blink = maxf(person.blink, Walker.eyelids(_gesture - (.41 if _lea else .32)))
 			# Two short mouth beats timed to the acknowledgement, then rest.
-			person.jaw = .72*smoothstep(.15,.31,_gesture)*(1.-smoothstep(.31,.52,_gesture))
-			person.jaw += .38*smoothstep(.54,.65,_gesture)*(1.-smoothstep(.65,.9,_gesture))
+			var beat := _gesture * (1. if _lea else 1.22)
+			person.jaw = .76*smoothstep(.12,.31,beat)*(1.-smoothstep(.31,.52,beat))
+			person.jaw += (.44 if _lea else .26)*smoothstep(.54,.65,beat)*(1.-smoothstep(.65,.90,beat))
 		if weight == 0.0:
 			return
 		# Lea waves, Niko reaches to take the roll. Bend the elbow in the
@@ -159,8 +169,8 @@ class Contact extends Crowd:
 		var elbow := Vector3(.254, 1.123, .010)
 		var wrist := Vector3(.286, .880, -.025)
 		var start := _batches.posed_point(5, shoulder)
-		var wave := sin(13.0 * _gesture)
-		var target := Vector3(.358 + .042*wave, 1.533+.021*lift, -.223) if _lea else Vector3(.17, 1.21, -.43)
+		var wave := sin(13.0 * _gesture)*(.99-.40*smoothstep(.7,1.28,_gesture))
+		var target := Vector3(.398 + .038*wave, 1.533+.021*lift, -.223) if _lea else Vector3(.17, 1.21, -.43)
 		var hand := _batches.posed_point(6, wrist).lerp(target, weight)
 		hand.z -= .085 * weight * (1.-weight) * 4.
 		var raised := Vector3(.63, -.51, -.81) if _lea else Vector3(.33, -1, .12)

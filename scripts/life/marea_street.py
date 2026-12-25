@@ -69,6 +69,54 @@ _SHAPES = {
 }
 
 
+def _neckline(mesh, opening, detail, blend=False):
+    # Match the positions, weights and normals of the neck ring. Full
+    # resolution has six segments across its front, with an intermediate
+    # vertex per segment for the collarbone. Keep the join under the lapel.
+    neck = [(p,n) for p,n,uv in zip(mesh.pos,mesh.normal,mesh.uv)
+            if p[1]==1.412 and int(uv[0]*32)==m.SKIN]
+    span = detail+1
+    if not neck:
+        # Standalone garment build.
+        neck = [(np.array([.059*sin(a),1.412,-.053*cos(a)]),np.array([sin(a),0,-cos(a)]))
+                for a in np.linspace(0,tau,(8,12,18)[detail],endpoint=False)]
+    columns = []
+    for base,a in zip(opening,np.linspace(-span,span,len(opening))):
+        j = int(np.floor(a))
+        p,n = neck[j]
+        q,z = neck[j+1]
+        t = a-j
+        columns.append((base,p+(q-p)*t,m.norm(n+(z-n)*t)))
+    def inset(start, end, t):
+        p = end + (start-end)*(1.-t)**1.21
+        p[1] = start[1]+(end[1]-start[1])*t
+        return p
+    def bones(p):
+        return m.skin(m.CHEST,m.HEAD,m.smooth(1.405,1.503,p[1]))
+    start = len(mesh.pos)
+    rows = [[inset(a,b,t) for a,b,n in columns] for t in (0,.55,1)]
+    mesh.patch(rows,m.SKIN,bones,1 if not blend else .94)
+    for i,(_,_,normal) in enumerate(columns):
+        if blend:
+            base = start-len(columns)+i
+            mesh.normal[base] = mesh.normal[start+i] = m.norm(mesh.normal[base]+mesh.normal[start+i])
+        mesh.normal[i-len(columns)] = normal
+        j = i-2*len(columns)
+        mesh.normal[j] = m.norm(mesh.normal[j]+.67*normal)
+    # Continue the clavicle behind the folded collar. Without this short
+    # return an oblique view can see daylight between the flap and neck.
+    for sign in (-1,1):
+        side = 0 if sign<0 else len(columns)-1
+        seam = [row[side] for row in rows]
+        tucked = [(p[0]+sign*.052,p[1]-.014,p[2]+.025) for p in seam]
+        first = len(mesh.pos)
+        mesh.patch([[p,q] for p,q in zip(seam,tucked)],m.SKIN,bones,.78,reverse=sign<0)
+        for i in range(len(rows)):
+            edge = mesh.normal[start+i*len(columns)+side]
+            mesh.normal[first+i*2] = edge
+            mesh.normal[first+i*2+1] = m.norm(edge+.35*mesh.normal[first+i*2+1])
+
+
 def _jacket(mesh, role, detail):
     crew, courier = role == 'crew', role == 'courier'
     bones = _blouse_skin if role == 'market' else _torso_skin
@@ -103,16 +151,26 @@ def _jacket(mesh, role, detail):
 
     if crew:
         # Full coverall behind the open vest. Sleeve caps meet the denim yoke.
-        mesh.patch([[point(y, a, -.012) for a in np.linspace(0, tau, n//2, endpoint=False)]
+        mesh.patch([[point(y, a, -.012-.041*m.smooth(1.36,1.41,y)*max(0,cos(a))**2)
+                     for a in np.linspace(0, tau, n//2, endpoint=False)]
                     for y in levels], m.UNDER, _torso_skin, .95, wrap=True)
         # A pale crew-neck tee tucked behind the coverall collar.
-        mesh.patch([[point(y, t*w, -.004) for t in np.linspace(-1, 1, 9)]
-                    for y,w in [(1.317,.016), (1.359,.24), (1.392,.38), (1.426,.63)]],
-                   m.TAPE, _torso_skin, .88)
+        arc = np.linspace(-1,1,13 if detail else 5)
+        def tee(y, w, bend, lift=0):
+            return [point(y+t*t*bend,t*w,-.004+lift) for t in arc]
+        mesh.patch([tee(y,w,bend) for y,w,bend in [
+                (1.31,.016,0), (1.346,.27,.005), (1.377,.42,.006), (1.392,.63,.021)]],
+                   m.TAPE, _torso_skin, .84)
+        if detail:
+            mesh.patch([tee(1.38,.54,.021,.001),tee(1.391,.63,.021,.003),
+                        tee(1.394,.63,.021,-.005)], m.TAPE, _torso_skin, .68)
+        _neckline(mesh,tee(1.387,.63,.021,-.005),detail)
     elif not courier:
-        mesh.patch([[point(y, t*(gap(y)+.10), -.006) for t in np.linspace(-1, 1, 7)]
-                    for y in levels if y >= 1.206],
-                   m.SKIN, _torso_skin, .89)
+        chest = [[point(y,t*(gap(y)+.10),-.006) for t in np.linspace(-1,1,7)]
+                 for y in levels if 1.206 <= y < 1.38]
+        if len(chest)>1:
+            mesh.patch(chest,m.SKIN,_torso_skin,.94)
+        _neckline(mesh,chest[-1],detail,blend=len(chest)>1)
     mesh.patch([[point(y, a) for a in np.linspace(gap(y), tau-gap(y), n, endpoint=not courier)]
                 for y in levels], m.TOP, bones, wrap=courier)
     # Turned-in edge of the hem and close the neck ring into the neck.
@@ -140,6 +198,19 @@ def _jacket(mesh, role, detail):
                 [(1.313, .34, .011), (1.319, .44, .016), (1.332, .62, .018)]]
         flap = [[point(y, s*a, lift)+[0, .009, 0] for y, a, lift in row] for row in rows]
         mesh.patch(flap, shirt, _torso_skin, .82 if crew else 1, reverse=s > 0)
+        if not crew:
+            # Turn the inner placket back into the neck stand. The gap
+            # under the roll is visible when viewed over the shoulder.
+            inner = [row[0] for row in flap[:3]]
+            mesh.patch([[p,p+[.009*s,-.013,.018],p+[.026*s,-.021,.053]]
+                        for p in inner],shirt,_torso_skin,.53,reverse=s>0)
+        if detail == 2:
+            # The leaf folds back on itself. Close its silhouette at the
+            # free edge, where the underside shows as the shoulders roll.
+            rim = [row[0] for row in flap] + flap[-1][1:] + [row[-1] for row in flap[-2::-1]]
+            mesh.patch([rim,[p+[0,-.002,.0045] for p in rim]],shirt,_torso_skin,.54,reverse=s>0)
+            mesh.patch([[p+[0,-.002,.0045] for p in row] for row in flap],
+                       shirt,_torso_skin,.56,reverse=s<0)
         _seam(mesh, [row[-1] for row in flap] + flap[-1][-2::-1], .003, shirt, _torso_skin, .63)
         if crew:
             mesh.patch([[point(y, s*gap(y), v) for v in [-.016, .001]] for y in levels],
@@ -184,6 +255,7 @@ def _vest(mesh, point, gap, levels, detail):
                        m.TOP, _torso_skin, shade, reverse=s < 0)
         _stud(mesh, point(1.011, s*.78, .019), .0053, m.METAL, _torso_skin)
     if detail:
+        _work_gloves(mesh, detail)
         # Hand radio with a raised speaker, a talk key and a short whip aerial.
         mesh.profile([(1.209, .108, -.163, .023, .013), (1.216, .108, -.165, .032, .019),
                       (1.302, .108, -.154, .032, .022), (1.310, .108, -.154, .024, .015)],
@@ -197,6 +269,43 @@ def _vest(mesh, point, gap, levels, detail):
             for j in range(2):
                 _seam(mesh, [(-.108-j*.016, 1.195, -.169), (-.118-j*.016, 1.308, -.154)],
                       .007, [m.SHOE, BLACK][j], _torso_skin)
+
+
+def _work_gloves(mesh, detail):
+    """A pair of ochre work gloves hooked to the right hip.
+
+    The fingertips follow the thigh as it swings towards the chest.
+    """
+    def weight(p):
+        return m.skin(m.PELVIS,10,.72*(1-m.smooth(.765,.921,p[1])))
+    def at(x,y,h):
+        return np.array([.177+.81*x+.58*h+.11*(.91-y),y,-.126+.58*x-.81*h])
+    n = 8 if detail==2 else 5
+    for turn in ([0,1] if detail==2 else [1]):
+        def centre(y):
+            return (.044 if turn else -.34)*(.914-y)
+        def ring(y,r,d):
+            return [at(centre(y)+r*sin(t),y,.023*turn+d*cos(t))
+                    for t in np.linspace(0,tau,n,endpoint=False)]
+        palm = [(.798,.042,.013),(.844,.046,.017),(.880,.033,.015),(.927,.038,.010)]
+        if detail==1:
+            palm = [(.724,.019,.004),(.761,.044,.009)]+palm
+        mesh.patch([ring(*r) for r in palm],m.SHOE,weight,.93 if turn else .75,wrap=True)
+        if detail==1:
+            continue
+        for i in range(4):
+            x = (1.5-i)*.021
+            extent = (.066,.078,.073,.059)[i]
+            pts = [at(centre(.805-t*extent)+x*(1+.14*t),.805-t*extent,
+                      .023*turn+.008*sin(t*pi)) for t in (0.,.32,.81,1.)]
+            mesh.stroke(pts,[.012,.011,.010,.003],m.SHOE,weight,.86 if turn else .69,5)
+        mesh.stroke([at(centre(y)-x,y,.023*turn+.012) for x,y in
+                     [(.026,.858),(.042,.834),(.061,.807),(.064,.791)]],
+                    [.017,.015,.013,.004],m.SHOE,weight,.91,6)
+        mesh.patch([ring(.871,.037,.018),ring(.885,.036,.018)],LEATHER,weight,.86,wrap=True)
+    if detail==2:
+        _seam(mesh,[at(x,y,h) for x,y,h in [(-.008,.951,-.012),(-.012,.918,.042),
+              (0.,.907,.046),(.012,.919,.037),(.008,.952,-.013)]],.004,STEEL,weight)
 
 
 def _windbreaker(mesh, point, levels, detail):
@@ -218,6 +327,7 @@ def _windbreaker(mesh, point, levels, detail):
     mesh.profile([(1.341, 0, 0, .133, .116), (1.397, 0, .005, .116, .121),
                   (1.447, 0, .006, .107, .114), (1.441, 0, .005, .101, .107),
                   (1.389, 0, .004, .082, .087)], m.TRIM, _torso_skin, [8, 14, 22][detail],
+                 lambda p,a,i: (p[0],p[1]-.041*max(0,cos(a))**4+.007*sin(4*a),p[2]),
                  opening=lambda y: .07 + .22*m.smooth(1.35, 1.44, y))
     _seam(mesh, [point(y, 0, .005) for y in levels if y < 1.37] +
           [(0, 1.406, -.115)], .0048, BLACK, _torso_skin, facets=4)
@@ -230,6 +340,13 @@ def _windbreaker(mesh, point, levels, detail):
             _seam(mesh, [point(1.215 + .040*a, s*a, .005) for a in np.linspace(.02, 1.23, 9)],
                   .0018, m.TRIM, _torso_skin)
         _seam(mesh, [(.001, 1.345, -.133), (.012, 1.302, -.160)], .005, STEEL, _torso_skin)
+        if detail==2:
+            for s in (-1,1):
+                cord = [(s*.053,1.399,-.098),(s*.058,1.368,-.115),
+                        (s*.052,1.325,-.139),(s*.059,1.292+s*.011,-.153)]
+                _seam(mesh,cord,.0029,m.UNDER,_torso_skin,.78,4)
+                _seam(mesh,[cord[-1],np.asarray(cord[-1])+[s*.003,-.017,-.004]],.0033,
+                      STEEL,_torso_skin,.88,5)
 
 
 def _arm(mesh, role, s, detail):

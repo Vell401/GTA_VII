@@ -10,7 +10,7 @@ void vertex() {
 	rest_point = VERTEX;
 	surface = int(floor(UV.x*32.));
 	identity = INSTANCE_CUSTOM.x;
-	pigment = texelFetch(wardrobe,ivec2(surface,int(identity+.5)),0).rgb * UV.y;
+	pigment = texelFetch(wardrobe,ivec2(surface,int(identity+.5)),0).rgb * (OUTPUT_IS_SRGB ? sqrt(UV.y) : UV.y);
 	lock_uv = clamp((fract(UV2*16.)-.02)/.96, vec2(0), vec2(1));
 	pose_walker(VERTEX,NORMAL,UV2,INSTANCE_CUSTOM);
 	// The hair GLB is skinned in this shader. Rebuild a stable orthogonal
@@ -20,7 +20,7 @@ void vertex() {
 		vec4 head = texelFetch(joint_poses, ivec2(4,row),0);
 		TANGENT = turn_quat(head,TANGENT);
 		TANGENT = normalize(TANGENT-NORMAL*dot(NORMAL,TANGENT));
-		if (design == 7 && surface == 7 && rest_point.y < 1.63 && rest_point.z < -.042) {
+		if (design == 7 && (surface == 7 || surface == 27) && rest_point.y < 1.63 && rest_point.z < -.042) {
 			vec2 swing = vec2(texelFetch(joint_poses,ivec2(3,row),0).a,
 					texelFetch(joint_poses,ivec2(5,row),0).a) - 1.;
 			float tip = 1.-smoothstep(1.47,1.63,rest_point.y);
@@ -42,7 +42,18 @@ void fragment() {
 	if (hair) {
 		bool scalp = surface == 26;
 		vec2 uv = lock_uv * (scalp ? vec2(5.4,1.4) : vec2(.43,1.));
-		vec3 sample_lock = texture(strand_detail,uv).rgb - vec3(.5);
+		if (surface == 27) {
+			// Break up the silhouette in the same opaque hair draw.
+			float lane = mod(float(design),4.);
+			uv = vec2((lane+.018+.964*lock_uv.x)*.25,.012+.976*lock_uv.y);
+		}
+		vec4 fibres = texture(strand_detail,uv);
+		if (surface == 27) {
+			float threshold = .53-.14*smoothstep(.7,3.2,-VERTEX.z);
+			if (fibres.a < threshold) discard;
+			hue *= .82+.21*fibres.a;
+		}
+		vec3 sample_lock = fibres.rgb-vec3(.5);
 		// The elongated reflection runs across the fibres. Named cuts
 		// carry a continuous strand axis across the bends and UV seams.
 		vec3 across = BINORMAL;
@@ -75,9 +86,20 @@ void fragment() {
 		float shine = 1.-smoothstep(.02,.43,abs(alignment+.085+.12*satin));
 		float glaze = shine*max(0.,dot(band,strand))*max(0.,.75+1.6*satin);
 		bounce = (vec3(.014,.012,.011)+hue*.26)*glaze*(1.-.84*city_twilight);
+	} else if (design == 4 && surface == 21 && p.z < -.120) {
+		// Inset harbour insignia: two rising waves below the breakwater.
+		vec2 q = vec2(p.x/.017,(p.y-1.657)/.011);
+		vec2 aa = fwidth(q)*.65;
+		float y = q.y + .17*sin(4.5*q.x);
+		float mark = 1.-smoothstep(.085,.085+aa.y,abs(abs(y+.16)-.24));
+		mark *= 1.-smoothstep(.63,.63+aa.x,abs(q.x));
+		hue = mix(vec3(.019,.046,.069),vec3(.96,.81,.47),mark);
+	} else if (surface == 19) {
+		float band = 1.-smoothstep(.002,.003+fwidth(p.y),abs(p.y-1.648));
+		hue *= 1.-.4*band*smoothstep(.065,.092,abs(p.x));
 	}
 	ALBEDO = hue;
-	ROUGHNESS = surface == 23 ? .28 : (hair ? .55-.24*satin : .56);
+	ROUGHNESS = surface == 23 ? .28 : (hair ? .55-.24*satin : .41);
 	METALLIC = surface == 23 ? .72 : 0.;
 	SPECULAR = hair ? .21+.17*satin : .43;
 	RIM = hair ? .08 : 0.;

@@ -137,6 +137,14 @@ func _locomotion() -> void:
 		_key(KEY_SHIFT, run)
 		await _ticks(27)
 		var stance := Player.Avatar.RUN_STANCE if run else Player.Avatar.Crowd.STANCE
+		var stride := Player.Avatar.RUN_STRIDE if run else Player.Avatar.Crowd.STRIDE
+		var du := .0001
+		for u in [0., 1.-du]:
+			var a := Player.Avatar._swing_path(u, stride, stance, float(run))
+			var b := Player.Avatar._swing_path(u+du, stride, stance, float(run))
+			var tangent := (b-a) / (du*(1.-stance))
+			_expect(tangent.distance_to(Vector2(stride, 0.)) < .012,
+					"Swing must meet the sole's ground velocity at both ends")
 		var last := Vector3.ZERO
 		var prev := 2
 		var slip := 0.0

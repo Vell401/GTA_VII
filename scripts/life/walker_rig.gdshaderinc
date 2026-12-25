@@ -27,21 +27,27 @@ vec3 far_pitch(vec3 value, vec2 turn) {
 }
 
 void far_leg(int joint, vec3 p, vec3 n, float phase, float moving, bool sitting,
-		vec3 hips, out vec3 posed, out vec3 normal) {
+		vec3 hips, float lead, float support, out vec3 posed, out vec3 normal) {
 	bool right = joint >= 10;
 	int part = right ? joint-10 : joint-7;
 	float side = right ? 1.0 : -1.0;
 	float t = fract(phase/TAU + (right ? .5 : 0.0));
 	float swing = clamp((t-.62)/.38, 0.0, 1.0);
-	float arc = 4.0*swing*(1.0-swing);
-	float travel = t < .62 ? 1.16*t-.3596 : .3596-.7192*smoothstep(0.0,1.0,swing);
+	// Match WALK_STRIDES and _footfall, including the two seam tangents.
+	float stride = design == 4 ? 1.19 : design == 5 ? 1.02 : design == 3 ? 1.09 :
+			design == 2 ? 1.18 : design == 1 ? 1.11 : 1.16;
+	float arc = swing*(1.0-swing);
+	float travel = t-.31-smoothstep(0.0,1.0,swing);
+	float lift = 1.20*arc*arc*(1.27-.54*swing)*stride/1.16;
+	lift += .14*(1.0-moving)*max(0.0, -side*support);
 	float roll = .25*(1.0-smoothstep(0.0,.1426,t)) - .53*smoothstep(.4154,.62,t)
 			+ .78*smoothstep(0.0,.88,swing);
 	roll *= moving;
 	vec2 turn = vec2(cos(roll), sin(roll));
 	float contact = roll > 0.0 ? .09 : -.17;
-	vec3 ankle = vec3(side*(.115-.034*moving), .105+.077*arc*moving,
-			.018 + travel*moving + side*.056*(1.0-moving) - (sitting ? .365 : 0.0));
+	float width = .115-.034*moving + (design == 3 ? .011 : design == 4 ? -.009 : 0.);
+	vec3 ankle = vec3(side*width, .105+lift*moving,
+			.018 + stride*travel*moving + side*.056*(1.0-moving)*lead - (sitting ? .365 : 0.0));
 	ankle.y += max(0.0, contact*turn.y - .10*(1.0-turn.x));
 	ankle.z += .10*turn.y + contact*(1.0-turn.x);
 	vec3 pivot = vec3(side*.090,.105,.018);
@@ -77,11 +83,13 @@ void far_joint(int joint, vec3 p, vec3 n, float phase, float gait, out vec3 pose
 	int activity = int(max(0.0,-gait)) % 8;
 	float moving = max(gait, 0.0);
 	float sn = sin(phase), cs = cos(phase);
-	float sway = (.22*cs-.976*sn)*moving;
-	float reach = (.96*cs+.28*sn)*moving;
-	float bounce = (.958*(cs*cs-sn*sn)+.572*cs*sn)*moving;
+	float support = .22*cs-.976*sn;
+	float sway = support*moving;
+	float lead = .96*cs+.28*sn;
+	float reach = lead*moving;
+	float bounce = (.892*(cs*cs-sn*sn)+.906*cs*sn)*moving;
 	float settle = moving < 1.0 ? (1.0-moving)*sin(.59*TIME + phase) : 0.0;
-	vec3 shift = vec3(.028*sway+.034*settle, -.009-.016*moving-.019*bounce, 0.0);
+	vec3 shift = vec3(.029*sway+.034*settle, -.009-.019*moving-.017*bounce, -.016*moving);
 	if (sitting) {
 		shift.y = -.428;
 		shift.x *= .26;
@@ -89,7 +97,7 @@ void far_joint(int joint, vec3 p, vec3 n, float phase, float gait, out vec3 pose
 	if (joint >= 7 && joint < 13) {
 		float side = joint >= 10 ? 1.0 : -1.0;
 		vec3 hip = vec3(side*.090,.906+side*.0036*sway,.006+side*.008*reach) + shift;
-		far_leg(joint,p,n,phase,moving,sitting,hip,posed,normal);
+		far_leg(joint,p,n,phase,moving,sitting,hip,activity != 0 ? 1.0 : clamp(2.2*lead,-1.0,1.0),support,posed,normal);
 		return;
 	}
 	// The angles at the hips and shoulders stay small. Apply their linear
@@ -110,11 +118,13 @@ void far_joint(int joint, vec3 p, vec3 n, float phase, float gait, out vec3 pose
 		float fore = sitting ? .98 : .22-.27*wave+.09*side*sn*moving;
 		bool on_strap = right && design == 4 && activity == 0;
 		if (design == 5 && !right) {
-			upper = -.05-.097*wave;
-			fore = -.035-.068*wave;
+			upper = -.076-.121*wave;
+			fore = -.061-.044*wave+.009*sn*moving;
 		} else if (on_strap) {
 			upper = .02;
 			fore = 1.79;
+		} else if (design == 4) {
+			fore += .227;
 		} else if ((right && activity != 0) || activity == 4) {
 			float gesture = .5+.5*sin(TIME+phase);
 			upper = activity == 4 ? .98 : .15+.23*gesture;
