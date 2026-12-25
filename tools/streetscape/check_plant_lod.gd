@@ -61,6 +61,11 @@ func _template(kind: String, variant: int) -> void:
 		var mat := mesh.surface_get_material(i) as ShaderMaterial
 		var levels: Array = surfaces[i].get("lods", [])
 		if not mat:
+			if kind == "agave":
+				_check(_rim(mesh, i, levels, [0, 26, 37, 74, 85, 121], 144, 24),
+						label + " retain blade bases, edges and tips")
+			elif kind == "shrub":
+				_check(_blooms(mesh, i, levels), label + " retain all stems and coloured whorls")
 			continue
 		if mat.shader == Street.BARK_SHADER:
 			wood = wood or not levels.is_empty()
@@ -69,13 +74,16 @@ func _template(kind: String, variant: int) -> void:
 		elif mat.shader == Street.LEAF_SHADER:
 			var atlas: Texture2D = mat.get_shader_parameter("canopy")
 			_check(atlas in Street.ATLAS.values(), label + " retain the foliage mask")
-			if atlas != Street.ATLAS.palm_cards:
+			if atlas == Street.ATLAS.palm_cards:
+				_check(_rim(mesh, i, levels, [0, 2, 8, 13, 17, 23], 24, 12),
+						label + " retain both frond wings and the spine")
+			else:
 				_check(_rim(mesh, i, levels, [0, 1, 4, 7]), label + " retain all four corners of each leaf card")
 	if kind in ["tree", "palm", "pine"]:
 		_check(wood, label + " an independent wood LOD")
 
 
-func _rim(mesh: ArrayMesh, surface: int, levels: Array, corners: Array) -> bool:
+func _rim(mesh: ArrayMesh, surface: int, levels: Array, corners: Array, near_size := 12, far_size := 6) -> bool:
 	if levels.size() != 2 or levels[0] <= 0.0:
 		return false
 	var arrays := mesh.surface_get_arrays(surface)
@@ -84,18 +92,41 @@ func _rim(mesh: ArrayMesh, surface: int, levels: Array, corners: Array) -> bool:
 	var data: PackedByteArray = levels[1]
 	var stride := RenderingServer.mesh_surface_get_format_index_stride(
 			mesh.surface_get_format(surface), vertices.size())
-	if data.size() * 2 != full.size() * stride:
+	if full.size() % near_size or data.size() * near_size != full.size() * stride * far_size:
 		return false
-	for i in range(0, full.size(), 12):
+	for i in range(0, full.size(), near_size):
 		var rim := PackedVector3Array()
-		for j in 6:
-			var offset := (i / 2 + j) * stride
+		for j in far_size:
+			var offset := (i / near_size * far_size + j) * stride
 			var index := data.decode_u16(offset) if stride == 2 else data.decode_u32(offset)
 			if index >= vertices.size():
 				return false
 			rim.append(vertices[index])
 		for corner: int in corners:
 			if not rim.has(vertices[full[i + corner]]):
+				return false
+	return true
+
+
+func _blooms(mesh: ArrayMesh, surface: int, levels: Array) -> bool:
+	if levels.size() != 2 or levels[0] <= 0.0:
+		return false
+	var arrays := mesh.surface_get_arrays(surface)
+	var full: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var data: PackedByteArray = levels[1]
+	var stride := RenderingServer.mesh_surface_get_format_index_stride(
+			mesh.surface_get_format(surface), vertices.size())
+	# Each of the 20 stems has four separate whorls on the same painted surface.
+	if data.size() != 100 * 24 * stride or full.size() != 20 * 48 + 80 * 60:
+		return false
+	for part in 100:
+		var start := part * 48 if part < 20 else 20 * 48 + (part - 20) * 60
+		var original := full.slice(start, start + (48 if part < 20 else 60))
+		for j in 24:
+			var offset := (part * 24 + j) * stride
+			var index := data.decode_u16(offset) if stride == 2 else data.decode_u32(offset)
+			if not original.has(index):
 				return false
 	return true
 

@@ -56,21 +56,22 @@ class Promenade extends Crowd:
 		var radius_sq := radius * radius
 		var center := Vector2(eye.x, eye.z)
 		var distant := _batches.distant
-		# The editor advances its walkers here, including those off screen.
+		# After a prepared step, only visible walkers still need a pace for the animation.
+		var advance_here := not _controlled and prepared_frame != _frame and step_time > 0.0
 		var filter := _controlled and walkers.size() >= 128 and not route_bounds.is_empty()
 		if filter:
 			_select_routes(center, radius)
 		for i in (_candidates.size() if filter else walkers.size()):
 			var actor := walkers[_candidates[i] if filter else i]
 			var pace := 1.0
-			if not _controlled:
+			if advance_here:
 				pace = pace_at(actor, _time)
-				if prepared_frame != _frame and step_time > 0.0 and pace > 0.0:
+				if pace > 0.0:
 					actor.advance(step_time * pace, 0, NO_NEIGHBOURS)
 			var at := actor.at
 			if Vector2(at.x, at.z).distance_squared_to(center) > radius_sq:
 				continue
-			if _controlled:
+			if not advance_here:
 				pace = pace_at(actor, _time)
 			var heading := actor.walk_heading() if _controlled else actor.forward
 			if actor.finished:

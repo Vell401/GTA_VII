@@ -66,6 +66,10 @@ func _run() -> void:
 			_at(242, -138), _at(185, -138), _at(185, -107)])
 	_return_trip("Shops", [_at(140, -6.1), _at(174, -5.95), _at(206, -6.4),
 			_at(236, -6.2), _at(265, -6.4), _at(303, -6.8)])
+	_return_trip("Bayglass bouquets", [_at(81.0, -5.2), _at(83.4, -7.05), _at(86.42, -7.14), _at(86.42, -8.13)])
+	_return_trip("Paper Nautilus cart", [_at(103, -6.05), _at(105.4, -7.1), _at(107.3, -9.48), _at(108, -12)])
+	_return_trip("Reading gallery", [_at(193, -7.0), _at(190, -8.35), _at(188.55, -11.42)])
+	_return_trip("Coffee counter", [_at(238, -6.17), _at(244.5, -7.11), _at(246.4, -7.1), _at(248.2, -9.5), _at(248.2, -16.3)])
 	print("ISLAND_WALKS ", paths, " pedestrian paths ", doc.presentation.walkers.size())
 	_scan(doc.presentation.walkers)
 	_check(game.select_vehicle("juniper") and game.player.vehicle != null
@@ -184,8 +188,11 @@ func _occidente() -> void:
 func _neighborhoods(plan: Doc) -> void:
 	# XZ polylines start at the outer sidewalk, or at a Rivet stair landing.
 	# In the latter case test the complete trip from both platforms.
-	var routes: Array = JSON.parse_string(FileAccess.get_file_as_string(
+	var routes: Variant = JSON.parse_string(FileAccess.get_file_as_string(
 			"res://locations/luma_bay/checks/neighborhoods.json"))
+	if not routes is Array or routes.is_empty():
+		_check(false, "Missing neighborhood walks")
+		return
 	var rivet := plan.node_for("road", 892)
 	for route: Dictionary in routes:
 		var walk := PackedVector3Array()

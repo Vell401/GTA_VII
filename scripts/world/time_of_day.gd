@@ -38,19 +38,19 @@ static func apply(minutes: int, environment: Environment, light: DirectionalLigh
 	sky.set_shader_parameter("twilight", dusk)
 	sky.set_shader_parameter("night", night)
 	# Keep the shaded side of an arcade blue even as the sun warms the horizon.
-	var sky_fill := (.56 if forward_plus else .40) + .04 * low_sun
-	var daylight := (1.98 if forward_plus else .69) * (1.0 + .38 * low_sun + .05 * noon)
+	var sky_fill := (.56 if forward_plus else .40) - .025 * low_sun
+	var daylight := (1.98 if forward_plus else .69) * (1.0 + .53 * low_sun + .05 * noon)
 	var exposure := .90 if forward_plus else .83
 	environment.ambient_light_color = Color("#ceddfa").lerp(Color("#abbde4"), dusk)
 	environment.ambient_light_sky_contribution = lerpf(.45, .32, dusk)
 	environment.ambient_light_energy = lerpf(sky_fill, .32, dusk) - .07 * night
 	environment.tonemap_exposure = lerpf(exposure, .98, dusk)
-	environment.glow_intensity = lerpf(.26, .52, dusk)
-	environment.glow_hdr_threshold = lerpf(1.50, .85, dusk)
+	environment.glow_intensity = lerpf(.28 + .095 * low_sun, .54, dusk)
+	environment.glow_hdr_threshold = lerpf(1.50 - .31 * low_sun, .85, dusk)
 	# Below the horizon the directional light becomes a soft cool fill from above.
 	var source := Vector3(sun.x, absf(sun.y), sun.z)
 	light.look_at_from_position(source * 120.0, Vector3.ZERO)
-	var warm := Color("#ffa464").lerp(Color("#ffddb0"), smoothstep(.04, .56, sun.y))
+	var warm := Color("#ffa155").lerp(Color("#ffe2b5"), smoothstep(.04, .56, sun.y))
 	light.light_color = warm.lerp(Color("#fff1da"), noon).lerp(Color("#9cb1e4"), dusk)
 	var moonlight := (.13 if forward_plus else .105) * (1.0 - .38 * night)
 	# Direct light stays strong on vertical surfaces until the sun enters

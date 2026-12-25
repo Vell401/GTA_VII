@@ -3,6 +3,7 @@ extends RefCounted
 ## Generated from the street furniture GLBs by tools/streetscape/bake.py.
 const MODELS := {
 	"aster_wayfinder": {"title": "Пешеходный указатель Aster", "category": "Транспорт и навигация", "collision_boxes": 6},
+	"bayglass_flower_stand": {"title": "Стойка с букетами Bayglass", "category": "Уличная торговля", "collision_boxes": 5},
 	"bayline_chainlink_fence": {"title": "Сетчатая ограда Bayline", "category": "Ограждения и озеленение", "snap_x": 2.88, "collision_boxes": 6},
 	"bayview_mailbox": {"title": "Почтовый ящик Bayview", "category": "Чистота и сервис", "collision_boxes": 9},
 	"breakwater_lifebuoy": {"title": "Спасательный пост Breakwater", "category": "Чистота и сервис", "collision_boxes": 21},
@@ -25,11 +26,13 @@ const MODELS := {
 	"mission_recycling_bin": {"title": "Урна для раздельного сбора Mission", "category": "Чистота и сервис", "collision_boxes": 9},
 	"mission_signal_cabinet": {"title": "Шкаф управления перекрёстком Mission", "category": "Освещение и сети", "collision_boxes": 5},
 	"montara_picket_fence": {"title": "Деревянная ограда Montara", "category": "Ограждения и озеленение", "snap_x": 2.4, "collision_boxes": 9},
+	"nautilus_book_cart": {"title": "Книжная тележка Paper Nautilus", "category": "Уличная торговля", "collision_boxes": 10},
 	"ocean_bus_shelter": {"title": "Остановка Ocean Line", "category": "Транспорт и навигация", "collision_boxes": 20},
 	"ocean_ticket_kiosk": {"title": "Билетный автомат Ocean Line", "category": "Транспорт и навигация", "collision_boxes": 15},
 	"pacific_mast_signal": {"title": "Автомобильный светофор Pacific", "category": "Дорога и парковка", "collision_boxes": 5},
 	"palisade_bench": {"title": "Скамья Palisade", "category": "Скамьи и отдых", "collision_boxes": 9},
 	"paloma_civic_fountain": {"title": "Фонтан Paloma", "category": "Скамьи и отдых", "collision_boxes": 44},
+	"paloma_coffee_cart": {"title": "Кофейная тележка Paloma", "category": "Уличная торговля", "collision_boxes": 17},
 	"paloma_newsbox": {"title": "Газетный автомат Paloma Press", "category": "Чистота и сервис", "collision_boxes": 13},
 	"paloma_tree_grate": {"title": "Приствольная решётка Paloma", "category": "Ограждения и озеленение", "collision_boxes": 8},
 	"paseo_refill": {"title": "Питьевой фонтанчик Paseo", "category": "Чистота и сервис", "collision_boxes": 15},

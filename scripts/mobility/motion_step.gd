@@ -18,6 +18,50 @@ class Grid:
 	var readers: Dictionary[Vector2i, Array] = {}
 	var queries: Array[Rect2i] = []
 
+	# The live worker owns a fixed, numbered fleet. Keep the ordered
+	# occupants of its cells and the candidates for each recorded query.
+	var _keys: Array[Vector2i] = []
+	var _present := PackedByteArray()
+	var _candidates: Array[Array] = []
+
+	func prepare_routes(count: int) -> void:
+		queries.resize(count)
+		_keys.resize(count)
+		_present.resize(count)
+		_candidates.resize(count)
+
+	func _invalidate(key: Vector2i) -> void:
+		for i: int in readers.get(key, NO_NEIGHBOURS):
+			_candidates[i].clear()
+
+	func refresh_routes(routes: Array[Actor]) -> void:
+		for actor in routes:
+			var i := actor.number
+			var key := cell(actor.at)
+			if _present[i]:
+				if actor.active and _keys[i] == key:
+					continue
+				var old := _keys[i]
+				cells[old].erase(actor)
+				if cells[old].is_empty():
+					cells.erase(old)
+				_invalidate(old)
+			elif not actor.active:
+				continue
+			_present[i] = int(actor.active)
+			if actor.active:
+				_keys[i] = key
+				if cells.has(key):
+					var row := cells[key]
+					# Match a full rebuild in route order, even after a lane change.
+					var slot := row.size()
+					while slot > 0 and row[slot - 1].number > i:
+						slot -= 1
+					row.insert(slot, actor)
+				else:
+					cells[key] = [actor]
+				_invalidate(key)
+
 	static func cell(at: Vector3) -> Vector2i:
 		return Vector2i(floori(at.x / CELL), floori(at.z / CELL))
 
@@ -48,6 +92,7 @@ class Grid:
 				if members.is_empty():
 					readers.erase(key)
 		queries[index] = area
+		_candidates[index].clear()
 		for x in range(area.position.x, area.end.x):
 			for z in range(area.position.y, area.end.y):
 				var key := Vector2i(x, z)
@@ -64,7 +109,23 @@ class Grid:
 		var high := cell(center + Vector3.ONE * radius)
 		var radius_sq := radius * radius
 		if record:
-			set_query(actor.number, Rect2i(low, high - low + Vector2i.ONE))
+			var i := actor.number
+			var area := Rect2i(low, high - low + Vector2i.ONE)
+			if area != queries[i]:
+				set_query(i, area)
+			var members := _candidates[i]
+			if members.is_empty():
+				for x in range(low.x, high.x + 1):
+					for z in range(low.y, high.y + 1):
+						var key := Vector2i(x, z)
+						if cells.has(key):
+							members.append_array(cells[key])
+			# Only membership is cached. Earlier participants can move
+			# inside the same cell before this route is evaluated.
+			for other: Actor in members:
+				if other != actor and other.at.distance_squared_to(center) <= radius_sq:
+					near.append(other)
+			return
 		for x in range(low.x, high.x + 1):
 			for z in range(low.y, high.y + 1):
 				var key := Vector2i(x, z)
@@ -129,7 +190,7 @@ static func _clone(a: Actor) -> Actor:
 func _init(routes: Array[Actor], parked: Array[Actor], live := false) -> void:
 	_live = live
 	if live:
-		_grid.queries.resize(routes.size())
+		_grid.prepare_routes(routes.size())
 	_replay.resize(routes.size())
 	_origins.resize(routes.size())
 	for actor in routes:
@@ -222,13 +283,16 @@ func schedule(routes: Array[Actor], crowd: Promenade, delta: float, msec: int, f
 func _run() -> void:
 	if _cancel.try_wait():
 		return
-	_grid.cells.clear()
 	_replay.fill(0)
-	for obstacle in _parked:
-		_grid.insert(obstacle)
-	for actor in _routes:
-		if actor.active:
-			_grid.insert(actor)
+	if _live:
+		_grid.refresh_routes(_routes)
+	else:
+		_grid.cells.clear()
+		for obstacle in _parked:
+			_grid.insert(obstacle)
+		for actor in _routes:
+			if actor.active:
+				_grid.insert(actor)
 	for actor in _routes:
 		if actor.number % CANCEL_INTERVAL == 0 and _cancel.try_wait():
 			return

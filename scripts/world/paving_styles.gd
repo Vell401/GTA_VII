@@ -11,15 +11,17 @@ const STYLES := {
 		"name": "Тротуарный бетон", "color": Color("#c3b39a"),
 		"finish": {
 			"albedo_map": Surfaces.QUAY_CONCRETE, "normal_map": Surfaces.QUAY_CONCRETE_NORMAL,
-			"tile_metres": 3.2, "roughness": .89, "normal_strength": .28,
+			"tile_metres": 3.2, "roughness": .87, "normal_strength": .35,
 			"slab_metres": Vector2(4.0, 2.0), "half_joint": Vector2(.014, .01),
+			"slab_variation": .11,
 		},
 	},
 	"brick": {
 		"name": "Тёплый клинкер", "color": Color("#c58d72"),
 		"finish": {
 			"albedo_map": Surfaces.PAVING, "normal_map": Surfaces.PAVING_NORMAL,
-			"tile_metres": 2.04, "roughness": .91, "normal_strength": .55, "contrast": 2.1,
+			"tile_metres": 2.04, "roughness": .82, "normal_strength": .76, "contrast": 2.1,
+			"herringbone": true, "slab_variation": .34,
 		},
 	},
 	"stone": {
@@ -27,9 +29,9 @@ const STYLES := {
 		"finish": {
 			"albedo_map": preload("res://assets/surfaces/bluff_rock_albedo.jpg"),
 			"normal_map": preload("res://assets/surfaces/bluff_rock_normal.jpg"),
-			"tile_metres": 1.85, "roughness": .81, "normal_strength": .34,
+			"tile_metres": 1.85, "roughness": .79, "normal_strength": .37,
 			"slab_metres": Vector2(.84, .42), "half_joint": Vector2(.005, .005),
-			"stagger": .5, "slab_variation": .23,
+			"stagger": .5, "slab_variation": .28,
 		},
 	},
 	"asphalt": {

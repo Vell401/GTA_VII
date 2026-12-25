@@ -30,6 +30,8 @@ class Batch:
 	var indices := PackedInt32Array()
 	var coarse := PackedInt32Array()
 	var shadow_indices := PackedInt32Array()
+	var shadow_points := PackedVector3Array()
+	var shadow_lod := PackedInt32Array()
 
 	static func _lod(arrays: Array, levels: Array, stride: int, limit: float) -> PackedInt32Array:
 		# Each imported LOD is an error in metres followed by packed indices.
@@ -57,10 +59,7 @@ class Batch:
 		var next := PackedInt32Array()
 		if next_limit > 0.0:
 			next = _lod(arrays, levels, stride, next_limit)
-			# The full vertex buffer for the two index LODs also contains
-			# every original position needed by the near shadow pass.
-			for index: int in arrays[Mesh.ARRAY_INDEX]:
-				shadow_indices.append(start + index)
+			_add_shadow(vertices, arrays[Mesh.ARRAY_INDEX], local, mat.cull_mode == BaseMaterial3D.CULL_DISABLED)
 		if next.is_empty() and local.size() < vertices.size():
 			# Compact sparse LODs. A bookcase can use <5% of its original vertices.
 			var remap := PackedInt32Array()
@@ -89,8 +88,6 @@ class Batch:
 			normals.append_array(Transform3D(Basis.from_scale(-Vector3.ONE), Vector3.ZERO) * normals.slice(start))
 			_back_faces(indices, local.size(), count)
 			_back_faces(coarse, next.size(), count)
-			if not next.is_empty():
-				_back_faces(shadow_indices, arrays[Mesh.ARRAY_INDEX].size(), count)
 			count *= 2
 
 		# The architecture and furniture bakers modulate paint with a grey
@@ -118,15 +115,42 @@ class Batch:
 		for i in range(end - 1, end - size - 1, -1):
 			buffer.append(buffer[i] + offset)
 
-	func near_shadow(transparent: Array, bounds: AABB) -> ArrayMesh:
+	func _add_shadow(vertices: PackedVector3Array, full: PackedInt32Array, local: PackedInt32Array, two_sided: bool) -> void:
+		# Weld identical positions within the finish before appending
+		# indices. The back of an awning reuses the same positions.
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = vertices
+		var welded := SurfaceTool.new()
+		welded.create_from_arrays(arrays, Mesh.PRIMITIVE_POINTS)
+		welded.index()
+		arrays = welded.commit_to_arrays()
+		var remap: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		var start := shadow_points.size()
+		shadow_points.append_array(arrays[Mesh.ARRAY_VERTEX])
+		for index: int in full:
+			shadow_indices.append(start + remap[index])
+		for index: int in local:
+			shadow_lod.append(start + remap[index])
+		if two_sided:
+			_back_faces(shadow_indices, full.size(), 0)
+			_back_faces(shadow_lod, local.size(), 0)
+
+	func near_shadow(transparent: Array, bounds: AABB, error: float) -> ArrayMesh:
 		var mesh := ArrayMesh.new()
 		if not transparent.is_empty():
 			mesh.set("_surfaces", transparent)
 		var arrays := []
 		arrays.resize(Mesh.ARRAY_MAX)
-		arrays[Mesh.ARRAY_VERTEX] = points
+		arrays[Mesh.ARRAY_VERTEX] = shadow_points
 		arrays[Mesh.ARRAY_INDEX] = shadow_indices
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		# The close shadow retains every triangle. As it shrinks, reuse the
+		# first street index set, including both sides of awnings. Never
+		# substitute the much coarser skyline mesh in a sun cascade.
+		var lods := {}
+		if shadow_lod.size() < shadow_indices.size():
+			lods[error] = shadow_lod
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], lods)
 		mesh.custom_aabb = bounds
 		return mesh
 
@@ -359,7 +383,11 @@ func _merge(source: ArrayMesh, prop: bool) -> Levels:
 		# A second index buffer lets Godot shed fine trim and hardware as
 		# their projected size falls, without another node or a camera loop.
 		if prop:
-			street.append(arrays, mat, levels, stride, 0.10, 0.32 if polished else 0.65)
+			# Paloma's perforated top and collar have their own surfaces.
+			# The deep iron below the slots needs only its outer frame once
+			# the grate leaves the foreground.
+			var detail := 0.65 if mat.resource_name == "Paloma deep iron" else 0.10
+			street.append(arrays, mat, levels, stride, detail, 0.32 if polished else 0.65)
 		else:
 			if _street_detail:
 				street.append(arrays, mat, levels, stride, 0.16 if polished else 0.32, 0.60 if polished else 1.20)
@@ -374,7 +402,7 @@ func _merge(source: ArrayMesh, prop: bool) -> Levels:
 			_add_signs(result.street, source, signs)
 		street.commit(result.street, _opaque, 0.11 if prop else 0.18)
 		result.street.custom_aabb = source.get_aabb()
-		result.shadow = street.near_shadow(transparent, source.get_aabb())
+		result.shadow = street.near_shadow(transparent, source.get_aabb(), 0.025 if prop else 0.06)
 	if not distant.indices.is_empty():
 		result.distant = ArrayMesh.new()
 		if not masked.is_empty():

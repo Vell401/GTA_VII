@@ -104,6 +104,7 @@ func _building(lod: Lod, scene: PackedScene) -> void:
 		var shadow := caster.mesh as ArrayMesh
 		_check(shadow.surface_get_array_index_len(shadow.get_surface_count() - 1) == opaque_indices,
 				"Near shadows use the complete source geometry, including the back of each awning")
+		_shadow_geometry(source, shadow, street.mesh)
 		_check(_original(editor).mesh == source and _original(editor).visibility_parent.is_empty()
 				and editor.find_children("*", "MeshInstance3D", true, false).size() == 1,
 				"Leave the editable placement unchanged")
@@ -116,6 +117,39 @@ func _building(lod: Lod, scene: PackedScene) -> void:
 		repeated.free()
 	instance.free()
 	editor.free()
+
+
+func _shadow_geometry(source: ArrayMesh, shadow: ArrayMesh, street: ArrayMesh) -> void:
+	var expected := PackedVector3Array()
+	var vertices := 0
+	for i in source.get_surface_count():
+		var mat := source.surface_get_material(i) as BaseMaterial3D
+		if mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+			continue
+		var arrays := source.surface_get_arrays(i)
+		var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		vertices += points.size()
+		var faces := PackedVector3Array()
+		for index: int in arrays[Mesh.ARRAY_INDEX]:
+			faces.append(points[index])
+		expected.append_array(faces)
+		if mat.cull_mode == BaseMaterial3D.CULL_DISABLED:
+			faces.reverse()
+			expected.append_array(faces)
+	var last := shadow.get_surface_count() - 1
+	var opaque := shadow.surface_get_arrays(last)
+	var actual := PackedVector3Array()
+	var compact: PackedVector3Array = opaque[Mesh.ARRAY_VERTEX]
+	for index: int in opaque[Mesh.ARRAY_INDEX]:
+		actual.append(compact[index])
+	_check(actual == expected and compact.size() < vertices,
+			"Share shadow vertices without moving or reversing any close triangle")
+	var surface: Dictionary = shadow.get("_surfaces")[last]
+	var levels: Array = surface.get("lods", [])
+	var count := street.surface_get_array_index_len(street.get_surface_count() - 1)
+	var stride := RenderingServer.mesh_surface_get_format_index_stride(shadow.surface_get_format(last), compact.size())
+	_check(levels.size() == 2 and levels[0] > 0.0 and levels[1].size() == count * stride
+			and count < expected.size(), "Use the street triangles for smaller shadows")
 
 
 func _retained(mesh: Mesh, source: Mesh, index: int) -> bool:
@@ -211,6 +245,8 @@ func _street_furniture(lod: Lod) -> void:
 	_check(far and original.get_node_or_null(original.visibility_parent) == far and original.mesh == source
 			and far.mesh.get_surface_count() == 1 and far.visibility_range_end > 0.0, "One distant lamp draw")
 	if far:
+		var caster := lamp.find_child("NearShadows", true, false) as MeshInstance3D
+		_shadow_geometry(source, caster.mesh, far.mesh)
 		_check(far.mesh.surface_get_format(0) & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES != 0,
 				"Compress distant material channels")
 		var arrays := far.mesh.surface_get_arrays(0)
@@ -239,6 +275,10 @@ func _street_furniture(lod: Lod) -> void:
 			"Retain the existing culling range of small props")
 	_check(far and far.cast_shadow == near.cast_shadow and not grate.find_child("NearShadows", true, false),
 			"Respect placements with shadows switched off")
+	if far:
+		var distant := far.mesh as ArrayMesh
+		_check(distant.surface_get_array_index_len(0) < near.mesh.get_faces().size() / 2,
+				"Drop the underside of the distant grate while retaining its perforated cover")
 	grate.free()
 
 

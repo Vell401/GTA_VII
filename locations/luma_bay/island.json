@@ -12907,7 +12907,11 @@
     {"id":"marina_streetlamp","at":[-570.5,0.135,426.0],"yaw":0.0},
     {"id":"marina_streetlamp","at":[-583.0,0.135,423.0],"yaw":0.0},
     {"id":"cedar_litter_basket","at":[-585.25,0.135,421.0],"yaw":0.0},
-    {"id":"valencia_bike_rack","at":[-601.0,0.135,423.0],"yaw":0.0}
+    {"id":"valencia_bike_rack","at":[-601.0,0.135,423.0],"yaw":0.0},
+    {"id":"nautilus_book_cart","at":[105.98,0.137,-9.98],"yaw":-1.84},
+    {"id":"nautilus_book_cart","at":[189.87,0.137,-11.86],"yaw":1.877},
+    {"id":"bayglass_flower_stand","at":[83.58,0.137,-8.32],"yaw":2.9},
+    {"id":"paloma_coffee_cart","at":[244.53,0.137,-8.5],"yaw":3.14159265}
   ],
   "surfaces":[
     {"style":"lawn","y":0.135,"rect":[40.0,-172.0,66.0,-167.0]},
