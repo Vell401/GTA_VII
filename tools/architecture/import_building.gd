@@ -28,6 +28,10 @@ func _post_import(scene: Node) -> Object:
 			var material := instance.mesh.surface_get_material(i)
 			if material:
 				var finish := material.resource_name
+				# Alondra's painted joints and markings sit a few millimetres
+				# above the continuous slab. Only the slab supports the player.
+				if finish.begins_with("Alondra flush "):
+					continue
 				if finish.begins_with("Sign ") or finish.to_lower().ends_with("water"):
 					continue
 			var arrays := instance.mesh.surface_get_arrays(i)
