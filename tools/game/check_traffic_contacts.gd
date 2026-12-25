@@ -91,6 +91,7 @@ func _run() -> void:
 	await _drive()
 	await _prepared_traffic()
 	await _route_turnover()
+	await _stationary_queue()
 	_reader_cells()
 	await _single_local_step()
 	if "--bench" in OS.get_cmdline_user_args():
@@ -392,12 +393,14 @@ func _route_turnover() -> void:
 	var routes: Array[Dictionary] = []
 	for x: float in [600, 600, 500, 1400]:
 		routes.append(_line("car", Vector3.RIGHT, Vector3(x, 0, 0)))
+	var camera := Camera3D.new()
+	root.add_child(camera)
 	var serial := LiveProbe.new()
 	var live := LiveProbe.new()
 	for trial: LiveProbe in [serial, live]:
 		root.add_child(trial)
 		trial.enable_contacts()
-		trial.refresh(Document.new(), player.camera, player, routes)
+		trial.refresh(Document.new(), camera, player, routes)
 		var lead := trial.actors[0]
 		lead.place(lead.last)
 		lead.finished = true
@@ -406,7 +409,10 @@ func _route_turnover() -> void:
 		trial.actors[1].place(lead.last - 8.0)
 		trial.actors[2].place(100.0 + lead.first - 8.0)
 	var job := Motion.MotionStep.new(live.actors, live._parked, true)
-	for tick in 3:
+	for tick in 4:
+		# While the entrance is visible no car enters, so its neighbours
+		# can keep the worker result. Moving away releases the queue.
+		camera.position = live.actors[0].at + Vector3.UP * 2.0 if tick == 1 else Vector3.ZERO
 		var frame := live._contacts._frame
 		job.schedule(live.actors, null, DT, 0, frame)
 		while job._task >= 0 and not WorkerThreadPool.is_task_completed(job._task):
@@ -418,9 +424,12 @@ func _route_turnover() -> void:
 		serial._step(DT, 0)
 		live._advance(DT, 0, job)
 		_check(not job._replay[3], "A distant car is independent of route turnover")
-		if tick < 2:
-			_check(live.actors[0].active == (tick == 1) and job._replay[tick + 1],
-					"Recheck the follower at the exit and then the one at the entrance")
+		if tick == 0:
+			_check(not live.actors[0].active and job._replay[1], "Recheck the follower at the exit")
+		elif tick == 1:
+			_check(not live.actors[0].active and not job._replay[2], "A waiting car does not occupy the entrance")
+		elif tick == 2:
+			_check(live.actors[0].active and job._replay[2], "Recheck the follower once a car enters")
 		for i in live.actors.size():
 			var a := serial.actors[i]
 			var b := live.actors[i]
@@ -429,6 +438,40 @@ func _route_turnover() -> void:
 	job.close()
 	serial.free()
 	live.free()
+	camera.free()
+
+
+func _stationary_queue() -> void:
+	var city := LiveProbe.new()
+	root.add_child(city)
+	city.enable_contacts()
+	city.refresh(Document.new(), player.camera, player, [_line("car", Vector3.RIGHT, Vector3(600, 0, 0), 2)])
+	var first := city.actors[0]
+	first.place(85.0)
+	first.speed = 0.0
+	first.dwell = DT
+	city.actors[1].place(109.0)
+	# Only the first reader sees this parked obstacle. The second reader
+	# sees the first from 24 m away, outside the obstacle's 29 m range.
+	var parked := Actor.new()
+	parked.vehicle_size("mistral")
+	parked.at = first.at - Vector3.RIGHT * 18.0
+	city._parked.append(parked)
+	var job := Motion.MotionStep.new(city.actors, city._parked, true)
+	for tick in 2:
+		var frame := city._contacts._frame
+		job.schedule(city.actors, null, DT, 0, frame)
+		while job._task >= 0 and not WorkerThreadPool.is_task_completed(job._task):
+			await process_frame
+		var ready := job.accept(city.actors, null, DT, 0, frame)
+		_check(ready, "Accept the stationary queue step")
+		if not ready:
+			break
+		city._advance(DT, 0, job)
+		_check(job._replay[0] and bool(job._replay[1]) == (tick == 1),
+				"Propagate a repeated stop only when the car starts moving")
+	job.close()
+	city.free()
 
 
 func _reader_cells() -> void:

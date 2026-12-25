@@ -12,6 +12,7 @@ const RADIUS := 32.0
 const PERSON_MASS := 78.0
 const NO_NEIGHBOURS := []
 const MIN_BACKGROUND_WALKERS := 64
+const MIN_GROUP_WALKERS := 3 * MIN_BACKGROUND_WALKERS
 
 
 ## Only independent pedestrians outside the spatial grid enter this list.
@@ -20,8 +21,13 @@ class FreeWalk:
 	var actors: Array[Actor] = []
 	var steps := PackedFloat64Array()
 
-	func run() -> void:
-		for i in actors.size():
+	func run(batch := -1) -> void:
+		var first := 0
+		var end := actors.size()
+		if batch >= 0:
+			first = batch * MIN_BACKGROUND_WALKERS
+			end = mini(end, first + MIN_BACKGROUND_WALKERS)
+		for i in range(first, end):
 			actors[i].advance(steps[i], 0, NO_NEIGHBOURS)
 
 
@@ -87,6 +93,7 @@ var _local_walkers: Array[Actor] = []
 var _free_walk := FreeWalk.new()
 var _walk_task := -1
 var _parallel := OS.get_processor_count() >= 4
+var _walk_workers := clampi(OS.get_processor_count() - 1, 2, 4)
 
 
 func _init(crowd: Promenade = null) -> void:
@@ -163,7 +170,13 @@ func index(city, occupied: Node3D, delta := 0.0, prepared: MotionStep = null) ->
 					_free_walk.steps[_free_walk.actors.size()] = 2.0 * delta * pace
 					_free_walk.actors.append(actor)
 		if background and not _free_walk.actors.is_empty():
-			if _parallel and _free_walk.actors.size() >= MIN_BACKGROUND_WALKERS:
+			var pending := _free_walk.actors.size()
+			if _parallel and pending >= MIN_GROUP_WALKERS:
+				# Keep both lists fixed until solve joins the group. Each
+				# range owns different walkers outside the local contact grid.
+				var batches := ceili(float(pending) / MIN_BACKGROUND_WALKERS)
+				_walk_task = WorkerThreadPool.add_group_task(_free_walk.run, batches, mini(batches, _walk_workers))
+			elif _parallel and pending >= MIN_BACKGROUND_WALKERS:
 				_walk_task = WorkerThreadPool.add_task(_free_walk.run)
 			else:
 				_free_walk.run()
@@ -291,7 +304,10 @@ func solve(city, delta: float) -> void:
 			advance(actor, delta, 0, city._near, promenade.pace_for(actor))
 		# Join in the same tick, before impact callbacks or pose uploads.
 		if _walk_task != -1:
-			WorkerThreadPool.wait_for_task_completion(_walk_task)
+			if _free_walk.actors.size() >= MIN_GROUP_WALKERS:
+				WorkerThreadPool.wait_for_group_task_completion(_walk_task)
+			else:
+				WorkerThreadPool.wait_for_task_completion(_walk_task)
 			_walk_task = -1
 	var collisions := 0
 	for i in range(0, _pairs.size(), 2):

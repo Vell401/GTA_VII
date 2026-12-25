@@ -403,7 +403,9 @@ func _advance(delta: float, msec: int, prepared: MotionStep = null) -> void:
 	for actor in actors:
 		if not actor.active:
 			if not _in_view(actor):
-				_admit(actor)
+				var admitted := _admit(actor)
+				if admitted and prepared:
+					prepared.mark_after(actors, actor, actor.at)
 			continue
 		if prepared and prepared.publish_route(actor):
 			continue
@@ -414,6 +416,9 @@ func _advance(delta: float, msec: int, prepared: MotionStep = null) -> void:
 				actor.active = false
 				actor.finished = false
 				actor.place(actor.first)
+				if prepared:
+					# The old cell still holds this actor until the next index.
+					prepared.mark_after(actors, actor, indexed_at)
 			continue
 		_nearby(actor)
 		if local:
@@ -428,6 +433,7 @@ func _advance(delta: float, msec: int, prepared: MotionStep = null) -> void:
 
 func _draw(delta: float, frame := -1) -> void:
 	if _contacts and _contacts.promenade:
+		_contacts.promenade.local_walkers = _contacts._local_walkers
 		_contacts.promenade._draw_people(delta)
 	if _crowd:
 		_crowd.begin_walkers(delta)

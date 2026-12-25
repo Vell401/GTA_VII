@@ -325,18 +325,9 @@ func check_contacts(routes: Array[Actor]) -> void:
 			if actor.physical != copy.physical or actor.at != _origins[i]:
 				_mark_readers(routes, actor, actor.at, _origins[i], 0, i)
 		if not actor.active or (actor.finished and actor.mode != "walk" and actor.dwell <= 0.0):
-			# Camera-dependent changes happen in route order. A retiring car
-			# can return to the origin while still indexed in its old cell.
+			# The live camera decides whether the route enters or retires.
+			# Only an actual change affects subsequent readers of the cell.
 			_replay[i] = 1
-			_mark_later(i, Grid.cell(actor.at))
-			if actor.at != _origins[i]:
-				_mark_later(i, Grid.cell(_origins[i]))
-
-
-func _mark_later(index: int, key: Vector2i) -> void:
-	for reader: int in _grid.readers.get(key, NO_NEIGHBOURS):
-		if reader > index:
-			_replay[reader] = 1
 
 
 func publish_route(actor: Actor) -> bool:
@@ -351,7 +342,16 @@ func publish_route(actor: Actor) -> bool:
 ## position. A neighbour can enter or leave their radius on this step.
 func mark_after(routes: Array[Actor], actor: Actor, indexed_at: Vector3) -> void:
 	var i := actor.number
-	_mark_readers(routes, actor, indexed_at, _routes[i].at, i + 1, routes.size())
+	var copy := _routes[i]
+	# A fresh stop decision can leave the car exactly where predicted.
+	# Readers also see its heading, speed and sampled merge trajectory.
+	if actor.speed == 0.0 and copy.speed == 0.0 and actor.mode in Actor.ROAD_VEHICLES \
+			and actor.active and copy.active and not actor.physical and not copy.physical \
+			and indexed_at == _origins[i] and actor.at == indexed_at and actor.at == copy.at \
+			and actor.forward == copy.forward and actor.direction == copy.direction \
+			and actor.along == copy.along and actor.metres == copy.metres and actor._forecast == copy._forecast:
+		return
+	_mark_readers(routes, actor, indexed_at, copy.at, i + 1, routes.size())
 
 
 func _mark_readers(routes: Array[Actor], actor: Actor, indexed_at: Vector3, expected: Vector3,

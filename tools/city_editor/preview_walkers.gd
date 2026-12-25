@@ -13,6 +13,11 @@ class Promenade extends Crowd:
 	var variation: float
 	var offsets := PackedVector3Array()
 	var prepared_frame := -1
+	var local_walkers: Array[Actor] = []
+	var route_bounds: Array[Rect2] = []
+	var route_ends := PackedInt32Array()
+	var _window := Rect2()
+	var _candidates := PackedInt32Array()
 
 	func pace_for(actor: Actor) -> float:
 		return pace_at(actor, _time)
@@ -27,17 +32,43 @@ class Promenade extends Crowd:
 			return 1.0 - smoothstep(9.55, 10.0, cycle) * (1.0 - smoothstep(12.0, 12.55, cycle))
 		return 1.0
 
+	func _select_routes(center: Vector2, radius: float) -> void:
+		var view := Rect2(center, Vector2.ZERO).grow(radius)
+		if not _window.encloses(view):
+			# Reuse this superset for small camera movements. Every submitted
+			# walker still gets the exact radius and LOD tests below.
+			_window = view.grow(18.)
+			_candidates.clear()
+			var first := 0
+			for i in route_bounds.size():
+				if route_bounds[i].intersects(_window, true):
+					for j in range(first, route_ends[i]):
+						_candidates.append(j)
+				first = route_ends[i]
+		# A collision can carry someone outside the authored path. Include
+		# even recovering walkers, in the original order for the pose budget.
+		for actor in local_walkers:
+			var slot := _candidates.bsearch(actor.number)
+			if slot == _candidates.size() or _candidates[slot] != actor.number:
+				_candidates.insert(slot, actor.number)
+
 	func _draw_routes(eye: Vector3, radius: float, step_time: float) -> void:
 		var radius_sq := radius * radius
+		var center := Vector2(eye.x, eye.z)
 		var distant := _batches.distant
-		for actor in walkers:
+		# The editor advances its walkers here, including those off screen.
+		var filter := _controlled and walkers.size() >= 128 and not route_bounds.is_empty()
+		if filter:
+			_select_routes(center, radius)
+		for i in (_candidates.size() if filter else walkers.size()):
+			var actor := walkers[_candidates[i] if filter else i]
 			var pace := 1.0
 			if not _controlled:
 				pace = pace_at(actor, _time)
 				if prepared_frame != _frame and step_time > 0.0 and pace > 0.0:
 					actor.advance(step_time * pace, 0, NO_NEIGHBOURS)
 			var at := actor.at
-			if Vector2(at.x - eye.x, at.z - eye.z).length_squared() > radius_sq:
+			if Vector2(at.x, at.z).distance_squared_to(center) > radius_sq:
 				continue
 			if _controlled:
 				pace = pace_at(actor, _time)
@@ -111,6 +142,12 @@ func refresh(specification: Array, walker: CharacterBody3D, camera: Camera3D,
 			actor.configure(path, rng, i, count, true, variation)
 			_crowd.walkers.append(actor)
 			keys.append(actor.variant_key)
+		# The path can round corners and walkers can use the whole lane.
+		var area := Rect2(Vector2(points[0].x, points[0].z), Vector2.ZERO)
+		for point in points:
+			area = area.expand(Vector2(point.x, point.z))
+		_crowd.route_bounds.append(area.grow(absf(lane) + Actor.Course.BEND_REACH))
+		_crowd.route_ends.append(_crowd.walkers.size())
 		routes.append({"curve": null, "length": path.length, "count": count,
 				"lane": lane, "workwear": item.get("workwear", false)})
 	_crowd.offsets.resize(keys.size())
