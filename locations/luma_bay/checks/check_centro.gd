@@ -60,6 +60,7 @@ func _run() -> void:
 		_check(actors.get(mode, 0) == expected, "All scheduled participants on %s routes" % mode)
 	_caleta(district.plan)
 	_occidente()
+	_neighborhoods(district.plan)
 	_station(district.plan.node_for("road", 888), district.plan.node_for("road", 64))
 	_return_trip("Pool", [_at(185, -107), _at(185, -119.7), _at(242, -119.7),
 			_at(242, -138), _at(185, -138), _at(185, -107)])
@@ -178,6 +179,44 @@ func _occidente() -> void:
 			_at(-310.8477, 404.0352), _at(-344.3125, 401.75), _at(-373.3359, 402.0703),
 			_at(-401.3359, 401.4141), _at(-403.7422, 397.3555), _at(-403.5313, 388.3555),
 			_at(-400.0313, 388.4375)])
+
+
+func _neighborhoods(plan: Doc) -> void:
+	# XZ polylines start at the outer sidewalk, or at a Rivet stair landing.
+	# In the latter case test the complete trip from both platforms.
+	var routes: Array = JSON.parse_string(FileAccess.get_file_as_string(
+			"res://locations/luma_bay/checks/neighborhoods.json"))
+	var rivet := plan.node_for("road", 892)
+	for route: Dictionary in routes:
+		var walk := PackedVector3Array()
+		for p in route.points:
+			walk.append(_at(p[0], p[1]))
+		if not route.has("rivet_exit"):
+			_return_trip(route.name, walk)
+			continue
+		for side in Doc.Layout.Parts.PARTS.avenue_monorail_station.platform_paths.size():
+			var path := _descent(rivet, side, route.rivet_exit == "east")
+			if route.rivet_exit == "north":
+				# Follow the curb around the post and use the west zebra.
+				for xz in [[.4, 9.72], [-5, 8.65], [-14, 8.65], [-19.25, 9.72], [-22, 8.6],
+						[-27, 8.6], [-32.065, 9.72], [-32.065, -9.72]]:
+					path.append(rivet.to_global(Vector3(xz[0], .15, xz[1])))
+			else:
+				path.resize(path.size() - 1)
+			path.append_array(walk)
+			_return_trip("Rivet %d to %s" % [side + 1, route.name], path)
+	var link_index := plan.objects.find_custom(func(o: Dictionary) -> bool: return o.id == "aster_skywalk")
+	_check(link_index >= 0, "Aster Link connects the two sides of Pasarela")
+	if link_index < 0:
+		return
+	var link := plan.node_for("object", link_index)
+	var bridge := PackedVector3Array()
+	for local in [Vector3(-29, 0, 0), Vector3(-19.45, .06, 0), Vector3(-19.45, 3.29, 8.93),
+			Vector3(-21.47, 3.29, 8.93), Vector3(-21.47, 6.52, 0), Vector3(21.47, 6.52, 0),
+			Vector3(21.47, 3.29, -8.93), Vector3(19.45, 3.29, -8.93), Vector3(19.45, .06, 0),
+			Vector3(29, 0, 0)]:
+		bridge.append(link.to_global(local))
+	_return_trip("Aster Link", bridge)
 
 
 func _return_trip(label: String, points: PackedVector3Array) -> void:
