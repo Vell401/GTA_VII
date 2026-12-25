@@ -131,7 +131,16 @@ func entry(id: String) -> Dictionary:
 	return _by_id.get(id, {})
 
 
-func instantiate_object(id: String, editor_pick := false) -> Node3D:
+static func scene_template(path: String, scenes: Dictionary[String, PackedScene]) -> PackedScene:
+	var packed: PackedScene = scenes.get(path)
+	if not packed:
+		packed = ResourceLoader.load(path, "PackedScene") as PackedScene
+		if packed:
+			scenes[path] = packed
+	return packed
+
+
+func instantiate_object(id: String, editor_pick := false, scenes: Dictionary[String, PackedScene] = {}) -> Node3D:
 	var item := entry(id)
 	if item.is_empty() or item.kind != "object":
 		return null
@@ -141,7 +150,7 @@ func instantiate_object(id: String, editor_pick := false) -> Node3D:
 	elif LOTS.has(id):
 		object = _make_lot(id)
 	else:
-		var packed := ResourceLoader.load(item.path, "PackedScene") as PackedScene
+		var packed := scene_template(item.path, scenes)
 		if not packed:
 			return null
 		object = packed.instantiate() as Node3D

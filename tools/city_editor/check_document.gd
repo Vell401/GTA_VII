@@ -13,6 +13,20 @@ var checks := 0
 var output := ""
 
 
+class TrackingCatalog extends Catalog:
+	var hits := 0
+	var token: WeakRef
+
+	func instantiate_object(id: String, editor_pick := false, scenes: Dictionary[String, PackedScene] = {}) -> Node3D:
+		if scenes.has(entry(id).get("path", "")):
+			hits += 1
+		# An unregistered scene has no references from preloads or other tests.
+		if not scenes.has("sentinel"):
+			scenes.sentinel = PackedScene.new()
+			token = weakref(scenes.sentinel)
+		return super(id, editor_pick, scenes)
+
+
 func _initialize() -> void:
 	_run.call_deferred()
 
@@ -55,11 +69,34 @@ func _run() -> void:
 	_walker_limits()
 	await _layers()
 	await _fixture_selection()
+	_scene_cache()
 	doc.bind_stage(null)
 	stage.free()
 	summary.merge({"checks": checks, "errors": failures})
 	print("CITY_EDITOR_DOCUMENT_CHECK ", JSON.stringify(summary))
 	quit(0 if failures.is_empty() else 1)
+
+
+func _scene_cache() -> void:
+	var reuse := TrackingCatalog.new()
+	var sample := Document.new()
+	sample.catalog = reuse
+	sample.layout.pieces.append({"id": "street_bus_bay", "pose": Transform3D.IDENTITY})
+	# The shelter is already loaded by the road as a fitting.
+	for id in ["paper_nautilus", "ocean_bus_shelter", "paper_nautilus", "ocean_bus_shelter"]:
+		sample.objects.append({"id": id, "pose": Transform3D.IDENTITY})
+	for attempt in 2:
+		_check(sample.bind_stage(stage) == OK and reuse.hits == (attempt + 1) * 3 and not reuse.token.get_ref(),
+				"Each build shares templates only until its last placement")
+		_check(sample.node_for("object", 0) != sample.node_for("object", 2),
+				"Repeated placements have independent scene nodes")
+	var previous := sample._content
+	var invalid := sample.objects.duplicate()
+	invalid.append({"id": "missing", "pose": Transform3D.IDENTITY})
+	_check(sample._replace(sample.layout, invalid, "", "", false) == ERR_CANT_CREATE
+			and previous == sample._content and reuse.hits == 9 and not reuse.token.get_ref(),
+			"A failed build releases its templates and keeps the previous stage")
+	sample.bind_stage(null)
 
 
 func _fixture_selection() -> void:

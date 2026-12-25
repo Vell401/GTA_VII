@@ -20,8 +20,9 @@ const Marea := preload("res://scripts/game/session/marea.gd")
 class PlayPlan extends Document:
 	var preview: Document
 
-	func _instantiate(kind: String, index: int, record: Dictionary, paths: Array[Dictionary] = []) -> Node3D:
-		var instance := super(kind, index, record, paths)
+	func _instantiate(kind: String, index: int, record: Dictionary, paths: Array[Dictionary] = [],
+			scenes: Dictionary[String, PackedScene] = {}) -> Node3D:
+		var instance := super(kind, index, record, paths, scenes)
 		if preview and kind == "surface" and Paving.Styles.is_lawn(record.id):
 			var original := preview.node_for(kind, index)
 			if original is Paving.LawnSurface:

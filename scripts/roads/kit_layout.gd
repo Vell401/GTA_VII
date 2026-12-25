@@ -161,12 +161,13 @@ func roadside_objects() -> Array[Dictionary]:
 	return result
 
 
-static func instantiate_piece(id: String, course: Dictionary = {}, placement_y := 0.0) -> Node3D:
+static func instantiate_piece(id: String, course: Dictionary = {}, placement_y := 0.0,
+		scenes: Dictionary[String, PackedScene] = {}) -> Node3D:
 	if id == "drawn":
 		var dynamic := DrawnScene.instantiate()
 		dynamic.build(course)
 		return dynamic
-	var packed := load(Parts.PARTS[id].path) as PackedScene
+	var packed := Catalog.scene_template(Parts.PARTS[id].path, scenes)
 	if not packed:
 		return null
 	var instance := packed.instantiate() as Node3D
@@ -175,7 +176,7 @@ static func instantiate_piece(id: String, course: Dictionary = {}, placement_y :
 	if not fittings.is_empty():
 		var catalog := Catalog.new()
 		for item: Dictionary in fittings:
-			var prop := catalog.instantiate_object(item.id)
+			var prop := catalog.instantiate_object(item.id, false, scenes)
 			if not prop:
 				push_error("Missing roadside object %s on %s" % [item.id, id])
 				instance.free()
@@ -285,12 +286,12 @@ static func _add_transition(surface: SurfaceTool, record: Dictionary, slot: int,
 		previous = row
 
 
-func scene_root() -> Node3D:
+func scene_root(scenes: Dictionary[String, PackedScene] = {}) -> Node3D:
 	var root := Node3D.new()
 	root.name = "RoadNetwork"
 	for i in pieces.size():
 		var record := pieces[i]
-		var instance := instantiate_piece(record.id, record.get("curve", {}), record.pose.origin.y)
+		var instance := instantiate_piece(record.id, record.get("curve", {}), record.pose.origin.y, scenes)
 		if not instance:
 			root.free()
 			return null

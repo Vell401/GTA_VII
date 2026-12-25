@@ -137,8 +137,11 @@ func _build_content(roads: Layout, props: Array[Dictionary], paving: Array[Dicti
 	var content := Node3D.new()
 	content.name = "EditableCity"
 	var paths := _paths_in(paving)
+	# Placed nodes keep their meshes alive, but not the PackedScene that
+	# constructed them. Retain one per path for this build only.
+	var scenes: Dictionary[String, PackedScene] = {}
 	for i in roads.pieces.size():
-		var instance := _instantiate("road", i, roads.pieces[i])
+		var instance := _instantiate("road", i, roads.pieces[i], paths, scenes)
 		if not instance:
 			content.free()
 			return null
@@ -146,7 +149,7 @@ func _build_content(roads: Layout, props: Array[Dictionary], paving: Array[Dicti
 		road_nodes.append(instance)
 	var large := roads.pieces.size() >= Catalog.Streetscape.LARGE_PLAN
 	for i in props.size():
-		var instance := _instantiate("object", i, props[i], paths)
+		var instance := _instantiate("object", i, props[i], paths, scenes)
 		if not instance:
 			content.free()
 			return null
@@ -154,6 +157,7 @@ func _build_content(roads: Layout, props: Array[Dictionary], paving: Array[Dicti
 			StaticShapes.compact(instance)
 		content.add_child(instance)
 		object_nodes.append(instance)
+	scenes.clear()
 	for i in paving.size():
 		var instance := _instantiate("surface", i, paving[i], paths)
 		content.add_child(instance)
@@ -205,14 +209,15 @@ static func _paths_in(paving: Array[Dictionary]) -> Array[Dictionary]:
 	return paths
 
 
-func _instantiate(kind: String, index: int, record: Dictionary, paths: Array[Dictionary] = []) -> Node3D:
+func _instantiate(kind: String, index: int, record: Dictionary, paths: Array[Dictionary] = [],
+		scenes: Dictionary[String, PackedScene] = {}) -> Node3D:
 	var instance: Node3D
 	if kind == "road":
-		instance = Layout.instantiate_piece(record.id, record.get("curve", {}), record.pose.origin.y)
+		instance = Layout.instantiate_piece(record.id, record.get("curve", {}), record.pose.origin.y, scenes)
 	elif kind == "surface":
 		instance = Paving.build(record, paths)
 	else:
-		instance = catalog.instantiate_object(record.id, true)
+		instance = catalog.instantiate_object(record.id, true, scenes)
 		if instance and record.id == Catalog.LAWN_ID:
 			instance.get_node("Surface").configure(Catalog.lawn_row(_render_pose(record)), paths)
 	if instance:
@@ -930,7 +935,8 @@ static func _number(value: Variant) -> bool:
 func export_scene(path: String) -> Error:
 	if path.get_extension().to_lower() != "tscn":
 		return ERR_FILE_UNRECOGNIZED
-	var root := layout.scene_root()
+	var scenes: Dictionary[String, PackedScene] = {}
+	var root := layout.scene_root(scenes)
 	if not root:
 		return ERR_CANT_CREATE
 	root.name = "LumaBayDistrict"
@@ -943,7 +949,7 @@ func export_scene(path: String) -> Error:
 	var paths := _paths_in(surfaces)
 	for i in objects.size():
 		var row := objects[i]
-		var instance := catalog.instantiate_object(row.id)
+		var instance := catalog.instantiate_object(row.id, false, scenes)
 		if not instance:
 			root.free()
 			return ERR_CANT_CREATE
@@ -956,6 +962,7 @@ func export_scene(path: String) -> Error:
 		placements.add_child(instance)
 		instance.owner = root
 		Catalog.assign_owners(instance, root)
+	scenes.clear()
 	if not surfaces.is_empty():
 		var paving := Node3D.new()
 		paving.name = "Surfaces"
