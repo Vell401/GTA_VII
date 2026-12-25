@@ -399,6 +399,7 @@ def coach(g, distant=False):
     _two_tone(shell)
     if distant:
         from bake import distant_detail
+        build_fittings(shell, g.spec, distant=True)
         fittings = Geometry(g.spec, g.flank)
         detail(fittings)
         distant_detail(shell, fittings)

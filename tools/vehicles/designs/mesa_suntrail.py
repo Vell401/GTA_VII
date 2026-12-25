@@ -35,6 +35,7 @@ BASE, WAIST, EAVE = .328, .905, 2.696
 DEPTH = .078
 RADIUS, ARCH = .394, .466
 AXLES = (-2.534, 2.19)
+FRONT_TUB = .644  # Inboard wall at the fourth vinyl plank, below the cab seats.
 ENTRY = -1.24
 JAMB, STRIKE = ENTRY - .545, ENTRY + .545
 HEADER = 2.663
@@ -48,7 +49,7 @@ LID = (-.441, 1.008, -1.592)
 SPEC = dict(
     id="mesa_suntrail", name="Mesa Suntrail 27 · Автодом", category="camper",
     length=8.25, width=2 * HALF, height=3.15, radius=RADIUS, tire=.248, track=2.068,
-    axles=AXLES, clearance=BASE, arch_radius=ARCH,
+    axles=AXLES, clearance=BASE, arch_radius=ARCH, wheel_travel=(.061, .055, .061),
     rim=(10, .622, "steel"), rim_color="#847f74",
     paint=CREAM, accent=RUST, plate_text="4LB027", exposed_windscreen=True,
     seats=(), doors=(), roof="open",
@@ -340,8 +341,14 @@ def _roof(g, distant):
 
 def _underbody(g, distant):
     """Dropped metal lockers on either side of the through chassis."""
-    g.box("dark", (0, .426, -.016), (1.66, .277, 7.886))
-    g.box(SHADOW, (0, .628, -.016), (1.65, .178, 7.844))
+    # Keep the centre rails continuous beneath the cab. Only step in the
+    # floor edges alongside the front axle, where the wheels must steer.
+    for mat, y, w, h, length in (("dark", .426, 1.66, .277, 7.886),
+                                 (SHADOW, .628, 1.65, .178, 7.844)):
+        left, right = AXLES[0] - ARCH, AXLES[0] + ARCH
+        for a, b, span in ((-.016 - length/2, left, w), (left, right, 2*FRONT_TUB),
+                           (right, -.016 + length/2, w)):
+            g.box(mat, (0, y, (a+b)/2), (span, h, b-a))
     for sign in (-1, 1):
         surf = _side(sign)
         normal = (sign, 0, 0)
@@ -372,15 +379,17 @@ def _underbody(g, distant):
                 break
             # Open arch and dark return. The horizontal floor stops at the wheel well.
             n = 10 if distant else 24
+            wall = FRONT_TUB if axle == AXLES[0] else .814
+            inset = wall - HALF
             path = [(axle-ARCH, BASE)]
             path += [(axle-ARCH*cos(i*pi/n), RADIUS+ARCH*sin(i*pi/n)) for i in range(n+1)]
             path.append((axle+ARCH, BASE))
             for (a, y), (b, h) in zip(path, path[1:]):
                 p, q = surf(a,y), surf(b,h)
                 g.quad("paint", p, q, surf(b,WAIST), surf(a,WAIST), normal)
-                g.quad("rubber", p, q, surf(b,h,-.396), surf(a,y,-.396), (0, a-b, h-y))
-                g.quad("dark", surf(a,BASE,-.396), surf(b,BASE,-.396),
-                       surf(b,h,-.396), surf(a,y,-.396), normal)
+                g.quad("rubber", p, q, surf(b,h,inset), surf(a,y,inset), (0, a-b, h-y))
+                g.quad("dark", surf(a,BASE,inset), surf(b,BASE,inset),
+                       surf(b,h,inset), surf(a,y,inset), normal)
             if not distant:
                 trim = [(axle-ARCH-.016, BASE)]
                 trim += [(axle-(ARCH+.016)*cos(i*pi/n), RADIUS+(ARCH+.016)*sin(i*pi/n))
@@ -392,8 +401,8 @@ def _underbody(g, distant):
                 g.box("metal", (sign*1.039, .173, axle+.471), (.292, .022, .005))
                 # The cap clears the spinning tread. The inner return meets
                 # the wheel tub to keep the cab floor continuous behind it.
-                g.box(SHADOW, (sign*.978, .882, axle), (.337, .041, .976), .008)
-                g.box(TOBACCO,(sign*.814,.795,axle),(.022,.172,.965))
+                g.box(SHADOW, (sign*(wall+1.142)/2, .882, axle), (1.151-wall, .041, .976), .008)
+                g.box(TOBACCO,(sign*wall,.795,axle),(.022,.172,.965))
             left = axle+ARCH
     if not distant:
         for axle in AXLES:
@@ -922,8 +931,11 @@ def _floor(g):
     colors = ("#987057","#a57854","#ab7c59","#b18462","#a57755")
     for i in range(-7,7):
         a,b = i*.161,(i+1)*.161
-        spans = [(-3.90,3.876)] if abs((a+b)/2) < .80 else [
-            (-3.90,AXLES[0]-.487),(AXLES[0]+.487,AXLES[1]-.487),(AXLES[1]+.487,3.876)]
+        spans = [(-3.90, 3.876)]
+        for axle, wall in zip(AXLES, (FRONT_TUB, .814)):
+            if abs((a+b)/2) > wall:
+                start, end = spans.pop()
+                spans.extend(((start, axle-.487), (axle+.487, end)))
         for start,end in spans:
             left = start
             for j in range(7):
@@ -1057,8 +1069,8 @@ def _cushion(g, mat, center, size, rake=0):
 def _seats(g):
     for sign in (-1,1):
         x,z = sign*.76,-2.76
-        # Half of the swivel base is already supported by the front tub.
-        g.box(SHADOW,(sign*.679,.809,z),(.257,.174,.465),.011)
+        # The tub supports the outer part of the swivel base.
+        g.box(SHADOW,(sign*(FRONT_TUB+.55)/2,.809,z),(FRONT_TUB-.55,.174,.465),.011)
         g.box("metal",(x,.907,z),(.411,.033,.441))
         g.cylinder("dark",(x,.907,z),(x,1.065,z),.155,12)
         _cushion(g,TOBACCO,(x,1.114,z),(.525,.147,.549))

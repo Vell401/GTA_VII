@@ -622,7 +622,7 @@ def _arch_lip(g, side, axle, path):
     # their specified radius and the opening full width at hub height.
     drop = 0 if g.external_fenders else min(.015, .30 * (g.arch - r))
     # Radial width and stand-off from the turned edge back onto the wing.
-    section = ((0, -.012), (.0008, -.004), (.0035, .001), (.007, .0035),
+    section = ((0, -.007), (.0008, -.002), (.0035, .001), (.007, .0035),
                (.0175, .0045), (.024, 0))
 
     # Order the outer seam and inner lip by angle, extending the arc
@@ -674,6 +674,39 @@ def _arch_lip(g, side, axle, path):
     return lining, [path[0][1][0], *reversed(rings[0])], [*rings[-1], path[-1][1][0]]
 
 
+def _tub_roof(g, z):
+    """Keep the pocket below the shoulder roll and the low side of the bonnet."""
+    shoulder = g.track * .5 - .325 * g.spec["tire"]
+    return min(g.body(z)[1] - .027, g.deck_point(z, shoulder)[1] - .012)
+
+
+def wheel_travel(g):
+    """Visual bump stops in metres, front straight, front steered and rear."""
+    if "wheel_travel" in g.spec:
+        return g.spec["wheel_travel"]
+    r = g.spec["radius"]
+    gap = g.arch - r
+    lock = min(.27 * r, gap - (.009 if g.external_fenders else .002))
+
+    def upright(axle):
+        if not any(z == axle for z, _ in g.fenders):
+            return lock  # Bolt-on wings under a separate cargo bed.
+        limit = min(.27 * r, _tub_roof(g, axle) - 2 * r - .012)
+        if g.external_fenders:
+            # A recessed quarter behind an add-on flare can cover the tread
+            # even with the wheels straight. Sample the hidden inner edge.
+            tyre = g.track * .5 + .515 * g.spec["tire"]
+            for i in range(-10, 11):
+                dz = g.arch * sin(i * pi / 32)
+                dy = g.arch * cos(i * pi / 32)
+                if abs(dz) < r and g.side_point(axle + dz, r + dy)[0] < tyre + .018:
+                    limit = min(limit, dy - sqrt(r * r - dz * dz) - .008)
+        return limit
+
+    front, rear = map(upright, g.spec["axles"])
+    return tuple(round(v, 5) for v in (front, min(front, lock), rear))
+
+
 def _wheel_well(g, side, axle, path, distant):
     """Turn the lip into a lined wheel housing and continue the undertray."""
     r, half = g.spec["radius"], g.spec["tire"] * .5
@@ -703,24 +736,34 @@ def _wheel_well(g, side, axle, path, distant):
                     lo = mid
                 else:
                     x = mid
-        # Turn the liner up behind the lowered brow to clear the tread
-        # on compression. Fade it into a straight return on the uprights.
+        # Turn the liner upwards immediately behind the rolled flange. The
+        # tread can tuck inside it in bump without enlarging the visible arch.
         fold = p
-        if not distant and not g.external_fenders and y > r + .14 * g.arch:
-            rise = (y - r) / g.arch
-            width = .037 * smooth(.10, .48, rise)
-            fold = (p[0] - side * width, y + .022 * smooth(.35, .9, rise), p[2])
-        tub.append((p, fold, (side * x, y, lerp(p[2], axle, .007)), n))
+        crown = wall = (side * x, y, lerp(p[2], axle, .007))
+        if not distant and y > r + .14 * g.arch:
+            rise = smooth(.14, .66, (y - r) / g.arch)
+            lift = max(0., 1.27 * r + .011 - g.arch)
+            top = max(y, min(y + rise * lift, _tub_roof(g, p[2])))
+            ceiling = max(y, min(top, g.deck_point(p[2], x)[1] - .015))
+            wall = (side * x, ceiling, wall[2])
+            # A sloping return beneath low sports-car bonnets leaves the
+            # pocket deep across the tread while clearing the bonnet skin.
+            crown = (side * (g.track * .5 - .65 * half), top, p[2]) if ceiling < top else wall
+            outside = min(abs(p[0]) - .006 * rise, g.side_point(p[2], top)[0] - .008)
+            fold = (side * outside, top, p[2])
+        tub.append((p, fold, crown, wall, n))
 
     center = (side * inner, r, axle)
     facing = (side, 0, 0)
-    for (p, a, b, n), (q, c, d, m) in zip(tub, tub[1:]):
+    for (p, a, v, b, n), (q, c, w, d, m) in zip(tub, tub[1:]):
         if p != a or q != c:
-            g.quad("rubber", p, a, c, q, add(n, m), (n, n, m, m))
-        g.quad("rubber", a, b, d, c, add(n, m), (n, n, m, m))
+            g.quad("rubber", p, a, c, q, (-side, -.01, 0))
+        g.quad("rubber", a, v, w, c, add(n, m), (n, n, m, m))
+        if v != b or w != d:
+            g.quad("rubber", v, b, d, w, add(n, m), (n, n, m, m))
         g.tri("dark", b, d, center, facing)
-    g.tri("dark", tub[-1][2], tub[0][2], center, facing)
-    return start + [tub[0][2], tub[-1][2]] + end
+    g.tri("dark", tub[-1][3], tub[0][3], center, facing)
+    return start + [tub[0][3], tub[-1][3]] + end
 
 
 def build_fenders(g, distant=False):
@@ -812,6 +855,8 @@ def passenger_lining(g, zs, lip, side):
     floor = max(g.sill + .055, min(g.cabin(z)[0] for z in g.spec["seats"]) - .60)
     well_x = g.track * .5 - g.spec["tire"] * .5 - .065
     r = g.spec["radius"]
+    front = g.spec["axles"][0]
+    pocket = g.track * .5 - .75 * r - .335 * g.spec["tire"] - .020
     # Height above the carpet as a fraction of card depth, then the inset
     # from the glass channel. The shoulder insert sits behind the armrest.
     section = ((.962, .020), (.820, .045), (.650, .060), (.49, .044),
@@ -831,6 +876,14 @@ def passenger_lining(g, zs, lip, side):
             radial = min(sqrt((z - axle) ** 2 + max(0, y - r) ** 2) for axle in g.spec["axles"])
             blend = smooth(g.arch + .060, g.arch + .175, radial)
             width = lerp(min(width, well_x), width, blend)
+            # Cut the footwell around the turning shoulder. Near the axle,
+            # the steering limit (about 48 degrees at the inside wheel)
+            # leaves more room for the floor beneath high cab seats.
+            swept = (z - front) ** 2 + max(0., y - 1.18 * r) ** 2
+            reach = sqrt(max(0., (1.075 * r) ** 2 - swept))
+            if reach:
+                reach = min(reach, (.515 * g.spec["tire"] + .75 * abs(z - front) + .020) / .66)
+                width = min(width, max(pocket, g.track * .5 - reach))
             ring.append((side * width, y, rail[2]))
         rings.append(ring)
 
@@ -992,11 +1045,19 @@ def build_deck(g, distant=False):
                 passenger_lining(g, zs, lip, side)
             elif cut or (cabin and not g.spec["seats"]):
                 # Artist-finished pickup beds, cockpits and intakes get a hem.
-                for a, b in zip(lip, lip[1:]):
+                def hem(p):
+                    x, y, z = p
                     depth = .11 if cabin else .18
-                    ai = (a[0] - side * .024, a[1] - depth, a[2])
-                    bi = (b[0] - side * .024, b[1] - depth, b[2])
-                    g.quad("dark", a, b, bi, ai, (-side, 0, 0))
+                    r = g.spec["radius"]
+                    if not distant and abs(x) > g.track * .5 - r:
+                        dz = min(abs(z - axle) for axle in g.spec["axles"])
+                        if dz < g.arch:
+                            top = 1.27 * r + sqrt(max(0., (r + .015) ** 2 - dz * dz))
+                            depth = min(depth, max(.010, y - top))
+                    return x - side * .024, y - depth, z
+
+                for a, b in zip(lip, lip[1:]):
+                    g.quad("dark", a, b, hem(b), hem(a), (-side, 0, 0))
 
 
 def _window_edges(g):

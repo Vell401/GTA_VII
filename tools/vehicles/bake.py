@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from gltf_binary import (BinaryGltf, embedded_textures, library_lock, linear_color,
                          pack_values, read_gltf, replace_if_changed, rgb_bytes)
 from fittings import build_fittings, build_wheel
-from geometry import Geometry, add, build_body, dot, mul, sub, unit
+from geometry import Geometry, add, build_body, dot, mul, sub, unit, wheel_travel
 from vehicle_motion import bake_motion
 
 
@@ -47,6 +47,7 @@ FINISHES = {
     "driver_cloth":      (16, "#50636a",  .00, .77, "#000000"),
     "distant_glass":     (17, "#425c66",  .28, .23, "#000000"),
     "reverse_lens":      (18, "#bac2c2",  .39, .21, "#000000"),
+    "caliper":           (23, "#bd7843",  .17, .42, "#000000"),
 }
 # Only coaches with a furnished cabin need the extra columns in the palette.
 CABIN_FINISHES = {
@@ -56,6 +57,14 @@ CABIN_FINISHES = {
     "bulb":              (22, "#ffdfa3",  .03, .31, "#ffca80"),
 }
 KEYS = ("id", "name", "category", "length", "width", "height", "radius", "tire", "axles", "paint")
+
+# The same three trim slots hide an unoccupied seat and stay visible on
+# moving vehicles. Bake the same driver colours into both mesh levels.
+DRIVER_COLOURS = {
+    "driver_skin": ("#b98263", "#956349", "#704630", "#c99372", "#a46d52", "#d59e7c"),
+    "driver_hair": ("#382924", "#282429", "#251f22", "#48342b", "#30282a", "#493328"),
+    "driver_cloth": ("#395775", "#94705b", "#577770", "#83434a", "#596074", "#465569"),
+}
 
 
 def finish(name, spec, distant, finishes=FINISHES):
@@ -69,6 +78,13 @@ def finish(name, spec, distant, finishes=FINISHES):
     slot, hex_color, metal, rough, _ = finishes[name]
     if name in ("accent", "paint"):
         hex_color = spec.get(name, hex_color)
+    elif name == "caliper":
+        hex_color = spec.get("caliper", hex_color if spec["height"] < 1.40 else "dark")
+        if hex_color in finishes:
+            _, hex_color, metal, rough, _ = finishes[hex_color]
+    elif name in DRIVER_COLOURS:
+        palette = DRIVER_COLOURS[name]
+        hex_color = palette[zlib.crc32(spec["id"].encode("ascii")) % len(palette)]
     return slot, linear_color(hex_color), metal, rough
 
 
@@ -186,6 +202,7 @@ class GLB(BinaryGltf):
         spec = self.spec
         metrics = {k: spec[k] for k in KEYS}
         metrics["track"] = body.track
+        metrics["wheel_travel"] = wheel_travel(body)
         if body.exposed_windscreen:
             metrics["exposed_windscreen"] = True
         children = [self.node("Body", mesh=b)]
@@ -256,23 +273,49 @@ def distant_detail(target, source):
 
 
 def distant_wheels(g):
+    from geometry import stitch_rows
+
     spec, r = g.spec, g.spec["radius"]
     h = spec["tire"] * 0.5
+    count, ratio, style = spec["rim"]
+    rim = r * ratio
+    metal = spec.get("rim_color", "metal")
+    # A fine mesh or split pair reads as one broader spoke at this distance.
+    spokes = count if count < 10 else count // 2
+    fill = {"steel": .70, "turbine": .58, "blade": .45, "mesh": .39,
+            "split": .38, "classic": .32}[style]
+
     for z in spec["axles"]:
         for side in (-1, 1):
-            outer = side * (g.track * .5 + h)
-            inner = side * (g.track * .5 - h)
-            g.cylinder("rubber", (inner, r, z), (outer, r, z), r, 14)
-            for j in range(14):
-                def v(index, radius, depth):
-                    a = index * math.tau / 14
-                    return outer + side * depth, r + radius * math.cos(a), z + radius * math.sin(a)
-                rim = spec["rim"][1] * r
-                g.quad("metal", v(j, rim, .002), v(j + 1, rim, .002), v(j + 1, rim * .77, .003),
-                       v(j, rim * .77, .003), (side, 0, 0))
-                if j % 2 == 0:
-                    g.tri("metal", v(j, rim * .20, .003), v(j, rim * .80, .003),
-                          v(j + 1, rim * .80, .003), (side, 0, 0))
+            def at(depth, radius=0, turn=0):
+                angle = math.tau * (turn % 1)
+                return (side * (g.track * .5 + h * depth),
+                        r + radius * math.cos(angle), z + radius * math.sin(angle))
+
+            # Share the tyre, lip and spoke edges. A solid rubber disc just
+            # behind the spokes can hide the entire alloy after simplification.
+            out = (side, 0, 0)
+            lip, window = [], []
+            for i in range(15):
+                t = i / 14
+                edge, shoulder, bead = at(-.93, r, t), at(.90, r, t), at(1.01, rim, t)
+                radial = unit(sub(edge, at(-.93)))
+                lip.append((t, bead, unit(sub(out, mul(radial, .36)))))
+                if i:
+                    g.tri("rubber", at(-.93), inner, edge, (-side, 0, 0))
+                    g.quad("rubber", inner, outer, shoulder, edge, radial,
+                           (last, last, radial, radial))
+                    g.quad("rubber", outer, lip[i - 1][1], bead, shoulder, out)
+                inner, outer, last = edge, shoulder, radial
+            for i in range(spokes):
+                for t in (i / spokes, (i + fill) / spokes):
+                    point = at(.85, rim * .80, t)
+                    radial = unit(sub(point, at(.85)))
+                    window.append((t, point, unit(sub(out, mul(radial, .36)))))
+            window.append((1., *window[0][1:]))
+            stitch_rows(g, metal, out, lip, window)
+            for i, (a, b) in enumerate(zip(window, window[1:])):
+                g.tri(metal if i % 2 == 0 else "dark", at(.96), a[1], b[1], out)
 
 
 def bake(model):
@@ -324,6 +367,9 @@ def write_library():
             lines.append(f'\t\t"source": "res://assets/vehicles/{path.name}",')
             for k in (*KEYS[:-2], "track"):
                 lines.append(f'\t\t"{k}": {json.dumps(spec[k], ensure_ascii=False)},')
+            if "wheel_travel" in spec:
+                up, lock, rear = spec["wheel_travel"]
+                lines.append(f'\t\t"wheel_travel": Vector3({up}, {lock}, {rear}),')
             if spec.get("exposed_windscreen", False):
                 lines.append('\t\t"exposed_windscreen": true,')
             z0, z1 = spec["axles"]

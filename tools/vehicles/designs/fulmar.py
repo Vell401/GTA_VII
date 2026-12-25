@@ -1,7 +1,8 @@
 """Fulmar LM, a road homologation of a two-seat long-tail endurance prototype."""
 from math import exp, sin, pi
 
-from coachwork import deck_surface, ellipse, end_inset, end_surface, patch, side_surface, stripe
+from coachwork import (deck_surface, distant_flanks, distant_side_surface, ellipse, end_inset,
+                       end_surface, patch, side_surface, stripe)
 from geometry import Profile, _deck_skin, divisions, lerp, parametric, samples
 
 
@@ -183,16 +184,27 @@ def _engine_vents(g, side):
             g.quad("carbon", lip[j], lip[j + 1], edge[j + 1], edge[j], (0, 0, 1))
 
 
-def _sidepod(g, side):
-    surface, out = side_surface(g, side), (side, 0, 0)
+def _sidepod(g, side, distant=False):
+    surface = distant_side_surface(g, side) if distant else side_surface(g, side)
+    out = (side, 0, 0)
     flash = [(-.959, .212), (-.750, .241), (-.392, .359), (.141, .513),
              (.556, .568), (.778, .585), (.611, .474), (.153, .411),
              (-.371, .272), (-.712, .195)]
+    mouth = [(.058, .328), (.141, .381), (.413, .504), (.640, .548),
+             (.707, .521), (.655, .409), (.558, .317), (.342, .282), (.134, .296)]
+
+    def roundel(x, y, gap=0):
+        return surface(-.461 - side * x, .414 + y, gap)
+
+    if distant:
+        patch(g, "accent", flash, surface, .018, out, max_step=.34)
+        patch(g, "#233237", mouth, surface, .038, out, max_step=.27)
+        patch(g, "#f5efdf", ellipse(.147, .116, 8), roundel, .035, out, max_step=.30)
+        return
+
     patch(g, "accent", flash, surface, .008, out)
     stripe(g, ORANGE, [(-.817, .206), (-.423, .248), (.060, .371), (.281, .404)],
            .016, surface, .013, out, max_step=.067)
-    mouth = [(.058, .328), (.141, .381), (.413, .504), (.640, .548),
-             (.707, .521), (.655, .409), (.558, .317), (.342, .282), (.134, .296)]
     rings = []
     for k, gap in ((1.10, .010), (1.02, .041), (.90, .015)):
         rings.append([surface(.409 + (z - .409) * k, .401 + (y - .401) * k, gap)
@@ -207,9 +219,6 @@ def _sidepod(g, side):
            .016, surface, .026, out)
 
     # Place number 15 in reading order on both sides of the closed cockpit.
-    def roundel(x, y, gap=0):
-        return surface(-.461 - side * x, .414 + y, gap)
-
     oval = ellipse(.147, .116, 22)
     patch(g, "#f5efdf", oval, roundel, .018, out, max_step=.060)
     stripe(g, "accent", oval, .008, roundel, .020, out, closed=True)
@@ -250,12 +259,17 @@ def _fascias(g):
                    (.70, .62, .014, "dark")], "#1d2528")
 
 
-def detail(g):
+def detail(g, sides=True):
     _fascias(g)
     _spine(g)
     for side in (-1, 1):
         _front_wing(g, side)
         _tail_fairing(g, side)
         _engine_vents(g, side)
-        _sidepod(g, side)
+        if sides:
+            _sidepod(g, side)
     _bridge(g)
+
+
+def distant(g):
+    distant_flanks(g, detail, _sidepod)

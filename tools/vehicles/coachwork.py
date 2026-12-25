@@ -5,7 +5,7 @@ body. Artwork owns its materials, fit, outline and section, including light opti
 """
 from math import ceil, cos, hypot, sin, tau
 
-from geometry import cross, oriented_normal, sub
+from geometry import Geometry, _flank_bands, cross, lerp, oriented_normal, sub
 
 
 def end_surface(g, end, side=1):
@@ -20,6 +20,35 @@ def side_surface(g, side):
     def sample(z, y, gap=0):
         return g.side_point(z, y, side, gap)
     return sample
+
+
+def distant_side_surface(g, side):
+    """Sample the reduced door skin between the arches.
+
+    The proxy joins its rocker and shoulder bands with straight chords.
+    A graphic on the deep pressing of the original door would be buried.
+    """
+    def sample(z, y, gap=0):
+        top = g.body(z)[1]
+        bands = _flank_bands(g, z, g.sill, True)
+        t = (y - g.sill) / (top - g.sill)
+        for a, b in zip(bands, bands[1:]):
+            if t <= b:
+                break
+        x0 = g.side_point(z, lerp(g.sill, top, a))[0]
+        x1 = g.side_point(z, lerp(g.sill, top, b))[0]
+        return side * (lerp(x0, x1, (t - a) / (b - a)) + gap), y, z
+    return sample
+
+
+def distant_flanks(g, detail, panel):
+    """Cluster the other fittings, then fit each side to the reduced skin."""
+    from bake import distant_detail
+    fittings = Geometry(g.spec, g.flank)
+    detail(fittings, sides=False)
+    distant_detail(g, fittings)
+    for side in (-1, 1):
+        panel(g, side, distant=True)
 
 
 def deck_surface(g, side=1):

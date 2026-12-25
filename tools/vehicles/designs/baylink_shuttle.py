@@ -687,7 +687,6 @@ def _far_roof(g, windows):
 
 
 def _far_nose(g):
-    from fittings import _mirror_layout
     from geometry import _roof_stations
 
     forward = (0, 0, -1)
@@ -703,15 +702,11 @@ def _far_nose(g):
                   f, .044, forward, max_step=.20)
         stripe(g, "lamp", [(.54,.828),(.70,.854),(.805,.842)], .020, f, .045, forward, max_step=.24)
         stripe(g, "amber", [(.831,.823),(.847,.800),(.846,.749)], .026, f, .046, forward)
-    station, (x, y, z), w, h = _mirror_layout(g)
     windshield = _roof_stations(g, True)
     for side in (-1, 1):
         for a, b in zip(windshield, windshield[1:]):
             g.quad(FRAME, g.side_point(a, g.body(a)[1], side), g.side_point(b, g.body(b)[1], side),
                    g.cabin_top(b, side), g.cabin_top(a, side), (side, 0, 0))
-        g.cylinder("dark", g.side_point(station, g.body(station)[1]-.04, side),
-                   (side*x, y-h*.45, z), .023, 5)
-        g.ellipsoid("paint", (side*x,y,z), (w,h,.067), 8, 4)
 
     def screen_edge(u):
         # Match the four transverse spans of the shared distant windscreen.

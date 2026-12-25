@@ -99,7 +99,7 @@ def _seat(g, spec, x, z, half, sport, distant=False):
     ])
 
 
-def _steering(g, x, y, z, radius):
+def _steering(g, x, y, z, radius, distant=False):
     # Wheel plane tilts toward the windscreen. The short oval is the airbag pad.
     tilt = .30
     up = sqrt(1 - tilt * tilt)
@@ -116,9 +116,10 @@ def _steering(g, x, y, z, radius):
                   -tilt * sin(a) * cos(b) + up * sin(b))
         return p, normal
 
-    for i in range(24):
-        for j in range(6):
-            face = [rim(a * tau / 24, b * tau / 6)
+    segments, section = (8, 3) if distant else (24, 6)
+    for i in range(segments):
+        for j in range(section):
+            face = [rim(a * tau / segments, b * tau / section)
                     for a, b in ((i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1))]
             points, normals = zip(*face)
             g.quad("leather", *points, normals[0], normals=normals)
@@ -127,8 +128,48 @@ def _steering(g, x, y, z, radius):
                at(sign * radius * .97, .005), at(sign * .043, -.020), n)
     g.quad("metal", at(-.031, -.02), at(.031, -.02), at(.013, -radius),
            at(-.013, -radius), n)
+    if distant:
+        g.cylinder("dark", at(0, 0, -.16), at(0, 0, .018), .053, 4)
+        return
     g.cylinder("dark", at(0, 0, -.16), at(0, 0, -.003), .042, 10)
     g.ellipsoid("leather", at(0, -.004, .008), (.061, .044, .026), 12, 6)
+
+
+def _driver_face(g, x, top, z, cut):
+    """Details share the three driver slots so a parked cabin stays empty."""
+    def at(u, drop, depth):
+        return x + u, top - drop, z + depth
+
+    skin, dark = "driver_skin", "driver_hair"
+    # Wrap the lenses back towards the ears. A deeper lower rim and a
+    # different parting distinguish the touring cut from the sport one.
+    if cut in (0, 2, 4):
+        lens = [(.009, .095), (.022, .085), (.053, .084), (.067, .092),
+                (.065, .110), (.048, .126), (.027, .124), (.012, .112)]
+    else:
+        lens = [(.007, .092), (.014, .086), (.059, .082), (.073, .087),
+                (.069, .112), (.054, .119), (.024, .118), (.011, .112)]
+    g.cylinder(dark, at(-.012, .095, -.099), at(.012, .095, -.099), .0038, 6)
+    for side in (-1, 1):
+        g.ellipsoid(skin, at(side * .069, .121, .003), (.014, .027, .016), 7, 4)
+        front = [at(side * u, v, -.104 + .31 * u) for u, v in lens]
+        back = [add(p, (0, 0, .006)) for p in front]
+        for i, (u, v) in enumerate(lens):
+            j = (i + 1) % len(lens)
+            g.quad(dark, front[i], front[j], back[j], back[i],
+                   (side * (lens[j][1] - v), lens[j][0] - u, 0))
+        for i in range(1, len(lens) - 1):
+            g.tri(dark, front[0], front[i], front[i + 1], (0, 0, -1))
+            g.tri(dark, back[0], back[i], back[i + 1], (0, 0, 1))
+        g.cylinder(dark, at(side * .064, .093, -.082), at(side * .078, .105, .004), .004, 5)
+
+        # A tapered nose bridge meets the cheek beneath each lens.
+        ridge, tip = at(0, .092, -.095), at(0, .137, -.112)
+        wing = at(side * .015, .141, -.090)
+        g.quad(skin, ridge, tip, wing, at(side * .009, .102, -.085), (side, 0, -1))
+        g.tri(skin, tip, at(0, .148, -.090), wing, (side, -1, 0))
+        g.quad(dark, at(0, .159, -.091), at(side * .020, .158, -.085),
+               at(side * .020, .160, -.085), at(0, .163, -.090), (0, 0, -1))
 
 
 def _driver(g, spec, x, seat_z, wheel_y, wheel_z, distant=False):
@@ -145,42 +186,61 @@ def _driver(g, spec, x, seat_z, wheel_y, wheel_z, distant=False):
         g.ellipsoid("driver_skin", (x, head_top - .112, head_z), (.077, .110, .094), 7, 4)
         g.ellipsoid("driver_hair", (x, head_top - .058, head_z + .014), (.081, .060, .093), 7, 3)
         return
-    _soft_seat(g, "driver_cloth", x, [
-        (waist - .075, .132, .081, seat_z + .023),
-        (waist, .143, .095, seat_z + .022),
-        (shoulder - .095, .170, .090, seat_z + .044),
-        (shoulder - .010, .192, .077, head_z + .008),
-        (shoulder + .023, .087, .054, head_z + .014),
-    ])
-    g.cylinder("driver_skin", (x, shoulder, head_z), (x, head_top - .155, head_z), .050, 10)
-    # A single head surface carries the clipped hairline, temples, cheeks and chin.
-    rings = [(head_top - .202, .033, .045, -.016),
-             (head_top - .184, .056, .073, -.011),
-             (head_top - .140, .068, .087, -.006),
-             (head_top - .091, .075, .092, .001),
-             (head_top - .055, .074, .089, .009),
-             (head_top - .020, .054, .069, .010),
-             (head_top, .021, .034, .008)]
-    last = None
-    for level, (y, w, d, offset) in enumerate(rings):
-        row = [(x + sin(tau * i / 14) * w, y, head_z + offset - cos(tau * i / 14) * d)
-               for i in range(14)]
-        if last:
-            for i in range(len(row)):
-                a = tau * (i + .5) / len(row)
-                j = (i + 1) % len(row)
-                hair = level >= 5 or (level >= 3 and cos(a) < .14) or (level == 2 and cos(a) < -.40)
-                g.quad("driver_hair" if hair else "driver_skin", last[i], row[i], row[j], last[j],
-                       (sin(a), .15 if level > 4 else 0, -cos(a)))
-        if level == len(rings) - 1:
-            for i in range(1, len(row) - 1):
-                g.tri("driver_hair", row[0], row[i], row[i + 1], (0, 1, 0))
-        last = row
-    g.ellipsoid("driver_skin", (x, head_top - .133, head_z - .089), (.017, .024, .023), 8, 4)
+    cut = sum((i + 1) * ord(c) for i, c in enumerate(spec["id"])) % 5
+    part = (-1, 0, 1, 1, -1)[cut]
+    fringe = (.038, .002, .019, .032, .027)[cut]
+    long = cut in (0, 4)
+
+    def contour(rows, count, head=False):
+        # Share tangent normals across the hairline and along the jaw. The
+        # first two rings continue straight into the neck inside the collar.
+        grid = []
+        for k, (y, width, depth, offset) in enumerate(rows):
+            ring = []
+            for i in range(count):
+                u, v = sin(tau * i / count), cos(tau * i / count)
+                sweep = max(0., v) * (.55 + part * u * .55) if head else 0.
+                dx = part * .012 if head and k >= 7 else 0.
+                drop = fringe * sweep if head and k == 6 else 0.
+                fall = max(0., .45 - v) if long and head and 2 <= k <= 6 else 0.
+                crown = (fringe * sweep if k == 7 else drop * .6)
+                ring.append((x + u * (width + .013 * fall) + dx, y - drop,
+                             head_z + offset - v * depth + .009 * fall - crown))
+            grid.append(ring)
+        normals = []
+        for k, row in enumerate(grid):
+            above, below = grid[min(k + 1, len(grid) - 1)], grid[max(0, k - 1)]
+            normals.append([unit(cross(sub(above[i], below[i]), sub(row[(i + 1) % count], row[i - 1])))
+                            for i in range(count)])
+        for k in range(1, len(grid)):
+            lo, hi = grid[k - 1], grid[k]
+            n, m = normals[k - 1], normals[k]
+            for i in range(count):
+                j = (i + 1) % count
+                v = cos(tau * (i + .5) / count)
+                hair = k >= 7 or (k >= 4 and v < .17) or (k >= 2 and v < (.14 if long else -.50))
+                material = ("driver_hair" if hair else "driver_skin") if head else "driver_cloth"
+                g.quad(material, lo[i], hi[i], hi[j], lo[j], add(n[i], m[j]), (n[i], m[i], m[j], n[j]))
+        for i in range(1, count - 1):
+            g.tri("driver_hair" if head else "driver_cloth", grid[-1][0], grid[-1][i], grid[-1][i + 1],
+                  (0, 1, 0), (normals[-1][0], normals[-1][i], normals[-1][i + 1]))
+
+    contour([(waist - .075, .132, .081, -.035), (waist, .143, .095, -.036),
+             (shoulder - .095, .180, .096, -.014), (shoulder - .035, .193, .085, .002),
+             (shoulder + .005, .141, .070, .008), (shoulder + .019, .063, .056, .005),
+             (shoulder + .030, .055, .048, .004)], 12)
+    contour([(head_top - .250, .046, .044, .005), (head_top - .211, .046, .045, .004),
+             (head_top - .198, .042, .061, -.010), (head_top - .176, .055, .075, -.012),
+             (head_top - .140, .068, .087, -.006), (head_top - .091, .075, .092, .001),
+             (head_top - .055, .076, .089, .009), (head_top - .020, .062, .079, .010),
+             (head_top, .022, .036, .008)], 16, head=True)
+    _driver_face(g, x, head_top, head_z, cut)
     for side in (-1, 1):
         elbow = (x + side * .184, wheel_y - .128, seat_z - .118)
         hand = (x + side * .132, wheel_y + .059, wheel_z - .009)
-        g.cylinder("driver_cloth", (x + side * .144, shoulder - .036, head_z + .004), elbow, .052, 9)
+        sleeve = (x + side * .144, shoulder - .044, head_z + .004)
+        g.ellipsoid("driver_cloth", sleeve, (.054, .054, .054), 8, 4)
+        g.cylinder("driver_cloth", sleeve, elbow, .051, 9)
         g.cylinder("driver_skin", elbow, hand, .031, 9)
         g.ellipsoid("driver_skin", hand, (.031, .038, .033), 8, 5)
         g.cylinder("driver_cloth", (x + side * .080, waist - .050, seat_z + .022),
@@ -255,14 +315,34 @@ def _interior(g, spec, distant=False):
         width = abs(g.cabin_side(z, 0)[0]) - .047
         for side in (-1, 1):
             _seat(g, spec, side * width * .51, z, min(.267, width * .33), sport, distant)
-    if distant:
-        _driver(g, spec, driver_x, front_z, 0, 0, distant=True)
-        return
-
     dash_front = cabin[0][0] + .047
     dash_back = max(dash_front + .16, front_z - .455)
     dash_width = min(inner_width, abs(g.cabin_side(dash_back, 0)[0]) - .037)
     dash_y = min(cabin[0][1] + .025, g.cabin_top(dash_front, .76)[1] - .018)
+    face_z = dash_back + .069
+    wheel_z = max(face_z + .085, front_z - .318)
+    wheel_radius = .150 if sport else .164
+    wheel_y = sill + .004
+    if spec.get("roof") != "open":
+        wheel_y = min(wheel_y, g.cabin_top(wheel_z, -.52)[1] - wheel_radius - .033)
+    if distant:
+        # Open cars expose the dashboard and the driver's reach against
+        # the sky. Keep these connected at the same landmarks as the cabin.
+        g.box("leather", (0, dash_y - .051, (dash_front + dash_back) * .5),
+              (dash_width * 2, .120, dash_back - dash_front))
+        g.ellipsoid("leather", (driver_x, dash_y + .019, face_z - .090),
+                    (.196, .072, .122), 6, 3)
+        _steering(g, driver_x, wheel_y, wheel_z, wheel_radius, distant=True)
+        _driver(g, spec, driver_x, front_z, wheel_y, wheel_z, distant=True)
+        shoulder_y = min(sill + .347, spec["height"] - .066) - .281
+        for side in (-1, 1):
+            upper = (driver_x + side * .144, shoulder_y, front_z + .062)
+            elbow = (driver_x + side * .184, wheel_y - .128, front_z - .118)
+            hand = (driver_x + side * .132, wheel_y + .059, wheel_z - .009)
+            g.cylinder("driver_cloth", upper, elbow, .052, 4)
+            g.cylinder("driver_skin", elbow, hand, .034, 4)
+        return
+
     # Crown the crash pad across the cabin. The driver's binnacle has its own hood.
     previous = None
     for t in (-1, -.82, -.46, 0, .46, .82, 1):
@@ -278,7 +358,6 @@ def _interior(g, spec, distant=False):
                 g.quad("leather" if i < 3 else "dark", previous[i], row[i],
                        row[i + 1], previous[i + 1], normal)
         previous = row
-    face_z = dash_back + .069
     g.ellipsoid("leather", (driver_x, dash_y + .019, face_z - .090),
                 (.196, .072, .122), 14, 6)
     g.box("dark", (driver_x, dash_y + .013, face_z),
@@ -296,11 +375,6 @@ def _interior(g, spec, distant=False):
         g.box("dark", (vent_x, dash_y - .049, vz), (.130, .035, .012), bevel=.006)
         g.box("metal", (vent_x, dash_y - .048, vz + .008), (.116, .003, .005))
 
-    wheel_z = max(face_z + .085, front_z - .318)
-    wheel_radius = .150 if sport else .164
-    wheel_y = sill + .004
-    if spec.get("roof") != "open":
-        wheel_y = min(wheel_y, g.cabin_top(wheel_z, -.52)[1] - wheel_radius - .033)
     _steering(g, driver_x, wheel_y, wheel_z, wheel_radius)
     _driver(g, spec, driver_x, front_z, wheel_y, wheel_z)
 
@@ -410,7 +484,7 @@ def _mirror_arm(g, side, station, center, w, h):
             g.quad("rubber" if not k else finish, a[i], a[j], b[j], b[i], outward)
 
 
-def mirror_housing(g, side, center, w, h, cap="paint"):
+def mirror_housing(g, side, center, w, h, cap="paint", distant=False):
     """Swept clamshell with a return lip and recessed reflective face."""
     x, y, z = center
     if g.spec["category"] == "classic":
@@ -427,9 +501,23 @@ def mirror_housing(g, side, center, w, h, cap="paint"):
         return [(x + side * u * w * scale, y + v * h * scale,
                  z + depth + (.30 * u * w - .085 * v * h) * scale * tilt) for u, v in contour]
 
+    nose = (x, y, z - .086)
+    if distant:
+        # Retain the swept silhouette and the rear reflective plane with
+        # two rings. The lip is subpixel at the traffic transition.
+        contour = [contour[i] for i in (0, 2, 3, 5, 6, 8, 9, 11)]
+        back, face = ring(-.056, .78, .28), ring(.025, 1, 1)
+        for i, (u, v) in enumerate(contour):
+            du, dv = contour[i - 1]
+            mat = "dark" if v + dv < -1.32 else cap
+            g.tri(cap, nose, back[i - 1], back[i], (0, 0, -1))
+            g.quad(mat, back[i - 1], back[i], face[i], face[i - 1], (side * (u + du), v + dv, 0))
+        for i in range(1, len(face) - 1):
+            g.tri("chrome", face[0], face[i], face[i + 1], (0, 0, 1))
+        return
+
     rings = [ring(-.083, .26, 0), ring(-.061, .76, .25), ring(-.022, .98, .70),
              ring(.014, 1, 1), ring(.035, .95, 1), ring(.031, .85, 1)]
-    nose = (x, y, z - .086)
 
     def normal(k, i):
         row = rings[k]
@@ -455,12 +543,17 @@ def mirror_housing(g, side, center, w, h, cap="paint"):
         g.tri("chrome", rings[-1][0], rings[-1][i], rings[-1][i + 1], (0, 0, 1))
 
 
-def _mirror(g, spec, side):
+def _mirror(g, spec, side, distant=False):
     station, center, w, h = _mirror_layout(g)
-    _mirror_arm(g, side, station, center, w, h)
     x, y, z = center
     cap = "metal" if spec["category"] == "classic" else "paint"
-    mirror_housing(g, side, (side * x, y, z), w, h, cap)
+    if distant:
+        finish = "metal" if spec["category"] == "classic" else "dark"
+        g.cylinder(finish, _mirror_base(g, station, side, gap=-.008),
+                   (side * (x - .46 * w), y - .52 * h, z - .025), .018, 4)
+    else:
+        _mirror_arm(g, side, station, center, w, h)
+    mirror_housing(g, side, (side * x, y, z), w, h, cap, distant)
 
 
 def _arch_floor(spec, z):
@@ -576,37 +669,41 @@ def _plate(g, spec, end, y):
         mark(side * .101, .053, .009, .004)
 
 
-def _calipers(g, spec):
-    radius, tire = spec["radius"], spec["tire"]
-    style = spec["rim"][2]
-    if style == "steel":
-        return
-    rim = radius * spec["rim"][1]
-    track = g.track * .5
-    material = spec.get("caliper", "#bd7843" if spec["height"] < 1.40 else "dark")
-    for side in (-1, 1):
-        for axle in spec["axles"]:
-            x = side * (track + tire * .265)
-            points = [(-.19, .62), (-.12, .81), (.26, .79), (.44, .64),
-                      (.44, .51), (.21, .53), (-.10, .53)]
-            front = [(x + side * .015, radius + u * rim, axle + v * rim) for u, v in points]
-            back = [(x - side * .027, y, z) for _, y, z in front]
-            for j, (u, v) in enumerate(points):
-                k = (j + 1) % len(front)
-                g.quad(material, front[j], front[k], back[k], back[j], (0, u, v))
-            center = (x + side * .015, radius + .11 * rim, axle + .65 * rim)
-            for j in range(len(front)):
-                g.tri(material, center, front[j], front[(j + 1) % len(front)], (side, 0, 0))
+def _caliper(g, h, rim):
+    """One saddle around the rotor, shared by left and right wheel instances."""
+    # Pads clear the disc at .47 h. The narrowest spokes reach .76 h - 14 mm.
+    pad = h * .47 + .0007
+    cheek = min(h * .61, h * .76 - .018)
+    last = None
+    for angle, low, high in ((-.25, .65, .832), (-.16, .55, .855),
+                             (.06, .53, .86), (.28, .54, .86),
+                             (.49, .57, .851), (.62, .66, .832)):
+        y, z = sin(angle), cos(angle)
+        section = [(-cheek, low), (-cheek, high - .018), (-cheek + .003, high),
+                   (cheek - .003, high), (cheek, high - .018), (cheek, low),
+                   (pad, low), (pad, .802), (-pad, .802), (-pad, low)]
+        row = [(x, y * radius * rim, z * radius * rim) for x, radius in section]
+        if last:
+            for i, (x, radius) in enumerate(section):
+                prev_x, prev_r = section[i - 1]
+                normal = ((prev_r - radius) * rim, (x - prev_x) * y, (x - prev_x) * z)
+                g.quad("caliper", last[i - 1], last[i], row[i], row[i - 1], normal)
+        if last is None or angle == .62:
+            outward = (0, z, -y) if last else (0, -z, y)
+            for a, b, c, d in ((0, 1, 8, 9), (1, 2, 3, 4), (1, 4, 7, 8), (4, 5, 6, 7)):
+                g.quad("caliper", row[a], row[b], row[c], row[d], outward)
+        last = row
 
 
 def build_fittings(g, spec, distant=False):
     if distant:
         if g.exposed_windscreen:
             _interior(g, spec, distant=True)
+        for side in (-1, 1):
+            _mirror(g, spec, side, distant=True)
         return
     _cabin_ceiling(g, spec)
     _interior(g, spec)
-    _calipers(g, spec)
     for side in (-1, 1):
         _mirror(g, spec, side)
         _door_panels(g, spec, side)
@@ -669,7 +766,7 @@ def _wheel_center(g, side, h, rim, count, style, metal):
 
 
 def build_wheel(g, spec):
-    """A rolling, two-faced wheel. Brake calipers are fixed to the body."""
+    """A two-faced wheel. The tyre shader cancels roll only on the caliper."""
     radius, h = spec["radius"], spec["tire"] * .5
     count, ratio, style = spec["rim"]
     rim = radius * ratio
@@ -731,3 +828,5 @@ def build_wheel(g, spec):
             else:
                 raise ValueError(f"Unknown rim style {style!r}")
         _wheel_center(g, side, h, rim, count, style, metal)
+    if style != "steel":
+        _caliper(g, h, rim)

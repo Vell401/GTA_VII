@@ -70,7 +70,12 @@ static func _assemble(spec: Dictionary, scene: PackedScene) -> Dictionary:
 	glass.set_shader_parameter("roof_height", spec.height)
 	# Retain the imported index buffers and the generated mesh LODs.
 	_finish(body, enamel, _trim, glass)
-	wheel.surface_set_material(0, _trim)
+	# All cars of this model share one wheel material. The distant mesh
+	# keeps its single surface and never pays for a tread pattern.
+	var tyre := ShaderMaterial.new()
+	tyre.shader = preload("res://scripts/vehicles/tyre.gdshader")
+	tyre.set_shader_parameter("tyre_size", Vector2(spec.tire * .5, spec.radius))
+	wheel.surface_set_material(0, tyre)
 	distant.surface_set_material(0, _trim)
 	var positions := PackedVector3Array()
 	var bounds := body.get_aabb().merge(distant.get_aabb())

@@ -18,6 +18,10 @@ var door: Motion
 var _ramp: CollisionShape3D
 var _leaf: CollisionShape3D
 var _body: MeshInstance3D
+var _sprung: Node3D
+var _bump_stop: Vector3
+var _seat: Vector3
+var _driven := false
 var _trim := -1
 var _glass := -1
 var _paint := -1
@@ -80,6 +84,12 @@ func _init(car: RigidBody3D, model: Dictionary) -> void:
 		_:
 			entries.append(Vector3(-side, 0, eye.z))
 			entries.append(Vector3(side, 0, eye.z))
+	# All parts of the furnished vehicle share a parent. Its wheels were
+	# reparented to the car above and the parked colliders stay with the hull.
+	_sprung = _body.get_parent_node_3d() if door else _body
+	_bump_stop = model.get("wheel_travel", Vector3.ONE * (model.radius * .27))
+	_bump_stop += Vector3.ONE * model.radius
+	_seat = eye
 	camera = {
 		"eye": eye,
 		"target": Vector3(0, height * .60, -.08 * length),
@@ -127,6 +137,7 @@ func _bind_coach(car: RigidBody3D) -> void:
 
 
 func occupy(active: bool) -> void:
+	_driven = active
 	_body.set_surface_override_material(_trim, _moving if active else null)
 	if door:
 		door.target = 0. if active else 1.
@@ -166,10 +177,31 @@ func cockpit(enabled: bool) -> void:
 	_moving.set_shader_parameter("cockpit", enabled)
 
 
+func _bump_lift() -> float:
+	# Let the sprung body meet the bump stops. Leave the rolling contact,
+	# wheel spin, rigid hull and the walkable boarding ramp undisturbed.
+	if not _driven or (door and (door.amount > 0. or door.target > 0.)):
+		return 0.
+	var lift := 0.
+	for wheel in wheels:
+		var stop := _bump_stop.z
+		if wheel.position.z < 0.:
+			# Axle direction is independent of spin. A turned shoulder
+			# reaches the outer lip sooner than the straight tread.
+			var turn := smoothstep(0., .174, absf(wheel.basis.x.z))
+			stop = lerpf(_bump_stop.x, _bump_stop.y, turn)
+		lift = maxf(lift, wheel.position.y - stop)
+	return lift
+
+
 func instruments(steering: float, braking: bool, reverse: bool) -> void:
 	# A fresh tick, dismount or teleport supersedes the last visible pose.
 	if visuals:
 		visuals.transform = Transform3D.IDENTITY
+	var lift := _bump_lift()
+	if not is_equal_approx(lift, _sprung.position.y):
+		_sprung.position.y = lift
+		camera.eye = _seat + Vector3.UP * lift
 	_moving.set_shader_parameter("turn", -steering * 1.65)
 	_moving.set_shader_parameter("braking", braking)
 	_moving.set_shader_parameter("reversing", reverse)

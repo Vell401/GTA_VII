@@ -11,6 +11,7 @@ SPEC = dict(
     id="agave_lx", name="Agave LX", category="suv",
     length=5.32, width=2.075, height=1.95, radius=.413, tire=.278, track=1.736,
     axles=(-1.563, 1.567), clearance=.274, arch_radius=.536, arch_material="rubber",
+    wheel_travel=(.110, .062, .110),  # Square flares cover the steered tyre's shoulder.
     paint="#603a56", trim="#a28570", accent="#cbb89c", caliper="#72665c",
     rim=(9, .696, "split"), rim_color="metal",
     seats=(-.345, .635, 1.586), doors=(-1.027, .213, 1.242),
@@ -162,8 +163,10 @@ def _arch(g, axle, side):
         # back up into the common wheel tub. Its outer edge shares the rolled lip.
         height = max(0., y - r)
         radial = hypot(dz, height)
+        # Tuck the return behind the flare, leaving the full-depth pocket
+        # over the tread instead of a second, lower circular arch.
         row = [(side * x, min(y, r) + height * radius / radial, axle + dz * radius / radial)
-               for radius, x in ((g.arch + .010, g.track * .5 - .018), (r + .038, lip_x - .050))]
+               for radius, x in ((g.arch + .010, g.track * .5 - .018), (g.arch, lip_x - .013))]
         for u, relief in section:
             row.append((side * (lerp(lip_x, abs(root[0]), u) + relief),
                         lerp(y, root[1], u), lerp(mouth[2], root[2], u)))

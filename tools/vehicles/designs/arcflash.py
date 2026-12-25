@@ -1,7 +1,8 @@
 """Arcflash E9, a two-seat battery-electric hypercar with bridged cooling tunnels."""
 from math import exp, pi, sin
 
-from coachwork import deck_surface, end_inset, end_surface, patch, side_surface, stripe
+from coachwork import (deck_surface, distant_flanks, distant_side_surface, end_inset,
+                       end_surface, patch, side_surface, stripe)
 from geometry import Profile, divisions, oriented_normal, parametric, samples, sub
 
 
@@ -121,14 +122,18 @@ def _splitter(g):
             g.quad(material, point(u, a), point(v, a), point(v, b), point(u, b), normal)
 
 
-def _side_bridge(g, side):
-    panel, outward = side_surface(g, side), (side, 0, 0)
+def _side_bridge(g, side, distant=False):
+    panel = distant_side_surface(g, side) if distant else side_surface(g, side)
+    outward = (side, 0, 0)
     recess = [(-.911, .310), (-.780, .407), (-.494, .477), (.052, .552),
               (.550, .659), (.838, .696), (1.002, .646), (.917, .469),
               (.696, .346), (.205, .298), (-.544, .276)]
-    patch(g, "carbon", recess, panel, .012, outward, max_step=.135)
-    for z, low, high in ((.752, .429, .612), (.828, .465, .643), (.898, .511, .647)):
-        stripe(g, "accent", [(z - .035, low), (z, high)], .015, panel, .021, outward)
+    if distant:
+        patch(g, "carbon", recess, panel, .020, outward, max_step=.36)
+    else:
+        patch(g, "carbon", recess, panel, .012, outward, max_step=.135)
+        for z, low, high in ((.752, .429, .612), (.828, .465, .643), (.898, .511, .647)):
+            stripe(g, "accent", [(z - .035, low), (z, high)], .015, panel, .021, outward)
 
     # Closed aerofoil sections. The two feet enter the skin. Midspan has an
     # open air gap on its inboard face, visible from above and along the flank.
@@ -139,15 +144,23 @@ def _side_bridge(g, side):
         (.767, .608, .069, .096, .066), (.931, .683, .056, .048, .058),
         (1.044, .725, .021, .010, .041),
     ])
-    section = [(.06, .69), (.25, 1), (.78, .81), (.99, .42), (1, -.28),
-               (.79, -.68), (.20, -1), (0, -.54), (.06, .69)]
-    finishes = ("accent", "accent", "#677e88", "accent", "accent", "carbon", "carbon", "dark")
-    stations = divisions(blade.z, .10)
+    if distant:
+        section = [(0, .86), (1, .61), (1, -.64), (0, -.88)]
+        finishes = ("#677e88", "accent", "carbon")
+        stations = blade.z
+    else:
+        section = [(.06, .69), (.25, 1), (.78, .81), (.99, .42), (1, -.28),
+                   (.79, -.68), (.20, -1), (0, -.54), (.06, .69)]
+        finishes = ("accent", "accent", "#677e88", "accent", "accent", "carbon", "carbon", "dark")
+        stations = divisions(blade.z, .10)
     for a, b, material in zip(section, section[1:], finishes):
         def surface(z, t):
             y, half_height, gap, depth = blade(z)
             chord = a[0] + (b[0] - a[0]) * t
             lift = a[1] + (b[1] - a[1]) * t
+            if distant:
+                gap = min(.068, gap * .5)
+                depth = gap + .008
             return panel(z, y + half_height * lift, gap - depth * (1 - chord))
 
         normal = (-side * (b[1] - a[1]), b[0] - a[0], 0)
@@ -228,16 +241,21 @@ def _tail(g):
                    edge(b, .009, 1), edge(b, -.009, 1), aft)
 
 
-def detail(g):
+def detail(g, sides=True):
     _splitter(g)
     _roof(g)
     _tail(g)
     for side in (-1, 1):
         _nose(g, side)
-        _side_bridge(g, side)
+        if sides:
+            _side_bridge(g, side)
     # Flush charge-port door on the left rear quarter.
     socket = [(1.905, .602), (1.932, .647), (2.051, .660), (2.086, .638),
               (2.077, .558), (2.041, .538), (1.932, .546)]
     panel = side_surface(g, -1)
     stripe(g, "dark", socket, .007, panel, .007, (-1, 0, 0), closed=True)
     stripe(g, "metal", [(1.953, .625), (1.987, .629)], .008, panel, .009, (-1, 0, 0))
+
+
+def distant(g):
+    distant_flanks(g, detail, _side_bridge)

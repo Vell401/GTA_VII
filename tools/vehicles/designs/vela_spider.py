@@ -1,7 +1,8 @@
 """Vela Spider, a mid-engine two-seater with a twin-cowl engine cover."""
 from math import cos, exp, hypot, pi, sin, tau
 
-from coachwork import ellipse, end_inset, end_surface, patch, side_surface, stripe
+from coachwork import (distant_flanks, distant_side_surface, ellipse, end_inset,
+                       end_surface, patch, side_surface, stripe)
 from geometry import (Profile, _glass_bands, body_stations, divisions, lerp, oriented_normal,
                       parametric, samples, smooth, stitch_rows, sub, unit)
 
@@ -159,8 +160,8 @@ def _engine_cover(g):
             last = row
 
 
-def _inlet(g, side):
-    face = side_surface(g, side)
+def _inlet(g, side, distant=False):
+    face = distant_side_surface(g, side) if distant else side_surface(g, side)
     outward = (side, 0, 0)
     # Bend a single disk along the door scallop. Every radial section keeps
     # the same order through the narrow tip, the folded lip and the duct bed.
@@ -175,6 +176,8 @@ def _inlet(g, side):
     def skin(u, v, offset=0):
         z = lerp(guide.z[0], guide.z[-1], (u + 1) * .5)
         height, width = guide(z)
+        if distant:
+            return face(z, height + width * v, .022)
         gap, flare = draw(hypot(u, v))
         return face(z, height + width * v, gap + flare * smooth(.40, .80, z) + offset)
 
@@ -185,10 +188,15 @@ def _inlet(g, side):
 
     last = None
     center = vertex(0, 0)
-    circle = [(cos(tau * i / 32), sin(tau * i / 32)) for i in range(32)]
-    rings = ((.28, "#141b1d"), (.52, "#141b1d"), (.72, "#141b1d"),
-             (.79, "#272d30"), (.838, "#272d30"), (.875, "carbon"), (.90, "carbon"),
-             (.925, "paint"), (.95, "paint"), (.972, "paint"), (.985, "paint"), (1, "paint"))
+    if distant:
+        segments = 12
+        rings = ((.72, "#141b1d"), (.90, "carbon"))
+    else:
+        segments = 32
+        rings = ((.28, "#141b1d"), (.52, "#141b1d"), (.72, "#141b1d"),
+                 (.79, "#272d30"), (.838, "#272d30"), (.875, "carbon"), (.90, "carbon"),
+                 (.925, "paint"), (.95, "paint"), (.972, "paint"), (.985, "paint"), (1, "paint"))
+    circle = [(cos(tau * i / segments), sin(tau * i / segments)) for i in range(segments)]
     for radius, mat in rings:
         row = [vertex(radius * u, radius * v) for u, v in circle]
         for i, a in enumerate(row):
@@ -200,6 +208,8 @@ def _inlet(g, side):
                 p, n = zip(center, a, row[j])
                 g.tri(mat, *p, outward, normals=n)
         last = row
+    if distant:
+        return
     for v in (-.39, .02):
         # Two shallow guide vanes inside the throat, with their ends let into
         # the return. The folded edge follows the same section as its supports.
@@ -382,15 +392,20 @@ def _splitter(g):
         last = row
 
 
-def detail(g):
+def detail(g, sides=True):
     _cockpit(g)
     _engine_cover(g)
     _splitter(g)
     for side in (-1, 1):
         _fairing(g, side)
         _roll_hoop(g, side)
-        _inlet(g, side)
+        if sides:
+            _inlet(g, side)
         _sill(g, side)
         _nose(g, side)
         _bonnet(g, side)
         _tail(g, side)
+
+
+def distant(g):
+    distant_flanks(g, detail, _inlet)

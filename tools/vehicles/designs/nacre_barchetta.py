@@ -1,7 +1,8 @@
 """Nacre Barchetta, a front-engined coastal speedster with individual flyscreens."""
 from math import asin, cos, exp, pi, sin, sqrt, tau
 
-from coachwork import deck_surface, ellipse, end_inset, end_surface, patch, side_surface, stripe
+from coachwork import (deck_surface, distant_flanks, distant_side_surface, ellipse, end_inset,
+                       end_surface, patch, side_surface, stripe)
 from geometry import Profile, add, clamp, cross, divisions, lerp, mul, parametric, samples, sub, unit
 
 
@@ -228,11 +229,14 @@ def _nose(g):
         last = row
 
 
-def _flank_fittings(g, side):
-    face = side_surface(g, side)
+def _flank_fittings(g, side, distant=False):
+    face = distant_side_surface(g, side) if distant else side_surface(g, side)
     normal = (side, 0, 0)
     vent = [(-.840, .541), (-.805, .581), (-.737, .598), (-.580, .592),
             (-.434, .567), (-.480, .545), (-.693, .509), (-.789, .512)]
+    if distant:
+        patch(g, "#263734", vent, face, .018, normal, max_step=.24)
+        return
     patch(g, "#263734", vent, face, .007, normal, max_step=.065)
     stripe(g, "metal", vent, .008, face, .012, normal, closed=True, max_step=.065)
     for z in (-.756, -.686, -.616):
@@ -275,14 +279,15 @@ def _tail(g, side):
     stripe(g, "dark", tail_seam, .006, bonnet, .004, (0, 1, 0), max_step=.07)
 
 
-def detail(g):
+def detail(g, sides=True):
     _cockpit(g)
     _nose(g)
     for side in (-1, 1):
         _flyscreen(g, side)
         _headrest_fairing(g, side)
         _projector(g, side)
-        _flank_fittings(g, side)
+        if sides:
+            _flank_fittings(g, side)
         _tail(g, side)
     deck = deck_surface(g)
     for material, radius, gap in (("dark", .067, .004), ("chrome", .060, .009),
@@ -291,3 +296,7 @@ def detail(g):
         patch(g, material, cap, deck, gap, (0, 1, 0))
     stripe(g, "chrome", [(1.450, .714), (1.520, .714)], .013,
            deck, .018, (0, 1, 0))
+
+
+def distant(g):
+    distant_flanks(g, detail, _flank_fittings)
