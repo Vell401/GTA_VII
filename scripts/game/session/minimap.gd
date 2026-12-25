@@ -75,17 +75,32 @@ func network_for(source: Data.Document, motion: Data.Document.CityMotion) -> Nav
 
 
 func configure(plan: Data.Document, start: Vector3, network: Navigation.Network = null) -> void:
+	if navigation:
+		navigation.close()
 	_catalog = plan.catalog
 	_city = Data.new(plan.title, start)
 	_city.collect_plan(plan)
 	_chart.configure(_city)
-	navigation = Navigation.new(plan.layout, start, network)
+	navigation = Navigation.new(plan.layout, start, network, is_inside_tree())
+	set_process(false)
 	_port_id = 0
 	_patrol = Vector2.INF
 	_airborne = false
 	data = _city
 	location = data.home
 	_layout()
+
+
+func _exit_tree() -> void:
+	set_process(false)
+	if navigation:
+		navigation.close()
+
+
+## The expanded map is interactive while the district is paused.
+func _process(_delta: float) -> void:
+	if navigation and navigation.poll():
+		_refresh_navigation()
 
 
 func set_objective(at: Vector3, caption: String) -> void:
@@ -119,6 +134,7 @@ func clear_patrol() -> void:
 
 
 func _refresh_navigation() -> void:
+	set_process(navigation.pending())
 	_pins.queue_redraw()
 	queue_redraw()
 
@@ -312,7 +328,7 @@ func _status(canvas: CanvasItem, box: Rect2) -> void:
 	var line := Vector2(0, roundf((box.size.y + font.get_ascent(pixels) - font.get_descent(pixels)) * .5))
 	var name_ := "Пешком" if navigation.mode == "walk" else "На машине"
 	if navigation.points.is_empty():
-		name_ = "По прямой"
+		name_ = "Поиск" if navigation.pending() and not navigation.in_port and not navigation.mode.is_empty() else "По прямой"
 	var m := navigation.metres
 	var length := "%d м" % roundi(m) if m < 999.5 else ("%.1f км" % (m * .001)).replace(".", ",")
 	canvas.draw_style_box(_shortcut, box)

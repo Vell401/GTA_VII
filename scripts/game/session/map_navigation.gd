@@ -6,6 +6,31 @@ const Network := preload("res://scripts/mobility/route_network.gd")
 const Layout := Network.Layout
 const RETRY_SECONDS := .45
 
+## A worker receives a completed graph and values, never the active map,
+## the editable layout or any scene nodes. Read its output only after join.
+class Search:
+	var points := PackedVector3Array()
+	var chain := PackedFloat32Array()
+	var end_gap := 0.0
+
+	func run(graph: Network.Graph, start: Vector3, end: Vector3, flat: bool) -> void:
+		var begin := graph.snap(start, 12.0 if graph.mode == "walk" else 8.0, false)
+		if begin.is_empty():
+			return
+		# A manual pin has no height. A mission can be below a bridge.
+		var finish := graph.snap(end, 18.0, flat)
+		if finish.is_empty():
+			return
+		var route := graph.resolve({"mode": graph.mode, "points": [begin.at, finish.at]})
+		if not route.ok:
+			return
+		points = route.points
+		chain.resize(points.size())
+		for i in range(1, points.size()):
+			chain[i] = chain[i - 1] + points[i - 1].distance_to(points[i])
+		end_gap = finish.distance
+
+
 var points := PackedVector3Array()
 var metres := 0.0
 var mode := "walk"
@@ -28,12 +53,17 @@ var _chain := PackedFloat32Array()
 var _index := 0
 var _projected := Vector3.ZERO
 var _end_gap := 0.0
+var _background := false
+var _task := -1
+var _search: Search
+var _superseded := false
 
 
-func _init(layout: Layout, start: Vector3, network: Network = null) -> void:
+func _init(layout: Layout, start: Vector3, network: Network = null, background := false) -> void:
 	_layout = layout
 	origin = start
 	_network = network
+	_background = background and layout.pieces.size() >= Network.PARALLEL_SECTIONS and not OS.has_feature("web")
 
 
 static func _xz(v: Vector3) -> Vector2:
@@ -70,13 +100,14 @@ func track(at: Vector3, kind: String, port: bool, delta: float) -> bool:
 	in_port = port
 	var previous := origin
 	origin = at
-	if not destination.is_finite():
-		points.clear()
-		metres = 0.0
-		return changed
 	if changed:
 		_replan()
 		return true
+	if not destination.is_finite():
+		return false
+	if pending():
+		metres = _direct()
+		return at != previous
 	_retry = maxf(0.0, _retry - delta)
 	var travel := origin.distance_to(_last_search)
 	if at == previous and (not points.is_empty() or _retry > 0.0 or travel < 1.0):
@@ -102,34 +133,74 @@ func _replan() -> void:
 	_retry = RETRY_SECONDS
 	_last_search = origin
 	metres = _direct() if destination.is_finite() else 0.0
-	if in_port or mode.is_empty() or not destination.is_finite() or _layout.pieces.is_empty():
+	# Don't queue every click or block on an obsolete path. Once it
+	# finishes, only the most recent destination and mode will be used.
+	if pending():
+		_superseded = true
+		return
+	if in_port or mode not in Network.MODES or not destination.is_finite() or _layout.pieces.is_empty():
 		return
 	# Plans without background traffic may not own a graph. Defer creating
 	# it until the player actually asks for a route; keep both modes cached.
 	if not _network:
 		_network = Network.new()
 		_network.build(_layout)
-	var begin := _network.snap(mode, origin, 12.0 if mode == "walk" else 8.0)
-	if begin.is_empty():
-		return
+	var graph := _network._graph(mode)
 	var end := objective if mission else Vector3(destination.x, origin.y, destination.y)
-	# A map click has no altitude. Keep a mission's explicit level, including
-	# entrances at street height beneath an elevated road.
-	var finish := _network.snap(mode, end, 18.0, not mission)
-	if finish.is_empty():
+	_search = Search.new()
+	if _background and mode in ["car", "walk"]:
+		_task = WorkerThreadPool.add_task(_search.run.bind(graph, origin, end, not mission))
+		if pending():
+			return
+	_search.run(graph, origin, end, not mission)
+	_apply()
+
+
+func pending() -> bool:
+	return _task >= 0
+
+
+func poll() -> bool:
+	if not pending() or not WorkerThreadPool.is_task_completed(_task):
+		return false
+	WorkerThreadPool.wait_for_task_completion(_task)
+	_task = -1
+	if _superseded:
+		_superseded = false
+		_search = null
+		_replan()
+	else:
+		_apply()
+	return true
+
+
+## Finish borrowing the editor's graph before returning to authoring.
+func close() -> void:
+	if pending():
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+		_superseded = false
+		_search = null
+		_last_search = Vector3.INF
+		_retry = 0.0
+
+
+func _apply() -> void:
+	var result := _search
+	_search = null
+	if result.points.is_empty():
 		return
-	var route := _network.resolve({"mode": mode, "points": [begin.at, finish.at]})
-	if not route.ok:
-		return
-	points = route.points
-	_chain.resize(points.size())
-	for i in range(1, points.size()):
-		_chain[i] = _chain[i - 1] + points[i - 1].distance_to(points[i])
-	_end_gap = finish.distance
+	points = result.points
+	_chain = result.chain
+	_end_gap = result.end_gap
 	_index = 0
 	_projected = points[0]
-	metres = begin.distance + route.length + _end_gap
-	_advance()
+	# While searching the player may have changed lanes or teleported.
+	# Never publish a stale starting segment in the wrong street.
+	if not _advance():
+		points.clear()
+		metres = _direct()
+		_retry = 0.0
 
 
 func _advance() -> bool:

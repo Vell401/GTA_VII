@@ -13,6 +13,10 @@ var mode: String
 var lines: Array[PackedVector3Array] = []
 var stations := PackedVector3Array()
 var _star := AStar3D.new()
+# Editor previews and the playable minimap can share this graph. Even a
+# read-only path search mutates AStar's internal search state. Serialize
+# queries per graph, including temporary parking exclusions in circuits().
+var _query_lock := Mutex.new()
 var _point_count := 0
 var _grid := {}
 var _last_cell: Vector2i
@@ -257,6 +261,13 @@ func _add_node(point: Vector3, changing_lane: bool) -> int:
 
 
 func snap(point: Vector3, radius: float, flat: bool, heading := Vector3.ZERO) -> Dictionary:
+	_query_lock.lock()
+	var result := _snap(point, radius, flat, heading)
+	_query_lock.unlock()
+	return result
+
+
+func _snap(point: Vector3, radius: float, flat: bool, heading: Vector3) -> Dictionary:
 	var id := -1
 	var best := INF
 	var distance := 0.0
@@ -321,6 +332,13 @@ static func _position(at: Array) -> Vector3:
 
 
 func resolve(row: Dictionary) -> Dictionary:
+	_query_lock.lock()
+	var result := _resolve(row)
+	_query_lock.unlock()
+	return result
+
+
+func _resolve(row: Dictionary) -> Dictionary:
 	var path := PackedInt64Array()
 	var anchors: Array = row.points
 	var requested := {}
@@ -337,7 +355,7 @@ func resolve(row: Dictionary) -> Dictionary:
 				heading = _position(anchors[min(i + 1, anchors.size() - 1)]) - _position(anchors[maxi(i - 1, 0)])
 				heading.y = 0.0
 				heading = heading.normalized()
-			var hit := snap(pos, SNAP_RADIUS if flat else 2.25, flat, heading)
+			var hit := _snap(pos, SNAP_RADIUS if flat else 2.25, flat, heading)
 			if hit.is_empty():
 				return failure(mode, "Точка %d вне сети. Проверь секцию и высоту." % (i + 1), i)
 			target = hit.id
@@ -434,6 +452,13 @@ func _extend(seed_id: int, rng: RandomNumberGenerator, reverse: bool, seen: Dict
 
 
 func auto_routes(count: int, seed_value: int) -> Array[Dictionary]:
+	_query_lock.lock()
+	var result := _auto_routes(count, seed_value)
+	_query_lock.unlock()
+	return result
+
+
+func _auto_routes(count: int, seed_value: int) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	if _star.get_point_count() < 2:
 		return result
@@ -459,6 +484,13 @@ func auto_routes(count: int, seed_value: int) -> Array[Dictionary]:
 ## Find repeatable services, including a return via a turnaround or an
 ## interchange. An open socket alone cannot authorise driving into the map.
 func circuits(count: int, seed_value: int, parked: Array[AABB]) -> Array[Dictionary]:
+	_query_lock.lock()
+	var result := _circuits(count, seed_value, parked)
+	_query_lock.unlock()
+	return result
+
+
+func _circuits(count: int, seed_value: int, parked: Array[AABB]) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var origins: Array = _stops.keys() if mode == "bus" else _ports.duplicate()
 	if origins.is_empty():

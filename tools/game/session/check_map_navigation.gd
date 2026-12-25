@@ -26,6 +26,8 @@ func _run() -> void:
 	_decks()
 	_marea()
 	await _controls()
+	if not OS.has_feature("web"):
+		await _background()
 	print("MAP_NAVIGATION_CHECK ", JSON.stringify({"checks": checks, "errors": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -167,6 +169,61 @@ func _controls() -> void:
 	zone.free()
 	actor.free()
 	viewport.free()
+
+
+func _settle(nav: Navigation) -> void:
+	var deadline := Time.get_ticks_msec() + 5000
+	while nav.pending() and Time.get_ticks_msec() < deadline:
+		await process_frame
+	_check(not nav.pending(), "Background directions completed")
+
+
+func _background() -> void:
+	var plan := Document.new()
+	for i in Navigation.Network.PARALLEL_SECTIONS:
+		plan.layout.pieces.append({"id": "avenue_straight_32",
+				"pose": Transform3D(Basis.IDENTITY, Vector3(32 * i, 0, 0))})
+	plan.layout.rebuild_ports()
+	var start := Vector3(3, .15, 9.0)
+	var network := Navigation.Network.new()
+	network.build(plan.layout)
+	var reference := Navigation.new(plan.layout, start, network)
+	reference.set_waypoint(Vector2(1600, 9))
+	var map := Map.new()
+	map.process_mode = Node.PROCESS_MODE_ALWAYS
+	root.add_child(map)
+	map.configure(plan, start, network)
+	var nav := map.navigation
+	map.expanded = true
+	paused = true
+	map.set_waypoint(Vector2(155, 9))
+	var first := nav._task
+	map.set_waypoint(Vector2(640, 9))
+	map.set_waypoint(Vector2(1600, 9))
+	_check(nav.pending() and nav._task == first and nav.points.is_empty(), "Coalesce clicks while paused")
+	await _settle(nav)
+	_check(not reference.points.is_empty() and nav.points == reference.points and nav.metres == reference.metres,
+			"Only the latest pin is displayed, with the original route and distance")
+	_check(not map.is_processing(), "No polling when idle")
+	map.set_waypoint(Vector2(470, 9))
+	map.clear_waypoint()
+	await _settle(nav)
+	_check(nav.points.is_empty() and nav.metres == 0.0, "A removed pin cannot reappear")
+	paused = false
+	map.set_waypoint(Vector2(920, 9))
+	var lane := Vector3(72, 0, 5.2)
+	nav.track(lane, "car", false, .016)
+	await _settle(nav)
+	_check(not nav.points.is_empty() and nav.points[0].distance_to(lane) < 1.0, "Switch from sidewalk to lane mid-search")
+	map.set_waypoint(Vector2(760, 5.2))
+	nav.track(Vector3(420, 20, 5.2), "car", false, .016)
+	await _settle(nav)
+	_check(nav.points.is_empty(), "A teleport cannot publish the old street")
+	nav.track(lane, "car", false, .016)
+	map.set_waypoint(Vector2(160, 5.2))
+	_check(nav.pending(), "Request still outstanding at exit")
+	map.free()
+	_check(not nav.pending(), "Closing the map joins the outstanding request")
 
 
 func _click(viewport: SubViewport, map: Map, at: Vector2, button := MOUSE_BUTTON_RIGHT) -> void:
