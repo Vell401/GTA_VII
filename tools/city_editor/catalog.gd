@@ -38,6 +38,7 @@ const WATER_ID := "juniper_harbor_water"
 const FOOTHILLS_ID := "juniper_foothills"
 const QUAY_EDGE_ID := "juniper_quay_edge"
 const BERTH_ID := "juniper_berth"
+const WOODEN_PIERS := [BERTH_ID, "pelican_quay_pier", "pelican_yard_pier"]
 const BATHHOUSE_BASE_ID := "juniper_bathhouse_base"
 const MOORING_ID := "juniper_mooring_line"
 
@@ -87,6 +88,10 @@ func _init() -> void:
 			"res://locations/juniper_quay/quay_edge.tscn")
 	_register(BERTH_ID, "Настил причала Juniper · 8 × 16 м", "streetscape", "Благоустройство", "Берег",
 			"res://locations/juniper_quay/berth.tscn")
+	_register("pelican_quay_pier", "Пассажирский пирс Pelican Quay · 8 × 48 м", "streetscape", "Благоустройство", "Берег",
+			"res://locations/luma_bay/pier/pelican_quay_pier.tscn")
+	_register("pelican_yard_pier", "Пирс у верфи Калеты · 8 × 48 м", "streetscape", "Благоустройство", "Берег",
+			"res://locations/luma_bay/pier/pelican_yard_pier.tscn")
 	_register(BATHHOUSE_BASE_ID, "Цоколь купальни Palisade", "streetscape", "Благоустройство", "Берег",
 			"res://locations/juniper_quay/bathhouse_base.tscn")
 	_bounds[BATHHOUSE_BASE_ID] = AABB(Vector3(-24.92, -3.2, -11.22), Vector3(49.84, 3.22, 27.5))

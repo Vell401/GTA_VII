@@ -1,0 +1,14 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://locations/luma_bay/pier/pelican_power.gd" id="1_pedestal"]
+
+[sub_resource type="BoxShape3D" id="Box_pedestal"]
+size = Vector3(0.42, 1.23, 0.63)
+
+[node name="PelicanPower" type="StaticBody3D"]
+collision_mask = 0
+script = ExtResource("1_pedestal")
+
+[node name="CabinetAndHose" type="CollisionShape3D" parent="."]
+position = Vector3(0.013, 0.615, 0.065)
+shape = SubResource("Box_pedestal")

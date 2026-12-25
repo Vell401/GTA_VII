@@ -19,7 +19,7 @@ func _init(district: District) -> void:
 		if PAVING.has(row.id):
 			steps[PAVING[row.id]] = true
 	for item in district.plan.objects:
-		if item.id == District.Catalog.BERTH_ID:
+		if item.id in District.Catalog.WOODEN_PIERS:
 			steps.wood = true
 		elif item.id == District.Catalog.WATER_ID:
 			for id in ["surf", "waterline", "gull", "gull2"]:

@@ -1,0 +1,25 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://locations/luma_bay/pier/pelican_pier.tscn" id="1_pier"]
+[ext_resource type="PackedScene" path="res://locations/luma_bay/pier/pelican_shelter.tscn" id="2_sail"]
+[ext_resource type="PackedScene" path="res://locations/luma_bay/pier/pelican_power.tscn" id="3_power"]
+
+[node name="PelicanQuayPier" instance=ExtResource("1_pier")]
+
+[node name="Departure" parent="." instance=ExtResource("2_sail")]
+position = Vector3(-2.56, 0, -16.3)
+
+[node name="Arrival" parent="." instance=ExtResource("2_sail")]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 2.48, 0, 0)
+
+[node name="Berth01" parent="." instance=ExtResource("3_power")]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 3.19, 0, -8.7)
+berth_number = 1
+
+[node name="Berth02" parent="." instance=ExtResource("3_power")]
+position = Vector3(-3.17, 0, 12.35)
+berth_number = 2
+
+[node name="Berth03" parent="." instance=ExtResource("3_power")]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 3.19, 0, 6.35)
+berth_number = 3

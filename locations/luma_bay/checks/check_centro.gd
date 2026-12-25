@@ -3,6 +3,7 @@ extends SceneTree
 ## Full island integration test. Run separately because it instantiates all
 ## 939 sections and tests stairs, crosswalks, courtyards and both landings.
 const Session := preload("res://scripts/game/session.gd")
+const FootstepSurface := preload("res://scripts/game/player/footsteps.gd")
 const Doc := preload("res://tools/city_editor/document.gd")
 const PLAN := "res://locations/luma_bay/island.json"
 const STEP := 1.0 / 60.0
@@ -156,12 +157,33 @@ func _caleta(plan: Doc) -> void:
 			_at(-129, 521), _at(-129, 544), _at(-128, 550)])
 	_return_trip("Bay promenade", [_at(-92, 523), _at(-94, 552), _at(-88, 565),
 			_at(-50, 571), _at(-28, 571), _at(-26, 585), _at(-8, 585)])
+	_landings(plan)
+
+
+func _landings(plan: Doc) -> void:
 	_return_trip("Pelican landing", [Vector3(-115.86, .355, 581.54), _at(-116.54, 586.29),
 			_at(-118.4, 599.36), _at(-122.77, 630.05)])
 	_return_trip("Boatyard landing", [_at(-240.72, 567.4), _at(-240.94, 572.2),
 			_at(-241.54, 585.39), _at(-242.96, 616.35)])
-	_check(game.district.transfer_at(_at(-119.37, 627.5)) == "lucerna_flybridge",
-			"Reach the yacht from the timber landing")
+	# Check actual boarding points, not just the gap between the rows of seats.
+	var slips := {
+		"pelican_quay_pier": {"brisa_runabout": Vector2(3.1, -4.35),
+				"isla_twin": Vector2(-3.1, 9), "lucerna_flybridge": Vector2(3, 18)},
+		"pelican_yard_pier": {"kelp_sound": Vector2(-3.1, -3.4),
+				"serein_sloop": Vector2(3.1, 11), "palisade_rib": Vector2(-3.1, 14)}}
+	for id in slips:
+		var index := plan.objects.find_custom(func(o: Dictionary) -> bool: return o.id == id)
+		_check(index >= 0, "Missing pier " + id)
+		if index < 0:
+			continue
+		var pier := plan.node_for("object", index)
+		_check(FootstepSurface.surface(game.player, pier.global_position) == "wood",
+				"Wooden footsteps on " + id)
+		for vessel in slips[id]:
+			var spot: Vector2 = slips[id][vessel]
+			var feet := pier.to_global(Vector3(spot.x, 0, spot.y))
+			_return_trip(vessel, [pier.to_global(Vector3(0, 0, spot.y)), feet])
+			_check(game.district.transfer_at(feet) == vessel, "Board " + vessel)
 
 
 func _occidente() -> void:

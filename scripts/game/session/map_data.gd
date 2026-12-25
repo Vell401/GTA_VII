@@ -100,7 +100,7 @@ func collect_plan(plan: Document) -> void:
 		var pose := Document._render_pose(row)
 		if entry.get("group") == "architecture":
 			_footprint(Layer.ROOF, pose, plan.local_bounds("object", i), entry.name)
-		elif row.id in Catalog.LOTS or row.id in [Catalog.BERTH_ID, Catalog.BATHHOUSE_BASE_ID]:
+		elif row.id in Catalog.LOTS or row.id in Catalog.WOODEN_PIERS or row.id == Catalog.BATHHOUSE_BASE_ID:
 			var layer := Layer.PARK if row.id == Catalog.LAWN_ID else Layer.PAVING
 			_footprint(layer, pose, plan.local_bounds("object", i))
 	for piece in plan.layout.pieces:

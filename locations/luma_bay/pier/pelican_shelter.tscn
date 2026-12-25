@@ -1,0 +1,7 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://locations/luma_bay/pier/pelican_shelter.gd" id="1_sail"]
+
+[node name="PelicanShelter" type="StaticBody3D"]
+collision_mask = 0
+script = ExtResource("1_sail")
