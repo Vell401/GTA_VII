@@ -75,6 +75,7 @@ func _run() -> void:
 	_promenade()
 	_paints()
 	_fleet_visibility()
+	_diverging_slots()
 	_empty()
 	await _editor_preview()
 	print("CITY_MOTION checks=%d failed=%d" % [checks, failed])
@@ -482,6 +483,26 @@ func _fleet_visibility() -> void:
 	_expect(not camera.is_position_in_frustum(edge + Vector3.RIGHT * .3) and city._in_view(b),
 			"A visible flank keeps a completed trip in the scene until the whole vehicle leaves the frame")
 	city.free()
+
+
+func _diverging_slots() -> void:
+	var holder := Node3D.new()
+	var shape := BoxMesh.new()
+	var batch := Motion.Fleet.Batch.new(holder, "Pair", shape, 2)
+	# The second fill fits in the envelope of the first. Moving the first
+	# slot still fits there. The second slot then forces a new envelope.
+	for offset: float in [6.0, 4.0]:
+		batch.put(Transform3D(Basis.IDENTITY, Vector3.LEFT * offset), Color.WHITE)
+		batch.put(Transform3D(Basis.IDENTITY, Vector3.RIGHT * offset), Color.WHITE)
+		batch.finish()
+	var left := Transform3D(Basis.IDENTITY, Vector3.LEFT * 6.5)
+	var right := Transform3D(Basis.IDENTITY, Vector3.RIGHT * 9.0)
+	batch.move(0, left)
+	batch.move(1, right)
+	var box := batch.mesh.custom_aabb
+	_expect(box.encloses(left * shape.get_aabb()) and box.encloses(right * shape.get_aabb()),
+			"Extending the batch for one interpolated car must retain its neighbour")
+	holder.free()
 
 
 func _editor_preview() -> void:

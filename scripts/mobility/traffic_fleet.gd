@@ -47,9 +47,10 @@ class Batch:
 		used += 1
 
 	func move(slot: int, pose: Transform3D) -> void:
-		var box := pose * _local
-		if not mesh.custom_aabb.encloses(box):
-			_bounds = _bounds.merge(box)
+		# A later slot can force a refit while this one is still inside
+		# the previous, wider envelope. Retain all poses until the next fill.
+		_bounds = _bounds.merge(pose * _local)
+		if not mesh.custom_aabb.encloses(_bounds):
 			mesh.custom_aabb = _bounds.grow(1.0)
 		mesh.set_instance_transform(slot, pose)
 
