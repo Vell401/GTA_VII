@@ -2,8 +2,9 @@ extends SceneTree
 
 ## godot --path . --resolution 1920x1080 --disable-vsync --audio-driver Dummy \
 ##   --script res://tools/game/performance/traffic.gd -- dense
-## Use "stock" to keep the island's normal routes, "hidden" to isolate the
-## rendering cost with all actors still simulated. No source plan is saved.
+## Use "stock" to keep the island's normal routes, "rush" for 192 requests
+## or "hidden" to hide road vehicles with all actors still simulated.
+## Add plan=res://.../island.json to compare the same archived layout.
 const Document := preload("res://tools/city_editor/document.gd")
 const Session := preload("res://scripts/game/session.gd")
 const Motion := preload("res://scripts/mobility/city_motion.gd")
@@ -14,7 +15,6 @@ const SAMPLE_INTERVAL := 10
 var game := Session.new()
 var motion: Motion
 var camera: Camera3D
-var ticks := 0
 var rendered := 0
 var timings := PackedFloat64Array()
 var near_count := PackedInt32Array()
@@ -34,7 +34,12 @@ var physics_times := PackedFloat64Array()
 
 class PhysicsTimer extends Node:
 	var start := 0
+	var ticks := 0
 	var history: PackedFloat64Array
+
+	func begin() -> void:
+		ticks += 1
+		start = Time.get_ticks_usec()
 
 	func _physics_process(_dt: float) -> void:
 		if start:
@@ -45,7 +50,7 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 
-func _queue_traffic(doc: Document) -> void:
+func _queue_traffic(doc: Document, per_lane: int) -> void:
 	# Two lanes each way on the Centro avenue through the monorail station.
 	# Let the production route resolver, signal and car-following code run.
 	doc.routes = doc.routes.filter(func(r: Dictionary): return r.mode not in ["car", "bus"])
@@ -54,7 +59,7 @@ func _queue_traffic(doc: Document) -> void:
 				[291., .015, -89.19 + offset]]
 		if offset < 0:
 			points.reverse()
-		doc.routes.append({"mode": "car", "points": points, "loop": false, "count": 24})
+		doc.routes.append({"mode": "car", "points": points, "loop": false, "count": per_lane})
 
 
 func _pose(phase: float) -> void:
@@ -106,17 +111,22 @@ func _run() -> void:
 		quit(1)
 		return
 	var args := OS.get_cmdline_user_args()
+	var plan := PLAN
+	for arg in args:
+		if arg.begins_with("plan="):
+			plan = arg.trim_prefix("plan=")
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
 	root.borderless = true
 	root.size = Vector2i(2560, 1440) if "qhd" in args else Vector2i(1920, 1080)
 	await process_frame
 	var doc := Document.new()
-	if doc.load_json(PLAN) != OK:
+	if doc.load_json(plan) != OK:
 		push_error(doc.load_problem)
 		quit(1)
 		return
+	var per_lane := 48 if "rush" in args else 24
 	if "stock" not in args:
-		_queue_traffic(doc)
+		_queue_traffic(doc, per_lane)
 	root.add_child(game)
 	if game.start(doc, "evening" in args) != OK:
 		quit(1)
@@ -129,7 +139,11 @@ func _run() -> void:
 	camera = game.player.camera
 	motion = game.district.motion
 	var total := motion.actors.filter(func(car): return car.mode == "car").size()
-	if not motion._fleet or ("stock" not in args and total != 96):
+	var models := {}
+	for car in motion.actors:
+		if car.mode == "car":
+			models[car.id] = models.get(car.id, 0) + 1
+	if not motion._fleet or ("stock" not in args and total != 4 * per_lane):
 		push_error("Traffic routes resolved to %d cars" % total)
 		quit(1)
 		return
@@ -140,9 +154,7 @@ func _run() -> void:
 	timer.history = physics_times
 	timer.process_physics_priority = 1000
 	game.add_child(timer)
-	physics_frame.connect(func():
-		ticks += 1
-		timer.start = Time.get_ticks_usec())
+	physics_frame.connect(timer.begin)
 	RenderingServer.frame_post_draw.connect(func(): rendered += 1)
 	_pose(0.)
 	var warm_start := Time.get_ticks_usec()
@@ -158,12 +170,16 @@ func _run() -> void:
 		quit()
 		return
 	await process_frame
-	var first_tick := ticks
+	var first_tick := timer.ticks
 	var first_frame := rendered
 	physics_times.clear()
 	start = Time.get_ticks_usec()
 	var last := start
 	var slow := 0
+	var over_33 := 0
+	var previous_ticks := 0
+	var worst_ms := 0.0
+	var worst_frame := {}
 	while last - start < DURATION * 1.0e6:
 		_pose((last - start) / (DURATION * 1.0e6))
 		if timings.size() % SAMPLE_INTERVAL == 0:
@@ -173,17 +189,30 @@ func _run() -> void:
 		var ms := (now - last) * .001
 		timings.append(ms)
 		slow += int(ms > 1000. / 60.)
+		over_33 += int(ms > 1000. / 30.)
+		# Physics callbacks executed between these exact process_frame
+		# signals. GPU timers are asynchronous, so do not attribute an
+		# individual stall to the last GPU reading or subtract it here.
+		if ms > worst_ms:
+			worst_ms = ms
+			var physics_ms := 0.0
+			for i in range(previous_ticks, physics_times.size()):
+				physics_ms += physics_times[i]
+			worst_frame = {"frame": timings.size(), "elapsed_s": snappedf((now - start) * 1.0e-6, .001),
+					"ticks": physics_times.size() - previous_ticks, "physics_ms": snappedf(physics_ms, .001)}
+		previous_ticks = physics_times.size()
 		last = now
 	var elapsed := (last - start) * 1.0e-6
 	var n := timings.size()
 	var frames := rendered - first_frame
-	var hz := (ticks - first_tick) / elapsed
+	var hz := (timer.ticks - first_tick) / elapsed
 	var valid := not paused and camera.is_current() and frames >= n - 1 and n > 10 \
 			and absf(hz - Engine.physics_ticks_per_second) < 3. and swaps > 0
 	timings.sort()
 	physics_times.sort()
 	print("TRAFFIC_BENCH ", JSON.stringify({
-		"args": args, "renderer": RenderingServer.get_current_rendering_method(),
+		"args": args, "plan": plan, "objects": doc.objects.size(),
+		"engine": Engine.get_version_info().string, "renderer": RenderingServer.get_current_rendering_method(),
 		"gpu": RenderingServer.get_video_adapter_name(), "cpu": OS.get_processor_name(),
 		"resolution": str(root.get_texture().get_size()), "scale": root.scaling_3d_scale,
 		"vsync": DisplayServer.window_get_vsync_mode(), "max_fps": Engine.max_fps,
@@ -191,6 +220,7 @@ func _run() -> void:
 		"fps": snappedf(frames / elapsed, .1), "physics_hz": snappedf(hz, .1),
 		"p50_ms": timings[ceili(.50*n)-1], "p95_ms": timings[ceili(.95*n)-1],
 		"p99_ms": timings[ceili(.99*n)-1], "max_ms": timings[n-1], "over_16ms": slow,
+		"over_33ms": over_33, "worst_frame": worst_frame, "models": models,
 		"actors": total, "near": _avg(near_count), "far": _avg(far_count), "swaps": swaps,
 		"contacts": _avg(physics_cars), "waiting": _avg(waiting), "worker_pending": _avg(pending),
 		"tick_ms": _avg(physics_times), "p95_tick_ms": physics_times[ceili(.95 * physics_times.size()) - 1],

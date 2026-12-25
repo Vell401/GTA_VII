@@ -85,7 +85,8 @@ func _run() -> void:
 	_walls()
 	_player_on_foot()
 	_promenade()
-	_background_walks()
+	_background_walks(12, 240)
+	_background_walks(25, 60)
 	_traffic()
 	_passing()
 	await _drive()
@@ -204,11 +205,11 @@ func _promenade() -> void:
 	preview.free()
 
 
-func _background_walks() -> void:
+func _background_walks(lines: int, ticks: int) -> void:
 	# Change the set in contact range on both halves of a 30 Hz walk.
 	# The serial and parallel paths must expose the same completed step.
 	var rows := []
-	for i in 12:
+	for i in lines:
 		var z := 5.0 + 4.0 * i
 		rows.append({"points": [[-110, 0, z], [110, 0, z]], "count": 10})
 	var previews: Array[Preview] = []
@@ -229,7 +230,7 @@ func _background_walks() -> void:
 	var b := previews[1]._crowd.walkers
 	var last_physical := PackedByteArray()
 	last_physical.resize(a.size())
-	for tick in 240:
+	for tick in ticks:
 		player.position = Vector3(75 * sin(.047 * tick), 0, -6)
 		var dt := DT if tick < 180 else DT * 1.5
 		trials[0]._step(dt, 0)
@@ -247,6 +248,8 @@ func _background_walks() -> void:
 					and left.at.distance_squared_to(right.at) < 1e-10 and absf(left.speed - right.speed) < .00001 \
 					and absf(left.metres - right.metres) < .00001 and absf(left._lane - right._lane) < .00001
 	_check(remote >= Motion.Contacts.MIN_BACKGROUND_WALKERS and transitions > 0, "Exercise both distance bands in a crowd")
+	_check((remote >= Motion.Contacts.MIN_GROUP_WALKERS) == (a.size() >= Motion.Contacts.MIN_GROUP_WALKERS),
+			"Exercise both a single worker and grouped walkers with a partial last batch")
 	_check(matched, "No missing, delayed or repeated free steps when entering and leaving contact range")
 	for trial in trials:
 		trial.free()
