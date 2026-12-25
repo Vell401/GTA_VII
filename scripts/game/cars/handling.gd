@@ -26,6 +26,7 @@ var top_speed: float
 var acceleration: float
 var coast: float
 var grip: float
+var corner_grip: float
 var spring: float
 var damper: float
 var front_weight: float
@@ -83,11 +84,18 @@ func _init(spec: Dictionary) -> void:
 			mass = 890.0
 			top_speed = 34.0
 	coast = 1.66 if electric else lerpf(1.25, 1.57, smoothstep(3., 9., acceleration))
-	var omega := TAU * frequency
+	# Wheel travel includes tyre compliance. Keep the rack response tied
+	# to the nominal setup while the body rides on a softer effective rate.
+	var omega := TAU * frequency * .88
+	# Extra lateral grip at speed is smaller on commercial tyres.
+	corner_grip = lerpf(.105, .035, smoothstep(1600., 3100., mass))
 	spring = omega * omega
-	damper = 2.0 * .74 * omega
+	damper = 2.0 * .70 * omega
 	# Front/rear static loads follow the actual, often asymmetric, axle offsets.
-	center = Vector3(0, clampf(height * .315, .315, float(spec.track) * .405),
+	# Keep enough weight on the inside wheels of tall vehicles. The battery
+	# pack of the short EV sits low between the axles.
+	var height_limit := .34 if electric else .385
+	center = Vector3(0, clampf(height * .315, .315, float(spec.track) * height_limit),
 		lerpf(axles.y, axles.x, front_weight))
 	var pitch := pow(length * .265, 2.0)
 	var roll := pow(width * .29, 2.0)

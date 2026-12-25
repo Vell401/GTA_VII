@@ -11,6 +11,16 @@ const MotorAudio := preload("res://scripts/game/cars/motor_audio.gd")
 const Sounds := preload("res://scripts/audio/sounds.gd")
 const PARKING_THRESHOLD := .35 # m/s of velocity change at the parked car
 const MAX_OVERLAP := .32 # m of bumper travel into another chassis per tick
+## Idle and full-scale RPM for the engine profiles used by MotorAudio.
+## These calibrate the instruments. The recordings carry no crank telemetry.
+const RPM_RANGES := {
+	"compact": Vector2(850, 6800), "sedan": Vector2(750, 6500),
+	"rally": Vector2(1000, 8200), "sport": Vector2(900, 7800),
+	"super": Vector2(950, 9000), "heritage": Vector2(750, 5900),
+	"ute": Vector2(700, 5800), "van": Vector2(750, 5200),
+	"mesa": Vector2(700, 4400), "sweeper": Vector2(800, 3600),
+	"diesel": Vector2(700, 3400), "bus": Vector2(650, 2900),
+}
 
 var handling: Handling
 var wheels: Array[Wheel] = []
@@ -20,6 +30,25 @@ var tyre_slip := 0.0
 var impact_recovery: float:
 	get:
 		return _impact.recovery
+## The sound and instruments share one estimate of engine speed. Gear selection
+## for the display never changes wheel torque or the direction of travel.
+var gear: int:
+	get:
+		if not _occupied:
+			return 0
+		return -1 if _direction < 0 else _audio._gear + 1
+var revs: float:
+	get:
+		if not _occupied:
+			return 0.0
+		var ratio := absf(_local_speed.z) / handling.top_speed if handling.electric else _audio._rpm
+		return clampf(ratio, 0.0, 1.0)
+var rpm: float:
+	get:
+		if not _occupied or handling.electric:
+			return 0.0
+		var span: Vector2 = RPM_RANGES.get(_audio._profile, RPM_RANGES.sedan)
+		return remap(revs, MotorAudio.IDLE, 1.0, span.x, span.y)
 var _rig: Rig
 var _audio: MotorAudio
 var _model_id: String
@@ -345,7 +374,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	for i in wheels.size():
 		var wheel := wheels[i]
 		if wheel.grounded:
-			var force := _contact_force(wheel, wheels[i ^ 1], wheel.velocity, pose.basis, dt)
+			var force := _contact_force(wheel, wheels[i ^ 1], wheel.velocity, pose.basis, dt, support)
 			state.apply_impulse(force * dt, wheel.offset)
 		wheel.animate(dt, 0.0 if wheel.front else _handbrake)
 	if contacts >= 2 and _occupied:
@@ -375,22 +404,28 @@ func _steer(forward: float, dt: float) -> void:
 	var slip := atan2(absf(_local_speed.x), maxf(absf(forward), 4.0))
 	var sliding := smoothstep(.045, .18, slip) * smoothstep(5.0, 12.0, speed)
 	var rate := lerpf(handling.steering_rate, 3.8, fast * .40) * 1.10
+	# At road speed give the last part of the rack more travel and centre
+	# faster on release. The first few frames of a tap stay near centre.
+	var sweep := smoothstep(13., 25., forward)
 	if _requested_steer * _steer_input < 0.0:
-		rate *= 2.7
+		rate *= 2.7 + .25 * sweep
 	elif absf(_requested_steer) < absf(_steer_input):
-		rate *= 1.6
+		rate *= 1.6 + .40 * sweep
 	rate *= 1.0 + .38 * sliding
 	_steer_input = move_toward(_steer_input, _requested_steer, rate * dt)
 	# Small taps trim the line. In a slide the front wheels need to reach
 	# the direction of travel promptly, even before full opposite lock.
-	var curve := smoothstep(.10, .94, absf(_steer_input))
+	var curve := smoothstep(.10, .94 + .06 * sweep, absf(_steer_input))
 	var command := _steer_input * lerpf(1.0, curve, .82 * fast * (1.0 - sliding))
 	var limit := atan(handling.wheelbase * 11.2 * handling.grip / (speed * speed + 1.0))
 	limit += .072 / (1.0 + .026 * speed) + .06 * _handbrake
-	steering = command * minf(limit, handling.steering_lock)
+	limit *= 1.0 + .20 * sweep * smoothstep(.56, .96, absf(command))
+	# Keep full parking lock. At speed the steering axle trails in reverse.
+	var lock := handling.steering_lock * (1.0 - .41 * smoothstep(3., 8., -forward))
+	steering = command * minf(limit, lock)
 	if _steer_input * _local_speed.x > 0.0:
 		var opposite := clampf(command * 1.65, -1.0, 1.0)
-		steering = lerpf(steering, opposite * minf(slip + .04, handling.steering_lock), sliding)
+		steering = lerpf(steering, opposite * minf(slip + .04, lock), sliding)
 
 
 func _transmission(forward: float, dt: float) -> void:
@@ -426,7 +461,8 @@ func _transmission(forward: float, dt: float) -> void:
 	_thrust = move_toward(_thrust, demand, dt * handling.acceleration / response)
 
 
-func _contact_force(wheel: Wheel, opposite: Wheel, speed: Vector3, axes: Basis, dt: float) -> Vector3:
+func _contact_force(wheel: Wheel, opposite: Wheel, speed: Vector3, axes: Basis,
+		dt: float, total_load: float) -> Vector3:
 	var n := wheel.normal
 	var load := mass * wheel.static_share
 	var support := load * 9.81 * wheel.normal_load
@@ -457,9 +493,16 @@ func _contact_force(wheel: Wheel, opposite: Wheel, speed: Vector3, axes: Basis, 
 	var bias := lerpf(lerpf(1.0, split, .65), minf(1.0, 1.4 * opposite.normal_load), bump)
 	var drive := mass * wheel.drive_share * _thrust * (1.0 - lock) * bias
 	var pressure := clampf(1.0 + .06 * (1.0 - wheel.normal_load), .85, 1.05)
-	var budget := support * handling.grip * pressure * (.79 if wheel.loose_surface else 1.0)
+	var budget := support * handling.grip * pressure * wheel.surface_grip
+	var split_surface := opposite.grounded and opposite.surface_grip != wheel.surface_grip
+	var traction := .96
+	# Keep the stronger half of a driven axle from pulling the nose off
+	# course. The service brakes can use the full grip on either side.
+	if not _service and split_surface and opposite.surface_grip < wheel.surface_grip:
+		traction *= lerpf(1.0, opposite.surface_grip / wheel.surface_grip, .9)
 	var slip := side / maxf(3.5, absf(longitudinal))
-	var corner := (12.1 if wheel.front else 13.3) * slip
+	var sweep := smoothstep(13., 25., -_local_speed.z)
+	var corner := (12.1 if wheel.front else 13.3) * (1.0 + .18 * sweep) * slip
 	# Keep room in the friction ellipse for steering and recovery. Strong
 	# rear drive can consume this reserve under power in a sustained bend.
 	var reserve := .78 if wheel.front else .88
@@ -467,15 +510,28 @@ func _contact_force(wheel: Wheel, opposite: Wheel, speed: Vector3, axes: Basis, 
 		var power := handling.power_oversteer(-_local_speed.z, _pedal, _steer_input, _local_speed.x)
 		reserve = lerpf(reserve, .38, power * (1.0 - impact_recovery))
 	reserve = lerpf(reserve, .94, maxf(impact_recovery, bump)) * absf(tanh(corner)) * (1.0 - lock)
-	var limit := budget * minf(.96, sqrt(1.0 - reserve * reserve))
+	var limit := budget * minf(traction, sqrt(1.0 - reserve * reserve))
 	var along := clampf(drive - load * decel, -limit, limit)
 	# Keep small-angle stiffness as torque rises. A tyre near its drive
 	# limit reaches saturation earlier but still corrects small deviations.
 	var ratio := along / maxf(1.0, budget)
 	var remaining := sqrt(1.0 - ratio * ratio)
 	var lateral_budget := budget * remaining
+	lateral_budget *= 1.0 + handling.corner_grip * sweep
 	lateral_budget *= (1.0 if wheel.front else 1.06) * (1.0 - .72 * lock)
 	var lateral := -lateral_budget * tanh(corner / remaining)
+	if _service and split_surface and opposite.normal_load > .05:
+		# Estimate brake pull by comparing the same load on both surfaces.
+		# Split the correction between the tyres. Use each axle's share of
+		# the actual weight, including brake dive and aerodynamic downforce.
+		var other_limit := limit * opposite.surface_grip / wheel.surface_grip
+		var other_brake := clampf(-load * decel, -other_limit, other_limit)
+		var moment := wheel.mount.x * (along - other_brake)
+		var gain := 1.0 - smoothstep(.02, .38, absf(_steer_input))
+		gain *= 1.0 - _handbrake
+		var axle_load := wheel.static_share * (wheel.normal_load + opposite.normal_load)
+		var trim := .5 * moment * gain * total_load / (maxf(.25, axle_load) * handling.wheelbase)
+		lateral = clampf(lateral + (trim if wheel.front else -trim), -lateral_budget, lateral_budget)
 	if hold > 0.0:
 		var static_force := load * (9.81 * across.y - side * .45 / dt)
 		lateral = lerpf(lateral, clampf(static_force, -lateral_budget, lateral_budget), hold)

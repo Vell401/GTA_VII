@@ -4,7 +4,7 @@ extends RefCounted
 ## A kerb under the edge of a tyre must be felt before the hub crosses it.
 const Handling := preload("res://scripts/game/cars/handling.gd")
 const TREAD := [0, -1, 1, -2, 2]
-const LOOSE := ["gravel", "lawn", "clover", "worn_path"]
+const LOOSE := {"gravel": .79, "lawn": .63, "clover": .63, "worn_path": .73}
 
 var wheel: MeshInstance3D
 var front: bool
@@ -23,12 +23,15 @@ var bump := 0.0
 ## Local slip before the vehicle-wide peak/decay, sampled at the contact patch.
 var lateral_speed := 0.0
 var normal_load := 0.0
+var surface_grip := 1.0
 var loose_surface := false
 var _query := PhysicsRayQueryParameters3D.new()
 var _reach: float
 var _radius: float
 var _shoulder: float
 var _last_stroke := 0.0
+var _continuous := false
+var _grip := 1.0
 
 
 func _init(node: MeshInstance3D, body: RID, share: float, driven: float, width: float) -> void:
@@ -52,6 +55,7 @@ func reset() -> void:
 	bump = 0.0
 	lateral_speed = 0.0
 	normal_load = 0.0
+	surface_grip = 1.0
 	loose_surface = false
 	spin = 0.0
 	stroke = 0.0
@@ -68,6 +72,7 @@ func sample(space: PhysicsDirectSpaceState3D, pose: Transform3D, steering: float
 	var lead := ahead * (_radius * .54)
 	var shoulder := ahead.cross(up) * _shoulder
 	_last_stroke = stroke
+	_continuous = grounded
 	grounded = false
 	normal_load = 0.0
 	stroke = -_reach
@@ -93,25 +98,33 @@ func sample(space: PhysicsDirectSpaceState3D, pose: Transform3D, steering: float
 			stroke = deflection
 			offset = h - pose.origin
 			normal = n
-			loose_surface = hit.collider.get_meta(&"footing", "") in LOOSE
+			_grip = LOOSE.get(hit.collider.get_meta(&"footing", ""), 1.0)
+			loose_surface = _grip < 1.0
 
 
 ## Prepare both wheels before splitting axle torque. Solve the spring and
 ## damper at the end of this step so a kerb cannot excite a one-tick rebound.
 func prepare(setup: Handling, opposite, speed: Vector3, dt: float) -> void:
 	velocity = speed
+	# Honour a drop in friction immediately. Pick the load back up over the
+	# next few ticks as the tread clears the loose edge of the road.
+	surface_grip = minf(_grip, surface_grip + 3.2 * dt) if _continuous else _grip
 	var spring := setup.spring * stroke
 	if opposite.grounded:
 		# Limit the anti-roll bar's leverage over the wheel still on the road.
 		spring += .25 * setup.spring * clampf(stroke - opposite.stroke, -.065, .065)
 	var vertical := speed.dot(normal)
 	var damping := setup.damper + setup.spring * dt
+	# Subtract chassis motion. The damper also feels steps which a flat
+	# contact normal cannot capture. On landing or deep compression leave
+	# the impact to the spring and the actual vertical speed.
+	var rise := stroke - _last_stroke + vertical * dt
+	if _continuous:
+		var kick := clampf(.36 * rise / dt, -.10, .96)
+		spring += setup.damper * kick * (1.0 - smoothstep(.05, .115, maxf(absf(rise), stroke)))
 	var response := (spring - damping * vertical) / (1.0 + damping * dt)
 	normal_load = clampf(1.0 + response / 9.81, 0.0, 6.0)
-	# Subtract chassis motion. Only an abrupt change in road height should
-	# release differential preload, not steady roll or braking dive.
-	var step := absf(stroke - _last_stroke + vertical * dt)
-	bump = maxf(smoothstep(.02, .065, step), move_toward(bump, 0.0, dt * 4.0))
+	bump = maxf(smoothstep(.02, .065, absf(rise)), move_toward(bump, 0.0, dt * 4.0))
 
 
 func animate(dt: float, lock: float) -> void:
