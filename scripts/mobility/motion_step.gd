@@ -16,6 +16,7 @@ class Grid:
 	var cells: Dictionary[Vector2i, Array] = {}
 	var near: Array[Actor] = []
 	var readers: Dictionary[Vector2i, Array] = {}
+	var queries: Array[Rect2i] = []
 
 	static func cell(at: Vector3) -> Vector2i:
 		return Vector2i(floori(at.x / CELL), floori(at.z / CELL))
@@ -32,6 +33,29 @@ class Grid:
 			return 7.0
 		return 110.0 if actor.mode == "rail" else 29.0
 
+	# Most routes read the same cells on consecutive ticks. Keep those
+	# memberships, even for empty cells the player could enter. A worker
+	# only checks for cancellation between complete actor queries.
+	func set_query(index: int, area: Rect2i) -> void:
+		var old := queries[index]
+		if old == area:
+			return
+		for x in range(old.position.x, old.end.x):
+			for z in range(old.position.y, old.end.y):
+				var key := Vector2i(x, z)
+				var members := readers[key]
+				members.erase(index)
+				if members.is_empty():
+					readers.erase(key)
+		queries[index] = area
+		for x in range(area.position.x, area.end.x):
+			for z in range(area.position.y, area.end.y):
+				var key := Vector2i(x, z)
+				if readers.has(key):
+					readers[key].append(index)
+				else:
+					readers[key] = [index]
+
 	func nearby(actor: Actor, record := false) -> void:
 		near.clear()
 		var radius := reach(actor)
@@ -39,15 +63,11 @@ class Grid:
 		var low := cell(center - Vector3.ONE * radius)
 		var high := cell(center + Vector3.ONE * radius)
 		var radius_sq := radius * radius
+		if record:
+			set_query(actor.number, Rect2i(low, high - low + Vector2i.ONE))
 		for x in range(low.x, high.x + 1):
 			for z in range(low.y, high.y + 1):
 				var key := Vector2i(x, z)
-				# Even an empty cell can contain the player at the live tick.
-				if record:
-					if readers.has(key):
-						readers[key].append(actor.number)
-					else:
-						readers[key] = [actor.number]
 				if not cells.has(key):
 					continue
 				for other: Actor in cells[key]:
@@ -108,6 +128,8 @@ static func _clone(a: Actor) -> Actor:
 
 func _init(routes: Array[Actor], parked: Array[Actor], live := false) -> void:
 	_live = live
+	if live:
+		_grid.queries.resize(routes.size())
 	_replay.resize(routes.size())
 	_origins.resize(routes.size())
 	for actor in routes:
@@ -176,15 +198,18 @@ func schedule(routes: Array[Actor], crowd: Promenade, delta: float, msec: int, f
 		var step := _walk_frame % 2 == 0
 		if step:
 			_steps.resize(_walkers.size())
-		if _live or step or not _synced:
+		# Local walkers move on the main thread. Copy a pose only when it
+		# returns to the background, or a previous prediction was lost.
+		if step or not _synced:
 			for i in _walkers.size():
 				var actor := crowd.walkers[i]
 				var copy := _walkers[i]
-				if not _synced or actor.physical or copy.physical:
+				var local := _live and actor.physical
+				if not local and (not _synced or actor.physical or copy.physical):
 					actor.copy_motion_to(copy)
 				copy.physical = actor.physical
 				if step:
-					_steps[i] = 0.0 if actor.physical else 2.0 * delta * crowd.pace_at(actor, crowd._time + delta)
+					_steps[i] = 0.0 if actor.physical else 2.0 * delta * crowd.pace_at(actor, _walk_time + delta)
 	_delta = delta
 	_clock = msec
 	_complete = false
@@ -198,7 +223,6 @@ func _run() -> void:
 	if _cancel.try_wait():
 		return
 	_grid.cells.clear()
-	_grid.readers.clear()
 	_replay.fill(0)
 	for obstacle in _parked:
 		_grid.insert(obstacle)
@@ -210,6 +234,8 @@ func _run() -> void:
 			return
 		if actor.physical or not actor.active:
 			# Their cells and all readers will be simulated live.
+			if _live:
+				_grid.set_query(actor.number, Rect2i())
 			continue
 		_grid.nearby(actor, _live)
 		actor.advance(_delta, _clock, _grid.near)
@@ -235,9 +261,14 @@ func accept(routes: Array[Actor], crowd: Promenade, delta: float, msec: int, fra
 				or crowd.walkers.size() != _walkers.size():
 			return false
 		for i in _walkers.size():
-			if crowd.walkers[i].get_instance_id() != _walker_ids[i]:
+			var actor := crowd.walkers[i]
+			if actor.get_instance_id() != _walker_ids[i]:
 				_crowd_id = -1
 				return false
+			# A walker can enter and leave contact range between two
+			# background steps. Remember the intervening live step.
+			if _live and actor.physical:
+				_walkers[i].physical = true
 	if Lamps.allows(0, _clock) != Lamps.allows(0, msec) or Lamps.allows(1, _clock) != Lamps.allows(1, msec):
 		return false
 	# Taking control of a train, for example, removes a live actor.

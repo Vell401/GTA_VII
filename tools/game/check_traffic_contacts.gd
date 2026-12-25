@@ -91,6 +91,8 @@ func _run() -> void:
 	await _drive()
 	await _prepared_traffic()
 	await _route_turnover()
+	_reader_cells()
+	await _single_local_step()
 	if "--bench" in OS.get_cmdline_user_args():
 		_benchmark()
 	motion.free()
@@ -427,6 +429,65 @@ func _route_turnover() -> void:
 	job.close()
 	serial.free()
 	live.free()
+
+
+func _reader_cells() -> void:
+	var a := Actor.new()
+	var b := Actor.new()
+	b.number = 1
+	for actor: Actor in [a, b]:
+		actor.mode = "walk"
+		actor.at = Vector3(15, 0, 15)
+	var job := Motion.MotionStep.new([a, b], [], true)
+	var grid := job._grid
+	for tick in 3:
+		grid.nearby(a, true)
+		grid.nearby(b, true)
+	_check(grid.readers.size() == 1 and grid.readers[Vector2i.ZERO] == [0, 1],
+			"Record each reader once, even in an empty cell")
+	a.at.x = -15.0
+	grid.nearby(a, true)
+	_check(grid.readers[Vector2i.ZERO] == [1] and grid.readers[Vector2i.LEFT] == [0],
+			"Moving one reader preserves its neighbour")
+	a.approach = {"distance": 1.0}
+	grid.nearby(a, true)
+	_check(grid.readers.size() == 9 and grid.readers[Vector2i.ZERO].has(0),
+			"Approaching a crossing extends the pedestrian query")
+	grid.set_query(a.number, Rect2i())
+	_check(grid.readers.size() == 1 and grid.readers[Vector2i.ZERO] == [1],
+			"Local contact removes the old query and all vacant cells")
+
+
+func _single_local_step() -> void:
+	var preview := Preview.new()
+	root.add_child(preview)
+	preview.refresh([{"points": [[-50, 0, -5], [50, 0, -5]], "count": 1}], player, player.camera)
+	var crowd := preview._crowd
+	crowd.set_physics_process(false)
+	var walker := crowd.walkers[0]
+	var job := Motion.MotionStep.new([], [], true)
+	for frame in [1, 2, 3]:
+		job.schedule([], crowd, DT, 0, frame)
+		while job._task >= 0 and not WorkerThreadPool.is_task_completed(job._task):
+			await process_frame
+		var ready := job.accept([], crowd, DT, 0, frame)
+		_check(ready, "Accept the walker step after the worker finishes")
+		if not ready:
+			break
+		if frame == 1:
+			# Contact supersedes the first free step after it was prepared.
+			walker.physical = true
+			walker.place(12.0)
+		elif frame == 2:
+			# It ends on the intervening tick without a free step.
+			walker.physical = false
+		else:
+			var expected := Motion.MotionStep._clone(walker)
+			expected.advance(2 * DT * crowd.pace_at(walker, crowd._time + DT), 0, [])
+			_check(job.publish_walker(walker) and walker.at == expected.at and walker.metres == expected.metres,
+					"Resume background walking from the final contact pose")
+	job.close()
+	preview.free()
 
 
 func _traffic() -> void:
