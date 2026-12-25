@@ -6,10 +6,14 @@ const Sounds := preload("res://scripts/audio/sounds.gd")
 const Tyres := preload("res://scripts/game/cars/tyre_audio.gd")
 const GEARS := [.268, .438, .613, .793, .959, 1.14]
 const IDLE := .16
+const FULL_PEDAL := .96
+const LIMITER_DWELL := .36
 var _profile: String
 var _motor: AudioStreamPlayer
 var _mid: AudioStreamPlayer
 var _pull: AudioStreamPlayer
+var _limiter: AudioStreamPlayer
+var _time_at_limit := 0.0
 var _coast: AudioStreamPlayer
 var _exhaust: AudioStreamPlayer
 var _intake: AudioStreamPlayer
@@ -71,6 +75,8 @@ func _init(car: RigidBody3D, model_id: String) -> void:
 		_catch_time = key.catch / _idle_rate
 		_mid = Sounds.voice(car, "load_" + _profile, Sounds.CABIN)
 		_pull = Sounds.voice(car, "pull_" + _profile, Sounds.CABIN)
+		if Sounds.Profiles.LIMITERS.has(model_id):
+			_limiter = Sounds.voice(car, Sounds.Profiles.LIMITERS[model_id], Sounds.CABIN)
 		_shift_time = .292 if _heavy else (.154 if _sport else .224)
 		if _profile == "heritage":
 			_shift_time = .252
@@ -105,13 +111,14 @@ func reset() -> void:
 	# Let the load estimator settle before picking a gear on a rolling start.
 	_hold = .24
 	_rpm = IDLE
+	_time_at_limit = 0.0
 	_throttle = 0.0
 	_backwards = false
 	_charged = false
 	_ignition = 0.0
 	_lift_armed = false
 	_tyres.reset()
-	for layer: AudioStreamPlayer in [_motor, _mid, _pull, _coast, _exhaust, _intake, _launch, _approach, _reverse]:
+	for layer: AudioStreamPlayer in [_motor, _mid, _pull, _limiter, _coast, _exhaust, _intake, _launch, _approach, _reverse]:
 		if layer:
 			layer.stop()
 			layer.volume_db = -70
@@ -172,6 +179,7 @@ func _transmission(dt: float, speed: float, backwards: bool, slip: float, pedal:
 	_hold = maxf(0, _hold - dt)
 	_blip *= exp(-dt * 9.5)
 	var fraction := speed / float(GEARS[_gear])
+	var pinned := _limiter != null and not backwards and pedal >= FULL_PEDAL
 	if backwards != _backwards:
 		_gear = 0
 		_shift = 0.0
@@ -180,7 +188,10 @@ func _transmission(dt: float, speed: float, backwards: bool, slip: float, pedal:
 		# Use pedal intent for the shift decision. The smoothed torque still
 		# holds for a moment on lift and would trigger a spurious upshift.
 		var up := .56 + .4 * maxf(_throttle, pedal)
-		if pedal > .08 and slip < .28 and fraction > up and _gear + 1 < GEARS.size():
+		# Let a couple of cuts through on a full-throttle upshift. A rolling
+		# start above this gear's range still needs to catch up immediately.
+		var wait_for_cut := pinned and fraction < 1.16 and _time_at_limit < LIMITER_DWELL
+		if pedal > .08 and slip < .28 and fraction > up and _gear + 1 < GEARS.size() and not wait_for_cut:
 			_gear += 1
 			_shift = _shift_time
 			_shift_from = _rpm
@@ -193,6 +204,9 @@ func _transmission(dt: float, speed: float, backwards: bool, slip: float, pedal:
 	# Take up drive smoothly on launch. In a powered slide the wheel speed
 	# alone understates crank speed. Only the sound follows this estimate.
 	var coupled := .077 + .905 * speed / float(GEARS[_gear])
+	if _limiter and _gear == GEARS.size() - 1:
+		# The actual soft speed cap is reached before the end of sixth.
+		coupled = lerpf(coupled, .98, smoothstep(.925, .958, speed))
 	var takeup := (.19 if _sport else .13) * (1.0 - smoothstep(.1, .61, coupled))
 	var free := IDLE + (takeup + .36 * slip) * _throttle
 	var engaged := coupled + _throttle * .037
@@ -205,6 +219,10 @@ func _transmission(dt: float, speed: float, backwards: bool, slip: float, pedal:
 	if _shift > 0:
 		var progress := 1.0 - _shift / _shift_time
 		_rpm = lerpf(_shift_from, target, smoothstep(.09, .94, progress))
+	elif pinned and _gear == 0 and slip > .8 and speed < .08:
+		# With the wheels held, let the engine rev independently of road speed.
+		if _ignition <= 0.0:
+			_rpm = move_toward(_rpm, 1.0, dt * .58)
 	else:
 		var response := 6.8 if _heavy else (12.2 if _sport else 9.1)
 		_rpm = lerpf(_rpm, target, 1.0 - exp(-response * dt))
@@ -295,6 +313,15 @@ func _combustion(dt: float, drive: float, mps: float, backwards: bool) -> void:
 	var mid_rate := .82 + .48 * smoothstep(.19, .84, _rpm)
 	var top_rate := .84 + .33 * smoothstep(.55, 1.03, _rpm)
 	var weight := running * sqrt(maxf(0.0, 1.0 - .965 * attack * attack))
+	if _limiter:
+		var cutting := drive >= FULL_PEDAL and _rpm >= .94 and _shift == 0.0 and not backwards and running >= .99
+		_time_at_limit = _time_at_limit + dt if cutting else 0.0
+		var gain := .30 if cabin else .41
+		Sounds.layer(_limiter, gain if cutting else 0.0, 1.0, dt, .023, .017)
+		# The recording already includes the engine between cuts.
+		var mix := clampf(_limiter.volume_linear / gain, 0.0, 1.0)
+		weight *= 1.0 - .87 * mix
+		intake *= 1.0 - .75 * mix
 	_layer(_mid, load * sqrt(1.0 - high) * weight, mid_rate, dt)
 	_layer(_pull, load * sqrt(high) * weight, top_rate, dt)
 	_layer(_exhaust, pipe * weight, maxf(.82, mid_rate * _pipe_rate), dt)

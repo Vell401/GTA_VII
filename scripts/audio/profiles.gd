@@ -4,6 +4,9 @@ extends RefCounted
 const OPEN_SEATS := ["caprietta", "nacre_barchetta", "vela_spider", "brisa_runabout",
 	"palisade_rib", "serein_sloop"]
 
+## A hard cut belongs to a specific car, not every model sharing its engine bank.
+const LIMITERS := {"kestrel": "limiter_kestrel"}
+
 ## Seconds from key turn to the first firing in each recording, at native rate.
 ## The WAV intro plays once. The loop region contains only the settled idle.
 const STARTERS := {

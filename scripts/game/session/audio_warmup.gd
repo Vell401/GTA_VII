@@ -77,6 +77,8 @@ func _vehicle(model: String, driver: bool) -> void:
 	if not driver:
 		return
 	_request("pull_" + profile)
+	if Sounds.Profiles.LIMITERS.has(model):
+		_request(Sounds.Profiles.LIMITERS[model])
 	_request("intake_" + engine.pipe)
 	_request("coast_" + engine.coast)
 	_request("shift")

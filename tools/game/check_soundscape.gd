@@ -61,6 +61,7 @@ func _run() -> void:
 	_check(Sounds.clip("rubber").get_length() >= 7.0, "Sustained tyre slip has no short repeat")
 	_check_driving(fleet)
 	_check_first_gear(fleet)
+	_check_limiter(fleet)
 	for id in Sounds.STEREO:
 		var bed := Sounds.clip(id) as AudioStreamOggVorbis
 		_check(bed.loop and bed.get_length() > 10, id)
@@ -319,6 +320,50 @@ func _check_first_gear(fleet: Fleet) -> void:
 			motor.update(1.0 / 60, car, .12, 0, 0, 0, false)
 		_check(not motor._launch.playing, "Lift silences the pull-away")
 		car.set_driver(false)
+	car.free()
+
+
+func _check_limiter(fleet: Fleet) -> void:
+	const DT := 1.0 / 60
+	_loop("limiter_kestrel")
+	var sibling := fleet.create("tamarack", Transform3D.IDENTITY) as Fleet.Car
+	root.add_child(sibling)
+	sibling.prepare_audio()
+	_check(not sibling._audio._limiter, "Other cars sharing the sport bank keep their own sound")
+	sibling.free()
+	var car := fleet.create("kestrel", Transform3D.IDENTITY) as Fleet.Car
+	root.add_child(car)
+	car.set_driver(true)
+	var motor := car._audio
+	var limiter := motor._limiter
+	for i in 90:
+		car.drive({"throttle": .7, "brake": true}, DT)
+	_check(not limiter.playing, "Partial pedal cannot trigger the limiter")
+	for i in 150:
+		car.drive({"throttle": 1.0, "brake": true}, DT)
+	_check(limiter.playing and limiter.volume_linear > .35 and motor._gear == 0
+			and car._thrust == 0.0, "Sustained stationary cut without driving the wheels")
+	for i in 10:
+		car.drive({"brake": true}, DT)
+	_check(not limiter.playing, "Pedal release ends the cut")
+	for i in 90:
+		motor.update(DT, car, .26, 1, 1, 0, true)
+	_check(not limiter.playing, "No forward limiter in reverse")
+	for i in 75:
+		motor.update(DT, car, .19, 1, 1, 0, false)
+	_check(not limiter.playing, "No limiter before redline")
+	var hits := 0
+	for i in 65:
+		motor.update(DT, car, .265, 1, 1, 0, false)
+		if limiter.playing:
+			hits += 1
+	_check(hits >= 15 and hits < 36 and motor._gear == 1 and not limiter.playing,
+			"Full throttle cuts briefly, then the next gear takes over")
+	for i in 300:
+		motor.update(DT, car, .96, 1, .2, 0, false)
+	_check(motor._gear == 5 and limiter.playing, "Limiter reachable in top gear")
+	car.set_driver(false)
+	_check(not limiter.playing and motor._time_at_limit == 0.0, "Exit clears limiter")
 	car.free()
 
 

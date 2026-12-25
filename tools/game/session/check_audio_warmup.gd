@@ -43,6 +43,10 @@ func _run() -> void:
 	_check(prepared._clips.has(Sounds.clip("motor_bus")), "Playback reused the prepared stream")
 	_check(not Sounds._cache.has("step_wood0"), "Unplayed clips stay out of the shared cache")
 	prepared = Warmup.new(district)
+	prepared._vehicle("kestrel", false)
+	_check(not prepared._pending.has("limiter_kestrel"), "Traffic skips the player's limiter")
+	prepared._vehicle("kestrel", true)
+	_check(prepared._pending.has("limiter_kestrel"), "Kestrel prepares its limiter before entry")
 	for model in ["arcflash", "corona", "alta_rally"]:
 		prepared._vehicle(model, true)
 	for id in ["ev_approach", "intake_twelve", "coast_sport", "super_key", "exhaust_boxer",
