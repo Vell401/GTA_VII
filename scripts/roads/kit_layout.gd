@@ -80,10 +80,12 @@ static func mates(a: Dictionary, b: Dictionary) -> bool:
 
 
 func port_at(piece: int, slot: int) -> Dictionary:
-	var record: Dictionary = pieces[piece]
-	var port: Dictionary = ports_for(record)[slot]
+	return _placed_port(piece, slot, ports_for(pieces[piece])[slot])
+
+
+func _placed_port(piece: int, slot: int, port: Dictionary) -> Dictionary:
 	return {"piece": piece, "slot": slot, "profile": port.profile, "mate": port.get("mate", port.profile),
-			"pose": record.pose * port_transform(port)}
+			"pose": pieces[piece].pose * port_transform(port)}
 
 
 static func snap(id: String, slot: int, target: Dictionary) -> Transform3D:
@@ -113,28 +115,40 @@ func rebuild_ports() -> void:
 	var cells := {}
 	var ports: Array[Dictionary] = []
 	var used := {}
+	const SCALE := 32.0
+	const REACH := .005
+	# Round the coarse filter outwards. A float32 subtraction can round
+	# a separation straddling zero back to 5 mm in the exact test below.
+	const MARGIN := Vector3.ONE * (SCALE * (REACH + .00001))
 	for index in pieces.size():
-		for slot in ports_for(pieces[index]).size():
-			var port := port_at(index, slot)
+		var outlets := ports_for(pieces[index])
+		for slot in outlets.size():
+			var port := _placed_port(index, slot, outlets[slot])
 			var pose: Transform3D = port.pose
-			var cell := Vector3i((pose.origin * 32.0).floor())
+			# The 5 mm search radius reaches at most two cells on any
+			# axis. Keep the original iteration order when several fit.
+			var scaled := pose.origin * SCALE
+			var lo := Vector3i((scaled - MARGIN).floor())
+			var hi := Vector3i((scaled + MARGIN).floor())
 			var mate := -1
-			for x in range(-1, 2):
-				for y in range(-1, 2):
-					for z in range(-1, 2):
-						for j: int in cells.get(cell + Vector3i(x, y, z), []):
+			for x in range(lo.x, hi.x + 1):
+				for y in range(lo.y, hi.y + 1):
+					for z in range(lo.z, hi.z + 1):
+						var key := Vector3i(x, y, z)
+						if not cells.has(key):
+							continue
+						for j: int in cells[key]:
 							var other: Dictionary = ports[j]
 							if used.has(j) or other.piece == index or not mates(other, port):
 								continue
-							if pose.origin.distance_squared_to(other.pose.origin) < .000025 and pose.basis.x.dot(other.pose.basis.x) < -.99999:
+							if pose.origin.distance_squared_to(other.pose.origin) < REACH * REACH and pose.basis.x.dot(other.pose.basis.x) < -.99999:
 								mate = j
 			if mate >= 0:
 				joints.append(Vector4i(ports[mate].piece, ports[mate].slot, index, slot))
 				used[mate] = true
 			else:
-				if not cells.has(cell):
-					cells[cell] = []
-				cells[cell].append(ports.size())
+				var cell := Vector3i(scaled.floor())
+				cells.get_or_add(cell, []).append(ports.size())
 				ports.append(port)
 	open_ports.clear()
 	for i in ports.size():

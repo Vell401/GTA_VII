@@ -26,6 +26,7 @@ func _refresh() -> void:
 
 
 func _run() -> void:
+	_check_joint_cells()
 	var stage := Node3D.new()
 	root.add_child(stage)
 	doc.layout.pieces.append({"id": "drawn", "pose": Transform3D(Basis.IDENTITY, Vector3(0, 10, 160)),
@@ -65,8 +66,19 @@ func _run() -> void:
 			and doc.node_for("road", 2).get_node("DistantRoad").mesh == far.mesh,
 			"Undo and redo across the size threshold without rebuilding unchanged sections")
 	var old_bend := doc.node_for("road", 0).get_node("DistantRoad") as MeshInstance3D
+	var curve := Document.Layout.alignment(doc.layout.pieces[0])
+	var samples := curve._frames()
+	var route: Dictionary = curve.routes()[0]
+	route.points[0][0] = 100.0
+	_check(is_same(samples, curve._frames()) and curve.routes()[0].points[0][0] == 0.0,
+			"Shared local frames, independent route coordinates")
 	_check(doc.set_transform("road", 0, Vector3(0, 18, 160), 12) and not is_instance_valid(old_bend),
 			"Rebuild a vertically moved bend")
+	var raised := Document.Layout.alignment(doc.layout.pieces[0])
+	_check(not is_same(samples, raised._frames()) and raised.bounds() != curve.bounds()
+			and raised.routes() == curve.routes(), "New ground datum, same local centreline")
+	_check(doc.undo() and Document.Layout.alignment(doc.layout.pieces[0]) == curve and doc.redo()
+			and Document.Layout.alignment(doc.layout.pieces[0]) == raised, "Undo and redo restore the corresponding curve")
 	var bend := doc.node_for("road", 0)
 	_check(bend.get_node("DistantRoad").mesh.custom_aabb == bend.get_node("Deck").mesh.get_aabb(),
 			"Use the new viaduct footings")
@@ -95,6 +107,30 @@ func _run() -> void:
 	stage.free()
 	print("ROAD_EDITOR_LOD ", JSON.stringify({"checks": checks, "errors": errors}))
 	quit(0 if errors.is_empty() else 1)
+
+
+func _check_joint_cells() -> void:
+	var layout := Document.Layout.new()
+	layout.add_piece("avenue_straight_32", Transform3D(Basis.IDENTITY, Vector3(-32.001, -.001, -.001)))
+	layout.add_piece("avenue_straight_32", Transform3D(Basis.IDENTITY, Vector3.ONE * .001))
+	_check(layout.joints == [Vector4i(0, 1, 1, 0)] and layout.open_ports.size() == 2,
+			"Join within 5 mm across three cell boundaries")
+	layout.pieces[1].pose = Transform3D(Basis.IDENTITY, Vector3.ONE * .002)
+	layout.rebuild_ports()
+	_check(layout.joints.is_empty() and layout.open_ports.size() == 4,
+			"Reject an adjacent port outside the spherical tolerance")
+	layout.pieces[1].pose = Transform3D(Basis.IDENTITY, Vector3(-31.999, 0, 0))
+	layout.add_piece("avenue_straight_32", Transform3D.IDENTITY)
+	_check(layout.joints == [Vector4i(1, 1, 2, 0)] and layout.open_ports[1] == layout.port_at(0, 1),
+			"Keep cell traversal order when two plugs fit")
+	layout.pieces.resize(2)
+	var a := Vector3(0, -1e-10, 0)
+	var b := Vector3(0, .005, 0)
+	layout.pieces[0].pose = Transform3D(Basis.IDENTITY, Vector3.LEFT * 32 + a)
+	layout.pieces[1].pose = Transform3D(Basis.IDENTITY, b)
+	layout.rebuild_ports()
+	_check(layout.joints.size() == int(a.distance_squared_to(b) < .000025),
+			"Only the direct distance test decides a rounded 5 mm tie across zero")
 
 
 func _check_shadow(near: MeshInstance3D, caster: MeshInstance3D) -> void:
@@ -141,6 +177,7 @@ func _check_play_copy(near: MeshInstance3D, far: MeshInstance3D, caster: MeshIns
 
 
 func _check_export() -> void:
+	var before := Document.Layout.alignment(doc.layout.pieces[0])
 	var folder := "res://.godot/roadopt-preview-%d" % OS.get_process_id()
 	var scene := folder + ".tscn"
 	var path := folder + ".json"
@@ -151,5 +188,8 @@ func _check_export() -> void:
 				and not data.contains("road_lod"), "Transient geometry stays out of %s" % file)
 	_check(doc.load_json(path) == OK and doc.node_for("road", 0).has_node("DistantRoad"),
 			"Loading a plan reattaches the render-only nodes")
+	var loaded := Document.Layout.alignment(doc.layout.pieces[0])
+	_check(not is_same(before._frames(), loaded._frames()) and before.routes() == loaded.routes()
+			and before.bounds() == loaded.bounds(), "Reload recomputes local samples for the restored document")
 	for file in [scene, path]:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(file))

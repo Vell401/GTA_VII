@@ -26,6 +26,7 @@ var error := ""
 var sampled := false
 var ground_datum := -8.0
 var _bounds := AABB()
+var _axis: Array[Transform3D] = []
 
 
 func _init(data: Dictionary) -> void:
@@ -144,15 +145,28 @@ func bounds() -> AABB:
 	return _bounds
 
 
+## Bounds and route consumers use the same local alignment every three
+## metres. Keep only the transforms. Route descriptions remain editable.
+func _frames() -> Array[Transform3D]:
+	if _axis.is_empty():
+		var samples: Array[Transform3D] = []
+		var count := ceili(length / 3)
+		samples.resize(count + 1)
+		for i in samples.size():
+			samples[i] = frame_at(length * i / count)
+		samples.make_read_only()
+		_axis = samples
+	return _axis
+
+
 func _measure_bounds() -> AABB:
 	var limits: Array = Parts.PARTS[template_id].bounds
 	var size_z := outer_width()
 	var bounds3 := AABB(Vector3.ZERO, Vector3.ZERO)
-	var count := ceili(length / 3)
-	for i in range(count + 1):
-		var frame := frame_at(length * i / count)
+	var levels := [float(limits[0][1]), float(limits[1][1])]
+	for frame in _frames():
 		for side: int in [-1, 1]:
-			for height: float in [float(limits[0][1]), float(limits[1][1])]:
+			for height: float in levels:
 				bounds3 = bounds3.expand(frame * Vector3(0, height, side * size_z))
 	if profile == "viaduct":
 		bounds3 = bounds3.expand(Vector3(bounds3.get_center().x, ground_datum - .45, bounds3.get_center().z))
@@ -251,11 +265,12 @@ func routes() -> Array:
 		return banks
 	var source: Dictionary = Parts.PARTS[template_id].routes[0]
 	var route := source.duplicate()
+	var frames := _frames()
 	var points := []
-	var count := ceili(length / 3)
-	for i in range(count + 1):
-		var at := frame_at(length * i / count).origin
-		points.append([at.x, at.y, at.z])
+	points.resize(frames.size())
+	for i in frames.size():
+		var at := frames[i].origin
+		points[i] = [at.x, at.y, at.z]
 	route.points = points
 	if backwards and route.has("side"):
 		route.side = -int(route.side)
