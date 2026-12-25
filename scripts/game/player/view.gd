@@ -18,6 +18,9 @@ var _road_yaw := 0.0
 var _bend := 0.0
 var _road_height := 0.0
 var _pace := 0.0
+var _last_velocity := Vector3.ZERO
+var _load_target := Vector3.ZERO
+var _inertia := Vector3.ZERO
 var _cab_tilt := Basis.IDENTITY
 var _probe := PhysicsShapeQueryParameters3D.new()
 
@@ -87,6 +90,7 @@ func ride(vehicle: Node3D, first_person: bool, delta: float) -> void:
 		_fly(vehicle, frame, info, first_person, delta)
 		return
 	if vehicle is Car:
+		_sample_load(vehicle, delta)
 		_drive(vehicle, vehicle.global_transform, info, first_person, delta)
 		return
 	var reverse: bool = info.get("reverse", false)
@@ -126,6 +130,7 @@ func present_car(car: Car, pose: Transform3D, first_person: bool, delta: float) 
 	var bend := _bend
 	var height := _road_height
 	var pace := _pace
+	var inertia := _inertia
 	var tilt := _cab_tilt
 	_drive(car, pose, car.camera_info(), first_person, delta)
 	heading = yaw
@@ -137,7 +142,25 @@ func present_car(car: Car, pose: Transform3D, first_person: bool, delta: float) 
 	_bend = bend
 	_road_height = height
 	_pace = pace
+	_inertia = inertia
 	_cab_tilt = tilt
+
+
+func _sample_load(car: Car, delta: float) -> void:
+	# Measure only solved physics ticks. Subtract world velocities before
+	# projection so a steady turn still produces a lateral acceleration.
+	var velocity := car.linear_velocity
+	if delta <= 0.0:
+		_load_target = Vector3.ZERO
+		_inertia = Vector3.ZERO
+	else:
+		var pull := car.global_basis.transposed() * (_last_velocity - velocity) / (9.81 * delta)
+		var speed := maxf(_last_velocity.length(), velocity.length())
+		var moving := smoothstep(.4, 2.5, speed) if car.contacts >= 2 else 0.0
+		# Cap the impulse before filtering so a collision or a hard landing
+		# cannot build up a long-lived displacement.
+		_load_target = _load_target.lerp(pull.limit_length(1.15) * moving, 1.0 - exp(-20.0 * delta))
+	_last_velocity = velocity
 
 
 func _drive(car: Car, pose: Transform3D, info: Dictionary, first_person: bool, delta: float) -> void:
@@ -181,9 +204,13 @@ func _drive(car: Car, pose: Transform3D, info: Dictionary, first_person: bool, d
 		_road_yaw = aim
 		heading = aim
 
-	# Track translation immediately in the road plane. Isolate suspension
-	# travel on Y only, with much less freedom inside the driver's seat.
-	var anchor := pose * Vector3(info.eye if first_person else info.target)
+	# The driver's head and the boom yield to the same acceleration. Only
+	# translate them, keeping the horizon and the driver's aim independent.
+	_inertia = _inertia.lerp(_load_target, 1.0 - exp(-11.0 * delta))
+	var travel_per_g := Vector3(.016, .016, .018) if first_person else Vector3(.14, .043, .28)
+	var shift := Basis(Vector3.UP, course) * (_inertia * travel_per_g)
+	var mount := pose * Vector3(info.eye if first_person else info.target)
+	var anchor := mount
 	var travel := 0.024 if first_person else 0.24
 	var response := lerpf(18.0, 6.0, _pace)
 	if delta > 0.0:
@@ -193,6 +220,7 @@ func _drive(car: Car, pose: Transform3D, info: Dictionary, first_person: bool, d
 		_road_height = anchor.y
 	anchor.y = _road_height
 	if first_person:
+		anchor = mount + (anchor - mount + shift).limit_length(.030)
 		var tilt := Basis(Vector3.UP, -course) * frame
 		_cab_tilt = _cab_tilt.slerp(tilt, 1.0 - exp(-response * delta)) if delta > 0.0 else tilt
 		var glance := clampf(0.5 * angle_difference(course, heading), -0.095, 0.095)
@@ -202,7 +230,7 @@ func _drive(car: Car, pose: Transform3D, info: Dictionary, first_person: bool, d
 		var offset := Vector2(info.distance, info.height)
 		var room := anchor.y - pose.origin.y - 0.24
 		var limit := asin(clampf(room / offset.length(), 0.0, 0.75)) if car.contacts >= 2 else 0.75
-		_vehicle_chase(anchor, offset.length(), offset.angle(), limit, _pace * 0.04, delta)
+		_vehicle_chase(anchor, offset.length(), offset.angle(), limit, _pace * 0.04, delta, shift)
 
 
 func _fly(vehicle: Node3D, frame: Basis, info: Dictionary, first_person: bool, delta: float) -> void:
@@ -246,12 +274,14 @@ func _fly(vehicle: Node3D, frame: Basis, info: Dictionary, first_person: bool, d
 
 
 func _vehicle_chase(anchor: Vector3, radius: float, elevation: float, limit: float,
-		lead: float, delta: float) -> void:
+		lead: float, delta: float, shift := Vector3.ZERO) -> void:
 	# Limit manual orbit at road level, instead of retracting through the
 	# body. Look a little beyond the vehicle without moving the boom.
 	_pitch = clampf(_pitch, elevation - 1.38, elevation + limit)
 	var facing := Basis(Vector3.UP, heading + _orbit) * Basis(Vector3.RIGHT, _pitch - elevation + lead)
-	_chase(anchor, facing, Basis(Vector3.RIGHT, -lead) * Vector3.BACK * radius, delta)
+	# Sweep the shifted camera position, including under braking beside a wall.
+	var boom := Basis(Vector3.RIGHT, -lead) * Vector3.BACK * radius
+	_chase(anchor, facing, boom + facing.transposed() * shift, delta)
 
 
 func _track_course(path: Vector3, delta: float) -> void:

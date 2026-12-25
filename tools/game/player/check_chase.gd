@@ -34,6 +34,8 @@ func _run() -> void:
 	await _corner()
 	await _look()
 	await _lane_change()
+	await _inertia()
+	await _impact()
 	_car.set_driver(false)
 	_car.free()
 	_driver.free()
@@ -106,6 +108,70 @@ func _parking() -> void:
 	await _step(30)
 
 
+func _head_motion() -> Vector3:
+	var eye := _car.to_global(_car.camera_info().eye)
+	return _car.global_basis.transposed() * (_seat.global_position - eye)
+
+
+func _inertia() -> void:
+	_reset(Transform3D.IDENTITY)
+	await _step(30)
+	var rest := _chase.global_position.z - _car.position.z
+	await _step(12, 1.0)
+	# Repeating a partial frame must not advance any of the camera springs.
+	for camera in [_seat, _chase]:
+		camera.present_car(_car, _car.global_transform, camera == _seat, DT * .65)
+		var pose: Transform3D = camera.global_transform
+		for i in 4:
+			camera.present_car(_car, _car.global_transform, camera == _seat, DT * .65)
+		_check(pose.is_equal_approx(camera.global_transform), "Fractional frames don't integrate camera load")
+	await _step(68, 1.0)
+	var pull := _head_motion().z
+	var chase_pull := _chase.global_position.z - _car.position.z - rest
+	await _step(24, -1.0)
+	var brake := _head_motion().z
+	var chase_brake := _chase.global_position.z - _car.position.z - rest
+	_report.head_surge_mm = [pull * 1000, brake * 1000]
+	_report.chase_surge_m = [chase_pull, chase_brake]
+	_check(pull > .005 and pull < .021 and brake < -.006 and brake > -.023,
+			"Cabin settles back on pull and forward on braking")
+	_check(chase_pull > .08 and chase_pull < .32 and chase_brake < -.08 and chase_brake > -.36,
+			"Chase distance responds to actual acceleration")
+	var wall := _box(_chase.global_position + Vector3.FORWARD, Vector3(15, 5, .2))
+	await _step(2, 1.0)
+	_check(_chase.global_position.z < wall.global_position.z - .1, "The loaded camera still sweeps the rear wall")
+	wall.free()
+	_reset(Transform3D.IDENTITY)
+	_check(_head_motion().length() < .001 and absf(_chase.global_position.z - rest) < .001,
+			"Reset releases camera load immediately")
+
+
+func _impact() -> void:
+	var barrier := _box(Vector3(0, 2, -16), Vector3(15, 5, .3))
+	await _step(30)
+	_car.linear_velocity = Vector3.FORWARD * 27.8
+	_seat.take_seat(_car, true)
+	_chase.take_seat(_car, false)
+	var loss := 0.0
+	var head := 0.0
+	var surge := 0.0
+	var roll := 0.0
+	for i in 150:
+		var speed := _car.speed_kmh()
+		var before := _head_motion()
+		await _step(1)
+		loss = maxf(loss, speed - _car.speed_kmh())
+		head = maxf(head, _head_motion().length())
+		surge = maxf(surge, absf(_head_motion().z - before.z))
+		roll = maxf(roll, absf(_chase.global_basis.x.y))
+	_report.impact_speed_loss_kmh = loss
+	_report.impact_eye_mm = head * 1000
+	_report.impact_step_mm = surge * 1000
+	_check(loss > 60 and head < .031 and surge < .006, "A hard stop cannot throw the driver out of the seat")
+	_check(roll < .0001 and _head_motion().length() < .001, "Level horizon and no residual shift after impact")
+	barrier.free()
+
+
 func _straight() -> void:
 	var peak_height := 0.0
 	var chase_step := 0.0
@@ -144,6 +210,8 @@ func _corner() -> void:
 	await _step(75, 0.5, 1.0)
 	var lead := angle_difference(_yaw(_chase.global_basis), _yaw(_car.global_basis))
 	_report.turn_lead_deg = rad_to_deg(lead)
+	_report.head_sway_mm = _head_motion().x * 1000
+	_check(_report.head_sway_mm < -4 and _report.head_sway_mm > -23, "Head moves outwards in a sustained right turn")
 	_check(_car.angular_velocity.y < -0.10 and lead > 0.0 and lead < 0.14, "look into a fast turn")
 	var slip := 0.0
 	var track_error := 0.0
