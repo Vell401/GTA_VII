@@ -52,6 +52,7 @@ func _run() -> void:
 	_history()
 	await _files()
 	_motion_settings()
+	_walker_limits()
 	await _layers()
 	await _fixture_selection()
 	doc.bind_stage(null)
@@ -256,6 +257,18 @@ func _files() -> void:
 		_write(old, legacy)
 		_check(doc.load_json(old) == OK and doc.layout.pieces.size() == version and doc.objects.is_empty() and
 				doc.file_path.is_empty() and doc.dirty, "Import road plan v%d as a fresh document" % version)
+
+
+func _walker_limits() -> void:
+	var walks := []
+	for i in Document.MAX_WALKER_PATHS:
+		walks.append({"points": [[0, .135, i], [25, .135, i]], "count": 4})
+	_check(Document._valid_walkers(walks), "Keep neighbourhood walks when adjoining districts are combined")
+	walks[0].count += 1
+	_check(not Document._valid_walkers(walks), "Bound the total population across walks")
+	walks[0].count = 1
+	walks.append(walks[0])
+	_check(not Document._valid_walkers(walks), "Bound the number of short walks independently")
 
 
 func _motion_settings() -> void:

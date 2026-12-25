@@ -22,6 +22,8 @@ const FORMAT := "luma-bay-city"
 const VERSION := 3
 const MIN_SCALE := .05
 const MAX_SCALE := 100.0
+const MAX_WALKER_PATHS := 192
+const MAX_WALKERS := 768
 
 var layout := Layout.new()
 var catalog := Catalog.new()
@@ -859,7 +861,7 @@ static func _valid_presentation(view: Dictionary) -> bool:
 
 
 static func _valid_walkers(routes: Variant) -> bool:
-	if not routes is Array or routes.size() > 40:
+	if not routes is Array or routes.size() > MAX_WALKER_PATHS:
 		return false
 	var total := 0
 	for route: Variant in routes:
@@ -886,7 +888,7 @@ static func _valid_walkers(routes: Variant) -> bool:
 			if previous.distance_squared_to(position) < .04:
 				return false
 			previous = position
-	return total <= 160
+	return total <= MAX_WALKERS
 
 
 func _decode(input: Array, kind: String, result: Array[Dictionary]) -> Error:
