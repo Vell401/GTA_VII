@@ -209,6 +209,12 @@ func _background() -> void:
 	map.clear_waypoint()
 	await _settle(nav)
 	_check(nav.points.is_empty() and nav.metres == 0.0, "A removed pin cannot reappear")
+	map.set_waypoint(Vector2(1600, 9))
+	var reset := Vector3(700, .15, 9)
+	nav.track(reset, "walk", false, .016)
+	await _settle(nav)
+	_check(not nav.points.is_empty() and nav.points[0].distance_to(reset) < 1.0,
+			"Teleport while paused starts a fresh search without another movement event")
 	paused = false
 	map.set_waypoint(Vector2(920, 9))
 	var lane := Vector3(72, 0, 5.2)
@@ -222,6 +228,19 @@ func _background() -> void:
 	nav.track(lane, "car", false, .016)
 	map.set_waypoint(Vector2(160, 5.2))
 	_check(nav.pending(), "Request still outstanding at exit")
+	map.configure(plan, start)
+	_check(not nav.pending() and not network._graphs.has("car"), "Do not extend the borrowed graph cache")
+	nav = map.navigation
+	_check(nav._network._graphs.is_empty() and nav._network._sections.is_empty(),
+			"A traffic-free plan defers its graph and track samples")
+	map.set_waypoint(Vector2(1600, 9))
+	await _settle(nav)
+	_check(nav.points == reference.points and nav.metres == reference.metres, "Cold cache uses the same lamp offsets")
+	nav.track(lane, "car", false, .016)
+	map.set_waypoint(Vector2(80, 5.2))
+	await _settle(nav)
+	_check(not nav.points.is_empty() and nav.points[0].distance_to(lane) < 1.0, "Build the missing vehicle graph")
+	map.set_waypoint(Vector2(190, 5.2))
 	map.free()
 	_check(not nav.pending(), "Closing the map joins the outstanding request")
 

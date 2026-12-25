@@ -5,15 +5,51 @@ extends RefCounted
 const Network := preload("res://scripts/mobility/route_network.gd")
 const Layout := Network.Layout
 const RETRY_SECONDS := .45
+const RESET_DISTANCE := 24.0
 
-## A worker receives a completed graph and values, never the active map,
-## the editable layout or any scene nodes. Read its output only after join.
+## Only the minimap writes these lookup tables. A play copy with no
+## traffic can also defer building its lane network until the first pin.
+## The light survey reads meshes and must run on the main thread.
+class PlayRoutes extends Network:
+	var _snapshot: Layout
+	var _lights: Array[Dictionary] = []
+
+	func _init(layout: Layout, prepared: Network) -> void:
+		if prepared:
+			_graphs = prepared._graphs.duplicate()
+			if _graphs.has("walk") and _graphs.has("car"):
+				return
+			_sections = prepared._sections.duplicate()
+			_joints = prepared._joints.duplicate()
+		if not _graphs.has("walk"):
+			_lights = Layout.RoadLights.placements(layout.pieces, Layout.routes_for)
+		if not prepared:
+			_snapshot = Layout.new()
+			_snapshot.joints = layout.joints.duplicate()
+			# Alignment may be added lazily to a piece. The worker must
+			# never add a key to the original document's dictionary.
+			for piece in layout.pieces:
+				_snapshot.pieces.append(piece.duplicate())
+
+	func _graph(mode: String) -> Graph:
+		if _snapshot:
+			build(_snapshot)
+			_snapshot = null
+		if mode == "walk" and not _graphs.has(mode):
+			_graphs[mode] = Graph.new(mode, _sections, _joints, _posts, _lights)
+			_lights = []
+		return super(mode)
+
+
+## Read the result only after joining the worker. A second request can
+## reuse even a newly built graph from a now obsolete destination.
 class Search:
 	var points := PackedVector3Array()
 	var chain := PackedFloat32Array()
 	var end_gap := 0.0
 
-	func run(graph: Network.Graph, start: Vector3, end: Vector3, flat: bool) -> void:
+	func run(network: Network, mode: String, start: Vector3, end: Vector3, flat: bool) -> void:
+		var graph := network._graph(mode)
 		var begin := graph.snap(start, 12.0 if graph.mode == "walk" else 8.0, false)
 		if begin.is_empty():
 			return
@@ -62,8 +98,8 @@ var _superseded := false
 func _init(layout: Layout, start: Vector3, network: Network = null, background := false) -> void:
 	_layout = layout
 	origin = start
-	_network = network
 	_background = background and layout.pieces.size() >= Network.PARALLEL_SECTIONS and not OS.has_feature("web")
+	_network = PlayRoutes.new(layout, network) if _background else network
 
 
 static func _xz(v: Vector3) -> Vector2:
@@ -106,6 +142,8 @@ func track(at: Vector3, kind: String, port: bool, delta: float) -> bool:
 	if not destination.is_finite():
 		return false
 	if pending():
+		if at.distance_squared_to(previous) >= RESET_DISTANCE * RESET_DISTANCE:
+			_superseded = true
 		metres = _direct()
 		return at != previous
 	_retry = maxf(0.0, _retry - delta)
@@ -118,7 +156,7 @@ func track(at: Vector3, kind: String, port: bool, delta: float) -> bool:
 	# the next access point. Teleports and vehicle resets bypass the timer.
 	points.clear()
 	metres = _direct()
-	if travel >= 24.0 or (_retry <= 0.0 and travel >= 1.0):
+	if travel >= RESET_DISTANCE or (_retry <= 0.0 and travel >= 1.0):
 		_replan()
 	return true
 
@@ -138,21 +176,18 @@ func _replan() -> void:
 	if pending():
 		_superseded = true
 		return
-	if in_port or mode not in Network.MODES or not destination.is_finite() or _layout.pieces.is_empty():
+	if in_port or mode not in ["car", "walk"] or not destination.is_finite() or _layout.pieces.is_empty():
 		return
-	# Plans without background traffic may not own a graph. Defer creating
-	# it until the player actually asks for a route; keep both modes cached.
 	if not _network:
 		_network = Network.new()
 		_network.build(_layout)
-	var graph := _network._graph(mode)
 	var end := objective if mission else Vector3(destination.x, origin.y, destination.y)
 	_search = Search.new()
-	if _background and mode in ["car", "walk"]:
-		_task = WorkerThreadPool.add_task(_search.run.bind(graph, origin, end, not mission))
+	if _background:
+		_task = WorkerThreadPool.add_task(_search.run.bind(_network, mode, origin, end, not mission))
 		if pending():
 			return
-	_search.run(graph, origin, end, not mission)
+	_search.run(_network, mode, origin, end, not mission)
 	_apply()
 
 
