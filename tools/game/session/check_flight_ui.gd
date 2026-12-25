@@ -24,6 +24,7 @@ func _run() -> void:
 	screen.size = Vector2i(1280, 720)
 	root.add_child(screen)
 	screen.add_child(game)
+	game.drive_prefs_path = ""
 	_check(game.start(Session.Document.new(), false) == OK, "Start a playable plan")
 	game.set_physics_process(false)
 	game.player.set_physics_process(false)
@@ -67,8 +68,13 @@ func _run() -> void:
 				"Reset clears landing or boundary notices on " + id)
 		game.return_home()
 		_check(not hud.is_visible_in_tree() and not ui._speedometer.visible, "Hide instruments when leaving " + id)
-	_check(game.select_vehicle("juniper") and game.ui._speedometer.visible and not game.ui.flight.visible
+	_check(game.select_vehicle("juniper") and game.ui.drive.is_visible_in_tree() and not game.ui._speedometer.visible
+			and not game.ui.flight.visible
 			and game.ui._commands == Session.DRIVE, "Restore the car HUD")
+	game.ui.drive_toggle.button_pressed = false
+	game._update_hud()
+	_check(not game.ui.drive.is_visible_in_tree() and not game.ui._speedometer.visible,
+			"Restore clean driving view")
 	screen.free()
 	for block in 12:
 		OS.delay_msec(12)

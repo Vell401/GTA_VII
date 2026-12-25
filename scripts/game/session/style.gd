@@ -136,3 +136,26 @@ static func fade(parent: Control, from: Color, to: Color, vertical := false) -> 
 	parent.add_child(shade)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	return shade
+
+
+static func place(parent: Control, child: Control, x: float, y: float, w: float, h: float) -> void:
+	parent.add_child(child)
+	child.position = Vector2(x, y)
+	child.size = Vector2(w, h)
+
+
+static func rule(parent: Control, x: float, y: float, w: float, h := 1.0, color := LINE) -> ColorRect:
+	var rect := ColorRect.new()
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rect.color = color
+	place(parent, rect, x, y, w, h)
+	return rect
+
+
+static func shortcut(parent: Control, text: String, x: float, y: float, width: float) -> void:
+	var key := label(parent, text, 14)
+	key.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	key.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	key.add_theme_stylebox_override("normal", box(Color("#1a140f38"), 3, LINE))
+	key.position = Vector2(x, y)
+	key.size = Vector2(width, 25)

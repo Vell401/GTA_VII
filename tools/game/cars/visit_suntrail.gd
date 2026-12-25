@@ -24,10 +24,13 @@ func _initialize() -> void:
 func _run() -> void:
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
 	root.add_child(game)
+	# Keep the driving and cockpit references independent of the player's HUD setting.
+	game.drive_prefs_path = ""
 	if game.start(null, false) != OK:
 		push_error("Cannot start Marea")
 		quit(1)
 		return
+	game.ui.drive_toggle.button_pressed = false
 	root.focus_exited.disconnect(game._focus_lost)
 	if DisplayServer.get_name() != "headless":
 		output = "res://.godot/game-suntrail/" + RenderingServer.get_current_rendering_method()

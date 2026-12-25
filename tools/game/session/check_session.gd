@@ -69,6 +69,7 @@ func _street_modules() -> void:
 
 func _start(doc: Document) -> bool:
 	game = Session.new()
+	game.drive_prefs_path = ""
 	root.add_child(game)
 	var result := game.start(doc, false)
 	_check(result == OK, "Build playable world from %s" % (doc.title if doc else "Marea"))
@@ -164,6 +165,13 @@ func _starter() -> void:
 	_key(KEY_W, true, true)
 	_check(player.vehicle.speed_kmh() > 8 and player.vehicle.global_position.x > initial.x + 1,
 		"Accelerate a real car down the avenue")
+	_check(game.ui.drive.is_visible_in_tree() and not game.ui._speedometer.visible and not game.ui.flight.visible,
+			"Only driving instruments are enabled by default")
+	_key(KEY_ESCAPE)
+	game.ui.drive_toggle.button_pressed = false
+	_key(KEY_ESCAPE)
+	_check(not game.ui.drive.is_visible_in_tree() and not game.ui._speedometer.visible
+			and not game.ui.pause_menu.visible and not menu.visible, "Hide the dashboard while driving")
 	_key(KEY_ESCAPE)
 	var stopped := player.vehicle.global_transform
 	await _ticks()

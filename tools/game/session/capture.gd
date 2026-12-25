@@ -37,6 +37,7 @@ func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(output)
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
 	root.add_child(game)
+	game.drive_prefs_path = ""
 	if game.start(null, false) != OK:
 		push_error("Session failed to start")
 		quit(1)

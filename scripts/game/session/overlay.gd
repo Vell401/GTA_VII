@@ -10,6 +10,7 @@ signal chosen(id: String)
 const Fleet := preload("res://scripts/game/session/fleet.gd")
 const S := preload("res://scripts/game/session/style.gd")
 const Garage := preload("res://scripts/game/session/garage.gd")
+const DriveHud := preload("res://scripts/game/session/drive_hud.gd")
 const FlightHud := preload("res://scripts/game/session/flight_hud.gd")
 const FpsCounter := preload("res://scripts/game/fps_counter.gd")
 const TimeSlider := preload("res://scripts/world/time_slider.gd")
@@ -24,6 +25,8 @@ var return_button: Button
 var time_slider := TimeSlider.new(S.SUN, S.SALT, 20)
 var minimap := Minimap.new()
 var hud := Control.new()
+var drive := DriveHud.new()
+var drive_toggle := CheckButton.new()
 var flight := FlightHud.new()
 var fps_counter: FpsCounter
 var fps_toggle := CheckButton.new()
@@ -118,6 +121,8 @@ func _build_hud() -> void:
 	_speed.custom_minimum_size.x = 75
 	_speed.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	S.label(readout, "км/ч", 17, S.PAPER, true)
+	hud.add_child(drive)
+	drive.position.y -= BAR_CLEARANCE
 	hud.add_child(flight)
 	flight.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var center := CenterContainer.new()
@@ -153,7 +158,7 @@ func _build_pause() -> void:
 	anchor.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
 	anchor.offset_left = 72
 	anchor.offset_right = 444
-	var stack := S.column(anchor, 10)
+	var stack := S.column(anchor, 8)
 	stack.custom_minimum_size.x = 344
 	var branding := S.row(stack)
 	branding.add_child(S.Mark.new())
@@ -171,6 +176,12 @@ func _build_pause() -> void:
 	S.label(stack, "Настройки", 16, S.TEAL, true)
 	var settings := S.column(S.panel(stack, S.FIELD, 10, 5, 7), 8)
 	settings.add_child(time_slider)
+	drive_toggle.text = DriveHud.CAPTION
+	drive_toggle.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	drive_toggle.set_pressed_no_signal(drive.load_enabled())
+	drive_toggle.toggled.connect(drive.save_enabled)
+	drive_toggle.toggled.connect(func(_value: bool) -> void: sounds.cue("browse"))
+	settings.add_child(drive_toggle)
 	fps_toggle.text = FpsCounter.CAPTION
 	fps_toggle.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	fps_toggle.set_pressed_no_signal(fps_counter.visible)
@@ -179,13 +190,19 @@ func _build_pause() -> void:
 	settings.add_child(fps_toggle)
 
 
+func track_driver(car: Fleet.Car) -> void:
+	drive.visible = car != null and drive_toggle.button_pressed
+	if drive.visible:
+		drive.update_instruments(car)
+
+
 func update_hud(location: String, model: Dictionary, speed: float, hint: String, commands: String,
 		info := {}) -> void:
 	_place.text = location.left(42)
 	flight.visible = not info.is_empty()
 	if flight.visible:
 		flight.update_instruments(model.title, speed, info)
-	_speedometer.visible = not model.is_empty() and not flight.visible
+	_speedometer.visible = not model.is_empty() and not flight.visible and model.group != "vehicle"
 	if _speedometer.visible:
 		_current.text = model.title
 		_speed.text = str(roundi(speed))

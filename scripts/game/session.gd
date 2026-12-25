@@ -22,6 +22,7 @@ var player: Player
 var district: District
 var outing: JobController
 var campaign_directory := "user://campaigns"
+var drive_prefs_path := Overlay.DriveHud.PREFS
 var lighting: Lighting
 var time_minutes: int:
 	get:
@@ -80,6 +81,7 @@ func start(plan: Document, evening: bool, fps_counter: Overlay.FpsCounter = null
 	lighting.set_time_minutes(_initial_time_minutes)
 	lighting.follow(player.camera, [], district, district.fixtures)
 	ui = Overlay.new()
+	ui.drive.preferences_path = drive_prefs_path
 	add_child(ui)
 	ui.configure(fleet, fps_counter)
 	ui.minimap.configure(district.plan, district.home.origin, ui.minimap.network_for(plan, district.motion))
@@ -377,6 +379,7 @@ func _process(delta: float) -> void:
 		return
 	# Navigation and attitude follow the camera, independently of the text.
 	ui.minimap.track(player, ports, delta)
+	ui.track_driver(player.vehicle as Fleet.Car)
 	if player.vehicle is Fleet.Aircraft:
 		ui.flight.horizon.set_attitude(player.vehicle.global_basis)
 
@@ -428,6 +431,7 @@ func _hint() -> String:
 
 
 func _update_hud() -> void:
+	ui.track_driver(player.vehicle as Fleet.Car)
 	var model := {}
 	var speed := 0.0
 	var flight := {}
