@@ -21,7 +21,11 @@ var model: Dictionary
 var half_width := .36
 var half_length := .36
 var height := 1.80
-var at := Vector3.ZERO
+var at := Vector3.ZERO:
+	set(point):
+		at = point
+		# A contact or a worker copy can change the origin without a new pose.
+		_extent_ready = false
 # The session can displace an actor without changing the route, signal
 # distances or authored lane width. Editor/export stay on the original path.
 var physical := false
@@ -76,7 +80,6 @@ var _extent_ready := false
 ## Transfer numerical movement only. Physical impulses and render state
 ## stay on the live actor, whose identity is stable for the whole route.
 func copy_motion_to(target) -> void:
-	target._extent_ready = false
 	target.active = active
 	target.at = at
 	target.forward = forward
@@ -257,7 +260,6 @@ func _face_walk(delta: float) -> void:
 
 
 func _pose(s: float, lane: float) -> void:
-	_extent_ready = false
 	if not _forecast.is_empty():
 		_forecast.clear()
 	along = fposmod(s, path.length) if path.loop else clampf(s, first, last)
@@ -329,20 +331,17 @@ func _predict() -> PackedVector3Array:
 
 
 func _forecast_box() -> AABB:
-	# All neighbours of this car query the same road interval this tick.
-	# Include the current position separately, since a contact can move it.
+	# All neighbours share this road interval. Once sampled, the forecast
+	# retains its first point even if a contact subsequently moves the car.
 	if not _extent_ready:
-		_forecast_extent = path.forecast_bounds(along)
+		_forecast_extent = path.forecast_bounds(along).expand(at if _forecast.is_empty() else _forecast[0])
 		_extent_ready = true
-	return _forecast_extent.expand(at if _forecast.is_empty() else _forecast[0])
+	return _forecast_extent
 
 
 ## Anticipate a merge or a turn across another lane before both bumpers
 ## reach the conflict. The closer vehicle goes first, with stable tie breaks.
-func _yield_distance(other) -> float:
-	var clearance: float = half_width + other.half_width + .48
-	if direction > 0 and other.direction > 0 and not _forecast_box().grow(clearance).intersects(other._forecast_box()):
-		return INF
+func _yield_distance(other, clearance: float) -> float:
 	var mine := _predict()
 	var theirs: PackedVector3Array = other._predict()
 	var squared := clearance * clearance
@@ -479,10 +478,21 @@ func _clearance(neighbours: Array) -> float:
 		if relative.y >= height or relative.y <= -other.height:
 			continue
 		var ahead := relative.dot(_axis)
-		var alignment := _axis.dot(other.forward)
+		var other_forward: Vector3 = other.forward
+		var alignment := _axis.dot(other_forward)
 		if relative.length_squared() < 18.0 * 18.0 and mode in ROAD_VEHICLES and other.mode in ROAD_VEHICLES:
 			if alignment < .996 or absf(relative.dot(right)) > 2.4:
-				var priority := _yield_distance(other)
+				var clearance: float = half_width + other.half_width + .48
+				# Adjacent lanes usually separate here. Avoid sampling either
+				# route or calling both actors again for a known pair of boxes.
+				if direction > 0 and other.direction > 0:
+					if not _extent_ready:
+						_forecast_box()
+					if not other._extent_ready:
+						other._forecast_box()
+					if not _forecast_extent.grow(clearance).intersects(other._forecast_extent):
+						continue
+				var priority := _yield_distance(other, clearance)
 				room = minf(room, priority)
 				if priority == INF:
 					continue
@@ -509,24 +519,27 @@ func _clearance(neighbours: Array) -> float:
 		if mode == "walk" and absf(alignment) > .7:
 			# A tangent to a curved kerb can point through the far end of
 			# a parked vehicle whose actual side is clear of this walker.
-			if absf(relative.dot(other.forward.cross(Vector3.UP))) > other.half_width + half_width + .25:
+			if absf(relative.dot(other_forward.cross(Vector3.UP))) > other.half_width + half_width + .25:
 				continue
-		var across := absf(right.dot(other.forward))
-		var width: float = half_width + other.half_width * absf(alignment) + other.half_length * across
+		var side := right.dot(other_forward)
+		var across := absf(side)
+		var other_width: float = other.half_width
+		var other_length: float = other.half_length
+		var width := half_width + other_width * absf(alignment) + other_length * across
 		var lateral := relative.dot(right)
 		# Already beside a flank. The normal constraint handles rubbing,
 		# leaving room for longitudinal motion even on narrow streets.
-		if physical and absf(lateral) >= width - .06 and ahead <= half_length + other.half_length:
+		if physical and absf(lateral) >= width - .06 and ahead <= half_length + other_length:
 			continue
 		# Allow for the next step onto a crossing, including a walker who
 		# arrived during the preceding phase and is still in the street.
 		if other.mode == "walk" and mode != "walk":
-			var predicted: float = lateral + right.dot(other.forward) * other.speed * .9
+			var predicted: float = lateral + side * other.speed * .9
 			if absf(predicted) < absf(lateral):
 				lateral = predicted
 		if absf(lateral) >= width + .09:
 			continue
-		var gap: float = ahead - half_length - other.half_length * absf(alignment) - other.half_width * across
+		var gap := ahead - half_length - other_length * absf(alignment) - other_width * across
 		if gap > 2.0 and mode != "walk":
 			# The straight tangent may aim at a parked car or a different
 			# lane beyond a bend. Check the actual route before braking.

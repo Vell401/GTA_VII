@@ -418,8 +418,20 @@ func _vehicle_forecast() -> void:
 	var side := _new_actor(Course.new(row), 2, 0.0)
 	main.place(30)
 	side.place(10)
-	_expect(main._yield_distance(side) == INF and side._yield_distance(main) < INF,
+	_expect(main._clearance([side]) == INF and side._clearance([main]) < INF,
 			"Keep right of way when two trajectories cross within the forecast")
+	row.points = PackedVector3Array([Vector3(0, 0, 6), Vector3(128, 0, 6)])
+	var parallel := _new_actor(Course.new(row), 5, 0.0)
+	main.place(30)
+	parallel.place(30)
+	_expect(main._clearance([parallel]) == INF and main._forecast.is_empty() and parallel._forecast.is_empty(),
+			"Disjoint lanes need no sampling of future poses")
+	parallel.at = main.at + Vector3.RIGHT * 3.0
+	parallel.forward = Vector3.BACK
+	_expect(main._clearance([parallel]) == 0.0, "A collision can push a vehicle out of its cached lane")
+	var sampled := parallel._forecast_box()
+	parallel.at += Vector3.BACK * 12.0
+	_expect(parallel._forecast_box() == sampled, "Keep the sampled forecast origin until the next pose")
 	var bus := _new_actor(Course.new(_line("bus")), 3)
 	var consistent := true
 	for angle in 12:
