@@ -21,9 +21,11 @@ class Batch:
 	# Slots belong to the batch. A different actor can inherit a slot on
 	# any frame, so compare paint against the slot, not the previous actor.
 	var _data := PackedColorArray()
+	var _repeat_data := PackedByteArray()
 	var _boxes: Array[AABB] = []
 
-	func _init(parent: Node3D, title: String, geometry: Mesh, count: int, finish: Material = null) -> void:
+	func _init(parent: Node3D, title: String, geometry: Mesh, count: int,
+			finish: Material = null, lod_bias := 1.0) -> void:
 		_local = geometry.get_aabb()
 		mesh.transform_format = MultiMesh.TRANSFORM_3D
 		mesh.use_custom_data = true
@@ -31,11 +33,13 @@ class Batch:
 		mesh.instance_count = count
 		_data.resize(count)
 		_data.fill(Color.TRANSPARENT)
+		_repeat_data.resize(count)
 		_boxes.resize(count)
 		mesh.visible_instance_count = 0
 		var node := MultiMeshInstance3D.new()
 		node.name = title
 		node.multimesh = mesh
+		node.lod_bias = lod_bias
 		node.material_override = finish
 		parent.add_child(node)
 
@@ -54,9 +58,11 @@ class Batch:
 
 	func _append(box: AABB, data: Color) -> void:
 		_bounds = box if used == 0 else _bounds.merge(box)
-		if _data[used] != data:
+		var changed := _data[used] != data
+		if changed or _repeat_data[used]:
 			mesh.set_instance_custom_data(used, data)
 			_data[used] = data
+			_repeat_data[used] = int(changed)
 		used += 1
 
 	func retain(data: Color, count: int) -> void:
@@ -103,7 +109,10 @@ class Model:
 		body = Batch.new(parent, id + "_Body", spec.body, count)
 		wheels = Batch.new(parent, id + "_Wheels", spec.wheel, count * mounts.size())
 		# Keep the catalogue's shared mesh and its parked material untouched.
-		distant = Batch.new(parent, id + "_Distant", spec.distant, count, finish)
+		# Thin window posts and low coupe roofs can lose a row of glass
+		# to automatic simplification on the very first proxy frame.
+		var bias := 2.0 if id in ["surfside", "arcflash", "fulmar"] else 1.0
+		distant = Batch.new(parent, id + "_Distant", spec.distant, count, finish, bias)
 		bodies.assign([body, distant])
 
 
@@ -129,6 +138,7 @@ class Sample:
 	var tick := -1
 	var continuous := false
 	var settled := false
+	var confirmed := false
 	var facing := Vector3.ZERO
 
 	func reset() -> void:
@@ -184,11 +194,15 @@ class Sample:
 			steered = true
 
 	func write(weight: float, filling := false, data := Color()) -> void:
-		if settled:
+		# Motion vectors use two buffers. Before leaving a slot untouched
+		# give both the resting transform, just as for brake light changes.
+		# Otherwise a neighbour waking up can resurrect an earlier pose.
+		if settled and confirmed:
 			batch.retain(data, 1)
 			if wheel >= 0:
 				model.wheels.retain(data, model.mounts.size())
 			return
+		confirmed = settled
 		settled = not continuous
 		var pose := before.interpolate_with(after, weight) if continuous else after
 		if filling:

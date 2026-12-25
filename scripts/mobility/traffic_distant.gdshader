@@ -22,8 +22,10 @@ void fragment() {
 	METALLIC = finish_pbr.x;
 	ROUGHNESS = finish_pbr.y;
 	SPECULAR = finish_pbr.z;
-	CLEARCOAT = 0.0;
-	CLEARCOAT_ROUGHNESS = 0.125;
+	// Match the near body at the switch, including the reflection over
+	// the painted belt line immediately below the side windows.
+	CLEARCOAT = slot == 0 ? ENAMEL_COAT : 0.0;
+	CLEARCOAT_ROUGHNESS = slot == 0 ? ENAMEL_COAT_ROUGHNESS : 0.125;
 	if (slot == 17) {
 		// Match the front pane of laminated_glass once the cabin fades out.
 		ALBEDO = vehicle_output(vec3(0.013, 0.030, 0.039));

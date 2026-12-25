@@ -2,6 +2,7 @@ extends SceneTree
 ## Run with Godot --headless --path . --script res://tools/check_vehicle_fleet.gd
 
 const Vehicles := preload("res://scripts/vehicles/vehicle_catalog.gd")
+const TrafficModels := preload("res://scripts/mobility/traffic_models.gd")
 const Inspection := preload("res://tools/asset_inspection.gd")
 const ORIGINAL_IDS := ["mistral", "sundial", "tamarack", "harbor_van", "sunline_taxi",
 	"breakwater_pickup", "headland_crossover"]
@@ -25,7 +26,28 @@ func _run() -> void:
 	_expect(ids.size() >= 40 and supercars >= 8, "Fleet requires at least 40 vehicles and eight supercars")
 	_expect(ids.slice(0, ORIGINAL_IDS.size()) == ORIGINAL_IDS, "Original seven ids or catalog order changed")
 	_expect("mesa_camper" in ids and "mesa_suntrail" in ids, "Cabover and Suntrail have independent entries")
+	_check_traffic(ids)
 	_finish({"models": ids.size(), "supercars": supercars})
+
+
+func _check_traffic(ids: Array[String]) -> void:
+	var pool := TrafficModels.all_models()
+	var seen := {}
+	for key in range(128):
+		var tickets := TrafficModels.for_seed(key)
+		_expect(tickets == TrafficModels.for_seed(key), "Same city seed must restore the traffic roster")
+		var roster := {}
+		var exotic := 0
+		for id in tickets:
+			_expect(id in ids and id in pool, "Unknown traffic vehicle " + id)
+			if id not in ids:
+				continue
+			roster[id] = true
+			seen[id] = true
+			exotic += int(Vehicles.model(id).category == "supercar")
+		_expect(roster.size() == TrafficModels.SLOTS.size(), "Two traffic slots selected the same model")
+		_expect(exotic == 1 and tickets.size() == 40, "Keep supercars rare in city traffic")
+	_expect(seen.size() == pool.size(), "Unreachable or repeated car in traffic roster")
 
 
 func _check_model(model: Dictionary) -> void:

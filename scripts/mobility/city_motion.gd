@@ -10,6 +10,7 @@ const Contacts := preload("res://scripts/mobility/traffic_contacts.gd")
 const PreviewWalkers := preload("res://tools/city_editor/preview_walkers.gd")
 const MotionStep := preload("res://scripts/mobility/motion_step.gd")
 const Fleet := preload("res://scripts/mobility/traffic_fleet.gd")
+const TrafficModels := preload("res://scripts/mobility/traffic_models.gd")
 const Train := preload("res://scripts/mobility/line_train.gd")
 const CAPACITY := {"walk": 224, "car": 352, "bus": 64, "rail": 8}
 const PREVIEW_MIN_ACTORS := 48
@@ -152,6 +153,7 @@ func _clear() -> void:
 
 
 func _start(doc = null) -> void:
+	var models := TrafficModels.for_seed(traffic_seed)
 	for row in parking:
 		var obstacle := Actor.new()
 		obstacle.vehicle_size(row.id, row.scale)
@@ -183,8 +185,8 @@ func _start(doc = null) -> void:
 			var actor := Actor.new()
 			actor.variant_key = hash([traffic_seed, key, copy, i])
 			if course.mode == "car":
-				var model := hash([actor.variant_key, "model"]) % Actor.Traffic.size()
-				actor.vehicle_size(Actor.Traffic[model])
+				var model := hash([actor.variant_key, "make"]) % models.size()
+				actor.vehicle_size(models[model])
 			var rng := RandomNumberGenerator.new()
 			rng.seed = hash([actor.variant_key, "motion"])
 			actor.configure(course, rng, i, count, route.get("automatic", false), traffic_variation)
