@@ -90,6 +90,7 @@ func _run() -> void:
 	_passing()
 	await _drive()
 	await _prepared_traffic()
+	await _route_turnover()
 	if "--bench" in OS.get_cmdline_user_args():
 		_benchmark()
 	motion.free()
@@ -381,6 +382,51 @@ func _prepared_traffic() -> void:
 		preview.free()
 	camera.free()
 	player.spawn_at(Vector3(0, 0, -7), Vector3.ZERO)
+
+
+func _route_turnover() -> void:
+	# Two followers sit behind opposite ends of the same journey.
+	# A fourth car far away should still take its prepared step.
+	var routes: Array[Dictionary] = []
+	for x: float in [600, 600, 500, 1400]:
+		routes.append(_line("car", Vector3.RIGHT, Vector3(x, 0, 0)))
+	var serial := LiveProbe.new()
+	var live := LiveProbe.new()
+	for trial: LiveProbe in [serial, live]:
+		root.add_child(trial)
+		trial.enable_contacts()
+		trial.refresh(Document.new(), player.camera, player, routes)
+		var lead := trial.actors[0]
+		lead.place(lead.last)
+		lead.finished = true
+		lead.dwell = 0.0
+		lead.speed = 0.0
+		trial.actors[1].place(lead.last - 8.0)
+		trial.actors[2].place(100.0 + lead.first - 8.0)
+	var job := Motion.MotionStep.new(live.actors, live._parked, true)
+	for tick in 3:
+		var frame := live._contacts._frame
+		job.schedule(live.actors, null, DT, 0, frame)
+		while job._task >= 0 and not WorkerThreadPool.is_task_completed(job._task):
+			await process_frame
+		var ready := job.accept(live.actors, null, DT, 0, frame)
+		_check(ready, "Retiring and admitting a car keeps independent predictions")
+		if not ready:
+			break
+		serial._step(DT, 0)
+		live._advance(DT, 0, job)
+		_check(not job._replay[3], "A distant car is independent of route turnover")
+		if tick < 2:
+			_check(live.actors[0].active == (tick == 1) and job._replay[tick + 1],
+					"Recheck the follower at the exit and then the one at the entrance")
+		for i in live.actors.size():
+			var a := serial.actors[i]
+			var b := live.actors[i]
+			_check(a.active == b.active and a.at == b.at and a.speed == b.speed and a.braking == b.braking,
+					"Match the serial queue on tick %d, car %d" % [tick, i])
+	job.close()
+	serial.free()
+	live.free()
 
 
 func _traffic() -> void:

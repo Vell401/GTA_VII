@@ -148,12 +148,13 @@ func schedule(routes: Array[Actor], crowd: Promenade, delta: float, msec: int, f
 		return
 	for i in routes.size():
 		var actor := routes[i]
-		# Admission and retirement need the live camera frustum.
-		if not actor.active or (actor.physical and not _live) or (actor.finished and actor.mode != "walk") \
-				or actor.get_instance_id() != _route_ids[i]:
+		# The editor publishes its whole step. A game can still admit and
+		# retire individual actors in the live contact pass.
+		if actor.get_instance_id() != _route_ids[i] or (not _live and (not actor.active or actor.physical \
+				or (actor.finished and actor.mode != "walk" and actor.dwell <= 0.0))):
 			invalidate()
 			return
-		if not _synced or _replay[i] or actor.physical:
+		if not _synced or _replay[i] or actor.physical or actor.active != _routes[i].active:
 			actor.copy_motion_to(_routes[i])
 		_routes[i].physical = actor.physical
 		_origins[i] = actor.at
@@ -202,11 +203,12 @@ func _run() -> void:
 	for obstacle in _parked:
 		_grid.insert(obstacle)
 	for actor in _routes:
-		_grid.insert(actor)
+		if actor.active:
+			_grid.insert(actor)
 	for actor in _routes:
 		if actor.number % CANCEL_INTERVAL == 0 and _cancel.try_wait():
 			return
-		if actor.physical:
+		if actor.physical or not actor.active:
 			# Their cells and all readers will be simulated live.
 			continue
 		_grid.nearby(actor, _live)
@@ -243,8 +245,8 @@ func accept(routes: Array[Actor], crowd: Promenade, delta: float, msec: int, fra
 		return false
 	for i in routes.size():
 		var actor := routes[i]
-		if not actor.active or (actor.physical and not _live) or actor.get_instance_id() != _route_ids[i] \
-				or actor.at != _origins[i]:
+		if actor.active != _routes[i].active or (actor.physical and not _live) \
+				or actor.get_instance_id() != _route_ids[i] or actor.at != _origins[i]:
 			return false
 	for train in _trains:
 		var actor := routes[train.number]
@@ -291,6 +293,19 @@ func check_contacts(routes: Array[Actor]) -> void:
 			_replay[i] = 1
 			if actor.physical != copy.physical or actor.at != _origins[i]:
 				_mark_readers(routes, actor, actor.at, _origins[i], 0, i)
+		if not actor.active or (actor.finished and actor.mode != "walk" and actor.dwell <= 0.0):
+			# Camera-dependent changes happen in route order. A retiring car
+			# can return to the origin while still indexed in its old cell.
+			_replay[i] = 1
+			_mark_later(i, Grid.cell(actor.at))
+			if actor.at != _origins[i]:
+				_mark_later(i, Grid.cell(_origins[i]))
+
+
+func _mark_later(index: int, key: Vector2i) -> void:
+	for reader: int in _grid.readers.get(key, NO_NEIGHBOURS):
+		if reader > index:
+			_replay[reader] = 1
 
 
 func publish_route(actor: Actor) -> bool:
