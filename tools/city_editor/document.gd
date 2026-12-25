@@ -22,8 +22,8 @@ const FORMAT := "luma-bay-city"
 const VERSION := 3
 const MIN_SCALE := .05
 const MAX_SCALE := 100.0
-const MAX_WALKER_PATHS := 320
-const MAX_WALKERS := 1280
+const MAX_WALKER_PATHS := 512
+const MAX_WALKERS := MAX_WALKER_PATHS * 4
 
 var layout := Layout.new()
 var catalog := Catalog.new()
