@@ -41,7 +41,8 @@ func _run() -> void:
 	screen.msaa_3d = Viewport.MSAA_4X
 	screen.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	root.add_child(screen)
-	if "--street" in OS.get_cmdline_user_args() or "--reel" in OS.get_cmdline_user_args():
+	var options := OS.get_cmdline_user_args()
+	if "--street" in options or "--reel" in options or "--portraits" in options:
 		await _street()
 		return
 	stage = Node3D.new()
@@ -82,6 +83,11 @@ func _run() -> void:
 		_actor(ROLES[i], (2.5-i)*.81, HEIGHTS[i], [2.67,.26,-.36,.22,-.76,.41][i], 1., true)
 	await _shoot("cast", 5.12, .95)
 	_clear()
+	for view in [0.,PI*.5,PI,-PI*.5]:
+		for i in ROLES.size():
+			_actor(ROLES[i], (2.5-i)*.81, HEIGHTS[i], view)
+		await _shoot("turn-%03d" % posmod(roundi(rad_to_deg(view)),360),5.12,.95)
+		_clear()
 	for i in 3:
 		_actor(ROLES[i], (1-i)*.47, 1., .42 if i==1 else -.25)
 	await _shoot("portraits", 1.47, 1.533)
@@ -129,6 +135,9 @@ func _street() -> void:
 	player.spawn_at(home.origin, home.origin + Vector3.UP*1.65 - home.basis.z*12.)
 	district.add_child(contacts)
 	contacts.configure(player, jobs.place("records"), jobs.place("clock"))
+	if "--portraits" in OS.get_cmdline_user_args():
+		await _quay_portraits(player, lighting)
+		return
 	if reel:
 		await _reel(player, lighting, contacts, jobs)
 		return
@@ -182,6 +191,40 @@ func _street() -> void:
 	quit()
 
 
+## Same mesh, camera height, lens and scale for a side-by-side comparison.
+## Use the district sky and sun alone. No extra light or colour pass.
+func _quay_portraits(player, lighting) -> void:
+	player.set_physics_process(false)
+	player._avatar.hide()
+	stage = Node3D.new()
+	screen.add_child(stage)
+	screen.size = Vector2i(800,960)
+	var sheet := Image.create_empty(2400,1920,false,Image.FORMAT_RGB8)
+	lighting.set_time_minutes(16*60+32)
+	camera.fov = 30.
+	_portrait_lens(1.28)
+	for i in ROLES.size():
+		# Keep the six marks clear of the moving crown shadows.
+		var x: float = [17.,12.2,15.7,2.6,-2.2,-7.0][i]
+		var mark := Vector3(x,.14,228.44)
+		var bearing: float = [-2.57,.71,3.10,.42,-2.95,.26][i]
+		var turn: float = [-.48,.38,-.27,.28,-.46,.35][i]
+		player.global_position = mark+Vector3.BACK*3.
+		stage.position = mark
+		_actor(ROLES[i],0.,1.,bearing+turn)
+		var eye := mark+Vector3.FORWARD.rotated(Vector3.UP,bearing)*1.28+Vector3.UP*1.55
+		camera.look_at_from_position(eye,mark+Vector3.UP*1.493)
+		for j in WARM*2:
+			await RenderingServer.frame_post_draw
+		var picture := screen.get_texture().get_image()
+		picture.convert(Image.FORMAT_RGB8)
+		sheet.blit_rect(picture,Rect2i(Vector2i.ZERO,screen.size),Vector2i(i%3,i/3)*screen.size)
+		_clear()
+	var result := sheet.save_jpg(directory+"quay-portraits.jpg",.97)
+	print("QUAY_CAPTURE ",sheet.get_size()," ",error_string(result))
+	quit(0 if result == OK else 1)
+
+
 func _portrait_lens(distance: float) -> void:
 	if RenderingServer.get_current_rendering_method() == "forward_plus":
 		var lens := CameraAttributesPractical.new()
@@ -190,6 +233,42 @@ func _portrait_lens(distance: float) -> void:
 		lens.dof_blur_far_transition = 2.
 		lens.dof_blur_amount = .22
 		camera.attributes = lens
+
+
+## Stage a street pass using the same controller, poses, ground rays and
+## LOD selection as the route simulation. Only the three paths are scripted.
+func _passers(player: CharacterBody3D) -> Crowd:
+	var group := Crowd.new()
+	screen.add_child(group)
+	group.set_physics_process(false)
+	group.explorer = player
+	group._controlled = true
+	for i in 3:
+		var person := Crowd.Walker.new()
+		person.wear(ROLES[i+3])
+		person.index = i
+		person.width = 1.
+		person.scale = HEIGHTS[i+3]
+		person.phase = [.88, 3.6, 1.65][i]
+		group._people.append(person)
+	group._batches.setup(group,group._people)
+	return group
+
+
+func _track_passers(group: Crowd, t: float) -> void:
+	var origin := Vector3(19.75, .14, 228.22)
+	var centre := origin + Vector3.LEFT*t*1.25
+	var sweep := smoothstep(.08,3.98,t)
+	var eye := centre + Vector3(-4.18+.31*sweep, 1.12+.25*sweep, .42+1.35*sweep)
+	camera.fov = 35.5+1.5*sweep
+	camera.look_at_from_position(eye,centre+Vector3.UP*.94)
+	group.begin_walkers(1./60.)
+	for i in 3:
+		var speed: float = [1.18,1.45,1.07][i]
+		var advance: float = [-.02,-.31,.29][i] + t*speed
+		var at := origin+Vector3(-advance,0,(i-1)*.94)
+		group.draw_walker(i,at,Vector3.LEFT,t*speed,speed,at.distance_squared_to(eye))
+	group.finish_walkers(eye,1./60.)
 
 
 ## Run at --fixed-fps 60. Save alternate frames for a 30 fps sequence.
@@ -201,12 +280,18 @@ func _reel(player, lighting, contacts, jobs) -> void:
 	player.set_physics_process(false)
 	player._avatar.hide()
 	var frame := 0
-	for shot in 3:
+	for shot in 4:
 		var lead := shot == 0
 		var walking := shot == 2
+		var passers: Crowd
 		var mark: Vector3 = jobs.place("records" if lead else "clock")
 		lighting.set_evening(shot == 1)
-		if walking:
+		if shot == 3:
+			lighting.set_time_minutes(15*60+38)
+			player._avatar.hide()
+			player.global_position = Vector3(14.55,.14,226.28)
+			passers = _passers(player)
+		elif walking:
 			camera.attributes = null
 			mark = Vector3(-50.7,.15,12.98)
 			player.spawn_at(mark, mark + Vector3(3.,1.65,0))
@@ -214,13 +299,16 @@ func _reel(player, lighting, contacts, jobs) -> void:
 			player.global_position = mark
 			contacts.show_contacts(lead, not lead)
 		var subject: Node3D = contacts._lea if lead else contacts._niko
-		if not walking:
+		if not walking and not passers:
 			_portrait_lens(subject.global_position.distance_to(mark)+.15)
 		# Let dynamic lighting and the temporal antialiasing history settle.
-		for i in range(-18, 336 if walking else 216):
+		var duration: int = [216,216,336,240][shot]
+		for i in range(-18, duration):
 			var t := maxf(i,0)/60.
 			await physics_frame
-			if walking:
+			if passers:
+				_track_passers(passers,t)
+			elif walking:
 				if i == 206:
 					player._jump = .13
 				var stride := 1. if i > 24 and i < 288 else 0.
