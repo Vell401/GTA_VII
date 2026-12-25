@@ -59,6 +59,7 @@ func _run() -> void:
 			if route.mode == mode:
 				expected += int(route.get("count", 1))
 		_check(actors.get(mode, 0) == expected, "All scheduled participants on %s routes" % mode)
+	_expansion(district.plan)
 	_caleta(district.plan)
 	_occidente()
 	_neighborhoods(district.plan)
@@ -118,6 +119,33 @@ func _descent(station: Node3D, side: int, east: bool) -> PackedVector3Array:
 	return path
 
 
+func _expansion(plan: Doc) -> void:
+	var yard := plan.objects.filter(func(o: Dictionary) -> bool: return o.id == "pelago_boatyard")
+	_check(yard.size() == 1 and yard[0].pose.origin.distance_to(Vector3(928, 0, 1633)) < 15,
+			"Pelago lift belongs at the head of the Puerto Luma basin")
+	var routes: Variant = JSON.parse_string(FileAccess.get_file_as_string(
+			"res://locations/luma_bay/checks/expansion.json"))
+	if not routes is Array or routes.is_empty():
+		_check(false, "Missing Marea, Rivet and Puerto Luma walks")
+		return
+	for route: Dictionary in routes:
+		var walk := PackedVector3Array()
+		for p in route.points:
+			walk.append(_at(p[0], p[1]))
+		if not route.has("station"):
+			_return_trip(route.name, walk)
+			continue
+		var station := plan.node_for("road", int(route.station))
+		for side in Doc.Layout.Parts.PARTS.avenue_monorail_station.platform_paths.size():
+			var steps := _descent(station, side, route.east)
+			if route.get("landing", false):
+				# Continue straight off the stair landing into the plaza.
+				steps.resize(steps.size() - 1)
+			steps.append_array(walk)
+			_return_trip("Platform %d to %s" % [side + 1, route.name], steps)
+	print("EXPANSION_WALKS ", paths)
+
+
 func _caleta(plan: Doc) -> void:
 	var station := plan.node_for("road", 890)
 	for side in Doc.Layout.Parts.PARTS.avenue_monorail_station.platform_paths.size():
@@ -163,7 +191,7 @@ func _caleta(plan: Doc) -> void:
 func _landings(plan: Doc) -> void:
 	_return_trip("Pelican landing", [Vector3(-115.86, .355, 581.54), _at(-116.54, 586.29),
 			_at(-118.4, 599.36), _at(-122.77, 630.05)])
-	_return_trip("Boatyard landing", [_at(-240.72, 567.4), _at(-240.94, 572.2),
+	_return_trip("Sailing pier", [_at(-240.72, 567.4), _at(-240.94, 572.2),
 			_at(-241.54, 585.39), _at(-242.96, 616.35)])
 	# Check actual boarding points, not just the gap between the rows of seats.
 	var slips := {

@@ -90,7 +90,7 @@ func _init() -> void:
 			"res://locations/juniper_quay/berth.tscn")
 	_register("pelican_quay_pier", "Пассажирский пирс Pelican Quay · 8 × 48 м", "streetscape", "Благоустройство", "Берег",
 			"res://locations/luma_bay/pier/pelican_quay_pier.tscn")
-	_register("pelican_yard_pier", "Пирс у верфи Калеты · 8 × 48 м", "streetscape", "Благоустройство", "Берег",
+	_register("pelican_yard_pier", "Парусный причал Калеты · 8 × 48 м", "streetscape", "Благоустройство", "Берег",
 			"res://locations/luma_bay/pier/pelican_yard_pier.tscn")
 	_register(BATHHOUSE_BASE_ID, "Цоколь купальни Palisade", "streetscape", "Благоустройство", "Берег",
 			"res://locations/juniper_quay/bathhouse_base.tscn")
