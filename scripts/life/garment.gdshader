@@ -15,7 +15,7 @@ void vertex() {
 	float shade = OUTPUT_IS_SRGB ? sqrt(UV.y) : UV.y;
 	pigment = texelFetch(wardrobe,ivec2(surface,int(identity+.5)),0).rgb * shade;
 	if (portrait && VERTEX.y > 1.445 && VERTEX.z < -.047 && int(floor(UV2.x*16.)) == 2) {
-		express_face(VERTEX,rest_point,surface,UV.y,INSTANCE_CUSTOM);
+		express_face(VERTEX,rest_point,surface,UV.y,UV2.x,INSTANCE_CUSTOM);
 		if (surface == 2 || surface == 26) {
 			// Rigidly skinned brows reserve the weight fractions for a
 			// UV along the arch. Reuse the rest varying for this surface.
@@ -189,16 +189,29 @@ void fragment() {
 		reflectivity = .18;
 	} else if (skin > .5) {
 		gloss = .61;
+		// Shape the two neck tendons and the hollow above the clavicle
+		// across the shared collar seam, in the unposed body frame.
+		if (portrait && surface == 0 && p.y > 1.31 && p.y < 1.47 && p.z < -.018) {
+			float neck = smoothstep(1.31,1.36,p.y)*(1.-smoothstep(1.436,1.47,p.y));
+			neck *= (1.-smoothstep(-.046,-.018,p.z))*(1.-smoothstep(.064,.102,side));
+			neck *= 1.-smoothstep(.0008,.0032,aa);
+			float tendon = side-.009-.36*(p.y-1.346);
+			float ridge = 1.-smoothstep(.001,.013,abs(tendon));
+			float hollow = 1.-smoothstep(.002,.021,length(vec2(p.x,p.y-1.358)));
+			float bone = 1.-smoothstep(.0,.012,abs(p.y-1.346-.27*side));
+			height = neck*(.00085*ridge+.00081*bone-.00146*hollow);
+			base *= 1.+neck*(.031*ridge+.037*bone-.15*hollow);
+		}
 		if (portrait && p.y > 1.444 && p.z < -.045) {
 			vec2 uv = complexion_uv(p.xy);
 			vec4 detail = texture(portrait_detail,uv);
 			float face = 1.-smoothstep(-.091,-.045,p.z);
 			float near = 1.-smoothstep(.0006,.0019,aa);
 			float grain = (detail.b-.5)*near;
-			float amount = design == 6 ? 1.02 : .82;
+			float amount = design == 6 ? .91 : .82;
 			float centre = (1.-smoothstep(.009,.039,side))*smoothstep(1.528,1.552,p.y);
 			float relief = detail.a-.5;
-			height = (.00059*relief+.000058*grain)*face*near;
+			height += (.00053*relief+.000046*grain)*face*near;
 			// Compatibility applies albedo modulation in sRGB space.
 			if (OUTPUT_IS_SRGB) {
 				amount *= .48;
@@ -208,20 +221,28 @@ void fragment() {
 			base *= mix(vec3(1.),vec3(1.,.85,.78),detail.g*face);
 			// Keep the shadowed side of the nose warm, with a cooler
 			// glancing reflection on the brow, cheek and lower eyelid.
-			float shade = (detail.r-.86)*amount+.33*grain;
+			float shade = (detail.r-.86)*amount+.25*grain;
 			base *= max(vec3(.09),1.+face*(shade*vec3(.92,1.,1.09)));
-			gloss = .61-.087*centre+.21*grain;
-			reflectivity = .28;
+			// A soft grazing sheen breaks up the matte edge of the
+			// cheek. Fade with the pore map before switching to mid LOD.
+			float edge = 1.-clamp(dot(NORMAL,VIEW),0.,1.);
+			float sheen = edge*edge*near*face;
+			base += sheen*vec3(.050,.038,.029);
+			gloss = .575-.109*centre+.21*grain;
+			reflectivity = .32;
 			if (surface == 28) {
-				base *= OUTPUT_IS_SRGB ? vec3(.90,.86,.84) : vec3(.79,.71,.67);
+				base *= OUTPUT_IS_SRGB ? vec3(.94,.91,.89) : vec3(.86,.80,.76);
 				gloss = .56;
 				height *= .4;
 			}
 			if (surface == 1 || surface == 29) {
 				float grooves = sin(2160.*p.x+sin(1030.*p.x+192.*p.y)+94.*p.y);
-				base *= 1.+.07*grooves*near;
+				// Soft vermilion border and a warmer, fuller lower lip.
+				float border = smoothstep(.016,.032,side);
+				vec3 tint = texelFetch(wardrobe,ivec2(0,int(identity+.5)),0).rgb;
+				base = mix(base,tint,.24*border)*(1.+.053*grooves*near);
 				height = (.000026*grooves+.000052*grain)*near;
-				gloss = surface == 29 ? .34 : .47;
+				gloss = surface == 29 ? .32 : .45;
 				reflectivity = .38;
 			}
 		}
@@ -315,7 +336,7 @@ void fragment() {
 		base *= mix(vec3(1.),vec3(.93,.90,.85),lens);
 		base += lens*vec3(.016,.026,.037)*(skyline+.39*streak)*(1.-.62*city_twilight);
 	}
-	if (portrait && (cloth > .5 || (skin > .5 && p.y > 1.444 && p.z < -.045))) {
+	if (portrait && (cloth > .5 || (skin > .5 && p.y > 1.31 && p.z < -.018))) {
 		vec3 dx = dFdx(VERTEX), dy = dFdy(VERTEX);
 		vec3 n = normalize(NORMAL);
 		vec3 axis_x = cross(dy,n), axis_y = cross(n,dx);

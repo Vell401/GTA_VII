@@ -1010,7 +1010,7 @@ def _complexion(role, size, seed):
     # Orbit, inner canthus, eye bag and brow ridge.
     orbital = mound(35,4,22,12)
     bag = -12.3-2.8*age+.010*(a-35)**2+.105*(a-35)+.5*np.sin(.18*x)
-    shade = .86-.41*orbital-.12*mound(19,-1,6,6)
+    shade = .86-.32*orbital-.12*mound(19,-1,6,6)
     shade -= (.105+.115*age)*mound(33,bag,16,1.9)
     shade -= .08*mound(51,-5+.28*(a-49),7,1.1)
     shade += .07*mound(45,bag+3,18,3) + .049*mound(36,16,22,4)
@@ -1019,7 +1019,7 @@ def _complexion(role, size, seed):
     shade -= .26*mound(7,-43,12,4)+.11*mound(16,-38,3,7)
     shade -= .092*mound(0,-51,3.8,6)+.11*mound(31,-63,4,5)
     shade += .046*mound(6,-51,3.6,7)-.14*mound(0,-74,15,4)
-    shade -= .10*mound(48,-58-.48*(a-48),24,15)+.15*mound(13,50,68,22)
+    shade -= .07*mound(48,-58-.48*(a-48),24,15)+.15*mound(13,50,68,22)
     # Soft return under the hairline and the fold that runs from the
     # side of the nose past the mouth. The corners follow the cheek lift.
     shade -= .24*mound(0,72+.10*a,53,10)
@@ -1060,7 +1060,7 @@ def _complexion(role, size, seed):
     shade -= .12*mound(37,lid,18,1.35) + .09*mound(24,-7,7,5)
     shade += .09*mound(40,lid-1.6,15,1.3) - .10*mound(36,9,21,6)
     shade -= .13*mound(19,-38,3,7) + .12*mound(32,-61,3,3)
-    shade -= .065*mound(52,41,23,26)+.17*mound(62,-49,21,22)
+    shade -= .065*mound(52,41,23,26)+.125*mound(62,-49,21,22)
     roses += .14*mound(23,-5,10,7)+.13*mound(46,8,14,12)
     # Sun exposure and glabella folds. Vary their spacing between faces,
     # and keep the high-frequency relief soft enough for handheld cameras.
@@ -1081,8 +1081,16 @@ def _complexion(role, size, seed):
         roses *= 1.-.7*beard
         pores += beard*.084*field(size)
     if role=="lea":
-        shade -= .10*mound(44,6+.12*(a-40),17,4.2)
-        roses += .12*mound(48,-23,23,9)
+        # Soft lid fold and a narrow highlight along the wet lower rim.
+        upper = 10.1-.012*(a-37)**2+.15*(a-35)
+        shade -= .105*mound(40,upper,17,1.7)
+        shade += .067*mound(34,upper-2.4,14,1.65)
+        shade += .088*mound(36,lid+.42,15,.88)
+        roses += .12*mound(48,-23,23,9)+.12*mound(41,upper,19,4.2)
+        # The curved mouth casts a soft shadow into the chin crease.
+        shade -= .108*mound(3,-76+.011*a*a,15,2.9)
+        shade += .072*mound(6,-56-.009*a*a,8,2.2)
+        relief += .09*mound(6,-56-.009*a*a,8,2.2)
     for _ in range(100 if role in ("lea","crew","market") else 28):
         cx,cy = rng.uniform(-57,57),rng.uniform(23,65)
         u,v = round((cx+100)*size/200),round((80-cy)*size/220)

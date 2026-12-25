@@ -83,9 +83,15 @@ void fragment() {
 		vec3 sky = mat3(VIEW_MATRIX)*vec3(0.,1.,0.);
 		vec3 band = normalize(VIEW+.82*sky);
 		float alignment = dot(cross(strand,across),band);
-		float shine = 1.-smoothstep(.02,.43,abs(alignment+.085+.12*satin));
+		float shine = 1.-smoothstep(.02,.43,abs(alignment+.085+.16*satin));
 		float glaze = shine*max(0.,dot(band,strand))*max(0.,.75+1.6*satin);
-		bounce = (vec3(.014,.012,.011)+hue*.26)*glaze*(1.-.84*city_twilight);
+		// A second, warmer lobe follows the fibre direction around a
+		// bend. The same filtered texture breaks up both reflections.
+		float glow = 1.-smoothstep(.025,.25,abs(alignment-.19-.21*sample_lock.g));
+		glow *= close*max(0.,dot(band,strand))*(.5+sample_lock.r);
+		bounce = (vec3(.018,.014,.013)+hue*.26)*glaze;
+		bounce += (vec3(.023,.011,.004)+hue*.44)*glow;
+		bounce *= 1.-.84*city_twilight;
 	} else if (design == 4 && surface == 21 && p.z < -.120) {
 		// Inset harbour insignia: two rising waves below the breakwater.
 		vec2 q = vec2(p.x/.017,(p.y-1.657)/.011);
@@ -102,7 +108,7 @@ void fragment() {
 	ROUGHNESS = surface == 23 ? .28 : (hair ? .55-.24*satin : .41);
 	METALLIC = surface == 23 ? .72 : 0.;
 	SPECULAR = hair ? .21+.17*satin : .43;
-	RIM = hair ? .08 : 0.;
+	RIM = hair ? .145 : 0.;
 	RIM_TINT = .81;
 	EMISSION = bounce+hue*city_twilight*.024*float(hair)*vec3(.88,.96,1.08);
 }

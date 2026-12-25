@@ -14,7 +14,7 @@ vec2 complexion_uv(vec2 p) {
 	return uv*.25+vec2(.75,.5);
 }
 
-void express_face(inout vec3 p, inout vec3 rest, int part, float dye, vec4 motion) {
+void express_face(inout vec3 p, inout vec3 rest, int part, float dye, float packed_row, vec4 motion) {
 	vec4 face = texelFetch(joint_poses, ivec2(28, int(motion.y+.5)), 0);
 	float side = abs(p.x);
 	float y = p.y-1.578;
@@ -33,7 +33,9 @@ void express_face(inout vec3 p, inout vec3 rest, int part, float dye, vec4 motio
 		// A slight difference in lead between the lids vanishes at
 		// full closure. Keep the two lines together on every blink.
 		float blink = motion.z + .11*sign(p.x)*motion.z*(1.-motion.z);
-		float squeeze = .071+max(smile,0.)*.115 + max(-motion.w,0.)*.27;
+		// The cheek already pushes the lower lid up on a smile. Keep
+		// the pupil visible during a quiet exchange and narrow on effort.
+		float squeeze = .026+max(smile,0.)*.081 + max(-motion.w,0.)*.27;
 		float close = mix(squeeze,1.,blink);
 		float edge = part == 28 ? 1.-smoothstep(.72,1.,dye) : 1.;
 		float low = 1.-smoothstep(-.003,.003,y-.0016*t-canthus);
@@ -43,14 +45,10 @@ void express_face(inout vec3 p, inout vec3 rest, int part, float dye, vec4 motio
 		if (part == 3) {
 			// Project the iris onto the curved sclera AFTER closing the lids.
 			// The pupil keeps its diameter and disappears under the lash line.
-			rest.xy = vec2(p.x-.0347*sign(p.x),p.y-1.57835)-face.xy*.0155;
-			// Signed height inside the eyelid. Preserve its curved edges
-			// in the rest varying for the waterline and lash shadow.
-			float aperture = max(.08,pow(max(.001,1.-t*t),lea ? .93 : .8));
-			float height = (y+.0002-.0016*t-canthus)/aperture - .00021*sign(p.x) - (lea ? .00062 : -.00032)*t;
-			float depth = lea ? .00515 : .00445;
-			float top = lea ? .00645 : ((design == 3 || design == 4 || design == 2) ? .00545 : .0059);
-			rest.z = height/(height < 0. ? depth*(1.+.16*t) : top*(1.-.21*t));
+			rest.xy = vec2(p.x-.0347*sign(p.x),p.y-1.57874)-face.xy*.0155;
+			// The rows of the sclera run from the waterline to the lash
+			// shadow. Follow the sculpted arcs through the whole blink.
+			rest.z = (fract(packed_row*16.)-.5)/.48;
 		}
 		return;
 	}
@@ -95,24 +93,24 @@ void express_face(inout vec3 p, inout vec3 rest, int part, float dye, vec4 motio
 vec3 eye_color(vec3 point, vec3 white, vec3 iris, vec2 angle, float dusk, out float reflection) {
 	vec2 uv = point.xy*1000.;
 	vec2 iris_plane = uv - .67*angle;
-	vec4 stroma = texture(portrait_detail, .875 + clamp(iris_plane*.0165,vec2(-.12),vec2(.12)));
+	vec4 stroma = texture(portrait_detail, .875 + clamp(iris_plane*.0161,vec2(-.12),vec2(.12)));
 	float d = length(iris_plane);
 	float aa = max(.13, fwidth(d)*.60);
 	float lower = 1.-smoothstep(-4.,4.,uv.y);
-	vec3 amber = iris*(.27+.94*lower)*(.44+stroma.r*1.14);
-	amber += vec3(.096,.048,.013)*(stroma.g*.82+stroma.b);
+	vec3 amber = iris*(.39+1.10*lower)*(.40+stroma.r*1.24);
+	amber += vec3(.105,.058,.021)*(stroma.g*.86+stroma.b);
 	amber *= .15+.85*stroma.a;
-	float radius = 2.85+.89*dusk;
+	float radius = 3.14+.88*dusk;
 	float pupil = smoothstep(radius-aa,radius+aa,d);
 	vec3 lens = mix(vec3(.006,.003,.004),amber,pupil);
 	vec2 sky = uv + angle*3.4;
 	lens += vec3(.043,.057,.086)*smoothstep(.6,3.3,sky.y+.16*sky.x);
-	float edge = smoothstep(6.91-aa,7.08+aa,d);
+	float edge = smoothstep(7.08-aa,7.25+aa,d);
 	float corner = smoothstep(8.,18.,abs(uv.x));
-	white *= mix(vec3(.66,.65,.63),vec3(.48,.31,.26),corner);
+	white *= mix(vec3(.74,.73,.72),vec3(.50,.34,.30),corner);
 	vec3 color = mix(lens,white,edge);
 	float shadow = smoothstep(-.35,.93,point.z);
-	color *= 1.-.61*shadow-.25*(1.-smoothstep(-1.,-.53,point.z));
+	color *= 1.-.54*shadow-.19*(1.-smoothstep(-1.,-.53,point.z));
 	float light = length((sky-vec2(2.38,1.43))*vec2(.82,1.11));
 	reflection = 1.-smoothstep(.65-aa,1.1+aa,light);
 	reflection += .34*(1.-smoothstep(.2-aa,.65+aa,length(sky+vec2(2.09,2.4))));

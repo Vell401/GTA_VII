@@ -61,9 +61,9 @@ def _egg(mesh, center, radii, slot, n, rows=5, shade=1):
 # Horizontal stations through the chin, lips, cheekbone, brow and temples.
 # Each is (height, half width, distance to front, distance to back).
 _STATIONS = [
-    (-110, 11, 87, -57), (-107, 25, 99, -34), (-102, 37, 105, -4),
-    (-95, 48, 107, 19), (-87, 57, 106, 34), (-80, 63, 109, 46),
-    (-74, 66, 111, 55), (-65, 70, 113, 63), (-57, 72, 114, 70),
+    (-110, 7, 85, -57), (-107, 21, 97, -34), (-102, 32, 103, -4),
+    (-95, 42, 106, 19), (-87, 51, 107, 34), (-80, 57, 109, 46),
+    (-74, 61, 111, 55), (-65, 66, 113, 63), (-57, 70, 114, 70),
     (-50, 74, 114, 75), (-45, 76, 114, 79), (-42, 77, 114, 81),
     (-39, 78, 114, 83), (-35, 80, 114, 86), (-31, 81, 114, 88),
     (-25, 83, 115, 91), (-17, 85, 115, 94), (-10, 86, 114, 96),
@@ -74,8 +74,8 @@ _STATIONS = [
 
 # Width, chin, nasal bridge, tip projection, nose breadth, cheek volume.
 _SCULPT = {
-    "bay":     (1.00,  6, 16, 15,  .95, 5),
-    "lea":     ( .98, -1, 11, 18, 1.02, 8),
+    "bay":     (1.00,  3, 16, 15,  .95, 6),
+    "lea":     ( .98,  0, 11, 18, 1.02, 8),
     "niko":    ( .96,  4, 18, 17, 1.08, 7),
     "crew":    (1.03,  3, 11, 16, 1.13, 9),
     "courier": ( .96,  1,  9, 15, 1.26, 7),
@@ -84,8 +84,8 @@ _SCULPT = {
 # Individual bone landmarks. The distances are adjustments in millimetres
 # to chin length, chin breadth, jaw angle, zygoma, chin projection, nasal tip.
 _LANDMARKS = {
-    "bay":     ( 2.4, 4.0,  4.6, 1.0, 3.6,  .1),
-    "lea":     (-1.6, -.9, -1.3, 2.0,  .1, 1.1),
+    "bay":     ( 2.4, 2.5,  2.1, 1.0, 2.8,  .1),
+    "lea":     (  .4,  .4, -1.1, 1.7,  .6, 1.1),
     "niko":    ( 4.0, 2.2,  1.8, 3.2, 5.0,-2.3),
     "crew":    (-3.0, 1.0,   .3,  .2, -.8, 1.8),
     "courier": ( 1.4,  .4, -1.5, 4.1, 2.4, 1.0),
@@ -122,11 +122,12 @@ def _skull(mesh, role, detail):
         width *= 1-.22*upper
         front *= 1-.11*upper
         back *= 1-.24*upper
-        side = -12 - 61*m.smooth(63+angle*1.6,116+length,-y)
+        side = -12 - 61*m.smooth(58+angle,117+length,-y)
         # A broader mandibular plane on BAY and Nico, softer malar pads on
         # Lea. A small lateral shift keeps the bridge and chin off perfect symmetry.
         center = .94*exp(-((y+96)/18)**2)*(-1 if role in ("bay","lea") else 1)
-        side_power = 2.13+( .40 if hard else -.06)*m.smooth(44,91,-y)
+        # Turn gradually from the broad malar pad towards the chin.
+        side_power = 2.13+(.06 if hard else -.19)*m.smooth(42,91,-y)
         row = []
         for a in angles:
             x = center+width*sin(a)
@@ -146,14 +147,14 @@ def _skull(mesh, role, detail):
                       + (5.7 if hard else 3.2)*hill(33,21,30,11)
                       - (1.7+1.9*age)*hill(31,-12-age*3,21,5)
                       + (1.7+1.9*age)*hill(29,-9-age*3,18,4))
-            cheekbone = (cheek*hill(49,-27-9*age,30,27)
+            cheekbone = (cheek*hill(46,-27-9*age,31,25)
                          + (2.1+zygoma)*hill(63,-16,20,16)
-                         - (4.4 if hard else .85)*hill(60,-55,19,19)
-                         - (1.7+age*2.7)*hill(35,-57,8,13))
+                         - (2.8 if hard else .71)*hill(60,-55,23,21)
+                         - (1.4+age*2.7)*hill(35,-57,8,13))
             jawline = (5*hill(0,-61,34,19)+1.4*hill(5,-52,3.6,7)
                        + 3.6*hill(20,-68,20,25) - 2.4*hill(29,-62,6,6)
-                       + (5.1+projection)*hill(0,-94-length,31+chin,13)
-                       - (2.8 if hard else 1.9)*hill(0,-80,22,6.6)
+                       + (5.35+projection)*hill(0,-94-length,26+chin,15)
+                       - (2.15 if hard else 1.48)*hill(0,-81,23,7.2)
                        - (1.25+age*3.2)*hill(23-.48*(y+43),-53,4.2,15)
                        + (1.6 if role in ("lea","courier") else .3)*hill(17,-67,17,14))
             relief = nose + socket + cheekbone + jawline
@@ -216,19 +217,21 @@ def _disc(mesh, point, x, y, rx, ry, slot, lift, n=10, shade=1):
 def _arch(mesh, point, role, detail, s):
     # A thin feathered medial end, more height over the outside of the iris.
     y0, height, thickness = {
-        "lea": (17.7, 6.4, 4.30), "bay": (15.8, 3.3, 4.2),
+        "lea": (19.9, 5.9, 4.08), "bay": (18.2, 4.45, 3.85),
         "niko": (24.2, 4.4, 3.74), "courier": (15.5, 4.8, 3.92),
         "crew": (18.8, 4.6, 3.28)}[role]
     def arc(u):
-        return y0 + height*sin(pi*u**1.33) - 5*u**6 - 1.17*s*(.35+u)+.37*sin(8*u+s)
+        arch = height*sin(pi*u**1.32) - 3.7*u**5
+        lift = (1.82 if role=="lea" else 1.27)*s*(.22+u)
+        return y0+arch-lift+.46*sin(8*u+s)
     steps = np.linspace(.016,.998,17 if detail==2 else 7)
     rows = []
     for r in ((-1,0,1) if detail==2 else (-1,1)):
         line = []
         for u in steps:
-            w = thickness*(1-u**1.8)**.72*(1-exp(-22*u))**.60*(1+.05*sin(13*u+2*s))
-            inner = 1.75*abs(r)*exp(-19*u)
-            line.append(point(s*(12.3+51*u+inner),arc(u)+w*r,1.35+.82*(1-r*r)))
+            w = thickness*(1-u**2.12)**.82*(1-exp(-20*u))**.54*(1+.06*sin(13*u+2*s))
+            inner = 1.5*abs(r)*exp(-19*u)
+            line.append(point(s*(11.7+51*u+inner),arc(u)+w*r,1.13+.92*(1-r*r)))
         rows.append(line)
     mesh.patch(_metres(rows), m.BROW, JOINT,
                lambda i,p: .73+.25*abs(i//len(steps)-1), reverse=s<0)
@@ -248,12 +251,13 @@ def _eye(mesh, role, detail, point, s):
         _stripe(mesh,point,[(s*17,-1,.6),(s*35,1,4),(s*53,2,.5)],m.BROW,4)
         return
     female = role in ("lea","crew")
-    h = {"lea":6.45,"bay":5.95,"crew":5.40,"niko":5.85,"courier":5.50}[role]
+    h,depth = {"lea":(7.8,6.1),"bay":(7.1,5.35),"crew":(6.1,4.85),
+               "niko":(6.7,5.0),"courier":(6.25,4.85)}[role]
     count = 15 if detail==2 else 7
     steps = np.linspace(-.997,.997,count)
 
     def edge(t, upper):
-        lower = 5.15 if role=="lea" and detail==2 else 4.45
+        lower = depth
         offset = h*(1-.21*t) if upper else -lower*(1+.16*t)
         asym = .21*s + (.62 if role=="lea" else -.32)*t
         lift = 1.37*m.smooth(.08,1,t) if role=="lea" else 0
@@ -273,8 +277,11 @@ def _eye(mesh, role, detail, point, s):
                          for t in steps] for u in spans]),
                m.IVORY,JOINT,lambda i,p: .95-.36*spans[i//count]**3
                -.23*abs(steps[i%count])**3,reverse=s<0)
+    if detail==2:
+        # Store the fraction from lower to upper lid for the lash shadow.
+        _surface_uv(mesh,[(u,0.) for u in spans for _ in steps])
     if detail==1:
-        _disc(mesh,eye,35*s,.85,7,.90*h,m.IRIS,1,7,.21)
+        _disc(mesh,eye,35*s,.85,7,min(7,.90*h),m.IRIS,1,7,.21)
         _disc(mesh,eye,35*s+2.3,3,1.65,1.5,m.GLINT,2.1,4)
     for upper in (False,True):
         if detail==2:
@@ -284,7 +291,7 @@ def _eye(mesh, role, detail, point, s):
                 line = []
                 for t in steps:
                     x = s*(35+18*t+2.8*r*t)
-                    y = edge(t,upper)+(1-.76*t*t)*r*(7.1 if upper else -7.5)
+                    y = edge(t,upper)+(1-.72*t*t)*r*(7.1 if upper else -7.5)
                     inner = eye(s*(35+18*t),edge(t,upper),0)
                     outer = point(x,y)
                     z = outer[2]+(inner[2]-outer[2])*(1-r)-lift*(1-.58*t*t)
@@ -328,7 +335,7 @@ def _eye(mesh, role, detail, point, s):
 def _lips(mesh, role, detail, point):
     # Both lips and the inner seam share vertices along their borders.
     # The expression shader can separate these edges without cracks.
-    fullness = {"lea":1.1,"bay":.86,"niko":.93,"crew":.85,"courier":1.17,"market":.77}[role]
+    fullness = {"lea":1.30,"bay":1.04,"niko":.98,"crew":.91,"courier":1.19,"market":.87}[role]
     steps = np.linspace(-.995,.995,21 if detail==2 else 9)
     seam = []
     for sign in (-1,1):
@@ -337,11 +344,14 @@ def _lips(mesh, role, detail, point):
             row = []
             for t in steps:
                 w = 1-t*t
-                height = (8.58*w**1.37 if sign<0 else
-                          (4.72+1.82*exp(-((abs(t)-.28)/.18)**2))*w**1.08)
-                height *= 1+.056*t+.022*cos(11*t+sign)
+                height = (8.63*w**1.15 if sign<0 else
+                          (5.02+2.26*exp(-((abs(t)-.27)/.19)**2))*w**1.04)
+                height *= 1+.075*t+.034*cos(11*t+sign)
                 y = -64+2*t*t-.9*t+sign*(.09+.5*w+height*f*fullness)
-                lift = .71+w*(2.36*(1-f)+(2.45 if sign<0 else 2.04)*sin(f*pi))
+                # Separate the soft roll below from the peaks of the upper lip.
+                peak = (3.12-.43*t*t if sign<0 else
+                        2.21+.84*exp(-((abs(t)-.28)/.21)**2))
+                lift = .64+w*(2.62*(1-f)+peak*sin(f*pi))
                 row.append(point((31 if role=="lea" else 29)*t,y,lift))
             rows.append(row)
         mesh.patch(_metres(rows),m.LIP if sign>0 else LOWER_LIP,JOINT,

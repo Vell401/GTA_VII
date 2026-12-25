@@ -184,6 +184,8 @@ func _check_detail_budget(stage: Node3D) -> void:
 			for key in ["Look%d" % i, "Hair%d" % hair]:
 				var mesh := (catalog.get_node(prefix + key) as MeshInstance3D).mesh
 				_expect(mesh.get_surface_count() == 1, "One surface for " + prefix + key)
+				if key.begins_with("Look") and prefix.is_empty() and i != Crowd.Cast.Look.MARKET:
+					_check_eyelids(mesh, key)
 				if key.begins_with("Hair") and prefix.is_empty() and hair >= 4:
 					var format := (mesh as ArrayMesh).surface_get_format(0)
 					_expect((format & Mesh.ARRAY_FORMAT_TANGENT) != 0,
@@ -192,6 +194,32 @@ func _check_detail_budget(stage: Node3D) -> void:
 			_expect(triangles > 0 and triangles <= budget, "Triangle budget %sLook%d (%d)" % [prefix,i,triangles])
 			budget = mini(triangles - 1, 9500 if prefix == "" else 2500)
 	catalog.free()
+
+
+## Check the imported UV2, including any quantization applied by Godot.
+## Both margins of each eye must follow the head throughout a blink.
+func _check_eyelids(mesh: Mesh, key: String) -> void:
+	var arrays := mesh.surface_get_arrays(0)
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var material: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+	var rig: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
+	var rows := [0, 0]
+	for i in points.size():
+		if floori(material[i].x * 32.) != 3 or points[i].y < 1.5:
+			continue
+		var packed := rig[i] * 16.
+		var row := (fposmod(packed.x, 1.) - .02) / .96
+		if floori(packed.x) != 2 or floori(packed.y) != 2 or row < -.01 or row > 1.01:
+			_expect(false, "Eye vertex outside head binding or lid range in " + key)
+			return
+		var side := int(points[i].x > 0.)
+		if row < .01:
+			rows[side] |= 1
+		elif row > .99:
+			rows[side] |= 2
+		elif absf(row - .5) < .01:
+			rows[side] |= 4
+	_expect(rows == [7, 7], "Both eyes need a lower edge, a centre and an upper edge in " + key)
 
 
 ## Match the concept sheet's sample. Cycle all twelve original combinations
