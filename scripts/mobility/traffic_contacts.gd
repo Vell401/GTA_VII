@@ -37,7 +37,10 @@ class Body:
 	var yaw := 0.0
 	var guide: Vector3
 	var origin: Vector3
+	var constraint := Vector3.ZERO
+	var touched := -1
 	var release := 0.0
+	var last_impact := -INF
 	var frame := -1
 	var impacts := {}
 
@@ -106,7 +109,12 @@ func near(actor: Actor) -> bool:
 	var distance := actor.at.distance_squared_to(_center)
 	if distance <= radius * radius:
 		return true
-	if not actor.physical or distance > 90.0 * 90.0:
+	if not actor.physical:
+		return false
+	# A fast driver can cover 90 m before the walker is back on their
+	# feet. Give the struck body time to rejoin without holding distant
+	# actors indefinitely if their authored route runs into a wall.
+	if distance > 90.0 * 90.0 and (not _bodies.has(actor) or _time - _bodies[actor].last_impact > 10.0):
 		return false
 	return actor.reaction != null or actor.deflection.slide(UP).length_squared() > .01 * .01 \
 			or (_bodies.has(actor) and absf(_bodies[actor].yaw) > .01)
@@ -167,6 +175,7 @@ func advance(actor: Actor, delta: float, msec: int, neighbours: Array[Actor], pa
 	var body := _bodies[actor]
 	body.frame = _frame
 	body.origin = actor.at
+	body.constraint = Vector3.ZERO
 	_local.append(body)
 	if actor.reaction:
 		actor.reaction.advance(delta)
@@ -179,17 +188,22 @@ func advance(actor: Actor, delta: float, msec: int, neighbours: Array[Actor], pa
 	body.guide = actor.at
 	body.release = maxf(0.0, body.release - delta)
 	var step := body.drift * delta
+	var steer := 0.0
 	body.drift *= exp(-delta * (3.4 if body.pedestrian else 2.2))
 	if body.release == 0.0 and not down:
 		var recovery := actor.deflection.slide(UP)
 		if recovery.length_squared() > .004 * .004:
+			recovery = _return_room(actor, neighbours, recovery)
 			recovery *= 1.0 - exp(-delta * 2.6)
-		step -= recovery.limit_length(delta * (1.1 if body.pedestrian else 1.9))
+		recovery = recovery.limit_length(delta * (1.1 if body.pedestrian else 1.9))
+		step -= recovery
+		if not body.pedestrian and actor.speed > 1.0 and not recovery.is_zero_approx():
+			steer = atan2(recovery.dot(actor._axis.cross(UP)), delta * maxf(5.0, actor.speed))
 	if not body.pedestrian:
 		body.yaw = clampf(body.yaw + body.spin * delta, -1.1, 1.1)
 		body.spin *= exp(-delta * 3.2)
 		if body.release == 0.0:
-			body.yaw *= exp(-delta * 2.2)
+			body.yaw = lerpf(steer, body.yaw, exp(-delta * 2.2))
 		actor.forward = actor._axis.rotated(UP, body.yaw)
 	actor.at += step
 	body.velocity = (actor.at - body.origin).slide(UP) / delta
@@ -201,6 +215,9 @@ func advance(actor: Actor, delta: float, msec: int, neighbours: Array[Actor], pa
 	var reach := actor.half_length + .8
 	for other in neighbours:
 		var radius := reach + other.half_length
+		if other.mode == "driver" or other == _loan:
+			# Allow the fast chassis to have cleared a corner this tick.
+			radius += 80.0 * delta
 		if actor.at.distance_squared_to(other.at) > radius * radius:
 			continue
 		if other.id == Actor.TRAIN:
@@ -209,6 +226,37 @@ func advance(actor: Actor, delta: float, msec: int, neighbours: Array[Actor], pa
 			continue
 		_pairs.append(actor)
 		_pairs.append(other)
+
+
+## A displaced car can continue past a blocked lane. Only use the strip
+## which is already open between it and the route. If a car is still in
+## front, the ordinary following and braking rules remain in charge.
+static func _return_room(actor: Actor, neighbours: Array[Actor], recovery: Vector3) -> Vector3:
+	var axis := actor._axis.slide(UP).normalized()
+	var side := axis.cross(UP)
+	var offset := recovery.dot(side)
+	if absf(offset) < .01:
+		return recovery
+	side *= signf(offset)
+	var free := absf(offset)
+	var lookahead := minf(16.0, 1.0 + actor.speed * actor.speed / (2.0 * actor._brake))
+	for other in neighbours:
+		var relative := actor.at - other.at
+		if relative.y >= other.height or relative.y <= -actor.height:
+			continue
+		var lateral := relative.dot(side)
+		if lateral <= 0.0:
+			continue
+		var forward := other.forward.slide(UP).normalized()
+		var ahead := -relative.dot(axis)
+		var length := actor.half_length + Contact._extent(other, axis, forward) + .25
+		if ahead < -length or ahead > length + lookahead:
+			continue
+		var width := actor.half_width + Contact._extent(other, side, forward)
+		free = minf(free, maxf(0.0, lateral - width - .18))
+		if free == 0.0:
+			break
+	return recovery + side * (free - absf(offset))
 
 
 func _obstacle(city, actor: Actor, delta: float) -> Body:
@@ -224,6 +272,7 @@ func _obstacle(city, actor: Actor, delta: float) -> Body:
 	var body := _bodies[actor]
 	if body.frame != _frame:
 		body.frame = _frame
+		body.constraint = Vector3.ZERO
 		if body.live is RigidBody3D:
 			body.velocity = _world.basis.transposed() * body.live.linear_velocity
 			body.spin = body.live.angular_velocity.y
@@ -252,14 +301,12 @@ func solve(city, delta: float) -> void:
 		if _contact.find(a.actor, b.actor, travel):
 			_resolve(a, b)
 			collisions += 1
-	# A second impact can compress the first contact in a queue. Only
-	# relax the positions here. Never apply the same impulse twice.
-	if collisions > 1:
-		for i in range(_pairs.size() - 2, -1, -2):
-			var a := _bodies[_pairs[i]]
-			var b := _bodies[_pairs[i + 1]]
-			if _contact.find(a.actor, b.actor, Vector3.ZERO):
-				_separate(a, b, _contact.normal)
+	# Even one hit can close the gap to a previously clear bumper. Visit
+	# only contacts connected to the hit, in both possible route orders.
+	if collisions > 0 and _pairs.size() > 2:
+		for pass_index in 6:
+			if not _relax(-2 if pass_index % 2 == 0 else 2):
+				break
 	for body in _local:
 		var actor := body.actor
 		if actor.at != body.guide or not actor.deflection.is_zero_approx():
@@ -269,14 +316,35 @@ func solve(city, delta: float) -> void:
 			_support(actor)
 
 
+func _relax(stride: int) -> bool:
+	var first := _pairs.size() - 2 if stride < 0 else 0
+	var last := -1 if stride < 0 else _pairs.size()
+	var compressed := false
+	for i in range(first, last, stride):
+		var a := _bodies[_pairs[i]]
+		var b := _bodies[_pairs[i + 1]]
+		if a.touched != _frame and b.touched != _frame:
+			continue
+		if _contact.find(a.actor, b.actor, Vector3.ZERO):
+			compressed = compressed or _contact.depth > .003
+			if a.impacts.get(b.actor.get_instance_id()) == _time:
+				_separate(a, b, _contact.normal)
+			else:
+				_resolve(a, b)
+	return compressed
+
+
 func _resolve(a: Body, b: Body) -> void:
 	var point := _contact.point
+	var point_a := point + _contact.remaining
 	var n := _contact.normal
-	var closing := (b.velocity_at(point) - a.velocity_at(point)).dot(n)
+	var closing := (b.velocity_at(point) - a.velocity_at(point_a)).dot(n)
+	a.touched = _frame
+	b.touched = _frame
 	var fresh: bool = _time - a.impacts.get(b.actor.get_instance_id(), -INF) > .18
 	a.impacts[b.actor.get_instance_id()] = _time
 	if closing > .02:
-		var inverse := a.inverse_at(point, n) + b.inverse_at(point, n)
+		var inverse := a.inverse_at(point_a, n) + b.inverse_at(point, n)
 		var impulse := n * (closing * (1.10 if fresh else 1.0) / inverse)
 		# A person struck by the front corner rolls aside, clearing the
 		# bumper rather than being carried indefinitely in front of it.
@@ -285,16 +353,25 @@ func _resolve(a: Body, b: Body) -> void:
 			if absf(n.dot(car.forward)) > .8:
 				var side := n.cross(UP)
 				var hand := 1.0 if side.dot(a.actor.at - b.actor.at) >= 0.0 else -1.0
-				impulse += side * (hand * PERSON_MASS * minf(3.0, closing * .34))
-		_impulse(a, impulse, point, fresh)
-		_impulse(b, -impulse, point, fresh)
-	_separate(a, b, n)
+				impulse += side * (hand * PERSON_MASS * minf(6.5, closing * .50))
+		_impulse(a, impulse, point_a, fresh, n)
+		_impulse(b, -impulse, point, fresh, n)
+	if _contact.depth > 0.0:
+		_separate(a, b, n)
 
 
 func _separate(a: Body, b: Body, n: Vector3) -> void:
 	# Only NPCs and the character can be translated. The rigid chassis is
 	# advanced by Godot, including its angular response to the same impulse.
 	var depth := _contact.depth + .004
+	# Propagate a fixed boundary down a straight queue. Splitting every
+	# correction in half would push the preceding car back into the player.
+	if b.live is RigidBody3D or b.inv_mass == 0.0 or b.constraint.dot(n) > .95:
+		_push_against(a, b, n, depth)
+		return
+	if a.constraint.dot(n) < -.95:
+		_push_against(b, a, -n, depth)
+		return
 	var share := b.inv_mass / (a.inv_mass + b.inv_mass)
 	var moved := _shift(b, -n * depth * share)
 	var resolved := _shift(a, n * (depth + moved.dot(n)))
@@ -303,7 +380,22 @@ func _separate(a: Body, b: Body, n: Vector3) -> void:
 		_shift(b, -n * left)
 
 
-func _impulse(body: Body, impulse: Vector3, point: Vector3, fresh: bool) -> void:
+func _push_against(body: Body, barrier: Body, n: Vector3, depth: float) -> void:
+	body.constraint = n
+	var left := depth - _shift(body, n * depth).dot(n)
+	var actor := body.actor
+	if left < .001 or body.pedestrian or is_zero_approx(body.yaw) or absf(actor._axis.dot(n)) > .25:
+		return
+	# Caught between the driver's flank and a wall. The body can still
+	# straighten into the available slot even when it cannot translate.
+	body.spin = 0.0
+	body.yaw = move_toward(body.yaw, 0.0, left / actor.half_length)
+	actor.forward = actor._axis.rotated(UP, body.yaw)
+	if _contact.find(actor, barrier.actor, Vector3.ZERO):
+		_shift(body, _contact.normal * (_contact.depth + .004))
+
+
+func _impulse(body: Body, impulse: Vector3, point: Vector3, fresh: bool, normal: Vector3) -> void:
 	var change := impulse * body.inv_mass
 	body.velocity += change
 	body.spin = clampf(body.spin + (point - body.actor.at).cross(impulse).y * body.inv_yaw, -3.2, 3.2)
@@ -325,7 +417,11 @@ func _impulse(body: Body, impulse: Vector3, point: Vector3, fresh: bool) -> void
 			actor.reaction.hit(change)
 		if actor.reaction and actor.reaction.locked:
 			actor.speed = 0.0
-			body.drift = body.velocity.limit_length(9.0)
+			# Limit the slide without squeezing out the sideways roll on
+			# every tick that the bumper catches the falling walker.
+			var roll := body.velocity.slide(normal).limit_length(7.0)
+			var limit := sqrt(9.0 * 9.0 - roll.length_squared())
+			body.drift = roll + normal * clampf(body.velocity.dot(normal), -limit, limit)
 		else:
 			body.drift = (body.drift + change).limit_length(5.0)
 	else:
@@ -337,6 +433,7 @@ func _impulse(body: Body, impulse: Vector3, point: Vector3, fresh: bool) -> void
 		body.drift = (body.drift + change - actor._axis * retained).slide(UP).limit_length(18.0)
 	if fresh:
 		body.release = .32
+		body.last_impact = _time
 
 
 func _shift(body: Body, move: Vector3) -> Vector3:
@@ -403,6 +500,10 @@ func _clip(body: Body, start: Vector3) -> void:
 			if incidence < -.997:
 				actor.speed = 0.0
 				actor.braking = true
+			elif not body.pedestrian and absf(incidence) <= .01:
+				# A side blow into a parallel wall checks the yaw as well
+				# as the lateral drift. Keep the wheels rolling along it.
+				body.spin = -3.0 * body.yaw
 			elif not body.pedestrian and incidence < -.01:
 				var tangent := actor._axis.slide(UP).slide(n).normalized()
 				var turn := actor.forward.signed_angle_to(tangent, UP)
