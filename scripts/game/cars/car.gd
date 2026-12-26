@@ -23,7 +23,14 @@ const RPM_RANGES := {
 }
 
 var handling: Handling
-var wheels: Array[Wheel] = []
+# The four visible wheels and the collision hull exist from placement.
+# Only moving vehicles need suspension queries and wheel integrators.
+var _wheels: Array[Wheel] = []
+var wheels: Array[Wheel]:
+	get:
+		if _wheels.is_empty() and _rig:
+			_prepare_axles()
+		return _wheels
 var contacts := 0
 var steering := 0.0
 var tyre_slip := 0.0
@@ -64,7 +71,7 @@ var _steer_input := 0.0
 var _local_speed := Vector3.ZERO
 var _still_time := 0.0
 var _impact := HullContact.new()
-var _sweep := PhysicsShapeQueryParameters3D.new()
+var _sweep: PhysicsShapeQueryParameters3D
 
 
 func configure(model_id: String) -> void:
@@ -94,6 +101,11 @@ func configure(model_id: String) -> void:
 	physics_material_override.friction = .040
 	physics_material_override.bounce = 0.
 	_rig = Rig.new(self, model)
+
+
+func _prepare_axles() -> void:
+	var model := Catalogue.model(_model_id)
+	_sweep = PhysicsShapeQueryParameters3D.new()
 	_sweep.shape = _rig._hull.shape
 	_sweep.collision_mask = 2
 	_sweep.exclude = [get_rid()]
@@ -101,7 +113,7 @@ func configure(model_id: String) -> void:
 		var front := node.position.z < 0
 		var weight := handling.front_weight if front else 1.0 - handling.front_weight
 		var drive_weight := handling.front_drive if front else 1.0 - handling.front_drive
-		wheels.append(Wheel.new(node, get_rid(), .5 * weight, .5 * drive_weight, model.tire))
+		_wheels.append(Wheel.new(node, get_rid(), .5 * weight, .5 * drive_weight, model.tire))
 
 
 func _ready() -> void:
@@ -109,6 +121,8 @@ func _ready() -> void:
 
 
 func prepare_audio() -> void:
+	if _wheels.is_empty():
+		_prepare_axles()
 	if not _audio:
 		_audio = MotorAudio.new(self, _model_id)
 
@@ -234,7 +248,7 @@ func _clear_controls() -> void:
 	_shift_wait = 0.0
 	_thrust = 0.0
 	_local_speed = Vector3.ZERO
-	for wheel in wheels:
+	for wheel in _wheels:
 		wheel.reset()
 	_rig.instruments(0.0, false, false)
 
@@ -257,6 +271,8 @@ func _release_parking(impulse: float) -> void:
 	# The parked Suntrail provides a walkable floor, ramp and cabin.
 	if _rig.door or impulse < PARKING_THRESHOLD * mass:
 		return
+	if _wheels.is_empty():
+		_prepare_axles()
 	_still_time = 0.
 	freeze = false
 
@@ -346,6 +362,8 @@ func _catch_spin(state: PhysicsDirectBodyState3D, support: float) -> void:
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	if freeze:
 		return
+	if _wheels.is_empty():
+		_prepare_axles()
 	var against_wall := _impact.resolve(self, state, _steer_input)
 	var dt := state.step
 	var pose := state.transform
@@ -358,23 +376,23 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	contacts = 0
 	tyre_slip = move_toward(tyre_slip, 0.0, dt * 3.8)
 	var space := state.get_space_state()
-	for wheel in wheels:
+	for wheel in _wheels:
 		wheel.sample(space, pose, steering, handling.wheelbase)
 		if wheel.grounded:
 			contacts += 1
 	var com := pose.basis * center_of_mass
 	# A ray can still touch the road when its spring has fully unloaded.
 	var support := 0.
-	for i in wheels.size():
-		var wheel := wheels[i]
+	for i in _wheels.size():
+		var wheel := _wheels[i]
 		if wheel.grounded:
 			var speed := v + w.cross(wheel.offset - com)
-			wheel.prepare(handling, wheels[i ^ 1], speed, dt)
+			wheel.prepare(handling, _wheels[i ^ 1], speed, dt)
 			support += wheel.static_share * wheel.normal_load
-	for i in wheels.size():
-		var wheel := wheels[i]
+	for i in _wheels.size():
+		var wheel := _wheels[i]
 		if wheel.grounded:
-			var force := _contact_force(wheel, wheels[i ^ 1], wheel.velocity, pose.basis, dt, support)
+			var force := _contact_force(wheel, _wheels[i ^ 1], wheel.velocity, pose.basis, dt, support)
 			state.apply_impulse(force * dt, wheel.offset)
 		wheel.animate(dt, 0.0 if wheel.front else _handbrake)
 	if contacts >= 2 and _occupied:

@@ -27,6 +27,9 @@ var _glass := -1
 var _paint := -1
 var _moving := ShaderMaterial.new()
 var _lining := ShaderMaterial.new()
+# Collision nodes retain their own transforms and disabled flags.
+# The convex points depend only on an immutable catalogue specification.
+static var _hulls: Dictionary[String, ConvexPolygonShape3D] = {}
 static var _hubs: Dictionary[String, Vector3] = {}
 static var _clear: StandardMaterial3D
 
@@ -240,11 +243,19 @@ func _wheel_hub(spec: Dictionary) -> Vector3:
 func _add_hull(car: RigidBody3D, model: Dictionary) -> void:
 	# Bevel the lower front and rear lips so road joins hit the suspension
 	# before the bumper. The single convex body can also land on its roof.
-	var shape := ConvexPolygonShape3D.new()
 	var w := .49 * float(model.width)
 	var h := float(model.height)
 	var l := .494 * float(model.length)
 	half_size = Vector3(w, 0, l)
+	if not _hulls.has(model.id):
+		_hulls[model.id] = _make_hull(model, car.center_of_mass.y, w, h, l)
+	_hull.shape = _hulls[model.id]
+	_hull.name = "Hull"
+	car.add_child(_hull)
+
+
+static func _make_hull(model: Dictionary, belt: float, w: float, h: float, l: float) -> ConvexPolygonShape3D:
+	var shape := ConvexPolygonShape3D.new()
 	var floor_y := clampf(model.radius * .57, .15, .26)
 	var tall := h > 2.0
 	var deck := h * (.64 if tall else .57)
@@ -252,7 +263,6 @@ func _add_hull(car: RigidBody3D, model: Dictionary) -> void:
 	# corner, while the widest part of the panel takes the hit near the CoM.
 	var corner := minf(w * .55, .54)
 	var reach := minf(l * .34, .68)
-	var belt := car.center_of_mass.y
 	var points := PackedVector3Array()
 	for x in [-1.0, 1.0]:
 		for z in [-1.0, 1.0]:
@@ -268,6 +278,4 @@ func _add_hull(car: RigidBody3D, model: Dictionary) -> void:
 			var end := (l - .32) if tall else l * .47
 			points.append(Vector3(x * w * (.86 if tall else .77), h * .97, z * end))
 	shape.points = points
-	_hull.shape = shape
-	_hull.name = "Hull"
-	car.add_child(_hull)
+	return shape

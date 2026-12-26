@@ -26,14 +26,18 @@ func _run() -> void:
 		var shapes := live.find_children("*", "CollisionShape3D", true, false)
 		Parked.attach_distance(live, spec.id)
 		root.add_child(live)
+		_check(live._wheels.is_empty() and not live._sweep and live._rig.wheels.size() == 4,
+				spec.id + " has all four visible wheels before the suspension is needed")
 		_check(shapes.size() > 0 and live.find_children("*", "CollisionShape3D", true, false) == shapes
-				and live.wheels.size() == 4, spec.id + " keeps the driving rig")
+				and live._rig._hull.shape is ConvexPolygonShape3D, spec.id + " keeps the driving rig")
 		_verify(editor, model)
 		_verify(live, model)
 		_check(live.get_node("Distant").mesh == editor.find_child("Distant", true, false).mesh,
 				spec.id + " shares the authored distance mesh between modes")
 		if spec.id in ["juniper", "mesa_suntrail"]:
 			_switches(live, fleet)
+		_check(live.wheels.size() == 4 and live._sweep.shape == live._rig._hull.shape
+				and live.get_rid() in live._sweep.exclude, spec.id + " provides the full wheel and hull queries on demand")
 		live.free()
 		editor.free()
 	print("PARKED_LOD_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))
@@ -71,6 +75,11 @@ func _switches(car: Fleet.Car, fleet: Fleet) -> void:
 	var other := twin.get_node(^"Distant") as MeshInstance3D
 	var shared := far.get_active_material(0) as ShaderMaterial
 	var rig := car._rig
+	var parked_hull := twin._rig._hull
+	var disabled := parked_hull.disabled
+	_check(parked_hull != rig._hull and parked_hull.shape == rig._hull.shape and car.get_rid() != twin.get_rid(),
+			id + " shares only the convex geometry")
+	twin.reset_at(twin.global_transform)
 	var state := Lamps.Switches.new(car)
 	state.mode = Lamps.ON
 	state.hazards = true
@@ -85,7 +94,14 @@ func _switches(car: Fleet.Car, fleet: Fleet) -> void:
 	state.tick(.4)
 	_check(far.get_active_material(0) == lit and lit.get_shader_parameter("flash_lenses") == Vector4.ZERO
 			and lit.get_shader_parameter("manual_lamps") == Lamps.ON, id + " retains the beam between pulses")
+	_check(car._wheels.is_empty() and twin._wheels.is_empty(), id + " lights and parking resets leave tyres idle")
+	if car.has_door():
+		car.prepare_audio()
+		_check(car.freeze and car._wheels.size() == 4 and not twin._sweep,
+				id + " prepares only the selected vehicle for audio")
 	car.set_driver(true)
+	_check(car._wheels.size() == 4 and not car.freeze and twin._wheels.is_empty()
+			and parked_hull.disabled == disabled, id + " seating a driver leaves the twin parked")
 	car.set_first_person(true)
 	state.tick(.4)
 	_check(rig._body.get_active_material(rig._trim) == rig._moving and far.get_active_material(0) == lit
@@ -100,6 +116,15 @@ func _switches(car: Fleet.Car, fleet: Fleet) -> void:
 	for i in rig._body.mesh.get_surface_count():
 		_check(rig._body.get_active_material(i) == twin._rig._body.get_active_material(i),
 				id + " leaves near paint, trim and cockpit glass unchanged")
+	twin.receive_traffic_impulse(Vector3.RIGHT * twin.mass * .1, twin.global_position)
+	_check(twin.freeze and twin._wheels.is_empty() and not twin._sweep, id + " a tap needs no suspension")
+	twin.receive_traffic_impulse(Vector3.RIGHT * twin.mass, twin.global_position)
+	if twin.has_door():
+		_check(twin.freeze and twin._wheels.is_empty(), "Keep the walkable coach fixed after impact")
+	else:
+		_check(not twin.freeze and twin._wheels.size() == 4 and car._sweep != twin._sweep
+				and twin.get_rid() in twin._sweep.exclude and car.get_rid() not in twin._sweep.exclude,
+				id + " a displaced car wakes with its own suspension and query")
 	twin.free()
 
 
