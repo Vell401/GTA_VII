@@ -90,11 +90,23 @@ func _layout() -> void:
 		_check(ui._interaction.is_visible_in_tree() and not panel.intersects(map)
 				and not panel.intersects(ui._interaction.get_global_rect()), "Space for wrapped prompt at " + str(size))
 		var boxes: Array[Rect2] = []
-		for label: Label in ui.drive.get_children():
-			var box := label.get_global_rect()
-			_check(panel.encloses(box) and boxes.all(func(other): return not box.intersects(other)),
-					"Clear space for %s at %s" % [label.text, size])
+		var labels := 0
+		for item in ui.drive.get_children():
+			if not item is Control:
+				continue
+			var box: Rect2 = item.get_global_rect()
+			if item is Label:
+				labels += 1
+				_check(panel.encloses(box), "Readout %s inside the dial at %s" % [item.text, size])
+			else:
+				# Auxiliary indicators sit above the instrument panel.
+				_check(Rect2(Vector2.ZERO, Vector2(size)).encloses(box) and not box.intersects(map)
+						and not box.intersects(ui._interaction.get_global_rect()),
+						"Space for %s at %s" % [item.name, size])
+			_check(boxes.all(func(other): return not box.intersects(other)),
+					"Clear space for %s at %s" % [item.name, size])
 			boxes.append(box)
+		_check(labels >= 4, "Gear, dial, speed and units present at " + str(size))
 	screen.size = SIZES[0]
 	game._notice_left = 0.0
 	game._update_hud()
