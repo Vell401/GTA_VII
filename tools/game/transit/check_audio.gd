@@ -94,6 +94,7 @@ func _check_seams(sound: RefCounted) -> void:
 
 func _peak() -> float:
 	# Flush the previous mix block before collecting the new one.
+	_capture.clear_buffer()
 	await _mix_for(210)
 	_capture.clear_buffer()
 	await _mix_for(140)
@@ -105,8 +106,12 @@ func _peak() -> float:
 
 
 func _mix_for(milliseconds: int) -> void:
-	# AudioServer mixes against the wall clock even in a --fixed-fps run.
-	var until := Time.get_ticks_msec() + milliseconds
-	while Time.get_ticks_msec() < until:
+	# The mixer can fall behind under load, even at a fixed frame rate.
+	# An empty buffer must never count as a successful silence check.
+	var frames := ceili(AudioServer.get_mix_rate() * milliseconds / 1000.0)
+	var deadline := Time.get_ticks_msec() + 2000
+	while _capture.get_frames_available() < frames and Time.get_ticks_msec() < deadline:
 		OS.delay_msec(8)
 		await process_frame
+	var available := _capture.get_frames_available()
+	_check(available >= frames, "Audio capture received %d of %d required frames" % [available, frames])
