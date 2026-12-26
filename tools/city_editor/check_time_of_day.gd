@@ -100,14 +100,38 @@ func _run() -> void:
 
 
 func _opening_light(app: Editor) -> void:
-	var view := {"eye": [313, 61, 103], "focus": [141, 48, -139], "minutes": 1056}
+	var view := {"eye": [313, 61, 103], "focus": [141, 48, -139], "minutes": 1056, "station": "Centro"}
 	var plan := Editor.Document.new()
-	plan.presentation = {"camera": view}
+	var skyline := {"name": "Панорама", "eye": view.eye, "focus": view.focus}
+	var street := {"name": "Улица", "eye": [218, 1.8, -6.05], "focus": [182, 4, -12]}
+	plan.presentation = {"camera": view, "views": [skyline, street]}
 	var path := "res://.godot/late-light-%d.json" % OS.get_process_id()
 	_check(plan.save_json(path) == OK, "Save an opening camera with a time")
 	app._file_result("open", path)
 	_check(app.time_minutes == 1056 and not app.doc.dirty and app.panels.time_slider.readout.text == "17:36",
 			"Opening light reaches the city and the clock together")
+	_check(app.doc.presentation.camera.station == "Centro", "Keep a named arrival even on a plan without trains")
+	var places := app.panels.viewpoints
+	_check(places.visible and places.choices.item_count == 2 and places.choices.selected == 0,
+			"Recognise the saved opening pose")
+	_key(KEY_PAGEDOWN)
+	_check(places.choices.selected == 1 and app.camera.global_position.is_equal_approx(Vector3(218, 1.8, -6.05)),
+			"Visit the street at eye level")
+	_key(KEY_PAGEDOWN)
+	_check(places.choices.selected == 0 and app.camera.global_position.is_equal_approx(Vector3(313, 61, 103)),
+			"Wrap the last camera to the first")
+	_key(KEY_PAGEUP)
+	_check(places.choices.selected == 1 and not app.doc.dirty and app.time_minutes == 1056,
+			"Browsing preserves time and history")
+	places.choices.item_selected.emit(0)
+	_check(app.camera.global_position.is_equal_approx(Vector3(313, 61, 103)), "Choose a named view from the panel")
+	for invalid: Variant in [false, null, [null], [{}], [{"name": "A", "eye": [1, 2, 3], "focus": [1, 2, 3]}],
+			[{"name": "A", "eye": [1, 2, 3]}], [{"name": " ", "eye": [1, 2, 3], "focus": [6, 2, 3]}]]:
+		_check(not Editor.Document._valid_presentation({"views": invalid}), "Reject malformed view bookmarks")
+	for invalid: Variant in [false, null, "", "  ", "station\n2"]:
+		var bad_view := view.duplicate()
+		bad_view.station = invalid
+		_check(not Editor.Document._valid_presentation({"camera": bad_view}), "Reject invalid station names")
 	var env := app.lighting._environment
 	var late_exposure := env.tonemap_exposure
 	var late_blue := app.lighting._sun.light_color.b
@@ -125,3 +149,5 @@ func _opening_light(app: Editor) -> void:
 	for invalid: Variant in [-1, 1440, .5, "17:36", null]:
 		view.minutes = invalid
 		_check(not Editor.Document._valid_presentation({"camera": view}), "Reject invalid opening minutes")
+	app.doc.new_empty()
+	_check(not places.visible and places.choices.item_count == 0, "Other plans inherit no camera bookmarks")

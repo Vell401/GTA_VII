@@ -161,6 +161,7 @@ func _connect_editor() -> void:
 		_show_hint())
 	panels.display_setting.connect(_display_setting)
 	panels.time_slider.time_changed.connect(set_time_minutes)
+	panels.viewpoints.requested.connect(_visit_view)
 	roads.commit_road.connect(func(id: String, pose: Transform3D, course: Dictionary) -> void:
 		if doc.add_road_pose(id, pose, course) < 0: notice("Не удалось добавить участок дороги."))
 	roads.hint_changed.connect(func(message: String) -> void:
@@ -237,6 +238,7 @@ func _document_changed() -> void:
 	shell.title.text = ("%s  •" if doc.dirty else "%s") % display_name
 	shell.title.tooltip_text = doc.file_path
 	get_window().title = "%s — Редактор Luma Bay" % shell.title.text
+	panels.viewpoints.configure(doc.presentation)
 	panels.refresh_scene()
 	_selection_changed()
 	_view_dirty = true
@@ -366,6 +368,12 @@ func _frame_selection() -> void:
 	navigation.frame(box.get_center(), maxf(4.0, box.size.length() * 1.30))
 
 
+func _visit_view(eye: Vector3, focus: Vector3, title: String) -> void:
+	navigation.frame_from(eye, focus)
+	canvas.grab_focus()
+	notice(title)
+
+
 func _frame_all() -> void:
 	var all := doc.entries()
 	if all.is_empty():
@@ -486,6 +494,10 @@ func _input(event: InputEvent) -> void:
 			KEY_L: action = "evening"
 			KEY_DELETE: action = "delete"
 			KEY_HOME: action = "fit"
+			KEY_PAGEUP, KEY_PAGEDOWN:
+				if not navigation.walking and not placement.is_dragging() and panels.viewpoints.visible:
+					panels.viewpoints.step(1 if key == KEY_PAGEDOWN else -1)
+					get_viewport().set_input_as_handled()
 	if not action.is_empty():
 		if shell.focus_view and action not in ["focus_view", "back", "evening", "fit", "frame", "save", "save_as", "open", "new"]:
 			return
@@ -677,6 +689,8 @@ func _file_result(id: String, path: String) -> void:
 			else:
 				navigation.frame_from(Vector3(view.eye[0], view.eye[1], view.eye[2]),
 						Vector3(view.focus[0], view.focus[1], view.focus[2]))
+			if view.has("station"):
+				_preview_arrivals(motion.rail_services, view.station)
 	elif id == "export":
 		if path.get_extension().is_empty(): path += ".tscn"
 		error = doc.export_scene(ProjectSettings.localize_path(path))
@@ -691,6 +705,22 @@ func _file_result(id: String, path: String) -> void:
 	else:
 		var detail := doc.load_problem if opening else ""
 		notice("Ошибка файла · %s · %s" % [path.get_file(), detail if not detail.is_empty() else error_string(error)])
+
+
+## Let the trains enter the opening view on the two real approaches. Only
+## the editor preview moves. Play and export keep the scheduled departure.
+static func _preview_arrivals(services: Array, station: String) -> void:
+	for train in services:
+		var line = train.path
+		var stop: int = line.station_names.find(station)
+		if stop < 0 or not line.loop or line.stations.size() < 2:
+			continue
+		var platform: float = line.stations[stop]
+		var section := fposmod(platform - line.stations[stop - 1], line.length)
+		var approach := minf(66.0, section * .4)
+		train.place(platform - approach)
+		train.dwell = 0.0
+		train.speed = minf(8.0, train.cruise)
 
 
 func _exit_tree() -> void:

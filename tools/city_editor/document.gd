@@ -925,6 +925,14 @@ func load_json(path: String, as_template := false) -> Error:
 static func _valid_presentation(view: Dictionary) -> bool:
 	if not view.get("coastal_ground", false) is bool:
 		return false
+	var views: Variant = view.get("views", [])
+	if not views is Array:
+		return false
+	for item: Variant in views:
+		if not item is Dictionary or not item.get("name") is String or item.name.strip_edges().is_empty():
+			return false
+		if not _valid_frame(item):
+			return false
 	if not view.get("lit_storefronts", false) is bool:
 		return false
 	if not _valid_walkers(view.get("walkers", [])):
@@ -932,12 +940,16 @@ static func _valid_presentation(view: Dictionary) -> bool:
 	var camera: Variant = view.get("camera", {})
 	if not camera is Dictionary:
 		return false
+	if camera.has("station") and not Layout.valid_station_name(camera.station):
+		return false
 	if camera.has("minutes"):
 		var minutes: Variant = camera.minutes
 		if not _number(minutes) or minutes != floorf(minutes) or minutes < 0 or minutes >= 1440:
 			return false
-	if camera.is_empty():
-		return true
+	return camera.is_empty() or _valid_frame(camera)
+
+
+static func _valid_frame(camera: Dictionary) -> bool:
 	for key in ["eye", "focus"]:
 		var point: Variant = camera.get(key)
 		if not point is Array or point.size() != 3:

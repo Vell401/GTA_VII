@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Viewpoints := preload("res://tools/city_editor/viewpoints.gd")
 const UI := preload("res://tools/city_editor/ui_style.gd")
 const Shell := preload("res://tools/city_editor/shell.gd")
 const TimeSlider := preload("res://scripts/world/time_slider.gd")
@@ -45,6 +46,7 @@ var item_id: Label
 var scale_row: Control
 var controls := {}
 var time_slider := TimeSlider.new(UI.GOLD, UI.QUIET)
+var viewpoints: Viewpoints
 var _sync := false
 var _scene := preload("res://tools/city_editor/scene_list.gd").new()
 var _catalog_states := {}
@@ -412,6 +414,8 @@ func show_paving(tool: PavingTool) -> void:
 func _view() -> void:
 	var box: VBoxContainer = shell.panes.view
 	box.add_child(time_slider)
+	viewpoints = Viewpoints.new()
+	box.add_child(viewpoints)
 	for key: String in ["evening","grid","snap"]:
 		var b := CheckButton.new()
 		b.text = {"grid":"Сетка площадки","snap":"Привязка к сетке","evening":"Вечерний свет"}[key]
