@@ -17,8 +17,14 @@ var _prop_distance := 0.0
 func refresh(plan: Document) -> void:
 	plan.preview_buildings = buildings
 	if _objects != plan.object_revision:
+		# A move or insertion changes only one authored node. Fall back to
+		# a full scan on first use, a new stage or several edits at once.
+		var change := plan.object_change if _objects >= 0 and _objects + 1 == plan.object_revision \
+				and get_parent() == plan._content else {}
 		_objects = plan.object_revision
-		for i in plan.objects.size():
+		var first := int(change.get("index", 0))
+		var end := plan.objects.size() if change.is_empty() else first + int(not change.removed)
+		for i in range(first, end):
 			var row := plan.objects[i]
 			var model := plan.node_for("object", i)
 			if model.has_meta(&"preview_scale"):
@@ -40,7 +46,8 @@ func refresh(plan: Document) -> void:
 			else:
 				buildings.attach_prop(model)
 			model.set_meta(&"preview_scale", model.basis.x.length())
-		_release_unused()
+		if change.get("released", true):
+			_release_unused()
 		if is_inside_tree():
 			_sync_culling()
 	if _surfaces != plan.surface_revision:

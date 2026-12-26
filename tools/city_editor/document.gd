@@ -46,6 +46,8 @@ var road_revision := 0
 var object_revision := 0
 # Last edit of each catalogue model within the current plan.
 var object_model_revisions: Dictionary[String, int] = {}
+# Only the immediately preceding edit can be replayed by an attached preview.
+var object_change := {}
 var surface_revision := 0
 var terrain_revision := 0
 var planting_revision := 0
@@ -184,6 +186,7 @@ func _swap_content(stage: Node3D, content: Node3D, roads: Array[Node3D], props: 
 	_stage = stage
 	_content = content
 	preview_buildings = null
+	object_change = {}
 	_road_nodes = roads
 	_object_nodes = props
 	_surface_nodes = patches
@@ -685,6 +688,8 @@ func _apply_row(edit: Dictionary, forward: bool) -> bool:
 			layout.rebuild_fixtures(_content)
 	elif kind == "object":
 		object_revision += 1
+		object_change = {"index": index, "removed": after.is_empty(),
+				"released": not before.is_empty() and (after.is_empty() or rebuild)} if live else {}
 		for item: Dictionary in [before, after]:
 			if not item.is_empty():
 				object_model_revisions[item.id] = object_revision

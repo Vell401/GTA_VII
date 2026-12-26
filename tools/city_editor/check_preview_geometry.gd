@@ -8,6 +8,14 @@ var errors: Array[String] = []
 var checks := 0
 
 
+class CountedPreview extends Preview:
+	var visited: Array[Node3D] = []
+
+	func _rescale(model: Node3D) -> void:
+		visited.append(model)
+		super._rescale(model)
+
+
 func _initialize() -> void:
 	_run.call_deferred()
 
@@ -20,6 +28,7 @@ func _check(ok: bool, label: String) -> void:
 
 
 func _run() -> void:
+	_object_edits()
 	var app := (load("res://scenes/city_editor.tscn") as PackedScene).instantiate() as Editor
 	app.remember_panels = false
 	root.add_child(app)
@@ -91,6 +100,38 @@ func _run() -> void:
 	await preload("res://tools/game/finish_audio.gd").drain(self)
 	print("PREVIEW_GEOMETRY_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))
 	quit(0 if errors.is_empty() else 1)
+
+
+func _object_edits() -> void:
+	var stage := Node3D.new()
+	root.add_child(stage)
+	var doc := Document.new()
+	var first := doc.add_object("palisade_bench", Vector3.ZERO)
+	var second := doc.add_object("marina_streetlamp", Vector3(12, 0, 0))
+	_check(doc.bind_stage(stage) == OK, "Bind a plan with two editable objects")
+	var preview := CountedPreview.new()
+	preview.refresh(doc)
+	doc._content.add_child(preview)
+	var bench := doc.node_for("object", first)
+	var lamp := doc.node_for("object", second)
+	doc.set_object_scale(second, 1.3)
+	preview.refresh(doc)
+	_check(preview.visited == [lamp] and is_equal_approx(lamp.get_meta(&"preview_scale"), 1.3),
+			"Rescale only the edited prop")
+	preview.visited.clear()
+	doc.set_object_scale(first, 1.6)
+	doc.set_object_scale(second, .8)
+	preview.refresh(doc)
+	_check(preview.visited == [bench, lamp] and is_equal_approx(bench.get_meta(&"preview_scale"), 1.6)
+			and is_equal_approx(lamp.get_meta(&"preview_scale"), .8), "Recover every edit after a missed refresh")
+	preview.visited.clear()
+	doc.remove("object", first)
+	preview.refresh(doc)
+	doc.undo()
+	preview.refresh(doc)
+	_check(preview.visited.is_empty() and not is_instance_valid(bench) and doc.node_for("object", second) == lamp
+			and doc.node_for("object", first).has_meta(&"preview_scale"), "Removing and restoring an earlier row keeps later props intact")
+	stage.free()
 
 
 func _release_last_placement(app: Editor, book: int, previous: bool) -> void:
