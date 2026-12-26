@@ -85,7 +85,49 @@ func _sample() -> Array[PackedByteArray]:
 	return result
 
 
+func _deck_cache() -> void:
+	var deck := ArrayMesh.new()
+	deck.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, BoxMesh.new().surface_get_arrays(0))
+	var path := RoadCurve.new({"profile": "street", "a": [10, 0], "b": [20, 0], "end": [32, 0, 0]})
+	path.set_meta(&"drawn_geometry", {"mesh": deck})
+	var template := LightingSurvey.MeshPair.new()
+	template.traffic = _strip(2.4, .04)
+	var batch := LightingSurvey.new()
+	var pair := LightingSurvey.MeshPair.new()
+	batch.queue(path, template, pair)
+	batch.finish()
+	var reference := deck.generate_triangle_mesh()
+	var tree: WeakRef = weakref(pair.solid)
+	_check(pair.solid.get_faces().to_byte_array() == reference.get_faces().to_byte_array(), "Retain exact deck face order")
+	for x: float in [-.50001, -.5, -.49999, .0, .5]:
+		for direction: float in [-1., 1.]:
+			var a := Vector3(x, direction, 0)
+			var b := Vector3(x, -direction, 0)
+			_check(pair.intersect_segment(a, b) == reference.intersect_segment(a, b), "Distinct edges and reversed rays")
+	var calls := PackedInt32Array([0])
+	var test := func(mesh: TriangleMesh, frame: Transform3D, box: AABB) -> bool:
+		calls[0] += 1
+		return not mesh.intersect_segment(frame * box.position, frame * box.end).is_empty()
+	var shape := AABB(Vector3(-.25, -1, 0), Vector3.UP * 2)
+	_check(pair.sweep(Transform3D.IDENTITY, shape, test) and not pair.sweep(Transform3D.IDENTITY, shape, test, true),
+			"Road surface and vehicle clearances are independent")
+	batch = null
+	_check(tree.get_ref() == null, "Releasing the survey also releases its temporary tree")
+	batch = LightingSurvey.new()
+	_check(batch.lookup(path) == pair and pair.sweep(Transform3D.IDENTITY, shape, test) and calls[0] == 2,
+			"An unchanged placement reuses the saved answer")
+	_check(not pair.sweep(Transform3D(Basis.IDENTITY, Vector3.RIGHT), shape, test)
+			and not pair.sweep(Transform3D.IDENTITY, AABB(shape.position + Vector3.BACK, shape.size), test)
+			and calls[0] == 4, "A new frame or envelope triggers a new test")
+	for i in LightingSurvey.MeshPair.MAX_BOXES_PER_FRAME * 2:
+		var variant := AABB(shape.position + Vector3.BACK * (i + 2), shape.size)
+		pair.sweep(Transform3D.IDENTITY, variant, test)
+	_check(pair._checks[Transform3D.IDENTITY].size() <= LightingSurvey.MeshPair.MAX_BOXES_PER_FRAME
+			and pair.sweep(Transform3D.IDENTITY, shape, test), "Bound envelope history at one placement")
+
+
 func _run() -> void:
+	_deck_cache()
 	var actual := _sample()
 	var limit: Variant = ProjectSettings.get_setting(POOL, -1)
 	ProjectSettings.set_setting(POOL, 1)
