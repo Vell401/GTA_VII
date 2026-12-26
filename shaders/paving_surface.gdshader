@@ -11,6 +11,8 @@ uniform float aggregate_amount = 0.0;
 uniform vec4 tint : source_color = vec4(1.0);
 uniform float tile_metres = 2.0;
 uniform float contrast = 1.0;
+uniform float scan_mean = 0.39;
+uniform float weathering = 0.12;
 uniform float roughness = 0.9;
 uniform float normal_strength = 0.4;
 uniform vec2 slab_metres = vec2(0.0);
@@ -108,8 +110,10 @@ void fragment() {
 	if (masonry && span < 1.0) {
 		age = (site_noise(metres * 0.31) - 0.5) * (1.0 - smoothstep(0.35, 1.0, span));
 	}
-	float tone = 1.0 + (grain - 0.39) * contrast + age * 0.19 + wear * 0.10;
-	if (!masonry) tone += (site_noise(metres * 0.13) - 0.5) * 0.12;
+	// Centre the aggregate around its own mean. Dark asphalt scans otherwise
+	// attenuate the chosen binder colour twice, especially at grazing angles.
+	float tone = 1.0 + (grain - scan_mean) * contrast + age * 0.19 + wear * 0.10;
+	if (!masonry) tone += (site_noise(metres * 0.13) - 0.5) * weathering;
 	if (aggregate_amount > 0.0) {
 		vec2 aggregate_uv = metres / aggregate_metres;
 		tone += (texture(aggregate_map, aggregate_uv).g - 0.42) * aggregate_amount;
@@ -122,7 +126,7 @@ void fragment() {
 	vec3 firing = herringbone ? vec3(0.74, 1.14, 1.57) : vec3(1.0, 0.93, 0.83);
 	vec3 colour = clamp(vec3(tone) + firing * variation * slab_variation, vec3(0.15), vec3(1.65));
 	ALBEDO = tint.rgb * (OUTPUT_IS_SRGB ? pow(colour, vec3(1.0 / 2.2)) : colour);
-	ROUGHNESS = clamp(roughness + (0.39 - grain) * 0.12 + seam * 0.14
+	ROUGHNESS = clamp(roughness + (scan_mean - grain) * 0.12 + seam * 0.14
 			- wear * 0.10 - variation * 0.085 - age * 0.09, 0.64, 0.99);
 	NORMAL = normalize(NORMAL + (slope.x * TANGENT + slope.y * BINORMAL) * detail);
 	SPECULAR = 0.2;

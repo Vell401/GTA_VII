@@ -35,13 +35,14 @@ const STYLES := {
 		},
 	},
 	"asphalt": {
-		"name": "Асфальт двора", "color": Color("#484e50"),
+		"name": "Асфальт двора", "color": Color("#656969"),
 		"finish": {
 			"albedo_map": preload("res://assets/surfaces/asphalt_albedo.jpg"),
 			"normal_map": preload("res://assets/surfaces/asphalt_normal.jpg"),
-			"tile_metres": 2.0, "roughness": .91, "normal_strength": .48, "contrast": 1.6,
+			"tile_metres": 2.0, "roughness": .85, "normal_strength": .65, "contrast": 2.55,
+			"scan_mean": .32, "weathering": .29,
 			"aggregate_map": Surfaces.QUAY_CONCRETE, "aggregate_normal": Surfaces.QUAY_CONCRETE_NORMAL,
-			"aggregate_metres": 1.2, "aggregate_amount": .55,
+			"aggregate_metres": 1.2, "aggregate_amount": .94,
 		},
 	},
 	"gravel": {
