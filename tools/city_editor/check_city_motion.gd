@@ -497,6 +497,21 @@ func _fleet_visibility() -> void:
 	city._view()
 	city._draw(1.0 / 60)
 	_expect(not b.presented and model.distant.mesh.visible_instance_count == 0, "Retire a distant vehicle beyond the exit range")
+	camera.position.z = b.at.z + city._radius + b.half_length + 1.0
+	city._view()
+	city._draw(1.0 / 60)
+	_expect(not b.presented, "Do not give a hidden car the exit margin")
+	camera.position.z -= 1.5
+	city._view()
+	city._draw(1.0 / 60)
+	_expect(b.presented and model.distant.mesh.visible_instance_count == 1, "Restore the car when its nose enters")
+	camera.position.z += 1.5
+	city._view()
+	city._draw(1.0 / 60)
+	_expect(b.presented, "Keep the exit margin after crossing the visibility boundary")
+	camera.position.z = 50
+	city._view()
+	city._draw(1.0 / 60)
 	city.set_physics_process(true)
 	var before := b.at
 	camera.position.z = b.at.z + 24

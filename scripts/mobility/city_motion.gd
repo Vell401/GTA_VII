@@ -494,12 +494,18 @@ func _draw(delta: float, frame := -1) -> void:
 		_crowd.begin_walkers(delta)
 	var index := -1
 	for actor in actors:
+		if actor.mode == "walk":
+			index += 1
 		var dist_sq := _eye.distance_squared_to(actor.at)
+		# Most vehicles on the island were already out of range. Avoid a
+		# fleet update until the nearest part can enter the view again.
+		if not actor.presented and actor.mode != "rail":
+			var limit := _radius + actor.half_length
+			if dist_sq > limit * limit:
+				continue
 		if actor.mode in Actor.ROAD_VEHICLES:
 			_present_vehicle(actor, dist_sq, delta, frame)
 			continue
-		if actor.mode == "walk":
-			index += 1
 		if not actor.active or not _in_range(actor, dist_sq):
 			actor.presented = false
 			if actor.mode == "rail" and _trains.has(actor):
