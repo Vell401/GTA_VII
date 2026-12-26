@@ -6,7 +6,7 @@ const Session := preload("res://scripts/game/session.gd")
 const Menu := Session.Interactions.Menu
 const Store := preload("res://scripts/game/campaign/store.gd")
 
-var folder := "user://journey-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+var folder := "res://.godot/journey-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()]
 var game: Session
 var menu: Menu:
 	get: return game.interactions.menu
