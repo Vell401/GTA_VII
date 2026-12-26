@@ -112,7 +112,8 @@ func _ready() -> void:
 		_start()
 
 
-func refresh(doc, camera: Camera3D, player: CharacterBody3D, resolved: Array[Dictionary] = []) -> void:
+## Report when the live nodes were replaced, including any station lamps.
+func refresh(doc, camera: Camera3D, player: CharacterBody3D, resolved: Array[Dictionary] = []) -> bool:
 	_camera = camera
 	_player = player
 	_capsule = null
@@ -124,10 +125,11 @@ func refresh(doc, camera: Camera3D, player: CharacterBody3D, resolved: Array[Dic
 	if not _read_plan(doc, resolved):
 		if _crowd:
 			_crowd.explorer = player
-		return
+		return false
 	_clear()
 	if is_inside_tree() and (not itineraries.is_empty() or (_contacts and _contacts.promenade)):
 		_start(doc)
+	return true
 
 
 func preview_network(doc, stops: PackedVector3Array) -> Plan.Network:

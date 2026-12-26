@@ -56,11 +56,54 @@ func _run() -> void:
 	await _editing()
 	await _files()
 	if capture: await _views()
+	_lighting_edits()
 	print("CITY_EDITOR_UI_CHECK ", JSON.stringify({"checks": checks, "errors": errors,
 			"window": [app.viewport.size.x, app.viewport.size.y], "header": app.shell.header.size.y,
 			"catalog": app.doc.catalog.entries().size(), "renderer": RenderingServer.get_current_rendering_method()}))
 	app.free()
 	quit(0 if errors.is_empty() else 1)
+
+
+func _lighting_edits() -> void:
+	const GROUP := &"road_kit_lamp"
+	var doc := app.doc
+	var lamps := app.lighting
+	doc.new_empty()
+	doc.presentation.lit_storefronts = true
+	var pole := doc.add_object("marina_streetlamp", Vector3.ZERO)
+	var shop := doc.add_object("citrus_market", Vector3(15, 0, 0))
+	var near := func() -> Array[Node]: return lamps.nearby_road_lamps(Vector3.ZERO, 12, GROUP)
+	_check(near.call().size() == 1 and not app._storefronts.is_empty(), "Manual lamp and shop in a new plan")
+	var grid := lamps._lamp_cells[GROUP]
+	var displays := app._storefront_inputs
+	_check(doc.add_object("palisade_bench", Vector3(24, 0, 3)) >= 0 and doc.undo() and doc.redo()
+			and lamps._lamp_cells.get(GROUP) == grid and is_same(displays, app._storefront_inputs),
+			"Furniture edits preserve the lamp grid and shop inputs")
+	_check(doc.save_json(output + "/missing-parent/sub/lamp.json") != OK and doc.dirty
+			and lamps._lamp_cells.get(GROUP) == grid and is_same(displays, app._storefront_inputs),
+			"A failed save preserves live lighting")
+	_check(doc.set_transform("object", pole, Vector3(420, 0, 0), 0) and near.call().is_empty()
+			and doc.undo() and near.call().size() == 1 and is_same(displays, app._storefront_inputs),
+			"Moving a lamp updates only its grid")
+	var original := app._storefronts
+	grid = lamps._lamp_cells[GROUP]
+	_check(doc.set_object_scale(shop, 1.3) and original != app._storefronts and doc.undo()
+			and original == app._storefronts and lamps._lamp_cells.get(GROUP) == grid,
+			"Scaling a shop updates its fixtures without replacing the lamp grid")
+	_check(doc.set_traffic_options(711, .65) and not lamps._lamp_cells.has(GROUP),
+			"Refreshing motion invalidates platform markers")
+	var first := near.call()[0] as Node
+	_check(doc.bind_stage(app.get_node("%Authored"), app.ground, app.motion) == OK
+			and not is_instance_valid(first)
+			and near.call() == [doc.node_for("object", pole).get_node("MarinaLens")],
+			"Rebinding the same document replaces its marker references")
+	var road := doc.add_road("street_tunnel_straight_32", Vector3.ZERO)
+	var day := func() -> Array[Node]: return lamps.nearby_road_lamps(Vector3.ZERO, 12, &"road_kit_day_lamp")
+	_check(not day.call().is_empty() and doc.set_transform("road", road, Vector3(480, 0, 0), 0)
+			and day.call().is_empty() and doc.undo() and not day.call().is_empty()
+			and doc.remove("road", road) and day.call().is_empty(), "Moving or removing a tunnel updates daylight lamps")
+	_check(doc.new_empty() == OK and near.call().is_empty() and app._storefronts.is_empty(),
+			"New plans release lamps and shop displays")
 
 
 func _settle() -> void:

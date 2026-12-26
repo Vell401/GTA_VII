@@ -55,6 +55,8 @@ var _geometry: PreviewGeometry
 var _terrain_revision := -1
 var _basins: Array[Transform3D] = []
 var _storefronts: Array[Dictionary] = []
+var _lamp_inputs := []
+var _storefront_inputs := []
 var _view_dirty := true
 var _was_over_canvas := false
 var _cursor := Vector2.ZERO
@@ -149,6 +151,7 @@ func _connect_editor() -> void:
 	placement.feedback.connect(notice)
 	placement.focus_requested.connect(_frame_selection)
 	doc.changed.connect(_document_changed)
+	doc.stage_rebound.connect(_sync_lighting.bind(true))
 	doc.selection_changed.connect(_selection_changed)
 	doc.history_changed.connect(_update_history)
 	get_window().focus_exited.connect(_suspend_edit)
@@ -190,21 +193,15 @@ func _document_changed() -> void:
 		_geometry = PreviewGeometry.new()
 		_geometry.refresh(doc)
 		doc._content.add_child(_geometry)
-	lighting.configure_plan(is_instance_valid(_geometry), true)
 	if ground.set_estates(doc.estate_poses()) or _road_revision != doc.road_revision or _terrain_revision != doc.terrain_revision or _basins != basins:
 		ground.refresh(doc.layout, basins, doc.terrain)
 		_road_revision = doc.road_revision
 		_terrain_revision = doc.terrain_revision
 		_basins = basins
-	motion.refresh(doc, camera, navigation.walker)
+	var motion_rebuilt := motion.refresh(doc, camera, navigation.walker)
 	walkers.refresh(doc.presentation.get("walkers", []), navigation.walker, camera,
 			doc.traffic_seed, doc.traffic_variation)
-	var storefronts := StorefrontPreview.fixtures(doc.layout.roadside_objects())
-	if doc.presentation.get("lit_storefronts", false):
-		storefronts.append_array(StorefrontPreview.fixtures(doc.objects))
-	if _storefronts != storefronts:
-		_storefronts = storefronts
-		lighting.follow(camera, [], motion, _storefronts)
+	_sync_lighting(motion_rebuilt)
 	var display_name := doc.title
 	if display_name == "Без названия" and not doc.file_path.is_empty():
 		display_name = doc.file_path.get_file().get_basename()
@@ -214,6 +211,29 @@ func _document_changed() -> void:
 	panels.refresh_scene()
 	_selection_changed()
 	_view_dirty = true
+
+
+func _sync_lighting(nodes_rebuilt: bool) -> void:
+	var large := is_instance_valid(_geometry) or (
+		is_instance_valid(doc._content) and doc.layout.pieces.size() >= RoadLod.LARGE_PLAN)
+	var lamps := [doc.road_revision, doc.object_model_revisions.get("marina_streetlamp"), large]
+	# Restarting transport can replace all platform markers even when
+	# the number of stations and the road layout stay the same.
+	if nodes_rebuilt or _lamp_inputs != lamps:
+		_lamp_inputs = lamps
+		lighting.configure_plan(large, true)
+	var shops := [doc.road_revision, doc.presentation.get("lit_storefronts")]
+	for id: String in StorefrontPreview.FIXTURES:
+		shops.append(doc.object_model_revisions.get(id))
+	if _storefront_inputs == shops:
+		return
+	_storefront_inputs = shops
+	var storefronts := StorefrontPreview.fixtures(doc.layout.roadside_objects())
+	if doc.presentation.get("lit_storefronts", false):
+		storefronts.append_array(StorefrontPreview.fixtures(doc.objects))
+	if _storefronts != storefronts:
+		_storefronts = storefronts
+		lighting.follow(camera, [], motion, _storefronts)
 
 
 func _selection_changed() -> void:

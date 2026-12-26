@@ -1,6 +1,7 @@
 extends RefCounted
 
 signal changed
+signal stage_rebound
 signal selection_changed
 signal history_changed
 signal edit_applied(kind: String, action: String)
@@ -43,6 +44,8 @@ var traffic_variation: float:
 	get: return float(presentation.get("traffic_variation", CityMotion.Plan.VARIATION))
 var road_revision := 0
 var object_revision := 0
+# Last edit of each catalogue model within the current plan.
+var object_model_revisions: Dictionary[String, int] = {}
 var surface_revision := 0
 var terrain_revision := 0
 var planting_revision := 0
@@ -76,6 +79,7 @@ func bind_stage(stage: Node3D, ground: Ground = null, motion: CityMotion = null)
 	preview_ground = ground
 	preview_motion = motion
 	_swap_content(stage, content, roads, props, patches)
+	stage_rebound.emit()
 	return OK
 
 
@@ -113,6 +117,7 @@ func _replace(roads: Layout, props: Array[Dictionary], new_title: String,
 		set(layer, rows)
 	road_revision += 1
 	object_revision += 1
+	object_model_revisions.clear()
 	surface_revision += 1
 	terrain_revision += 1
 	planting_revision += 1
@@ -680,6 +685,9 @@ func _apply_row(edit: Dictionary, forward: bool) -> bool:
 			layout.rebuild_fixtures(_content)
 	elif kind == "object":
 		object_revision += 1
+		for item: Dictionary in [before, after]:
+			if not item.is_empty():
+				object_model_revisions[item.id] = object_revision
 	else:
 		surface_revision += 1
 	if live and (kind == "road" or after.get("id") == Catalog.WATER_ID):
