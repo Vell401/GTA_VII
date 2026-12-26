@@ -116,7 +116,7 @@ func _run() -> void:
 	plan.add_object("aster_wayfinder", Vector3.ZERO)
 	plan.add_object("ocean_bus_shelter", Vector3(-12, 0, 0))
 	plan.add_object("juniper_stop_post", Vector3(-20, 0, 0))
-	game.drive_prefs_path = ""
+	preload("res://tools/game/interactions/session_slot.gd").isolate(game)
 	root.add_child(game)
 	if game.start(plan, false) != OK:
 		push_error("Cannot build interaction test plan")

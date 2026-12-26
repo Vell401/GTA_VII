@@ -15,7 +15,7 @@ func _run() -> void:
 	var plan := Session.Document.new()
 	for id: String in ["juniper", "juniper", "kelp", "mesa_suntrail", "glider", "arcflash"]:
 		plan.add_object(id, Vector3(plan.objects.size() * 8, 0, 0))
-	game.drive_prefs_path = ""
+	preload("res://tools/game/interactions/session_slot.gd").isolate(game)
 	root.add_child(game)
 	if game.start(plan, false) != OK:
 		push_error("Build the headlight test")

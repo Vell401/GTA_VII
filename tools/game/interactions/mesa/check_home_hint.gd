@@ -17,7 +17,9 @@ func _run() -> void:
 		_tap(KEY_Q)
 		_check(game.outing.state.stage == "task" and game.outing.state.place == "records",
 				"The same exterior Q starts Side B")
+		var folder := game.campaign_directory
 		game.free()
+		_check(not DirAccess.dir_exists_absolute(folder), "Remove the isolated story checkpoint")
 	for i in 12:
 		OS.delay_msec(12)
 		await process_frame

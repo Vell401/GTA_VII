@@ -38,8 +38,7 @@ func _run() -> void:
 
 func _start(doc: Document) -> bool:
 	game = Session.new()
-	game.drive_prefs_path = ""
-	game.campaign_directory = "user://check-neighbours-%d" % OS.get_process_id()
+	preload("res://tools/game/interactions/session_slot.gd").isolate(game)
 	root.add_child(game)
 	var ok := game.start(doc, false) == OK
 	_check(ok, "Load game")

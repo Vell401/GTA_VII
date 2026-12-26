@@ -74,7 +74,7 @@ func _run() -> void:
 	plan.add_object("arcflash", Vector3(12, 0, 0))
 	plan.add_object("mesa_suntrail", Vector3(24, 0, 0))
 	plan.presentation.walkers = [{"points": [[4, 0, -8], [4, 0, 6]], "lane": .12, "count": 6}]
-	game.drive_prefs_path = ""
+	preload("res://tools/game/interactions/session_slot.gd").isolate(game)
 	root.add_child(game)
 	if game.start(plan, false) != OK:
 		push_error("Build parking test")

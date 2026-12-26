@@ -26,7 +26,9 @@ func _run() -> void:
 		var last := saved.history()[0]
 		_check(last.kind == "gift" and last.recipient == "walker_%08x" % actor.variant_key and
 				not saved.bag().owned.has("bouquet"), "Persist the recipient and consume only one bouquet")
+		var folder := game.campaign_directory
 		game.free()
+		_check(not DirAccess.dir_exists_absolute(folder), "Remove the isolated bouquet slot")
 	for i in 12:
 		OS.delay_msec(12)
 		await process_frame

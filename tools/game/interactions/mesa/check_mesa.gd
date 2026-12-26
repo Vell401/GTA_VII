@@ -38,7 +38,9 @@ func _run() -> void:
 		game.free()
 	if _start(null):
 		await _campaign()
+		var folder := game.campaign_directory
 		game.free()
+		_check(not DirAccess.dir_exists_absolute(folder), "Remove the isolated family slot")
 	for i in 12:
 		OS.delay_msec(12)
 		await process_frame
@@ -48,8 +50,7 @@ func _run() -> void:
 
 func _start(doc: Session.Document) -> bool:
 	game = Session.new()
-	game.drive_prefs_path = ""
-	game.campaign_directory = "user://check-mesa-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	preload("res://tools/game/interactions/session_slot.gd").isolate(game)
 	root.add_child(game)
 	if not _check(game.start(doc, true) == OK, "Start a playable district"):
 		game.free()
