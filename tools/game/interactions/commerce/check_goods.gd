@@ -18,6 +18,7 @@ func _check(ok: bool, message: String) -> void:
 func _initialize() -> void:
 	_catalog()
 	_cart()
+	_ceramics()
 	_style()
 	_evidence()
 	var dir := DirAccess.open(folder)
@@ -96,6 +97,18 @@ func _cart() -> void:
 			and other.bag().owned.has("bouquet"), "Failed write leaves local ownership untouched")
 	_check(store.open("new", "solo", folder) == OK and store.bag() == Goods.empty_bag(),
 			"Inventory is scoped to the campaign")
+
+
+func _ceramics() -> void:
+	var store := Store.new()
+	_check(store.open("ceramics", "solo", folder) == OK and store.pay_shift("day", "courier", 32) == OK
+			and store.transfer("safe", 10, true) == OK, "Set aside the family's money")
+	_check(store.purchase("sale", "lirio_atelier", "mug") == OK and store.balance() == 12
+			and store.vault() == 10 and store.bag().owned.has("mug"), "One mug paid in cash")
+	_check(store.open("ceramics", "solo", folder) == OK and store.bag().owned.has("mug")
+			and store.purchase("sale", "lirio_atelier", "mug") == OK
+			and store.purchase("copy", "lirio_atelier", "mug") != OK
+			and store.balance() == 12 and store.vault() == 10, "Reopen without a second mug or charge")
 
 
 func _style() -> void:

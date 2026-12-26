@@ -6,6 +6,7 @@ const Car := preload("res://scripts/game/cars/car.gd")
 const Cabin := preload("res://scripts/game/interactions/mesa/cabin.gd")
 const Vault := preload("res://scripts/game/interactions/mesa/vault.gd")
 const Clock := preload("res://scripts/world/time_of_day.gd")
+const Goods := preload("res://scripts/game/campaign/goods.gd")
 const FLOOR := .72
 const TEA_SECONDS := 20.
 
@@ -145,7 +146,10 @@ func actions(target: Dictionary) -> Array:
 			if _session.outing and _session.has_method(&"open_wardrobe"):
 				list.append({"id": "wardrobe", "label": "Открыть гардероб"})
 			return list
-		"kettle": return [{"id": "tea", "label": "Заварить чай", "detail": "Бег на 10% быстрее · 20 с"}]
+		"kettle":
+			var mug: bool = _hub.get_ref().inventory_provider().has_mug()
+			return [{"id": "tea", "label": "Чай в кружке Lirio" if mug else "Заварить чай",
+					"detail": "Бег на 10%% быстрее · %d с" % (Goods.MUG_TEA_SECONDS if mug else TEA_SECONDS)}]
 	return []
 
 
@@ -181,9 +185,11 @@ func perform(target: Dictionary, action: Dictionary, amount: int) -> Dictionary:
 			return {"message": "Вы переоделись."}
 		"kettle":
 			_cabin.brew()
-			var bonus: float = maxf(TEA_SECONDS, _session.player.sprint_bonus_left)
+			var mug: bool = _hub.get_ref().inventory_provider().has_mug()
+			var bonus := maxf(Goods.MUG_TEA_SECONDS if mug else TEA_SECONDS, _session.player.sprint_bonus_left)
 			_session.player.sprint_bonus_left = bonus
-			return {"message": "Чай готов. Бег на 10%% быстрее ещё %d с." % ceili(bonus)}
+			var ready := "Чай в кружке Lirio." if mug else "Чай готов."
+			return {"message": "%s Бег на 10%% быстрее ещё %d с." % [ready, ceili(bonus)]}
 	return {"ok": false, "message": "Предмет недоступен."}
 
 

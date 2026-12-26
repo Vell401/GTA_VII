@@ -3,6 +3,10 @@ extends RefCounted
 ## A receipt identifies the vendor and a specific offer. Keep these IDs and
 ## prices readable for old campaigns when introducing a new range or tariff.
 const STOCK := {
+	"alameda_mercado": ["sample", "fruit", "juice", "guide"],
+	"arena_surf_club": ["binoculars", "water"],
+	"lirio_atelier": ["mug", "guide"],
+	"rosal_courtyard": ["sample", "roll", "coffee", "croissant"],
 	"citrus_market": ["sample", "juice", "fruit"],
 	"side_b_records": ["single", "guide"],
 	"redwood_corner": ["sample", "croissant", "roll"],
@@ -20,6 +24,8 @@ const STOCK := {
 	"nautilus_book_cart": ["guide"],
 	"bayglass_flower_stand": ["bouquet"],
 }
+
+const MUG_TEA_SECONDS := 30
 
 # Seconds are spent only while on foot. Each snack is eaten on the spot.
 const PRODUCTS := {
@@ -41,6 +47,7 @@ const PRODUCTS := {
 	"wardrobe": {"title": "Чехол для одежды", "price": 12, "detail": "Сохранять любимый комплект одежды"},
 	"binoculars": {"title": "Морской бинокль", "price": 18, "detail": "Рассматривать город издалека"},
 	"bouquet": {"title": "Букет Bayglass", "price": 9, "detail": "Можно подарить прохожему"},
+	"mug": {"title": "Кружка Lirio", "price": 10, "detail": "Чай в автодоме бодрит дольше"},
 }
 
 

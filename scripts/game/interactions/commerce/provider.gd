@@ -157,7 +157,7 @@ func actions(target: Dictionary) -> Array:
 		rows.append({"id": "fit", "label": "Примерить другой комплект", "detail": "Бесплатно · C сменить одежду"})
 		if _store and _equipment.has_fitting_room():
 			rows.append({"id": "atelier", "label": "Открыть примерочную", "detail": "Гардероб · K"})
-	if target.model == "poppy_surf":
+	if Goods.sold_by(target.model, "binoculars"):
 		rows.append({"id": "look", "label": "Посмотреть в бинокль", "detail": "Пробный осмотр на 15 секунд"})
 	if not shift.is_empty():
 		if shift.id == "work.start":
@@ -213,7 +213,7 @@ func perform(target: Dictionary, action: Dictionary, amount: int) -> Dictionary:
 		if action.id == "fit":
 			_player.set_outfit((_player.get_outfit() + 1) % Equipment.OUTFIT_COUNT)
 			return {"message": "Вы сменили комплект. Нажмите C, чтобы примерить следующий."}
-	if action.id == "look" and target.model == "poppy_surf":
+	if action.id == "look" and Goods.sold_by(target.model, "binoculars"):
 		return _equipment.look()
 	if action.id == "neighbour.tip" and target.kind == "Магазин":
 		return _talk.send(target, action)
@@ -288,6 +288,10 @@ func closed(target: Dictionary) -> void:
 
 func has_bouquet() -> bool:
 	return _bag().owned.has("bouquet")
+
+
+func has_mug() -> bool:
+	return _bag().owned.has("mug")
 
 
 func gift_receipt() -> String:

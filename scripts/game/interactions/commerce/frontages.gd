@@ -4,6 +4,11 @@ extends RefCounted
 ## Bevelled entries face along their own normal, independently of street yaw.
 const CORNER := Vector3(1, 0, -1)
 const DOORS := {
+	# Interior counters also specify the floor or deck at the map marker.
+	"alameda_mercado": ["Mercado Alameda", Vector3(-2.08, 1.25, -2.54), Vector3.RIGHT, .054],
+	"arena_surf_club": ["Прокат Arena Surf Club", Vector3(.17, 1.21, -1.45), Vector3.FORWARD, .088],
+	"lirio_atelier": ["Галерея керамики Lirio", Vector3(.87, 1.19, 5.32), Vector3.FORWARD, .09],
+	"rosal_courtyard": ["Пекарня Rosal", Vector3(-5.65, 1.38, -6.31)],
 	"citrus_market": ["Citrus Corner", Vector3(5.73, 1.38, -3.48), CORNER],
 	"side_b_records": ["Side B Records", Vector3(3.59, 1.38, -4.64), CORNER],
 	"redwood_corner": ["Redwood Corner", Vector3(4.85, 1.38, -3.33), CORNER],
@@ -32,5 +37,7 @@ static func shop(item: Dictionary) -> Dictionary:
 	# Side B has a cast iron post directly on the bisector of the corner.
 	var toward_street := -pose.basis.z.normalized() if item.id == "side_b_records" else front
 	var approach := Vector3(point.x, pose.origin.y, point.z) + toward_street * 1.6
+	if spec.size() > 3:
+		approach += pose.basis.y * float(spec[3])
 	return {"id": "shop." + item.key, "kind": "Магазин", "title": spec[0], "hint": "Смотреть товары",
 			"model": item.id, "point": point, "front": front, "approach": approach, "owner": item.owner}

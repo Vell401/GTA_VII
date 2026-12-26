@@ -5,6 +5,7 @@ const Terminal := preload("res://scripts/game/interactions/commerce/terminal.gd"
 const Street := preload("res://scripts/game/interactions/street_objects.gd")
 const Marea := preload("res://scripts/game/session/marea.gd")
 const Document := Marea.Document
+const PLAN_SHOPS := ["alameda_mercado", "arena_surf_club", "lirio_atelier", "rosal_courtyard"]
 var errors: Array[String] = []
 var checks := 0
 
@@ -33,6 +34,9 @@ func _run() -> void:
 		var x := 85.0 + custom.objects.size() * 14.0
 		custom.objects.append({"id": id, "pose": Transform3D(Basis(Vector3.UP, -.96), Vector3(x, 0, 68)),
 				"scale": 1.15 if id == "nautilus_book_cart" else 1.0})
+	for i in PLAN_SHOPS.size():
+		var pose := Transform3D(Basis(Vector3.UP, -.82 + i * .5), Vector3(187 + 31 * i, 0, 68))
+		custom.objects.append({"id": PLAN_SHOPS[i], "pose": pose})
 	await _survey(custom, false)
 	print("SHOP_FRONTAGE_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))
 	quit(0 if errors.is_empty() else 1)
@@ -51,7 +55,7 @@ func _survey(plan: Document, campaign: bool) -> void:
 	await physics_frame
 	var snapshot := plan.objects.duplicate(true)
 	var items := Street.for_plan(plan, Frontages.DOORS.keys())
-	_check(items.size() >= 20 if campaign else items.size() == 4 + 3 * plan.layout.pieces.size(),
+	_check(items.size() >= 20 if campaign else items.size() == 4 + PLAN_SHOPS.size() + 3 * plan.layout.pieces.size(),
 			"Count placed and streetside shops")
 	var home := Vector3.ZERO
 	for row in plan.objects:
@@ -80,9 +84,11 @@ func _survey(plan: Document, campaign: bool) -> void:
 		_approach(space, shop)
 	if campaign:
 		for id: String in Frontages.DOORS:
-			if not id.ends_with("_cart") and not id.ends_with("_stand"):
+			if id not in PLAN_SHOPS and not id.ends_with("_cart") and not id.ends_with("_stand"):
 				_check(found.has(id), "Playable district includes " + id)
 	else:
+		for id in PLAN_SHOPS:
+			_check(found.has(id), "User plan includes " + id)
 		_check(found.has("side_b_records") and found.has("sienna_tailor") and found.has("seafoam_cycles"),
 				"Live Northspan fittings")
 		_check(plan.node_for("object", 3).find_children("*", "Label3D", true, false).is_empty(),

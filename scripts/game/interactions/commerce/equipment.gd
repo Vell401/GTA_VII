@@ -2,6 +2,7 @@ extends RefCounted
 
 const Record := preload("res://scripts/game/jobs/record_music.gd")
 const Binoculars := preload("res://scripts/game/interactions/commerce/binoculars.gd")
+const Goods := preload("res://scripts/game/campaign/goods.gd")
 const OUTFIT_COUNT := 3
 
 var reading := false
@@ -53,6 +54,9 @@ func actions(bag: Dictionary) -> Array:
 				"detail": "Остановить запись" if is_instance_valid(_record) else "Слушать концертную запись"})
 	if bag.owned.has("binoculars"):
 		rows.append({"id": "binoculars", "label": "Морской бинокль", "detail": "Смотреть 15 секунд · V убрать"})
+	if bag.owned.has("mug"):
+		rows.append({"id": "mug", "label": Goods.PRODUCTS.mug.title,
+				"detail": "Чай в Mesa · Бег на 10%% быстрее на %d с" % Goods.MUG_TEA_SECONDS})
 	if bag.owned.has("wardrobe"):
 		var current: int = _session.player.get_outfit()
 		var current_style := style()
@@ -100,6 +104,8 @@ func use(action: Dictionary, bag: Dictionary) -> Dictionary:
 				return {"stay": true, "message": ""}
 			"single": return _listen()
 			"binoculars": return look()
+			"mug":
+				return {"stay": true, "message": "В припаркованном Mesa нажмите E у чайника. Кружка останется у вас."}
 			"bouquet":
 				return {"stay": true, "message": "Подойдите к прохожему, удерживайте E и выберите «Подарить букет»."}
 			"wear":
