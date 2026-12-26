@@ -88,6 +88,7 @@ func _run() -> void:
 	_background_walks(12, 240)
 	_background_walks(25, 60)
 	_walk_view_limits()
+	_walk_handover()
 	_traffic()
 	_passing()
 	await _drive()
@@ -266,6 +267,47 @@ func _background_walks(lines: int, ticks: int) -> void:
 	for preview in previews:
 		preview.free()
 	player.spawn_at(Vector3(0, 0, -7), Vector3.ZERO)
+
+
+func _walk_handover() -> void:
+	var saved := player.position
+	for amount in [12, Preview.DistanceSteps.MIN_WALKERS]:
+		var rows := [{"points": [[-100, 0, 0], [100, 0, 0]], "count": 1},
+				{"points": [[1800, 0, 0], [2000, 0, 0]], "count": amount - 1}]
+		for entry in [0, 1]:
+			var preview := Preview.new()
+			root.add_child(preview)
+			preview.refresh(rows, player, player.camera, 517, 0.0)
+			var city := LiveProbe.new()
+			root.add_child(city)
+			city._camera = player.camera
+			city._player = player
+			city.enable_contacts(preview._crowd)
+			var walker := preview._crowd.walkers[0]
+			walker.direction = 1
+			walker.place(100.)
+			walker.speed = walker.cruise
+			var seconds := 0.0
+			var exact := true
+			var contacts := 0
+			for i in 60:
+				# Cross 32 m on either half of a free step. Exit 40 m on
+				# the opposite half, moving the observer by .2 m per tick.
+				player.position = Vector3(walker.at.x, 0, 31.9 + .2 * absi(i - entry))
+				var dt := DT if i < 50 or i % 2 else DT * .75
+				seconds += dt
+				city._step(dt, 0)
+				if walker.physical:
+					contacts += 1
+					var start := city._contacts._bodies[walker].origin
+					exact = exact and absf(walker.at.distance_to(start) - walker.cruise * dt) < .00002
+				if walker.physical or i % 2 == 1:
+					exact = exact and absf(walker.along - 100. - walker.cruise * seconds) < .00001
+			_check(contacts == 41 and exact,
+					"Pay each walk tick once across both contact boundaries (%d, phase %d)" % [amount, entry])
+			city.free()
+			preview.free()
+	player.position = saved
 
 
 func _walk_view_limits() -> void:

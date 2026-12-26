@@ -75,6 +75,10 @@ var _loan_car: RigidBody3D
 var _local_walkers: Array[Actor] = []
 var _free_walk: Promenade.Advance
 var _walk_task := -1
+# Free walks are updated in pairs of ticks. Record the first tick's
+# actual duration and which walkers already spent it in contact.
+var _pending_walk := 0.0
+var _local_tick := PackedInt64Array()
 var _parallel := OS.get_processor_count() >= 4
 var _walk_workers := clampi(OS.get_processor_count() - 1, 2, 4)
 var _listener: Actor
@@ -91,6 +95,7 @@ func _init(crowd: Promenade = null) -> void:
 		_free_walk = promenade._step
 		_free_walk.actors = []
 		_free_walk.pace.clear()
+		_local_tick.resize(promenade.walkers.size())
 		for actor in promenade.walkers:
 			actor.active = true
 
@@ -153,32 +158,40 @@ func index(city, occupied: Node3D, delta := 0.0, prepared: MotionStep = null) ->
 		promenade._time += delta
 		_local_walkers.clear()
 		var background := delta > 0.0 and _frame % 2 == 0
+		var elapsed := _pending_walk + delta
 		var roster := promenade.walkers
 		var schedule := promenade.distance_steps
 		if schedule:
 			# Flush the old intervals on a camera cut before prepare()
 			# replaces the last recorded step with this tick.
-			roster = schedule.roster(promenade, city._eye, _center, city._radius, delta * 2.0 if background else 0.0)
+			roster = schedule.roster(promenade, city._eye, _center, city._radius, elapsed if background else 0.0)
 		if background:
 			_free_walk.actors.clear()
-			_free_walk.prepare(promenade, delta * 2.0)
+			_free_walk.prepare(promenade, elapsed)
 			if schedule:
 				# Use the same contact candidates on both halves of a
 				# walking step. All recovering actors are in this list.
 				for candidate in schedule._local:
 					candidate.physical = near(candidate)
 		for actor in roster:
-			var step := delta * 2.0
+			var step := elapsed
 			if schedule and background:
 				step = schedule.interval(actor.number, step)
 			else:
 				actor.physical = near(actor)
 			if actor.physical:
+				# Finish the missed free tick before taking a single local step.
+				if background and _pending_walk > 0.0 and _local_tick[actor.number] != _frame - 1:
+					var pace := promenade.pace_at(actor, promenade._time - delta)
+					if pace > 0.0:
+						actor.advance(_pending_walk * pace, 0, MotionStep.NO_NEIGHBOURS)
 				city._insert(actor)
 				_local_walkers.append(actor)
 			elif background and (not prepared or not prepared.publish_walker(actor)):
-				_free_walk.intervals[actor.number] = step
+				# Leaving contact on the second tick must not repeat the first.
+				_free_walk.intervals[actor.number] = delta if _local_tick[actor.number] == _frame - 1 else step
 				_free_walk.actors.append(actor)
+		_pending_walk = 0.0 if background else delta
 		if background and not _free_walk.actors.is_empty():
 			var pending := _free_walk.actors.size()
 			if _parallel and pending >= MIN_GROUP_WALKERS:
@@ -314,6 +327,7 @@ func solve(city, delta: float) -> void:
 		for actor in _local_walkers:
 			city._nearby(actor)
 			advance(actor, delta, 0, city._near, promenade.pace_for(actor))
+			_local_tick[actor.number] = _frame
 		# Join in the same tick, before impact callbacks or pose uploads.
 		if _walk_task != -1:
 			if _free_walk.actors.size() >= MIN_GROUP_WALKERS:
