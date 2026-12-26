@@ -5,8 +5,10 @@ const Cut := preload("res://scripts/roads/portal_ground.gd")
 const SIDE := Terrain.TILE
 const STRIDE := SIDE + 3
 const GROUP_SIDE := 4
+const GRID_SIDE := GROUP_SIDE * SIDE + 3
 const GROUP_THRESHOLD := 256
 const WORKERS := 6
+const BATCH_SIZE := WORKERS * 8
 const VERTICES_PER_TILE := (SIDE + 1) * (SIDE + 1)
 # At the widest in-game FOV (76°) and 800 px tall, 2 m projects
 # to one pixel just beyond 1 km. Higher resolutions retain more detail.
@@ -53,6 +55,14 @@ func copy_from(source: RefCounted, parent: Node3D, material: Material) -> void:
 		tiles[key] = copies[block]
 
 
+static func _workers() -> int:
+	# A worker running a nested export must never wait on its own pool.
+	if OS.get_thread_caller_id() != OS.get_main_thread_id():
+		return 1
+	var limit := int(ProjectSettings.get_setting("threading/worker_pool/max_threads", -1))
+	return clampi(OS.get_processor_count() if limit < 0 else limit, 1, WORKERS)
+
+
 func rebuild(parent: Node3D, field: Terrain, dirty: Dictionary, clips: Dictionary, material: Material) -> bool:
 	if dirty.is_empty():
 		return false
@@ -71,20 +81,6 @@ func rebuild(parent: Node3D, field: Terrain, dirty: Dictionary, clips: Dictionar
 		if block:
 			block.keys.append(key)
 
-	var blocks := changed.values()
-	# Only numeric arrays are written by workers. Blur strokes share a
-	# recursive history cache and stay on the serial path for brush edits.
-	if blocks.size() >= 16 and field._smooth_areas.is_empty():
-		var work := func(i: int) -> void:
-			var grade := Terrain.RoadGrade.new(SIDE, field.active)
-			grade.feather = field.roads.feather
-			_fill(blocks[i], field, grade, clips)
-		var group := WorkerThreadPool.add_group_task(work, blocks.size(), WORKERS)
-		WorkerThreadPool.wait_for_group_task_completion(group)
-	else:
-		for block: Block in blocks:
-			_fill(block, field, field.roads, clips)
-
 	var removed := {}
 	var old := {}
 	for key: Vector2i in tiles.keys():
@@ -94,6 +90,39 @@ func rebuild(parent: Node3D, field: Terrain, dirty: Dictionary, clips: Dictionar
 			tiles.erase(key)
 	for node: MeshInstance3D in old:
 		node.free()
+
+	var blocks := changed.values()
+	changed.clear()
+	# Blur strokes use a shared recursive history cache.
+	var workers := _workers() if blocks.size() >= 16 and field._smooth_areas.is_empty() else 1
+	if workers == 1:
+		for block: Block in blocks:
+			_fill(block, field, field.roads, clips)
+		return _install(blocks, parent, material, removed) or not removed.is_empty()
+
+	# Workers fill one batch while the main thread builds the previous
+	# batch's meshes and physics bodies. Preserve the document's tile order.
+	var batches: Array[Array] = []
+	for first in range(0, blocks.size(), BATCH_SIZE):
+		batches.append(blocks.slice(first, first + BATCH_SIZE))
+	blocks.clear()
+	var ready := []
+	var added := false
+	for batch in batches:
+		var work := func(i: int) -> void:
+			var grade := Terrain.RoadGrade.new(SIDE, field.active)
+			grade.feather = field.roads.feather
+			_fill(batch[i], field, grade, clips)
+		var group := WorkerThreadPool.add_group_task(work, batch.size(), mini(batch.size(), workers))
+		if _install(ready, parent, material, removed):
+			added = true
+		ready.clear()
+		WorkerThreadPool.wait_for_group_task_completion(group)
+		ready = batch
+	return _install(ready, parent, material, removed) or added or not removed.is_empty()
+
+
+func _install(blocks: Array, parent: Node3D, material: Material, removed: Dictionary) -> bool:
 	var added := false
 	for block: Block in blocks:
 		if block.filled.is_empty():
@@ -104,20 +133,27 @@ func rebuild(parent: Node3D, field: Terrain, dirty: Dictionary, clips: Dictionar
 			tiles[key] = node
 			if not removed.erase(key):
 				added = true
-	return added or not removed.is_empty()
+	return added
 
 
 static func _fill(block: Block, field: Terrain, grade: Terrain.RoadGrade, clips: Dictionary) -> void:
+	if block.keys.is_empty():
+		return
 	var indices := PackedInt32Array()
 	var distant := PackedInt32Array()
 	var clipped := false
+	# Adjacent tiles share the edge and both halo rows. Keep full precision
+	# for the flat test before converting heights to the float32 lattice.
+	var shared := PackedFloat64Array()
+	shared.resize(GRID_SIDE * GRID_SIDE)
+	shared.fill(NAN)
 	for key in block.keys:
 		clipped = clipped or clips.has(key)
-		var arrays := _tile(field, grade, key, clips.get(key, []))
+		var offset := (key - block.origin) * SIDE
+		var arrays := _tile(field, grade, key, clips.get(key, []), shared, offset.y * GRID_SIDE + offset.x)
 		if arrays.is_empty():
 			continue
 		block.filled.append(key)
-		var offset := (key - block.origin) * SIDE
 		var pose := Transform3D(Basis.IDENTITY, Vector3(offset.x, 0, offset.y))
 		var start := block.vertices.size()
 		block.vertices.append_array(pose * (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array))
@@ -210,15 +246,20 @@ static func _keep_detail(field: Terrain, key: Vector2i, vertices: PackedVector3A
 	return false
 
 
-static func _tile(field: Terrain, grade: Terrain.RoadGrade, key: Vector2i, cuts: Array) -> Array:
+static func _tile(field: Terrain, grade: Terrain.RoadGrade, key: Vector2i, cuts: Array,
+		shared: PackedFloat64Array, start: int) -> Array:
 	var origin := Vector2(key * SIDE)
 	# One halo sample in each direction keeps normals continuous across seams.
 	var grid := PackedFloat32Array()
 	grid.resize(STRIDE * STRIDE)
 	var flat := true
 	for z in STRIDE:
+		var row := start + z * GRID_SIDE
 		for x in STRIDE:
-			var y := field.sample(origin + Vector2(x - 1, z - 1), -1, grade)
+			var y := shared[row + x]
+			if is_nan(y):
+				y = field.sample(origin + Vector2(x - 1, z - 1), -1, grade)
+				shared[row + x] = y
 			grid[z * STRIDE + x] = y
 			if y != 0 and x > 0 and x <= SIDE + 1 and z > 0 and z <= SIDE + 1:
 				flat = false

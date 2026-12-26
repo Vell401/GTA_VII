@@ -8,6 +8,14 @@ var checks := 0
 var errors: Array[String] = []
 
 
+class CountedTerrain extends Terrain:
+	var samples := 0
+
+	func sample(point: Vector2, before := -1, grade: RoadGrade = roads) -> float:
+		samples += 1
+		return super.sample(point, before, grade)
+
+
 func _initialize() -> void:
 	_run.call_deferred()
 
@@ -73,6 +81,8 @@ func _run() -> void:
 				and field.height_at(8, 20) == 0, "One-sided terrace and runout for %s" % kind)
 	await _road_cases(layout, ground, fit)
 	await _blocks(layout, ground)
+	_shared_samples()
+	_batches()
 	_distant_terrain()
 	await _bake(layout, ground, [lift, lower, blur, pad])
 	ground.free()
@@ -150,6 +160,69 @@ func _blocks(layout: Layout, ground: Ground) -> void:
 	_check(not is_instance_valid(far) and absf(_hit(-28, 35).position.y - Ground.LEVEL) < .003 and
 			absf(_hit(96, 55).position.y - Ground.LEVEL - 2.0) < .003, "Release grouped bodies on shrinking the plan")
 	ground.refresh(layout)
+
+
+func _shared_samples() -> void:
+	var field := CountedTerrain.new(null, [
+		{"op": "flatten", "center": [-48, -48], "size": [120, 120], "height": 2},
+		{"op": "raise", "points": [[-92, -90], [-1, -6]], "radius": 17, "strength": 6}])
+	var block := TerrainMesh.Block.new(Vector2i(-4, -4))
+	for z in [3, 0, 2, 1]:
+		for x in [2, 3, 1, 0]:
+			block.keys.append(block.origin + Vector2i(x, z))
+	TerrainMesh._fill(block, field, field.roads, {})
+	_check(field.samples == TerrainMesh.GRID_SIDE * TerrainMesh.GRID_SIDE, "Sample a shared halo once per block")
+	var faces := PackedVector3Array()
+	var normals := PackedVector3Array()
+	for key in block.keys:
+		var single := TerrainMesh.Block.new(block.origin)
+		single.keys.append(key)
+		TerrainMesh._fill(single, field, field.roads, {})
+		faces.append_array(single.faces)
+		normals.append_array(single.normals)
+	_check(block.faces == faces and block.normals == normals, "Independent tiles agree on every face and normal")
+
+
+func _batches() -> void:
+	const POOL := "threading/worker_pool/max_threads"
+	var rows := []
+	for i in TerrainMesh.BATCH_SIZE + 3:
+		rows.append({"op": "raise", "points": [[i * 48 + 12, 12]], "radius": 2, "strength": 1})
+	var field := Terrain.new(null, rows)
+	var keys := field.active.duplicate()
+	var serial := TerrainMesh.new()
+	var a := Node3D.new()
+	var limit: Variant = ProjectSettings.get_setting(POOL, -1)
+	ProjectSettings.set_setting(POOL, 1)
+	_check(TerrainMesh._workers() == 1 and serial.rebuild(a, field, keys, {}, null), "Limited pool builds directly")
+	ProjectSettings.set_setting(POOL, limit)
+	var tiled := TerrainMesh.new()
+	var b := Node3D.new()
+	_check(tiled.rebuild(b, field, keys, {}, null) and serial.tiles.keys() == tiled.tiles.keys(),
+			"Install the final partial batch in order")
+	for key in keys:
+		var x := serial.tiles[key].get_node("GroundCollision/Surface").shape as ConcavePolygonShape3D
+		var y := tiled.tiles[key].get_node("GroundCollision/Surface").shape as ConcavePolygonShape3D
+		_check(x.get_faces() == y.get_faces(), "Identical serial and batched collision at %s" % key)
+	var first: Vector2i = keys.keys()[0]
+	var last: Vector2i = keys.keys()[-1]
+	var preserved: Node3D = tiled.tiles[last]
+	field.active.erase(first)
+	_check(tiled.rebuild(b, field, {first: true}, {}, null) and not tiled.tiles.has(first)
+			and tiled.tiles[last] == preserved, "An empty block retires only its previous body")
+	field.active[first] = true
+	_check(tiled.rebuild(b, field, keys, {}, null) and tiled.tiles.size() == keys.size(),
+			"An addition in the first batch changes the footprint")
+	a.free()
+	b.free()
+	var flat := Terrain.new()
+	flat.active.merge(keys)
+	var nested := PackedInt32Array([0, 1])
+	var task := WorkerThreadPool.add_task(func() -> void:
+		nested[0] = TerrainMesh._workers()
+		nested[1] = int(TerrainMesh.new().rebuild(null, flat, keys, {}, null)))
+	WorkerThreadPool.wait_for_task_completion(task)
+	_check(nested == PackedInt32Array([1, 0]), "A nested flat rebuild finishes without starting another worker group")
 
 
 func _distant_terrain() -> void:
