@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Лума-Бэй · Атлас острова</title>
+<style>
+:root { color-scheme:light; --sea:#9cd5dc; --ink:#102f40; --navy:#0a2b3d; --paper:#fbfaf4; --rule:#dce4df }
+* { box-sizing:border-box }
+body { margin:0; color:var(--ink); background:var(--sea); font:15px/1.4 "Segoe UI",sans-serif }
+button,input,a { font:inherit; color:inherit }
+button,a { cursor:pointer; touch-action:manipulation }
+button { border:0; padding:0; background:none }
+a { text-underline-offset:4px }
+:focus-visible { outline:3px solid #f48633; outline-offset:2px }
+[hidden] { display:none!important }
+header { height:72px; background:var(--navy); color:white; display:flex; align-items:center; gap:18px; padding:0 24px }
+header svg { width:48px }
+h1 { margin:0; font-size:25px; letter-spacing:.02em; line-height:1 }
+header small { display:block; padding-top:5px; font-size:11px; color:#99dfd7; text-transform:uppercase; letter-spacing:.12em }
+header a { margin-left:auto; font-size:14px; text-decoration:none; padding:8px; border-bottom:1px solid #6daeb4 }
+header a:hover { color:#b0f7e9 }
+main { height:calc(100dvh - 72px); display:grid; grid-template-columns:minmax(0,1fr) clamp(310px,25vw,410px) }
+#map { position:relative; min-height:0; background:var(--sea) }
+#stage { position:absolute; inset:0; display:flex; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin }
+#stage.large { cursor:grab }
+#stage.drag { cursor:grabbing }
+#chart { position:relative; margin:auto; overflow:hidden; flex-shrink:0; user-select:none; container-type:inline-size }
+#chart img,#lines { position:absolute; width:100%; height:100%; inset:0; pointer-events:none }
+#lines { overflow:visible }
+#lines path { fill:none; stroke:var(--hue); stroke-width:3; filter:drop-shadow(0 1px 1px white) }
+#lines path[hidden] { display:none }
+.pin { display:grid; place-items:center; color:white; font-weight:700; font-size:clamp(10px,.8cqw,20px); position:absolute;
+  width:clamp(16px,1.78cqw,44px); aspect-ratio:1; transform:translate(-50%,-50%); background:var(--hue);
+  border:clamp(1.5px,.127cqw,3px) solid #fffef5; border-radius:50%; line-height:1 }
+@container (max-width:455px) {
+  .pin { width:14px; font-size:9px; border-width:1px }
+}
+.pin.active,.pin:hover,.pin:focus-visible { z-index:2; color:white; transform:translate(-50%,-50%) scale(1.42); box-shadow:0 0 0 3px #0a2b3dc9 }
+#locator { position:absolute; top:14px; left:14px; padding:8px 13px; border-radius:8px; color:white; background:#0a2b3ded; pointer-events:none }
+#locator:empty { display:none }
+.zoom { position:absolute; right:16px; top:16px; display:flex; background:var(--paper); border-radius:12px; box-shadow:0 3px 14px #14344624 }
+.zoom button { font-size:23px; width:40px; height:40px; line-height:1 }
+.zoom button:disabled { opacity:.36; cursor:default }
+.zoom button:nth-child(2) { border-inline:1px solid var(--rule); font:600 13px "Segoe UI",sans-serif; width:54px }
+aside { padding:18px 0 0; background:var(--paper); min-height:0; display:flex; flex-direction:column; box-shadow:-4px 0 18px #2c677312; z-index:1 }
+aside p { font-size:13px; color:#506570; margin:5px 20px 14px }
+aside h2 { font-size:19px; margin:0 20px }
+#search { display:block; width:calc(100% - 40px); margin:0 20px 14px; background:white; border:1px solid #bccbc5; border-radius:7px; padding:9px 10px }
+#list { overflow:auto; min-height:0; scrollbar-color:#92b3af transparent; scrollbar-width:thin; padding:0 0 24px }
+h3 { margin:0; font-size:14px; padding:9px 20px; color:var(--hue); background:#e9efea; border-block:1px solid var(--rule) }
+.place { display:flex; align-items:center; width:100%; gap:10px; padding:8px 20px; text-align:left; font-size:14px; font-weight:600 }
+.place:hover,.place.active { background:#dcece6 }
+.place:focus-visible { outline-offset:-3px }
+.place b { background:var(--hue); color:white; border-radius:50%; font-size:11px; width:23px; height:23px; display:grid; place-items:center }
+.place span { margin-left:auto; color:#536b74; font-size:12px; font-weight:400; font-variant-numeric:tabular-nums }
+dialog { width:100%; height:100%; max-height:none; max-width:none; padding:0; border:0; background:#071e2b; color:#fcfaf1; overflow:auto }
+dialog[open] { display:grid; grid-template-rows:auto minmax(0,1fr) auto }
+dialog::backdrop { background:#071e2b }
+#caption,.controls { display:flex; align-items:center; padding:15px clamp(14px,3vw,60px); gap:18px }
+#caption h2 { font-size:clamp(17px,2.2vw,27px); line-height:1.2; margin:0 }
+#caption small { color:#a0dbd9; font-size:13px }
+#photo { display:block; min-height:0 }
+#photo img { width:100%; height:100%; object-fit:contain; display:block }
+#close,.controls button { border:1px solid #547580; border-radius:10px; font-size:14px; padding:10px 15px; min-height:42px }
+#close { margin-left:auto; white-space:nowrap }
+dialog button:hover { background:#254958 }
+.controls { justify-content:center }
+.controls div { display:flex; gap:10px; align-items:center; min-width:185px; justify-content:space-between }
+.controls span { font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap }
+#alt { color:#b4eee3; max-width:42vw }
+#meta { flex:1; color:#bed1d9; font-variant-numeric:tabular-nums }
+#prev,#next { font-size:21px; line-height:1 }
+@media(max-width:850px) {
+  header { gap:10px; height:62px; padding:0 14px } header svg { width:37px }
+  header h1 { font-size:21px } header a { font-size:12px; padding-inline:0 } header small { font-size:10px }
+  main { grid-template-columns:1fr; grid-template-rows:min(68vw,47dvh) minmax(200px,1fr); height:calc(100dvh - 62px) }
+  aside { padding-top:12px } aside p { margin-block:3px 9px } #search { margin-bottom:9px }
+  .zoom { right:6px; top:6px } .zoom button { width:33px; height:32px }
+  #locator { top:6px; left:6px; font-size:12px; padding:6px 8px; max-width:54% }
+  #caption,.controls { padding:10px; gap:10px; flex-wrap:wrap } #meta { flex:1 0 100%; text-align:center; font-size:13px }
+  #caption>div { max-width:65% } #caption small { font-size:12px } #alt { max-width:100% }
+  #close,.controls button { padding:7px 10px }
+}
+</style>
+</head>
+<body>
+<header>
+  <svg viewBox="0 0 52 46" fill="none" aria-hidden="true">
+    <path d="M7 25a19 19 0 0 1 38 0" fill="#ffb766"/>
+    <path d="M2 25h48M3 32h14l7-3 9 4 7-2 9 1M9 39h9l7-2 9 3 8-2" stroke="#90e1de" stroke-width="3" stroke-linecap="round"/>
+  </svg>
+  <div><h1>Лума-Бэй</h1><small>Атлас острова · 15,17 км²</small></div>
+  <a href="map.png" target="_blank" rel="noopener">Схема для печати ↗</a>
+</header>
+<main>
+  <div id="map">
+    <div id="stage" tabindex="0" aria-label="Карта острова">
+      <div id="chart"><img src="island.webp" alt="Районы Лума-Бэй, линия монорельса и автобусные маршруты" draggable="false"><svg viewBox="0 0 2276 1872" id="lines" aria-hidden="true"></svg></div>
+    </div>
+    <div id="locator"></div>
+    <div class="zoom">
+      <button id="out" aria-label="Отдалить">−</button>
+      <button id="fit" title="Показать весь остров">100%</button>
+      <button id="in" aria-label="Приблизить">+</button>
+    </div>
+  </div>
+  <aside>
+    <h2>42 места на карте</h2>
+    <p>Выберите номер, чтобы открыть кадр из Godot. В редакторе этот же путь можно пройти клавишами PgUp и PgDn.</p>
+    <input id="search" type="search" placeholder="Найти район или место" aria-label="Найти район или место">
+    <div id="list"><noscript><a href="map.png">Открыть карту целиком</a></noscript></div>
+    <p id="empty" hidden>По этому запросу мест не нашлось.</p>
+  </aside>
+</main>
+<dialog id="viewer" aria-labelledby="name">
+  <div id="caption"><div><small id="district"></small><h2 id="name"></h2></div><button id="close" autofocus>К карте ×</button></div>
+  <a id="photo" target="_blank" rel="noopener" title="Открыть в полном размере"><img id="image" alt=""></a>
+  <div class="controls">
+    <small id="meta"></small>
+    <button id="alt" hidden></button>
+    <div><button id="prev" aria-label="Предыдущий кадр">←</button><span id="counter"></span><button id="next" aria-label="Следующий кадр">→</button></div>
+  </div>
+</dialog>
+<script>
+"use strict";
+// Each row contains an image stem, a saved viewpoint, its pin on the chart,
+// the camera X and Z in metres, and the time selected for this photograph.
+const groups = [
+  ["Сентро","#b65131",[
+    ["centro","Сентро с юга",1338.68,996.44,306,117,"17:36"],
+    ["plaza","Площадь Солнца",1230.42,802.46,216,-110,"17:36"],
+    ["station","Станция Centro",1307.4,835.6,257,-100,"17:38"],
+    ["mercado_roof","Рынок Alameda",1139.56,930.93,166,-36,"17:33"],
+    ["alameda_in","Под сводом рынка",1160.76,862.6,154,-61,"17:14"],
+    ["rosal_in","Пекарня Rosal",1218.88,1003.98,220,24,"17:16"],
+    ["lirio_top","Терраса Lirio",1288.39,993.74,264,33,"17:32"],
+    ["boulevard","Улица витрин",1298.25,918.5,218,-6,"17:25"]
+  ]],
+  ["Мареа и западный берег","#176557",[
+    ["m3-mercado","Станция Mercado",760.87,882.63,-921,2,"17:15"],
+    ["s3_flora","Цветы Лас-Пальмас",775.84,1068.46,-877,247,"17:30"],
+    ["marea","Кварталы Мареа",416.42,1070.82,-1656,316,"09:53"],
+    ["m1_Book_arcade","Книжный пассаж",619.91,952.67,-1433,147,"19:30"],
+    ["brisa_sur_air","Бриса-Сур",454,969.94,-1611,183,"16:50"],
+    ["brisa_surf","Плайя-Арена",127.24,888.26,-2393,-77,"16:35"],
+    ["brisa_faro_air","Пасео-дель-Фаро",54.21,662.84,-2603,-556,"17:04"],
+    ["brisa_solana_evening","Солана",63.83,1272.99,-2583,775,"17:43"]
+  ]],
+  ["Аэродром и бухта","#305997",[
+    ["airport_atc_rail","Сад под эстакадой",384.7,1446.2,-1793,1145,"16:57"],
+    ["airport_cape","Мыс Корморан",224.39,1755.92,-2115,1937,"17:26"],
+    ["airport_line","Полоса 09/27",243.05,1651.92,-2082,1780,"18:30"],
+    ["airport_atc","Башня Cabrillo",768.53,1596.19,-1042,1600,"17:24"],
+    ["airport_hall","Терминал",586.89,1532.65,-1319,1552,"18:38"],
+    ["airport_atc_cafe","Двор у фонтана",1035.34,1538.06,-390,1476,"18:06"],
+    ["caleta_return","Причал Калеты",1128.48,1227.12,-122,626,"09:50"],
+    ["pelican_mast","Пеликан-Ки",1239.79,1327.68,219,862,"17:36"]
+  ]],
+  ["Доки и мастерские","#894063",[
+    ["port_train","Станция Puerto Luma",1598.82,1427.25,944,1189,"16:54"],
+    ["dockwalk","Верфь Pelago",1520.38,1567.66,950,1659,"16:25"],
+    ["port_lines","Грузовые молы",1523.06,1793.85,790,2089,"17:36"],
+    ["port_stack_marlin","Контейнерный двор",1428.22,1733.94,778,2024,"09:40"],
+    ["rivet_alondra","Ангар Alondra",1644.78,1069.55,1055,381,"17:27"],
+    ["tow_inside","Ремонтный бокс",1543.34,1114.89,1027,386,"17:19"]
+  ]],
+  ["Коса Соль","#0b7281",[
+    ["sol_ridge","Коса Соль",2144.17,530.3,2312,-893,"16:06"],
+    ["sol_sails","Восточная марина",1826.78,1390.82,1710,1072,"14:39"],
+    ["sol_club_veranda","Прокат Arena",2178.71,1227.35,2379,687,"18:10"],
+    ["sol_dunes","Пасео-дель-Мар",2223.07,1025.37,2449,262,"13:00"],
+    ["lantern5","Мыс Фароль",2010.68,1606.65,1934,1661,"17:47"]
+  ]],
+  ["Северный хребет","#5a5088",[
+    ["north_market","Северный рынок",831.16,683.09,-729,-464,"16:20"],
+    ["north_patios","Сады и бульвары",979.31,774.86,-492,-324,"16:40"],
+    ["hill_terraces","Лас-Террасас",507.28,510.7,-1480,-950,"16:56"],
+    ["ridge4","Панорама хребта",492.51,93.32,-1535,-1934,"17:26"],
+    ["garza2","Мыс Гарса",1420.18,346,527,-1343,"17:10"],
+    ["gate2","Каса-де-ла-Гарса",1358.77,346.36,555,-1306,"17:23"],
+    ["north_rear","Развязка Сентро",1311.81,582.82,258,-870,"17:35"]
+  ]]
+]
+const more = {
+  centro:["hero_night","Вечерняя панорама","19:35"],
+  station:["rail_west","Вид на станцию с запада","17:41"],
+  alameda_in:["alameda_night","Рынок вечером","19:15"],
+  rosal_in:["rosal_night","Вход со стороны улицы","19:12"],
+  lirio_top:["lirio_table","В мастерской","17:57"],
+  airport_atc:["airport_atc_cab","Диспетчерская","18:44"],
+  sol_club_veranda:["sol_club_evening","Прокат после заката","19:13"],
+  north_rear:["island_air","Весь остров","17:00"]
+}
+const el = id => document.getElementById(id)
+const entries = [], stage = el("stage"), chart = el("chart"), view = el("viewer")
+let current = 0, magnification = 1, active, extra = false
+function highlight(row) {
+  if (active) for (const button of active.buttons) button.classList.remove("active")
+  active = row
+  if (row) for (const button of row.buttons) button.classList.add("active")
+  el("locator").textContent = row ? row.number + "  ·  " + row.title : ""
+}
+for (const [group, hue, rows] of groups) {
+  const section = document.createElement("section")
+  section.style.setProperty("--hue",hue)
+  const heading = document.createElement("h3")
+  heading.textContent = group
+  section.append(heading)
+  el("list").append(section)
+  for (const [file,title,x,y,east,south,time] of rows) {
+    const number = entries.length + 1
+    const pin = document.createElement("button"), item = document.createElement("button")
+    const leader = document.createElementNS("http://www.w3.org/2000/svg","path")
+    leader.style.setProperty("--hue",hue)
+    el("lines").append(leader)
+    const row = {number, group, title, time, file, east, south, x, y, leader, buttons:[pin,item]}
+    entries.push(row)
+    pin.className = "pin"
+    pin.style.setProperty("--hue",hue)
+    pin.textContent = number
+    pin.setAttribute("aria-label",number + ". " + title)
+    item.className = "place"
+    const badge = document.createElement("b"), stamp = document.createElement("span")
+    badge.textContent = number
+    stamp.textContent = time
+    item.append(badge,title,stamp)
+    chart.append(pin)
+    section.append(item)
+    for (const button of row.buttons) {
+      button.onclick = () => show(number - 1)
+      button.onmouseenter = button.onfocus = () => highlight(row)
+      button.onmouseleave = button.onblur = () => highlight(null)
+    }
+  }
+}
+function filter() {
+  const query = el("search").value.trim().toLowerCase().replaceAll("ё","е")
+  for (const row of entries) {
+    const hit = (row.group+" "+row.title).toLowerCase().replaceAll("ё","е").includes(query) || String(row.number)===query
+    row.leader.toggleAttribute("hidden",!hit)
+    for (const button of row.buttons) button.hidden = !hit
+  }
+  for (const group of el("list").querySelectorAll("section")) group.hidden = !group.querySelector("button:not([hidden])")
+  el("empty").hidden = entries.some(row=>!row.buttons[0].hidden)
+}
+el("search").oninput = filter
+function show(index, alternate=false) {
+  current = (index + entries.length) % entries.length
+  const row = entries[current], second = more[row.file]
+  extra = alternate && !!second
+  const src = (extra ? second[0] : row.file) + ".jpg"
+  el("name").textContent = extra ? second[1] : row.title
+  el("district").textContent = row.group + "   ·   " + (extra ? second[2] : row.time)
+  el("meta").textContent = extra ? row.title : "X  " + row.east + "     ·     Z  " + row.south + " м"
+  el("alt").hidden = !second
+  el("alt").textContent = extra ? "Основной вид" : second?.[1] || ""
+  el("counter").textContent = row.number + " / " + entries.length
+  el("photo").href = el("image").src = src
+  el("image").alt = el("name").textContent
+  if (!view.open) view.showModal()
+  history.replaceState(null,"","#"+row.number)
+}
+el("alt").onclick = () => show(current,!extra)
+el("prev").onclick = () => show(current-1)
+el("next").onclick = () => show(current+1)
+el("close").onclick = () => view.close()
+view.onclose = () => {
+  history.replaceState(null,"",location.href.split("#")[0])
+  if (entries[current].buttons[1].hidden) { el("search").value = ""; filter() }
+  const item = entries[current].buttons[1]
+  item.scrollIntoView({block:"nearest"})
+  item.focus({preventScroll:true})
+}
+view.addEventListener("keydown",event=>{
+  if (["ArrowRight","PageDown","ArrowLeft","PageUp"].includes(event.key)) {
+    event.preventDefault()
+    show(current + (["ArrowRight","PageDown"].includes(event.key) ? 1 : -1))
+  }
+})
+// Spread the short walks around Centro and the villa at phone scale.
+const compact = {1:[1430,990],2:[1224,734],3:[1360,790],4:[1048,945],5:[1100,812],
+  6:[1156,1054],7:[1294,1035],8:[1252,900],40:[1458,346],41:[1320,346],29:[1652,1054],30:[1528,1132]}
+function placePins(width) {
+  const scale = Math.max(0,Math.min(1,(830-width)/490))
+  for (const row of entries) {
+    const [u,v] = compact[row.number] || [row.x,row.y]
+    const x = row.x+(u-row.x)*scale, y = row.y+(v-row.y)*scale
+    const pin = row.buttons[0]
+    pin.style.left = x/22.76+"%"
+    pin.style.top = y/18.72+"%"
+    const originX = 1157+row.east*.414, originY = 928+row.south*.414
+    row.leader.setAttribute("d","M"+originX+" "+originY+"L"+x+" "+y)
+  }
+}
+function resize(level=magnification) {
+  const x = (stage.scrollLeft+stage.clientWidth/2)/stage.scrollWidth
+  const y = (stage.scrollTop+stage.clientHeight/2)/stage.scrollHeight
+  magnification = Math.max(1,Math.min(4,level))
+  const width = Math.min(stage.clientWidth,stage.clientHeight*2276/1872)*magnification
+  chart.style.width = width + "px"
+  chart.style.height = width * 1872/2276 + "px"
+  placePins(width)
+  stage.classList.toggle("large",magnification > 1)
+  el("fit").textContent = Math.round(magnification*100)+"%"
+  el("in").disabled = magnification >= 4
+  el("out").disabled = magnification <= 1
+  stage.scrollLeft = x*stage.scrollWidth - stage.clientWidth/2
+  stage.scrollTop = y*stage.scrollHeight - stage.clientHeight/2
+}
+el("fit").onclick = () => resize(1)
+el("in").onclick = () => resize(magnification*1.5)
+el("out").onclick = () => resize(magnification/1.5)
+let drag
+stage.onpointerdown = event=>{
+  if (magnification<=1 || event.target.closest("button") || event.pointerType!=="mouse" || event.button!==0) return
+  stage.setPointerCapture(event.pointerId)
+  stage.classList.add("drag")
+  drag = [event.clientX+stage.scrollLeft,event.clientY+stage.scrollTop]
+}
+stage.onpointermove = event=>{
+  if (drag) stage.scrollTo(drag[0]-event.clientX,drag[1]-event.clientY)
+}
+stage.onlostpointercapture = () => { drag=null; stage.classList.remove("drag") }
+window.addEventListener("resize",()=>resize())
+resize()
+const start = Number(location.hash.slice(1))
+if (Number.isInteger(start) && start>0 && start<=entries.length) show(start-1)
+</script>
+</body>
+</html>
