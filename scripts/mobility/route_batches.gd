@@ -9,6 +9,7 @@ const Grid := preload("res://scripts/mobility/motion_step.gd").Grid
 const MIN_ROUTES := 192
 const WORKERS := 4
 const BATCHES := WORKERS * 4
+const REFINE_AT := 128
 const MARGIN := 4.0
 const REFIT := MARGIN - .1
 
@@ -29,6 +30,7 @@ var main_routes := PackedInt32Array()
 var _owners: Array[Actor] = []
 var _origins := PackedVector3Array()
 var _roots := PackedInt32Array()
+var _part := PackedInt32Array()
 var _slots := PackedInt32Array()
 var _local := PackedByteArray()
 var _batches: Array[Batch] = []
@@ -120,6 +122,54 @@ func _rebuild(routes: Array[Actor]) -> void:
 		sizes[slot] += counts[root]
 
 
+func _find(i: int) -> int:
+	while _part[i] != i:
+		_part[i] = _part[_part[i]]
+		i = _part[i]
+	return i
+
+
+func _refine(grid: Grid, routes: Array[Actor], items: PackedInt32Array) -> int:
+	# A broad component can encompass an entire neighbourhood. Among
+	# actors due this tick, link only those whose actual grid cells are
+	# queried. Two readers of a deferred car also have to share one
+	# worker, since even a deferred car can build its lane forecast.
+	var cells: Dictionary[Vector2i, int] = {}
+	_part.resize(routes.size())
+	for i in items:
+		_part[i] = i
+		var actor := routes[i]
+		var extent := Vector3.ONE * Grid.reach(actor, true)
+		var lo := Grid.cell(actor.at - extent)
+		var hi := Grid.cell(actor.at + extent)
+		for x in range(lo.x, hi.x + 1):
+			for z in range(lo.y, hi.y + 1):
+				var key := Vector2i(x, z)
+				if not grid.cells.has(key):
+					continue
+				var other: int = cells.get(key, -1)
+				if other < 0:
+					cells[key] = i
+				elif _part[i] != _part[other]:
+					_part[_find(i)] = _find(other)
+	_local.fill(0)
+	for i in items:
+		_part[i] = _find(i)
+		var actor := routes[i]
+		if actor.physical or (actor.finished and actor.mode != "walk" and actor.dwell <= 0.0):
+			_local[_part[i]] = 1
+	var offset := 0
+	for i in items:
+		var root := _part[i]
+		if _local[root]:
+			main_routes[offset] = i
+			offset += 1
+		else:
+			_batches[root % BATCHES].routes.append(routes[i])
+	main_routes.resize(offset)
+	return items.size() - offset
+
+
 func run(grid: Grid, routes: Array[Actor], delta: float, msec: int,
 		steps := PackedFloat64Array(), overlap := false, due := PackedInt32Array()) -> bool:
 	if not _valid(routes):
@@ -169,6 +219,9 @@ func run(grid: Grid, routes: Array[Actor], delta: float, msec: int,
 		else:
 			_batches[_slots[root]].routes.append(actor)
 			count += 1
+	# Admissions can change cell membership. Only refine a fixed grid.
+	if overlap and main_routes.size() >= REFINE_AT:
+		count += _refine(grid, routes, main_routes.duplicate())
 	if count < MIN_ROUTES / 2:
 		return false
 	for batch in _batches:

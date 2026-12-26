@@ -96,6 +96,7 @@ func _run() -> void:
 	await _stationary_queue()
 	_catch_up_routes()
 	_contact_batches()
+	_shared_readers()
 	_index_order()
 	_distance_schedule()
 	_distant_signals()
@@ -629,6 +630,48 @@ func _catch_up_routes() -> void:
 	_check(not live._batches, "Release old groups when replacing a plan")
 	serial.free()
 	live.free()
+
+
+func _shared_readers() -> void:
+	if OS.get_processor_count() < 4 or OS.has_feature("web"):
+		return
+	var routes: Array[Actor] = []
+	var grid := Motion.MotionStep.Grid.new()
+	var groups := Motion.RouteBatches.new()
+	var steps := PackedFloat64Array()
+	var due := PackedInt32Array()
+	# The padded bounds connect the whole road. Cars 0 and 1 query
+	# one common cell holding a car that does not move on this tick.
+	var deferred := Motion.RouteBatches.MIN_ROUTES - 1
+	for i in deferred + 1:
+		var actor := Actor.new()
+		actor.mode = "car"
+		actor.number = i
+		actor.at.x = 45.0 if i == deferred else 3.0 + i * 60.0
+		if i < 2:
+			actor.at.x = 29.0 if i == 0 else 61.0
+		actor.active = true
+		actor.physical = i == 0
+		actor.dwell = 1.0
+		grid.insert(actor)
+		routes.append(actor)
+		steps.append(0.0 if i == deferred else DT)
+		if i != deferred:
+			due.append(i)
+	var parallel := groups.run(grid, routes, DT, 0, steps, true, due)
+	groups.finish()
+	_check(parallel and groups.main_routes == PackedInt32Array([0, 1]),
+			"Keep both readers of a deferred forecast together while disjoint cars advance")
+	_check(routes[0].dwell == 1.0 and routes[1].dwell == 1.0 and routes[-1].dwell == 1.0
+			and routes[2].dwell == 1.0 - DT, "Advance each independent route exactly once")
+	# The same overlap in empty space imposes no ordering constraint.
+	grid.cells.erase(Motion.MotionStep.Grid.cell(routes[-1].at))
+	routes[-1].at.x = -150.0
+	grid.insert(routes[-1])
+	parallel = groups.run(grid, routes, DT, 17, steps, true, due)
+	groups.finish()
+	_check(parallel and groups.main_routes == PackedInt32Array([0]) and routes[1].dwell == 1.0 - DT,
+			"Do not serialize readers that share only an empty cell")
 
 
 func _contact_batches() -> void:
