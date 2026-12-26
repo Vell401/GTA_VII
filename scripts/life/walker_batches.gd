@@ -11,6 +11,7 @@ const CONTACT := preload("res://scripts/life/shoe_contact.gdshader")
 const POSE_CAPACITY := 96
 const JOINTS := 14
 const FACE := JOINTS * 2
+const EXPRESSION := FACE + 1
 const COLORS := 32
 # Ordered like BODIES in make_walker_models.py. The last three are the
 # player's wardrobe and share a single haircut, independent of the crowd.
@@ -56,6 +57,13 @@ class Appearance:
 	var brow := 0.0
 	var smile := 0.0
 	var jaw := 0.0
+	# Signed controls. Keep the two lip corners independent of lip seal
+	# and the inner brow independent of the lower lid.
+	var corner := 0.0
+	var purse := 0.0
+	var inner_brow := 0.0
+	var squint := 0.0
+	var hair_lag := Vector2.ZERO
 
 	static func eyelids(t: float) -> float:
 		# A fast downstroke, a short hold and a slower release.
@@ -70,16 +78,27 @@ class Appearance:
 		blink = maxf(eyelids(cycle-.98), maxf(eyelids(cycle-5.31), eyelids(cycle-8.64)))
 		if sin(seed) < -.38:
 			blink = maxf(blink, eyelids(cycle-8.96))
-		var beat := t * (.69 + .08 * sin(seed))
+		# Uneven fixations and a small correcting saccade. The first
+		# movement overshoots, then the eye rests between targets.
+		var beat := t * (.63 + .08 * sin(seed)) + .081 * sin(.93*t)
 		var fixation := floorf(beat)
-		var jump := smoothstep(0., .065, beat-fixation)
+		var elapsed := beat - fixation
+		var jump := 1.073*smoothstep(0., .039, elapsed) - .073*smoothstep(.04, .084, elapsed)
 		var scan := lerpf(sin(fixation*3.89), sin((fixation+1.)*3.89), jump)
-		eyes = Vector2((.145-.08*pace)*scan, -.036*pace + .043*cos(t*1.72))
+		var elevation := lerpf(cos(fixation*1.77), cos((fixation+1.)*1.77), jump)
+		eyes = Vector2((.153-.08*pace)*scan, -.04*pace + .071*elevation + .009*cos(t*1.72))
 		if idle and activity == 5:
 			eyes.y -= .16
-		smile = (.10 + .13 * sin(.92*t) + .09*scan) * (1.-strain)
-		brow = .14*scan - .43*strain
-		jaw = strain * (.31 + .15*cos(t*6.4))
+		var ease := 1.-strain
+		var thought := smoothstep(.46, .97, sin(.91*t+.62*elevation))
+		var inhale := lerpf(cos(t * 1.84), cos(t * 6.14), strain)
+		smile = (.06 + .20*thought + .049*elevation) * ease
+		brow = .135*elevation + .082*thought - .39*strain
+		jaw = strain * (.335 + .16*inhale)
+		corner = (.18*sin(seed+.43) + .18*thought) * ease
+		purse = -.18*maxf(0.,-inhale)*ease + .36*strain
+		inner_brow = (.14*scan-.065*thought)*ease + .32*strain
+		squint = .092*thought + .075*pace + .42*strain
 
 	func wear(style: int) -> void:
 		look = style
@@ -175,7 +194,7 @@ func setup(parent: Node3D, people: Array, fixed_bounds := AABB(), max_poses := P
 	# Pose rows are uploaded every tick. A single speaker needs one row,
 	# as does the player, who wears only one of the three outfits at a time.
 	var capacity := clampi(people.size(), 1, max_poses)
-	_poses = Image.create_empty(FACE + 1, capacity, false, Image.FORMAT_RGBAF)
+	_poses = Image.create_empty(EXPRESSION + 1, capacity, false, Image.FORMAT_RGBAF)
 	_pose_texture = ImageTexture.create_from_image(_poses)
 	var dyes := Image.create_empty(COLORS, maxi(1, people.size()), false, Image.FORMAT_RGBA8)
 	var looks := PackedInt32Array()
@@ -234,6 +253,7 @@ func _batch(parent: Node3D, asset: MeshInstance3D, users: int, far: bool, shader
 	if shader == CLOTHING:
 		material.set_shader_parameter("club_prints", PRINTS)
 		material.set_shader_parameter("portrait_detail", FEATURES)
+		material.set_shader_parameter("face_fibres", STRANDS)
 	var title := "Far" + String(asset.name) if far and not String(asset.name).begins_with("Far") else String(asset.name)
 	return _add_batch(parent, title, asset.mesh, material, users if far else mini(POSE_CAPACITY, users), true)
 
@@ -371,11 +391,16 @@ func draw(person: Appearance, at: Transform3D, phase: float, gait: float, close:
 	var data := person.instance_data(near_count, phase, gait)
 	if person.close_up:
 		# Only distant geometry uses custom.zw for the stride. Use those
-		# lanes for eyelids and brows, plus one texel in the same upload.
+		# lanes for blink and brow lift. Both expression texels share the pose upload.
 		data.b = person.blink
 		data.a = person.brow
 		_poses.set_pixel(FACE, near_count, Color(person.eyes.x, person.eyes.y, person.smile, person.jaw))
+		_poses.set_pixel(EXPRESSION, near_count, Color(person.corner, person.purse, person.inner_brow, person.squint))
 		_close_body[person.look].put(at, data)
+		# Hair has its own existing draw. Two unused lanes carry local
+		# movement of the free ends without another bone or texture.
+		data.b = person.hair_lag.x
+		data.a = person.hair_lag.y
 		_close_hair[person.haircut].put(at, data)
 	else:
 		_mid_body[person.look].put(at, data)

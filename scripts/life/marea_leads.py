@@ -189,7 +189,104 @@ def _hand(mesh, role, side, detail):
     cap(len(mesh.pos)-n,n)
 
 
-def _arm(mesh, role, side, detail):
+def _armholes(mesh, points, heights, slot, bones, shade, detail, wrap=False, underarm=1.190):
+    """Cut two symmetric openings in a sampled yoke. The returned loops
+    run from the armpit over the front of the shoulder towards the back.
+    All retained vertices keep the smooth normals of the uncut garment.
+    """
+    points = np.asarray(points)
+    rows,cols,_ = points.shape
+    width = cols if wrap else cols-1
+    start = len(mesh.pos)
+    offset = len(mesh.index)
+    if not detail:
+        mesh.patch(points,slot,bones,shade,wrap)
+        return {}
+    low = int(np.argmin(np.abs(np.array(heights)-underarm)))
+    # Stop on the outer deltoid, before the yoke turns in towards the neck.
+    high = int(np.argmin(np.abs(np.array(heights)-1.373)))
+    # Keep a generous margin between the armhole and the placket, even
+    # where the front opening widens towards the collar.
+    half = 2 if detail==2 or width>=22 else 1
+    mid = int(np.argmax(points[(low+high)//2,:,0]))
+    keep = np.ones((rows-1,width),dtype=bool)
+    loops = {}
+    for side in (-1,1):
+        j = mid if side>0 else width-mid
+        left,right = j-half,j+half
+        keep[low:high,left:right] = False
+        outline = [(low,k) for k in range(j, left, -1)]
+        outline += [(i,left) for i in range(low,high)]
+        outline += [(high,k) for k in range(left,right)]
+        outline += [(i,right) for i in range(high,low,-1)]
+        outline += [(low,k) for k in range(right,j,-1)]
+        if side<0:
+            outline = [outline[0]]+outline[:0:-1]
+        # Round the four corners without altering the neighbouring seams.
+        original = np.array([points[i,k] for i,k in outline])
+        rise = np.ptp(original[:,1])
+        center = (original.max(axis=0)+original.min(axis=0))*.5
+        depth = np.ptp(original[:,2])*.5
+        for a,(i,k) in enumerate(outline):
+            if i in (low,high) and k in (left,right):
+                points[i,k] = .52*original[a]+.24*(original[a-1]+original[(a+1)%len(outline)])
+            angle = tau*a/len(outline)-pi/2
+            points[i,k,1] += .55*(center[1]+.5*rise*sin(angle)-points[i,k,1])
+            points[i,k,2] += .43*(center[2]-depth*cos(angle)-points[i,k,2])
+        loops[side] = [i*cols+k for i,k in outline]
+    mesh.patch(points,slot,bones,shade,wrap)
+    cells = np.asarray(mesh.index[offset:]).reshape(rows-1,width,6)
+    used, remap = np.unique(cells[keep].ravel()-start,return_inverse=True)
+    mesh.index[offset:] = (start+remap.ravel()).tolist()
+    for data in (mesh.pos,mesh.normal,mesh.uv,mesh.rig):
+        data[start:] = [data[start+i] for i in used]
+    return {s:start+np.searchsorted(used,loop) for s,loop in loops.items()}
+
+
+def _set_in_sleeve(mesh, side, fabric, hole, slot, bones, detail, fullness=1):
+    """Fit the sleeve cap to the shoulder. The inner arm has a shorter
+    path than the deltoid and the skin weights follow each path separately.
+    """
+    n = len(hole)
+    top = np.asarray([mesh.pos[i] for i in hole])
+    cuff = np.asarray(fabric[-1])
+    a = np.linspace(-pi/2,1.5*pi,n,endpoint=False)
+    outward = np.maximum(0,np.sin(a))
+    inner = np.maximum(0,-np.sin(a))
+    bow = np.stack([side*fullness*(.009+.016*outward-.010*inner),
+                    .030*outward**1.5,
+                    -.018*fullness*np.cos(a)],axis=1)
+    levels = (.23,.47,.70,.87,.966,1.) if detail==2 else (.36,.72,1.)
+    for t in levels:
+        cap = (1-t)*cuff+t*top+sin(pi*t)*bow
+        if t<1:
+            # Cloth pulled towards the front of the armpit forms one long
+            # diagonal ridge. A shallow recess marks the stitched armhole.
+            tuck = .005*np.sin(10*t+2.6*np.sin(a))*np.cos(a)**2*sin(pi*t)
+            cap[:,0] += side*tuck*np.sin(a)
+            cap[:,2] -= tuck*np.cos(a)
+        fabric.append(cap)
+    start = len(mesh.pos)
+    mesh.patch(fabric,slot,bones,lambda i,p:.96-.10*max(0,cos(p[1]*68+3*p[2]))**4,True,side<0)
+    # At the material split duplicate positions but use exactly the weights
+    # of the torso. It stays closed even at the crest of a greeting wave.
+    for r,t in enumerate(levels):
+        for j,index in enumerate(hole):
+            k = start+(len(fabric)-len(levels)+r)*n+j
+            if t==1:
+                mesh.rig[k] = mesh.rig[index]
+                seam = m.norm(mesh.normal[k]+mesh.normal[index])
+                mesh.normal[k] = m.norm(mesh.normal[k]+seam)
+                mesh.normal[index] = m.norm(mesh.normal[index]+seam)
+                mesh.uv[k] = (mesh.uv[k][0],.78)
+            else:
+                weight = m.smooth(.23,1,t)
+                mesh.rig[k] = (((3 if side<0 else 5)+.12+.46*weight)/16,(m.CHEST+.5)/16)
+                if t>.95:
+                    mesh.uv[k] = (mesh.uv[k][0],.62)
+
+
+def _arm(mesh, role, side, detail, hole=None):
     bone = lambda p: m.arm_skin(side,p[1])
     short = role in ("shore","niko")
     lea = role == "lea"
@@ -198,11 +295,11 @@ def _arm(mesh, role, side, detail):
                (.926,.282,-.019,.030,.031),(.973,.276,-.009,.036,.034),
                (1.028,.271,.002,.046,.042),(1.064,.264,.006,.049,.045),
                (1.092,.259,.010,.046,.046),(1.119,.254,.012,.042,.044),
-               (1.15,.250,.008,.045,.047),(1.214,.239,.002,.053,.056),
-               (1.264,.226,0,.056,.055)]
+               (1.15,.250,.008,.045,.047),(1.179,.245,.005,.046,.048)]
         # Stop just inside the rolled lining.
-        arm = arm[:5 if lea else 10]
-        gain = .86 if lea else 1
+        if lea:
+            arm = arm[:5]
+        gain = .84 if lea else 1.035 if role=="niko" else .97
         mesh.profile([(y,side*x,z,w*gain,d*gain) for y,x,z,w,d in arm],
                      m.SKIN,bone,[6,10,16][detail],
                      lambda p,a,i: (p[0],p[1],p[2]-.004*sin(2*a)*sin(11*p[1])))
@@ -256,7 +353,8 @@ def _arm(mesh, role, side, detail):
             strength = 1-m.smooth(1.12,1.3,y)
         shoulder = m.smooth(1.1,1.33,y)
         x -= (.025 if lea else .014)*shoulder
-        w *= (1-.119*shoulder)*(.91 if lea else 1)
+        w *= (1-.119*shoulder)*(.87 if lea else .97)
+        d *= .90 if lea else .96
         # A long tension fold runs from the armpit onto the front of the
         # biceps. Its edge flattens under the weight of the hanging sleeve.
         relief += .006*sin(45*(y-1.228)+4.2*sin(a)+.38*side)*max(0,cos(a))**2*exp(-((y-1.233)/.10)**2)
@@ -273,8 +371,16 @@ def _arm(mesh, role, side, detail):
         if lea and detail:
             heights = sorted(set(heights+[1.012,1.023]))
     color = m.TRIM if role == "bay" else m.TOP
-    mesh.patch([[cloth(y,a) for a in np.linspace(0,tau,n,endpoint=False)] for y in heights],
-               color,bone,lambda i,p:.96-.11*max(0,cos(p[1]*68+3*p[2]))**4,True,side<0)
+    if hole is not None:
+        n = len(hole)
+        heights = [y for y in heights if y<=(1.156 if short else 1.145)]
+        angles = np.linspace(-pi/2,1.5*pi,n,endpoint=False)
+        fabric = [[cloth(y,a) for a in angles] for y in heights]
+        _set_in_sleeve(mesh,side,fabric,hole,color,bone,detail,.90 if lea else 1)
+    else:
+        angles = np.linspace(0,tau,n,endpoint=False)
+        mesh.patch([[cloth(y,a) for a in angles] for y in heights],
+                   color,bone,.95,True,side<0)
     if not short and not lea:
         mesh.profile([(.872,side*.286,-.026,.032,.034),(.876,side*.287,-.025,.039,.040),
                       (.883,side*.287,-.025,.042,.043),(.932,side*.283,-.020,.045,.046),
@@ -288,7 +394,6 @@ def _arm(mesh, role, side, detail):
     if short or lea:
         # Return the hem into the arm, even on the inside of a waving elbow.
         # Keep the inner ring under the skin, independent of the cloth folds.
-        angles = np.linspace(0,tau,n,endpoint=False)
         y,x,z,r = (.968,.277,-.010,.014) if lea else (1.141,.251,.009,.019)
         lining = [[(side*(x+r*sin(a)),y,z-r*cos(a)) for a in angles]]
         if short:
@@ -302,14 +407,9 @@ def _arm(mesh, role, side, detail):
         if detail == 2:
             da = tau/n
             outer = round(1.42/da)*da
-            _strip(mesh,cloth,[y for y in heights if edge<=y<=1.387],outer-.025,outer+.025,
-                   1,color,bone,side,.0012,.66)
-            if role in ("bay","lea","niko"):
-                # Set-in sleeve seam follows the cap from front to back.
-                cap_edge = [(1.254,-2*da),(1.306,-da),(1.346,0),(1.372,da)]
-                cap_edge += [(1.387,j*da) for j in range(2,n//2-1)]
-                cap_edge += [(y,pi-a) for y,a in reversed(cap_edge[:4])]
-                _seam(mesh,[cloth(y,a,.0003) for y,a in cap_edge],.0024,color,bone,.74)
+            if not short:
+                _strip(mesh,cloth,[y for y in heights if edge<=y],outer-.025,outer+.025,
+                       1,color,bone,side,.0012,.66)
         if role=="garage":
             _pocket(mesh,cloth,1.188,1.296,.71,1.96,side,m.TOP,m.TRIM,bone,detail,True,.016)
             _seam(mesh,[cloth(y,.79,.011) for y in [1.194,1.235,1.271]],.0022,m.METAL,bone)
@@ -325,7 +425,7 @@ def _shoe(mesh, role, side, detail):
     def foot(p):
         # A high boot bends with the ankle. Keep the lugged sole rigid.
         return m.skin(ankle,ankle-1,m.smooth(.103,.166,p[1]) if boot else 0)
-    n = [8,14,20][detail]
+    n = [8,12,18][detail]
     width = .91 if role == "lea" else 1.04 if boot else 1
     thickness = .043 if boot else .031 if loafer else .037
     length = .94 if role == "lea" else 1
@@ -664,6 +764,15 @@ def _underlayer(mesh, role, detail):
     opening = {"bay":1.384,"garage":1.383,"shore":1.351,"lea":1.352,"niko":1.358}[role]
     def shirt(y,a,lift=0):
         x,d,z = profile(y)
+        if lea:
+            waist = exp(-((y-1.093)/.093)**2)
+            x -= .010*waist
+            d -= .013*waist
+            z += .006*waist
+        # Tuck the side of the lining inside the open jacket.
+        relief = m.smooth(.39,1.14,abs(a))*(1-m.smooth(1.23,1.35,y))
+        x -= .018*relief
+        d -= .014*relief
         gather = exp(-((y-start-.045)/.052)**2)
         fold = .004*sin(7*a-12*y)*gather + .0025*sin(9*a+3*y)
         bust = (.013*exp(-((y-1.228)/.063)**2-((abs(a)-.45)/.42)**2)) if lea else 0
@@ -673,7 +782,7 @@ def _underlayer(mesh, role, detail):
     angles = np.linspace(-1.26,1.26,count)
     def edge(a):
         return opening+(1.406-opening)*sin(a)**2
-    rows = [start,start+.024,start+.038,start+.057,1.14,1.189,1.24,1.284,1.305]
+    rows = [start,start+.024,start+.057,1.14,1.189,1.24,1.284]
     if not detail:
         rows = [start,1.16,1.29]
     top = [[shirt(y,a) for a in angles] for y in rows]
@@ -712,21 +821,29 @@ def _underlayer(mesh, role, detail):
     def chest(base,joint,t):
         p = joint+(base-joint)*(1-t)**1.5
         p[1] = base[1]*(1-t)+joint[1]*t
+        # A shallow jugular notch separates the paired clavicles. Both
+        # disappear into the neck ring and the rolled rib without a seam.
+        x = abs(p[0])
+        ridge = exp(-((t-.35-2.8*x)/.16)**2)*m.smooth(.005,.030,x)
+        hollow = exp(-(x/.014)**2)
+        p[2] += (.003*hollow-.0048*ridge)*sin(pi*t)
+        p[1] += (.0018*ridge-.002*hollow)*sin(pi*t)
         return p
     def chest_bones(p):
         return m.skin(m.CHEST,m.HEAD,m.smooth(1.405,1.503,p[1]))
     mesh.patch([[chest(base,joint,t) for base,joint,n in columns]
-                for t in [0,.38,.76,1]],m.SKIN,chest_bones)
+                for t in ([0,.22,.39,.57,.79,1] if detail==2 else [0,.36,.78,1])],
+               m.SKIN,chest_bones,lambda i,p:1-.095*exp(-(p[0]/.017)**2-((p[1]-1.387)/.012)**2))
     for i,(_,_,normal) in enumerate(columns):
         mesh.normal[-count+i] = normal
         mesh.normal[-2*count+i] = m.norm(normal+mesh.normal[-2*count+i]*.35)
     if detail and role=="niko":
         path = [shirt(1.312+.088*(abs(a)/.89)**1.85,a,.008)
-                for a in np.linspace(-.89,.89,19)]
-        mesh.stroke(path,[.0022]*len(path),GOLD,_torso,1,6)
+                for a in np.linspace(-.89,.89,15)]
+        mesh.stroke(path,[.0022]*len(path),GOLD,_torso,1,5)
 
 
-def _turned_panel(mesh, controls, side, detail, leaf=False):
+def _turned_panel(mesh, controls, side, detail, leaf=False, cloth=m.TOP):
     """Interpolate pressed cloth between inner edge, roll and outer edge.
     The facing, piping and inset topstitch follow the same sampled surface.
     """
@@ -751,7 +868,7 @@ def _turned_panel(mesh, controls, side, detail, leaf=False):
         points[0,0] += .17*(points[1,0]-points[0,0])
         points[0,-1] += .17*(points[1,-1]-points[0,-1])
     first = len(mesh.pos)
-    mesh.patch(points,m.TOP,_torso,reverse=side<0)
+    mesh.patch(points,cloth,_torso,reverse=side<0)
     normals = np.asarray(mesh.normal[first:]).reshape(points.shape)
     # Round off the outer seam and turn the facing down towards the jacket.
     rim = [(i,0) for i in reversed(range(len(points)))]
@@ -769,8 +886,15 @@ def _turned_panel(mesh, controls, side, detail, leaf=False):
         if detail==2 and (j not in (0,-1) or i>1):
             stitches.append((inner+.0007*normal,normal))
     mesh.patch(edge if detail==2 else [[r[0],r[-1]] for r in edge],
-               m.TOP,_torso,lambda i,p: (1,.94,.75,.49)[i%4] if detail==2 else .7,
+               cloth,_torso,lambda i,p: (1,.94,.75,.49)[i%4] if detail==2 else .7,
                reverse=side<0)
+    if not leaf:
+        # A lapel lifts away from the jacket around the button and pin.
+        # Reuse the perimeter of its turned edge to close the reverse side.
+        back = points-.010*normals
+        for (i,j),section in zip(rim,edge):
+            back[i,j] = section[-1]
+        mesh.patch(back[:,::2] if detail==2 else back,cloth,_torso,.51,reverse=side>0)
     if detail==2:
         # Follow the stitch tangent through the corners of the leaf. The
         # width remains constant even as the folded cloth turns underneath.
@@ -783,13 +907,13 @@ def _turned_panel(mesh, controls, side, detail, leaf=False):
     # Close the return from the rolled front edge to the neck stand or
     # lapel lining. The turned-in section is visible in profile.
     facing = [[p,p*(.91,1,.65)-(0,.027 if leaf else .004,0)] for p in points[:,0]]
-    mesh.patch(facing,m.TOP,_torso,.56,reverse=side>0)
+    mesh.patch(facing,cloth,_torso,.56,reverse=side>0)
     if leaf:
         # The back of the roll seats in the shoulder seam and neck band.
         mesh.patch([[p,p*(.84,1,.84)-(0,.027,0)] for p in points[:,-1]],
-                   m.TOP,_torso,.63,reverse=side<0)
+                   cloth,_torso,.63,reverse=side<0)
         mesh.patch([[p,p*(.84,1,.84)-(0,.027,0)] for p in points[-1]],
-                   m.TOP,_torso,.63,reverse=side>0)
+                   cloth,_torso,.63,reverse=side>0)
     return points[len(points)//2,len(points[0])//2],normals[len(points)//2,len(points[0])//2]
 
 
@@ -798,17 +922,18 @@ def _folded_collar(mesh, side, detail, lea, surface):
     in millimetres are in the jacket frame, before applying the chest joint.
     """
     leaf = np.array([
-        [[84,1338,-133],[118,1334,-130],[151,1322,-108]],
-        [[74,1361,-115],[115,1357,-113],[156,1348,-84]],
-        [[64,1386,-91],[108,1382,-91],[153,1370,-49]],
-        [[61,1410,-69],[97,1406,-64],[136,1392,-13]],
-        [[66,1431,-47],[86,1428,-35],[110,1413,19]],
-        [[70,1447,-21],[79,1447,1],[87,1434,34]],
+        [[77,1343,-131],[108,1340,-131],[139,1326,-113]],
+        [[68,1364,-114],[103,1361,-112],[144,1353,-87]],
+        [[58,1387,-90],[96,1383,-89],[140,1372,-55]],
+        [[58,1409,-66],[88,1407,-61],[126,1392,-17]],
+        [[65,1430,-46],[80,1428,-33],[105,1415,15]],
+        [[70,1443,-22],[77,1446,-1],[86,1434,33]],
     ],dtype=float)
     if not lea:
-        leaf[:,:,0] *= 1.073
-        leaf[:,:,1] += np.linspace(6,0,len(leaf))[:,None]
-        leaf[:,:,2] -= 2
+        leaf[:,:,0] *= 1.11
+        leaf[:,:,1] += np.linspace(3,0,len(leaf))[:,None]
+        leaf[:,:,2] -= 3
+    leaf[:,:,1] += side*np.linspace(3,0,len(leaf))[:,None]
     leaf *= (side*.001,.001,.001)
     _turned_panel(mesh,leaf,side,detail,True)
     lapel = [[(1.166,.315,.003),(1.171,.347,.008),(1.174,.392,.005)],
@@ -820,7 +945,7 @@ def _folded_collar(mesh, side, detail, lea, surface):
     point,axis = _turned_panel(mesh,controls,side,detail)
     if lea and side>0:
         # A shallow black record with a warm brass centre.
-        point = point+axis*.001
+        point = point-axis*.003
         _stud(mesh,point,.018,BLACK,_torso,axis,16 if detail==2 else 10)
         _stud(mesh,point+axis*.007,.007,GOLD,_torso,axis,10 if detail==2 else 6)
         if detail==2:
@@ -838,7 +963,7 @@ def _varsity_neck(mesh):
         return np.array([(x+d)*sin(a),y,.002-(depth+d)*cos(a)])
     def ring(t,d):
         cut = .42+.21*t+.20*t**4
-        return [neck(t,a,d) for a in np.linspace(cut,tau-cut,31)]
+        return [neck(t,a,d) for a in np.linspace(cut,tau-cut,25)]
     levels = [(0,-.004),(.18,.002),(.31,.002),(.45,.002),(.61,.002),
               (.75,.002),(.93,.002),(1,-.002),(1,-.008),(.48,-.016)]
     rings = [ring(*level) for level in levels]
@@ -896,11 +1021,19 @@ def _jacket(mesh, role, detail):
         sa,ca = sin(a),cos(a)
         underarm = abs(sa)**4
         front = max(0,ca)
+        waist = exp(-((y-1.082)/.095)**2)
         if lea:
-            w -= .015
-            d += .014*front*exp(-((y-1.227)/.063)**2)
+            w -= .016+.015*waist
+            d += .008*front*exp(-((y-1.227)/.063)**2)-.009*waist
+            z += .009*waist
+        elif role=="niko":
+            w -= .010*waist+.006*exp(-((y-.933)/.11)**2)
+            d -= .009*waist
+        elif varsity:
+            w += .006*exp(-((y-1.24)/.066)**2)
+            d -= .006*exp(-((y-1.33)/.09)**2)
         shoulder = m.smooth(1.204,1.33,y)*(1-m.smooth(1.37,1.414,y))
-        w -= .013*shoulder
+        w -= (.012 if varsity else .019)*shoulder
         pinch = exp(-((y-start-.083)/.054)**2) if rib else 0
         drape = 1-m.smooth(1.066,1.318,y)
         # Tension lines radiate from the underarm. The bomber blouses above
@@ -917,7 +1050,10 @@ def _jacket(mesh, role, detail):
         elif lea:
             fold += .005*front*sin(48*y+4*sa)*exp(-((y-1.262)/.073)**2)
         sag = .006*drape*sin(4*a+10*y)+.008*pinch*cos(7*a+.5)
-        sag += shoulder*(.006-.012*underarm)
+        sag += shoulder*(.006-.019*underarm)
+        # Scapular fullness and a seam falling away from the trapezius.
+        fold += .005*max(0,-ca)*sin(2*a)**2*exp(-((y-1.303)/.062)**2)
+        sag += .008*exp(-((y-1.386)/.033)**2)*max(0,ca)
         if not rib:
             # The front of the open jackets rides up slightly over the belt.
             sag += (.045 if lea else .018)*front**2*drape
@@ -930,13 +1066,13 @@ def _jacket(mesh, role, detail):
     if not detail:
         heights = [start,.947,1.046,1.142,1.24,1.306,1.367,1.409]
     heights = sorted(set(heights+[rows[-1][0]]))
-    n = [14,26,40][detail]
+    n = [14,22,34][detail]
     def shadow(i,p):
         x,y,z = p
         return (.986-.12*m.smooth(.135,.20,abs(x))-.05*cos(21*y+x*5)**8
                 -.09*exp(-((y-start-.055)/.012)**2))
-    mesh.patch([[cloth(y,a) for a in np.linspace(gap(y),tau-gap(y),n+1)]
-                for y in heights],m.TOP,_torso,shadow)
+    shell = [[cloth(y,a) for a in np.linspace(gap(y),tau-gap(y),n+1)] for y in heights]
+    holes = _armholes(mesh,shell,heights,m.TOP,_torso,shadow,detail)
     _underlayer(mesh,role,detail)
     # A continuous collar runs behind the head. Front edges meet the plackets
     # and taper to the notch at the base of each lapel.
@@ -958,7 +1094,7 @@ def _jacket(mesh, role, detail):
             mesh.patch([[collar(y,side*cut,d),collar(y,side*cut,-.022)] for y,d in neck[:-1]],
                        m.TOP,_torso,.86,reverse=side>0)
     if not detail:
-        return
+        return holes
     band = ACCENT if rib else m.TOP
     if varsity:
         stitch = [(0,.001),(.008,.003),(.012,.003),(.021,.003),(.032,.003),(.041,.003),(.049,.003)]
@@ -971,9 +1107,20 @@ def _jacket(mesh, role, detail):
                     for y,d in [(start+.004,-.010),(start,.002),(start+.006,.004),
                                 (start+(.051 if rib else .023),.004)]],band,_torso,.9)
     if work or shirt or lea:
-        yoke = 1.321 if work else 1.34
-        path = [cloth(yoke+.021*sin(a)**2,a,.002) for a in np.linspace(1.48,tau-1.48,n//2)]
-        _seam(mesh,path,.0026,m.TRIM if work else m.TOP,_torso,.67)
+        # A pressed yoke follows one continuous row of the back panel.
+        # Run the seam into both armholes and taper its relief to zero.
+        armhole = holes[1]
+        yoke = 1.298 if work else 1.317
+        edge = min(range(len(armhole)//2+1,len(armhole)),
+                   key=lambda j: abs(mesh.pos[armhole[j]][1]-yoke))
+        segment = slice(armhole[edge],holes[-1][edge]+1)
+        path = np.asarray(mesh.pos[segment])
+        axis = np.asarray(mesh.normal[segment])
+        lift = np.full((len(path),1),.0023)
+        lift[[0,-1]] = .0003
+        mesh.patch([path+axis*.0006-(0,.002,0),path+axis*lift,
+                    path+axis*.0006+(0,.002,0)],m.TRIM if work else m.TOP,
+                   _torso,lambda i,p:(.51,.91,.68)[i//len(path)])
     for side in (-1,1):
         def surface(y,a,lift=0):
             return cloth(y,side*a,lift)
@@ -981,16 +1128,7 @@ def _jacket(mesh, role, detail):
             return surface(y,gap(y)+u,lift)
         facing = [(-.002,-.009),(-.009,.002),(.016,.006),(.121,.005),(.140,.001)]
         lapelled = lea or role=="niko"
-        if detail==2 and (lapelled or varsity):
-            # Raise the shoulder yoke from the underlying cloth. A narrow
-            # rolled ridge bridges the collar and the set-in sleeve seam.
-            levels = (1.354,1.369,1.376,1.385,1.393,1.402,1.409)
-            mesh.patch([[surface(y,1.46+u,.001)+(0,h,0) for u,h in
-                         [(-.079,-.002),(-.052,.002),(.038,.002),(.069,-.002)]]
-                        for y in levels],m.TOP,_torso,.94,reverse=side<0)
-            _seam(mesh,[surface(y,1.419,.001)+(0,.0022,0) for y in levels],
-                  .0009,m.TRIM if lapelled else m.TOP,_torso,.53)
-        placket = [y for y in heights if y<1.175 or not lapelled]
+        placket = [y for y in heights if y<1.19 or not lapelled]
         if varsity:
             placket = placket[:-2]
         mesh.patch([[front(y,u,d) for u,d in facing] for y in placket],m.TOP,
@@ -999,7 +1137,7 @@ def _jacket(mesh, role, detail):
         lining = [1.304,1.337,1.376,1.393,1.409]
         if not rib:
             lining = [start,.927,1.028,1.102,1.184,1.266]+lining
-        mesh.patch([[surface(y,a,-.009) for a in np.linspace(gap(y),1.85,5)]
+        mesh.patch([[surface(y,a,-.009) for a in np.linspace(gap(y),1.35,5)]
                     for y in lining],m.TOP,_torso,.49,reverse=side>0)
         if detail==2:
             _seam(mesh,[front(y,.107,.006) for y in placket],.0012,
@@ -1011,7 +1149,7 @@ def _jacket(mesh, role, detail):
                       else [.964,1.056,1.151,1.247,1.313]):
                 if (lea or role=="niko") and y>1.17:
                     continue
-                p = front(y,.068,.008)
+                p = front(y,.068,.006)
                 axis = (side*sin(gap(y)),0,-cos(gap(y)))
                 _stud(mesh,p,.0085 if varsity else .007,m.METAL if varsity else GOLD,
                       _torso,axis,9 if detail==2 else 6)
@@ -1066,12 +1204,13 @@ def _jacket(mesh, role, detail):
                                 (1.309,1.326,.360,.557),(1.234,1.253,.617,.695)]:
                 _strip(mesh,surface,np.linspace(y0,y1,4),a0,a1,4,m.TRIM,_torso,
                        side,.007+(y0-1.2)*.011)
+    return holes
 
 
 def body(mesh, role, detail):
     """Append one headless costume to an existing boardwalk draw surface."""
-    _jacket(mesh, role, detail)
+    holes = _jacket(mesh, role, detail)
     for side in (-1,1):
-        _arm(mesh, role, side, detail)
+        _arm(mesh, role, side, detail, holes.get(side))
         _trousers(mesh, role, side, detail)
         _shoe(mesh, role, side, detail)

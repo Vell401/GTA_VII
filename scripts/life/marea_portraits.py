@@ -63,9 +63,9 @@ def _egg(mesh, center, radii, slot, n, rows=5, shade=1):
 _STATIONS = [
     (-110, 7, 85, -57), (-107, 21, 97, -34), (-102, 32, 103, -4),
     (-95, 42, 106, 19), (-87, 51, 107, 34), (-80, 57, 109, 46),
-    (-74, 61, 111, 55), (-65, 66, 113, 63), (-57, 70, 114, 70),
-    (-50, 74, 114, 75), (-45, 76, 114, 79), (-42, 77, 114, 81),
-    (-39, 78, 114, 83), (-35, 80, 114, 86), (-31, 81, 114, 88),
+    (-74, 61.5, 111, 55), (-65, 66.7, 113, 63), (-57, 70.7, 114, 70),
+    (-50, 74, 114, 75), (-45, 76.2, 114, 79), (-42, 77.5, 114, 81),
+    (-39, 78.7, 114, 83), (-35, 80.2, 114, 86), (-31, 81.5, 114, 88),
     (-25, 83, 115, 91), (-17, 85, 115, 94), (-10, 86, 114, 96),
     (-4, 86, 113, 97), (3, 85, 113, 98), (10, 85, 114, 98),
     (17, 86, 116, 99), (25, 87, 117, 99), (40, 88, 116, 97),
@@ -84,37 +84,124 @@ _SCULPT = {
 # Individual bone landmarks. The distances are adjustments in millimetres
 # to chin length, chin breadth, jaw angle, zygoma, chin projection, nasal tip.
 _LANDMARKS = {
-    "bay":     ( 2.4, 2.5,  2.1, 1.0, 2.8,  .1),
-    "lea":     (  .4,  .4, -1.1, 1.7,  .6, 1.1),
-    "niko":    ( 4.0, 2.2,  1.8, 3.2, 5.0,-2.3),
-    "crew":    (-3.0, 1.0,   .3,  .2, -.8, 1.8),
-    "courier": ( 1.4,  .4, -1.5, 4.1, 2.4, 1.0),
-    "market":  (-1.0, -.5, -2.0,  .3,-1.7,-3.3)}
+    "bay":     ( 2.7, 3.0,  2.9, 1.0, 3.4,  .1),
+    "lea":     (-1.0,  .6, -1.8, 2.5, 1.5, 1.4),
+    "niko":    ( 5.2, 1.0,  1.3, 3.1, 5.0,-2.3),
+    "crew":    (-4.2, 2.2,  1.4,  .2, -.8, 2.6),
+    "courier": ( 2.0,  .8, -1.8, 4.1, 2.9, 1.0),
+    "market":  (-2.0, -.2, -2.4,  .7,-1.7,-3.3)}
+
+# Independent profiles through nasion, zygomatic arch, mouth and jaw.
+# Depth at the eye; position of the cheek pad; masseter; projection of the
+# upper dentition; curvature of the bridge; height of the angle of the jaw.
+_PLANES = {
+    "bay":     (9.5, 54,-24, 2.8, 1.2, 1.8,  7),
+    "lea":     (7.7, 43,-30,  .2, 1.8,-1.8, 10),
+    "niko":    (10., 56,-22, 1.1, 2.6, 3.2,  6),
+    "crew":    (8.7, 46,-34, 3.2,  .5, -.8,  4),
+    "courier": (9.1, 50,-24, 1.7, 5.2, -.7,  9),
+    "market":  (10., 48,-39,  .6,-1.7, 2.5,  3)}
+
+
+def _nose_shape(role, x, y):
+    """Nasal ridge, lobule and alar wings, in front of the maxilla."""
+    _,_,bridge,tip,breadth,_ = _SCULPT[role]
+    tip_y = _LANDMARKS[role][-1]
+    u = abs(x-.62*sin(.086*y))/breadth
+    dy = y+36-tip_y
+    # The upper cartilage narrows below the glabella. The tip has a broad
+    # dome and a tight return to the septum, with a notch at each nostril.
+    taper = 1-m.smooth(33,46,-y)
+    ridge = (bridge*exp(-((y+16)/31)**2)
+             + _PLANES[role][5]*exp(-((y+17)/12)**2))
+    ridge *= taper*exp(-(u/(12.1+3.1*m.smooth(6,31,-y)))**2)
+    dome = tip*1.06*exp(-((u/13.8)**2.20+(dy/(14.2 if dy>0 else 9.3))**2))
+    wing = 12.9*exp(-((u-14.5)/6.9)**2-((dy+1.6)/8.3)**2)
+    septum = 6.7*exp(-(u/5.9)**2-((dy+6.6)/5.5)**2)
+    alar_groove = 2.4*exp(-((u-20.4)/3.8)**2-((dy+2.2)/6.8)**2)
+    nostril = 3.9*exp(-((u-11)/4.7)**2-((dy+6.4)/3.3)**2)
+    return ridge+dome+wing+septum-alar_groove-nostril
 
 
 def _jaw_height(role,y):
     return y-_LANDMARKS[role][0]*m.smooth(72,110,-y)
 
 
+def _stubble(mesh, role, detail, grid, normals, angles, heights):
+    """Follow the lower jaw from sideburn to sideburn on the cheek triangles."""
+    if detail==1:
+        # Match the sparse cheek spokes and rows exactly. Crossing one of
+        # these large facets diagonally would bury the strip in the skin.
+        side = abs(angles[1:-1,None]) / np.radians(66)
+        edge = .06+.12*np.exp(-(side/.25)**2)+.55*side**3
+        rows = grid[:4,1:len(angles)-1]+.88*normals[:4,1:len(angles)-1]
+        rows[3] = rows[2]+edge*(rows[3]-rows[2])
+        mesh.patch(_metres(rows),ROOT,JOINT,.96)
+        return
+    # Angle on the face, lower border under the chin, upper hairline.
+    contour = np.array([(0,-110,-83), (7,-110,-84), (14,-110,-85), (22,-109,-86),
+                        (31,-108,-85), (40,-107,-82), (49,-104,-79), (59,-100,-75),
+                        (68,-94,-69), (76,-86,-60), (82,-74,-49), (86,-61,-37),
+                        (89,-46,-22)])
+    columns = range(1-len(contour),len(contour))
+    rows = []
+    surface = []
+    for v in (0,.17,.34,.55,.80,1):
+        row = []
+        for u in columns:
+            angle,bottom,top = contour[abs(u)]
+            a = np.radians(angle)*np.sign(u)
+            ripple = .57*sin(2.4*u)+.39*cos(4.65*u)
+            y = _jaw_height(role,max(-110,bottom+(top-bottom)*v+ripple*(2*v-1)))
+            i = max(0,np.searchsorted(heights,y)-1)
+            j = np.searchsorted(angles,a)-1
+            h = (y-heights[i])/(heights[i+1]-heights[i])
+            w = (a-angles[j])/(angles[j+1]-angles[j])
+            # Interpolate the same two triangles as Mesh.patch(). Offset
+            # along the surface normal so the sides wrap under the mandible.
+            weights = np.array([[max(0,1-h-w),min(w,1-h)],
+                                [min(h,1-w),max(0,h+w-1)]])[:,:,None]
+            p = (grid[i:i+2,j:j+2]*weights).sum(axis=(0,1))
+            n = m.norm((normals[i:i+2,j:j+2]*weights).sum(axis=(0,1)))
+            lift = .53+(.84 if role=="courier" else 1.11)*sin(pi*v)**.53
+            lift += .43*exp(-(u/2.5)**2-((v-.49)/.27)**2)
+            row.append(p+n*(lift+.12*ripple))
+            surface.append(n)
+        rows.append(row)
+    mesh.patch(_metres(rows),ROOT,JOINT,lambda i,p: .90+.10*cos(240*p[0]+53*p[1])**2)
+    mesh.normal[-len(surface):] = surface
+    _face_hair_uv(mesh,rows)
+
+
 def _skull(mesh, role, detail):
-    scale, jaw, bridge, tip, breadth, cheek = _SCULPT[role]
-    length, chin, angle, zygoma, projection, tip_y = _LANDMARKS[role]
+    scale, jaw, _, _, _, cheek = _SCULPT[role]
+    length, chin, angle, zygoma, projection, _ = _LANDMARKS[role]
+    eye_depth, cheek_x, cheek_y, masseter, dental, _, angle_y = _PLANES[role]
     hard = role in ("bay","niko","courier")
     age = {"crew": .6,"niko": .32,"market": 1}.get(role, 0)
+    lead = detail==2 and role in ("bay","lea","niko")
     stations = ([0, 3, 7, 13, 19, 23, 26, 28],
                 [0, 2, 4, 7, 9, 11, 13, 16, 19, 21, 23, 25, 27, 28],
-                [i for i in range(len(_STATIONS)) if i!=27])[detail]
+                [i for i in range(len(_STATIONS)) if i not in (26,27)])[detail]
     # Concentrate the angular samples around the nose and lips.
     angles = ([0, 32, 63, 90], [0, 9, 19, 33, 48, 66, 90],
               [0, 3, 6, 9, 12, 15, 19, 23, 28, 34, 41, 49, 59, 70, 80, 90])[detail]
+    if lead:
+        angles = sorted(angles+[7.5,13.5])
     angles = np.radians([-a for a in angles[:0:-1]] + angles)
     rear = np.linspace(pi/2, 1.5*pi, (5, 9, 9)[detail])[1:-1]
     rings = []
-    for i in stations:
-        y, width, front, back = _STATIONS[i]
+    profile = [_STATIONS[i] for i in stations]
+    if lead:
+        # Only the close portrait spends extra loops on the wings of the
+        # nose, the lower eyelid and the arc from the jaw to the chin.
+        profile.extend([(-98.5,37.5,104.9,8),(-40.5,78.1,114,82),
+                        (-36.8,79.55,114,84.6),(-13.5,85.6,114.6,95.3)])
+        profile.sort()
+    for y,width,front,back in profile:
         width = scale*width + jaw*exp(-((y+90)/28)**2)
-        width += (chin*exp(-((y+105)/13)**2)+angle*exp(-((y+75)/19)**2)
-                  + zygoma*exp(-((y+21)/17)**2)+2.5*age*exp(-((y+69)/13)**2))
+        width += (chin*exp(-((y+105)/13)**2)+angle*exp(-((y+75)/24)**2)
+                  + zygoma*exp(-((y+21)/21)**2)+2.2*age*exp(-((y+69)/16)**2))
         y = _jaw_height(role,y)
         # Tuck the hidden upper skull inside the close-cropped fades and the
         # inner liner of the hard hat, even on the sparse street profile.
@@ -122,12 +209,12 @@ def _skull(mesh, role, detail):
         width *= 1-.22*upper
         front *= 1-.11*upper
         back *= 1-.24*upper
-        side = -12 - 61*m.smooth(58+angle,117+length,-y)
+        side = -12 - 61*m.smooth(52+angle,118+length,-y)
         # A broader mandibular plane on BAY and Nico, softer malar pads on
         # Lea. A small lateral shift keeps the bridge and chin off perfect symmetry.
         center = .94*exp(-((y+96)/18)**2)*(-1 if role in ("bay","lea") else 1)
         # Turn gradually from the broad malar pad towards the chin.
-        side_power = 2.13+(.06 if hard else -.19)*m.smooth(42,91,-y)
+        side_power = 2.12+(.035 if hard else -.22)*m.smooth(42,91,-y)
         row = []
         for a in angles:
             x = center+width*sin(a)
@@ -135,29 +222,31 @@ def _skull(mesh, role, detail):
             def hill(cx, cy, rx, ry):
                 return exp(-((abs(x)-cx)/rx)**2-((y-cy)/ry)**2)
 
-            # The ridge narrows at the root and fans out over the alae.
-            # Leave a shallow valley between the tip and each nostril.
-            nose = (.93*bridge*hill(0,-16, (12.7-.048*y)*breadth, 29)
-                    + tip*hill(0,-35+tip_y, 14.8*breadth, 14 if y>-35 else 9.2)
-                    + (10+2*breadth)*hill(14*breadth,-37+tip_y*.55,6.7*breadth,7.1)
-                    + 5.5*hill(0,-42+tip_y*.6,5.6,4.9)-3*hill(10*breadth,-42,4,3.8)
-                    - 2*hill(20*breadth,-39,3.7,7))
-            # Brow, infraorbital rim, cheek fat pad, philtrum and chin.
-            socket = (-(10 if hard else 8.3)*hill(36,2,23,14)
-                      + (5.7 if hard else 3.2)*hill(33,21,30,11)
-                      - (1.7+1.9*age)*hill(31,-12-age*3,21,5)
-                      + (1.7+1.9*age)*hill(29,-9-age*3,18,4))
-            cheekbone = (cheek*hill(46,-27-9*age,31,25)
-                         + (2.1+zygoma)*hill(63,-16,20,16)
-                         - (2.8 if hard else .71)*hill(60,-55,23,21)
-                         - (1.4+age*2.7)*hill(35,-57,8,13))
-            jawline = (5*hill(0,-61,34,19)+1.4*hill(5,-52,3.6,7)
-                       + 3.6*hill(20,-68,20,25) - 2.4*hill(29,-62,6,6)
-                       + (5.35+projection)*hill(0,-94-length,26+chin,15)
-                       - (2.15 if hard else 1.48)*hill(0,-81,23,7.2)
-                       - (1.25+age*3.2)*hill(23-.48*(y+43),-53,4.2,15)
-                       + (1.6 if role in ("lea","courier") else .3)*hill(17,-67,17,14))
-            relief = nose + socket + cheekbone + jawline
+            # The tear trough slopes towards the cheek, while the orbital
+            # ridge sweeps upwards towards the outer third of each brow.
+            orbital_y = -10.8-.20*(abs(x)-23)-age*3
+            socket = (-eye_depth*hill(36,1.3,22.5,12.8)
+                      + (6.4 if hard else 4.0)*hill(33,19+.16*(abs(x)-31),29,10.5)
+                      - (1.55+1.55*age)*hill(28,orbital_y,17,6.6)
+                      + (1.85+1.7*age)*hill(35,orbital_y+4.4,19,5.2)
+                      + 2.2*hill(16,-11,8,19)-2.4*hill(69,14,16,19))
+            cheekbone = (cheek*hill(cheek_x,cheek_y,26,22)
+                         + (2.6+zygoma)*hill(63,-18,20,17)
+                         - (2.6 if hard else 1.2)*hill(59,-52,22,22)
+                         + masseter*hill(55,-72,17,22)
+                         + (2.6+1.4*age)*hill(41,-46,17,16)
+                         - (1.3+age*2.0)*hill(34,-62,7.3,14))
+            # Two columns of the philtrum, the canine eminences and the
+            # incisor arc form the platform underneath the moving lips.
+            maxilla = ((4.8+dental)*hill(0,-63,31,19)
+                       + 2.15*hill(5.2,-52,3.7,7.8) - .85*hill(0,-53,3.3,7.6)
+                       + 4.7*hill(18,-58,11,19) - 2.7*hill(30,-61,6.7,6.2)
+                       - (1.5+age*3.5)*hill(22-.45*(y+43),-52,4.6,14))
+            jawline = (3.4*hill(21,-72,22,17)
+                       + (6.3+projection)*hill(0,-95-length,25+chin,14)
+                       - (2.8 if hard else 1.84)*hill(0,-81,21,6.8)
+                       + 1.2*hill(13,-91,12,10)-.94*hill(0,-79,6,4.8))
+            relief = _nose_shape(role,x,y)+socket+cheekbone+maxilla+jawline
             z = side - (front + side + relief)*max(0, 1-abs(sin(a))**side_power)**.46
             row.append((x, y, z))
         row.extend((center+width*sin(a),y,side-(back-side)*cos(a)) for a in rear)
@@ -165,31 +254,46 @@ def _skull(mesh, role, detail):
     # Turn the underside of the chin in towards the neck. The last ring is
     # inside the neck even when the head turns.
     rings.insert(0, [(x*.55,-106-length,-36+.2*(z+74)) for x,_,z in rings[0]])
+    # Preserve the undisturbed surface as the fitting reference for lips,
+    # nostrils, stubble and lids. On the rendered mesh carve the oral cavity
+    # and sweep the back of the jaw towards the ear, clear of the lip loops.
+    grid = np.array(rings)
+    x,y,z = grid.transpose(2,0,1)
+    lateral = np.clip((np.abs(x)-31)/42,0,1)
+    y += .67*angle_y*lateral*lateral*(3-2*lateral)*np.exp(-((y+81)/30)**2)
     start = len(mesh.pos)
-    mesh.patch(_metres(rings), m.SKIN, JOINT, wrap=True)
+    mesh.patch(_metres(grid),m.SKIN,JOINT,wrap=True)
     if detail==2:
-        # Blur the bridge and alar transitions within a single patch of skin.
-        # Keep the underside of each nostril and its lip in sharper relief.
+        # Bake skin normals on the continuous face. The inside of the
+        # mouth is inset afterwards, so its sides cannot shade the philtrum.
         normals = np.array(mesh.normal[start:]).reshape(-1,len(rings[0]),3)
-        grid = np.array(rings)
-        x,y = grid[:,:,0:1],grid[:,:,1:2]
-        blend = .62*np.exp(-(x/22)**2-((y+12)/35)**4)
-        blend *= 1/(1+np.exp(-.6*(y+38)))
-        for _ in range(2):
+        blend = .52*np.exp(-(x/19)**2-((y+13)/35)**4)
+        blend += .58*np.exp(-((np.abs(x)-54)/28)**2-((y+55)/43)**2)
+        blend += .35*np.exp(-((np.abs(x)-36)/20)**2-((y+16)/15)**2)
+        blend = np.minimum(.80,blend)[:,:,None]
+        for _ in range(3):
             toward = (.37*np.roll(normals,1,1)+.37*np.roll(normals,-1,1)
                       +.13*np.roll(normals,1,0)+.13*np.roll(normals,-1,0))
             normals = normals*(1-blend)+toward*blend
             normals /= np.linalg.norm(normals,axis=2,keepdims=True)
         mesh.normal[start:] = normals.reshape(-1,3)
+        z += 11.6*np.exp(-(x/22.5)**4-((y+64)/5.9)**4)*(z < -85)
+        mesh.pos[start:] = _metres(grid).reshape(-1,3)
     # Sample the actual exported triangles. This keeps small freckles and
     # eyebrows seated on the coarser cheeks as well as on the close portrait.
     rows = np.array(rings)[1:, :len(angles)]
     heights = rows[:, 0, 1].tolist()
+    if detail and role in ("niko","courier"):
+        surface = np.array(mesh.normal[start:]).reshape(grid.shape)
+        _stubble(mesh,role,detail,grid[1:],surface[1:],angles,heights)
 
-    def point(x, y, lift=0):
+    def point(x, y, lift=0, follow=0):
         i = min(len(rows)-2, max(0, np.searchsorted(heights, y)-1))
         v = (y-heights[i])/(heights[i+1]-heights[i])
         a, b = rows[i], rows[i+1]
+        if follow:
+            # Fit the outer vermilion border against the inset mesh too.
+            a,b = (1-follow)*rows[i:i+2]+follow*grid[i+1:i+3,:len(angles)]
         j = min(len(angles)-2, max(0, np.searchsorted(a[:, 0]*(1-v)+b[:, 0]*v, x)-1))
         # patch() uses a diagonal from the upper left to the lower right.
         diag = b[j]*v + a[j+1]*(1-v)
@@ -217,31 +321,33 @@ def _disc(mesh, point, x, y, rx, ry, slot, lift, n=10, shade=1):
 def _arch(mesh, point, role, detail, s):
     # A thin feathered medial end, more height over the outside of the iris.
     y0, height, thickness = {
-        "lea": (19.9, 5.9, 4.08), "bay": (18.2, 4.45, 3.85),
-        "niko": (24.2, 4.4, 3.74), "courier": (15.5, 4.8, 3.92),
-        "crew": (18.8, 4.6, 3.28)}[role]
+        "lea": (19.1, 6.7, 4.34), "bay": (17.7, 4.63, 3.84),
+        "niko": (23.7, 5.3, 3.70), "courier": (16.2, 5.4, 4.05),
+        "crew": (18.1, 4.7, 3.61)}[role]
     def arc(u):
-        arch = height*sin(pi*u**1.32) - 3.7*u**5
-        lift = (1.82 if role=="lea" else 1.27)*s*(.22+u)
-        return y0+arch-lift+.46*sin(8*u+s)
+        arch = height*sin(pi*u**1.49) - 3.2*u**4
+        lift = (2.1 if role=="lea" else 1.4)*s*(.32+u)
+        return y0+arch-lift+.62*sin(8*u+s)
     steps = np.linspace(.016,.998,17 if detail==2 else 7)
     rows = []
     for r in ((-1,0,1) if detail==2 else (-1,1)):
         line = []
         for u in steps:
-            w = thickness*(1-u**2.12)**.82*(1-exp(-20*u))**.54*(1+.06*sin(13*u+2*s))
-            inner = 1.5*abs(r)*exp(-19*u)
-            line.append(point(s*(11.7+51*u+inner),arc(u)+w*r,1.13+.92*(1-r*r)))
+            w = thickness*(1-u**2.65)**.92*(1-exp(-19*u))**.63*(1+.085*sin(13*u+2*s))
+            inner = 1.9*abs(r)*exp(-19*u)
+            lift = .75+.69*(1-r*r) if detail==2 else 1.89
+            line.append(point(s*(11.2+51*u+inner),arc(u)+w*r,lift))
         rows.append(line)
     mesh.patch(_metres(rows), m.BROW, JOINT,
                lambda i,p: .73+.25*abs(i//len(steps)-1), reverse=s<0)
     if detail==2:
         _face_hair_uv(mesh,rows)
+        _soft_join(mesh,rows,point,(.93,.62,.97))
         for i in range(2,6):
-            x = 13.3+i*1.47
-            y = arc(.025*i)
-            _stripe(mesh,point,[(s*(x-1.25),y+1.1+.36*i+.5*sin(i),.045),
-                                (s*x,y+.5,.29),(s*(x+3.1),y-2.1,.10)],m.BROW,2.1)
+            x = 9.5+i*1.61
+            y = arc(.027*i)
+            _stripe(mesh,point,[(s*(x-.85),y+2.7+.23*i+.51*sin(i),.04),
+                                (s*x,y+.5,.32),(s*(x+3.7),y-1.65,.11)],m.BROW,1.63)
 
 
 def _eye(mesh, role, detail, point, s):
@@ -255,19 +361,24 @@ def _eye(mesh, role, detail, point, s):
                "niko":(6.7,5.0),"courier":(6.25,4.85)}[role]
     count = 15 if detail==2 else 7
     steps = np.linspace(-.997,.997,count)
+    tilt = {"lea":1.85,"bay":1.3,"crew":.75,"niko":1.15,"courier":2.35}[role]
 
     def edge(t, upper):
-        lower = depth
-        offset = h*(1-.21*t) if upper else -lower*(1+.16*t)
-        asym = .21*s + (.62 if role=="lea" else -.32)*t
-        lift = 1.37*m.smooth(.08,1,t) if role=="lea" else 0
-        power = .93 if role=="lea" else .80
-        return -.2+1.6*t+lift+(offset+asym)*(1-t*t)**power
+        offset = h*(1-.18*t) if upper else -depth*(1+.23*t)
+        asym = .31*s + (.64 if role=="lea" else -.25)*t
+        lift = 1.31*m.smooth(.08,1,t) if role=="lea" else 0
+        power = .84 if upper else .92
+        return -.19+tilt*t+lift+(offset+asym)*(1-t*t)**power
 
+    # A single curved lens spans the canthi, independent of the planes of
+    # the nose and the orbit below. All four eyelid edges share this lens.
+    inner_z = point(s*17,edge(-1,True),1.02)[2]
+    outer_z = point(s*53,edge(1,True),1.02)[2]
     def eye(x, y, lift):
         t = (x*s-35)/18
-        # A spherical front protrudes from the recessed orbital rim.
-        return point(x, y, lift+1.25+(5.45-.038*y*y)*max(0,1-t*t))
+        arc = (8.75-.034*(y-.64)**2)*max(0,1-t*t)
+        lens = inner_z+(outer_z-inner_z)*(.5+.5*t)-arc
+        return x,y,min(lens,point(x,y,.76)[2])-lift
 
     def lid(t, upper, offset=0, lift=0):
         return eye(s*(35+18*t),edge(t,upper)+offset,lift)
@@ -285,34 +396,34 @@ def _eye(mesh, role, detail, point, s):
         _disc(mesh,eye,35*s+2.3,3,1.65,1.5,m.GLINT,2.1,4)
     for upper in (False,True):
         if detail==2:
-            # Rounded, bevelled upper lid and a low roll under the eye.
+            # End in the surrounding skin. The upper fold turns inwards
+            # below the brow while the lower roll spreads over the cheek.
             rows = []
-            for r, lift in ((0,.39),(.19,1.96),(.55,1.31),(1,-.59)):
+            bands = (0,.12,.39,.72,1)
+            lifts = (.21,1.37,1.53,.29,-.65) if upper else (.22,.94,1.07,.42,-.57)
+            for r, lift in zip(bands,lifts):
                 line = []
                 for t in steps:
-                    x = s*(35+18*t+2.8*r*t)
-                    y = edge(t,upper)+(1-.72*t*t)*r*(7.1 if upper else -7.5)
+                    x = s*(35+18*t+3.3*r*t)
+                    y = edge(t,upper)+(1-.73*t*t)*r*(8.4 if upper else -10.7)
                     inner = eye(s*(35+18*t),edge(t,upper),0)
                     outer = point(x,y)
-                    z = outer[2]+(inner[2]-outer[2])*(1-r)-lift*(1-.58*t*t)
+                    z = outer[2]+(inner[2]-outer[2])*(1-r)**1.38-lift*(1-.65*t*t)
                     line.append((x,y,z))
                 rows.append(line)
             mesh.patch(_metres(rows),SHADOW,JOINT,
-                       lambda i,p: (.65,.86,.98,1)[i//count],reverse=(s<0)==upper)
-            _soft_join(mesh, rows, point, (.28,.33,.62,.97) if upper else (.29,.51,.79,.98))
-            if upper:
-                _stripe(mesh,point,[(s*(35+19*t),edge(t,True)+6.8*(1-.65*t*t),
-                                     .06+.42*(1-t*t)) for t in steps[1:-1]],m.SKIN,.93,.56)
-            elif role in ("crew","niko","market"):
+                       lambda i,p: (.65,.76,.87,.97,1)[i//count],reverse=(s<0)==upper)
+            _soft_join(mesh,rows,point,(.21,.36,.55,.83,.99) if upper else (.26,.48,.74,.92,.99))
+            if not upper and role in ("crew","niko"):
                 _stripe(mesh,point,[(s*(36+21*t),edge(t,False)-9*(1-.59*t*t),
                                      .07+.51*(1-t*t)) for t in steps[2:-1]],m.SKIN,.8,.71)
         lines = []
         for f in (-.22,.78):
             line = []
             for t in steps:
-                width = ((2.34 if female else 1.41) if upper else .51)
+                width = ((2.47 if female else 1.52) if upper else .38)
                 width *= (.08+.79*(1-t*t)+(.91 if upper else .53)*max(0,t))
-                line.append(lid(t,upper,width*f,3.55 if upper else 1.41))
+                line.append(lid(t,upper,width*f,2.34 if upper else .63))
             if upper:
                 line.append(point(s*(58.6 if female else 55),(5.8 if role=='lea' else 3.7)+f*.23,2))
             lines.append(line)
@@ -322,7 +433,7 @@ def _eye(mesh, role, detail, point, s):
         # tapering to a much finer tip at the outer corner.
         for t in ((-.36,-.16,.06,.24,.39,.49,.58,.65,.71,.77,.82,.87,.92)
                   if female else (.26,.45,.61,.72,.84)):
-            base = np.array(lid(t,True,.55,3.55))
+            base = np.array(lid(t,True,.44,2.35))
             length = (4.40 if female else 2.45)*(.80+.36*t+.14*cos(46*t))
             bend = .16+.71*t
             mesh.patch(_metres([[base+[s*(r*width+length*bend*u**1.45),length*u,-depth]
@@ -333,34 +444,97 @@ def _eye(mesh, role, detail, point, s):
 
 
 def _lips(mesh, role, detail, point):
-    # Both lips and the inner seam share vertices along their borders.
-    # The expression shader can separate these edges without cracks.
-    fullness = {"lea":1.30,"bay":1.04,"niko":.98,"crew":.91,"courier":1.19,"market":.87}[role]
+    # Each vermilion border rolls in towards a shared, recessed mouth.
+    # The edge positions on the last row of the cavity and the lips must
+    # stay identical at every corner, including in an open-jaw pose.
+    fullness, bow, depth = {
+        "lea": (1.19,1.64,1.05), "bay": (1.00,1.27,.97),
+        "niko": (.97,1.37,.93), "crew": (.92,1.26,.83),
+        "courier": (1.31,1.53,1.14), "market": (.82,1.32,.82)}[role]
     steps = np.linspace(-.995,.995,21 if detail==2 else 9)
+    span = 31 if role=="lea" else 29
+    bands = (0,.21,.53,.85,1) if detail==2 else (0,.55,1)
+    across = (steps-steps[0])/(steps[-1]-steps[0])
     seam = []
     for sign in (-1,1):
         rows = []
-        for f in ((0,.26,.61,.90,1) if detail==2 else (0,.55,1)):
+        for f in bands:
             row = []
             for t in steps:
                 w = 1-t*t
-                height = (8.63*w**1.15 if sign<0 else
-                          (5.02+2.26*exp(-((abs(t)-.27)/.19)**2))*w**1.04)
-                height *= 1+.075*t+.034*cos(11*t+sign)
-                y = -64+2*t*t-.9*t+sign*(.09+.5*w+height*f*fullness)
-                # Separate the soft roll below from the peaks of the upper lip.
-                peak = (3.12-.43*t*t if sign<0 else
-                        2.21+.84*exp(-((abs(t)-.28)/.21)**2))
-                lift = .64+w*(2.62*(1-f)+peak*sin(f*pi))
-                row.append(point((31 if role=="lea" else 29)*t,y,lift))
+                peak = exp(-((abs(t)-.245)/.196)**2)
+                height = (8.58*w**1.16*(1-.07*cos(t*9)) if sign<0
+                          else (5.14+bow*peak)*w**1.07)
+                height *= 1+.082*t+.033*cos(11*t+sign)
+                # The upper lip's small central tubercle presses onto the
+                # lower roll. Keep the seam on opposite sides of its rig line.
+                notch = .31*w*(exp(-(t/.19)**2)-.5*peak)
+                y = -64+2*t*t-.9*t+sign*(.09+.51*w+height*f*fullness)-notch
+                roll = (3.19-.5*t*t if sign<0 else 2.37+.65*peak)
+                follow = m.smooth(.73,1,f) if detail==2 else 0
+                lift = .53+w*(2.18*(1-f)+depth*roll*sin(pi*f)**.9)-1.44*follow**2
+                row.append(point(span*t,y,lift,follow))
             rows.append(row)
         mesh.patch(_metres(rows),m.LIP if sign>0 else LOWER_LIP,JOINT,
-                   lambda i,p: .72+.26*sin(pi*(.17+.77*(i//len(steps))/(len(rows)-1))),
+                   lambda i,p: .62+.36*sin(pi*(.16+.63*bands[i//len(steps)])),
                    reverse=sign<0)
         if detail==2:
-            _soft_join(mesh,rows,point,(0,.02,.1,.38,.84))
+            _surface_uv(mesh,[(u,f) for f in bands for u in across])
+            _soft_join(mesh,rows,point,(.02,.08,.15,.46,.91))
         seam.append(rows[0])
-    mesh.patch(_metres(seam),CHARCOAL,JOINT,.74)
+    if detail!=2:
+        mesh.patch(_metres(seam),CHARCOAL,JOINT,.74)
+        return
+    # UV2.y is the local fraction of jaw motion. The inner rolls pull apart
+    # with their own lip first, then the recessed floor between them opens.
+    spans = ((1,.86,.65,.30,.14,0) if role in ("bay","lea","niko") else
+             (1,.72,.28,0))
+    cavity = []
+    for v in spans:
+        row = []
+        for t,lower,upper in zip(steps,seam[0],seam[1]):
+            x,y,z = np.array(lower)*v+np.array(upper)*(1-v)
+            recess = min(1.,(min(v,1-v)/.34)**1.4)
+            z += 6.7*recess*(1-t*t)**1.48
+            row.append((x,y,z))
+        cavity.append(row)
+    mesh.patch(_metres(cavity),CHARCOAL,JOINT,.74)
+    _surface_uv(mesh,[(u,v) for v in spans for u in across])
+
+
+def _nostril(mesh, point, role, detail, s):
+    """Recessed aperture, thin reflected rim, and an alar fold on each side."""
+    breadth = _SCULPT[role][4]
+    base = -42.1+.60*_LANDMARKS[role][-1]-.23*s
+    lead = role in ("lea","bay","niko")
+    count = (12 if lead else 7) if detail==2 else 5
+    steps = np.linspace(-.994,.994,count)
+    def aperture(t, f):
+        x = s*(11.7+5.25*t)*breadth
+        y = base+.83*t+.52*(1-t*t)
+        h = (1.24+.19*t)*max(0,1-t*t)**.63
+        return point(x,y+f*h,1.19+.23*f)
+    rows = [[aperture(t,f) for t in steps] for f in (-1,1)]
+    mesh.patch(_metres(rows),m.FRECKLE,JOINT,
+               lambda i,p:.47+.24*(i<count)+.16*steps[i%count]**2,reverse=s<0)
+    if detail!=2:
+        return
+    if lead:
+        # A soft rolled edge on the underside catches bounce from the street.
+        for sign in (-1,1):
+            rim = [rows[int(sign>0)]]
+            for u, lift in ((.42,1.54),(1,-.34)):
+                outer = []
+                for t,p in zip(steps,rim[0]):
+                    x = p[0]+s*t*u*2.15
+                    y = p[1]+sign*u*(2.58-1.6*t*t)
+                    outer.append(point(x,y,lift))
+                rim.append(outer)
+            mesh.patch(_metres(rim),m.SKIN,JOINT,
+                       lambda i,p:(.67,.94,1)[i//count],reverse=s*sign<0)
+            _soft_join(mesh,rim,point,(.25,.40,.96))
+    crease = [(16,-.7,.06),(18,.2,.32),(20,2.7,.43),(21,6,.08)]
+    _stripe(mesh,point,[(s*x*breadth,base+y,w) for x,y,w in crease],m.SKIN,.81,.76)
 
 
 def _whiskers(mesh, role, detail, point, s):
@@ -390,14 +564,8 @@ def _whiskers(mesh, role, detail, point, s):
 def _smile(mesh, role, detail, point):
     _lips(mesh,role,detail,point)
     for s in (-1,1):
-        nose = _SCULPT[role][4]
-        _stripe(mesh,point,[(s*x*nose,y,w) for x,y,w in
-                            [(6,-43,.15),(8,-42,.86),(11,-41,1.19),
-                             (14,-40.7,.98),(16,-41.3,.09)]],m.FRECKLE,1.38,.55)
+        _nostril(mesh,point,role,detail,s)
         if detail==2:
-            _stripe(mesh,point,[(s*x*nose,y,w) for x,y,w in
-                                [(16,-42.2,.09),(18,-41,.48),(20,-38,.44),(21,-35,.12)]],
-                    m.SKIN,1.1,.60)
             if role in ("crew","market","niko"):
                 _stripe(mesh,point,[(s*x,y,w) for x,y,w in
                                     [(23,-43,.11),(28,-50,.49),(33,-60,.67),(35,-69,.1)]],
@@ -410,23 +578,6 @@ def _smile(mesh, role, detail, point):
                     _disc(mesh,point,s*x,y,r,.84*r,m.FRECKLE,.64,4)
         if role in ("niko","courier"):
             _whiskers(mesh,role,detail,point,s)
-    if role in ("niko","courier"):
-        cols = np.linspace(-1,1,19 if detail==2 else 6)
-        length = 4 if role=="courier" else 1.7
-        rows = [[(x*20,_jaw_height(role,-106),-59+7*x*x) for x in cols],
-                [(x*21,_jaw_height(role,-110)-length+5*x*x,-89+16*x*x) for x in cols]]
-        for y,r,h in [(-107,24,2.5),(-102,28,2.6),(-95,30,2.35),(-88,28,2.2),(-84,25,1.8)]:
-            row = []
-            for x in cols:
-                # The stubble tapers into the jaw, with a higher central patch.
-                edge = .48*cos(12*x)+.36*sin(24*x)+1.4*exp(-(x/.41)**2)-4.5*x*x
-                y1 = _jaw_height(role,y+edge*((y+107)/23)**2)
-                row.append(point(x*r,y1,h*(1-.17*x*x)+.17*sin(21*x)))
-            rows.append(row)
-        mesh.patch(_metres(rows),ROOT,JOINT,
-                   lambda i,p: .77+.22*cos(240*p[0]+53*p[1])**2)
-        if detail==2:
-            _face_hair_uv(mesh,rows)
 
 
 def _ears(mesh, role, detail, s):
@@ -513,8 +664,8 @@ def head(mesh, role, detail):
             if 1.45<y<1.518:
                 radial = np.array([x/neck,-.012,z+.013])
                 distance = np.hypot(radial[0],radial[2])
-                w = 1-m.smooth(.002,.019,abs(distance-.051))
-                w *= m.smooth(-.087,-.049,z)
+                w = 1-m.smooth(.002,.026,abs(distance-.051))
+                w *= m.smooth(-.09,-.031,z)*(1-m.smooth(1.49,1.527,y))
                 mesh.normal[i] = m.norm((1-.79*w)*mesh.normal[i]+.79*w*m.norm(radial))
     for s in (-1, 1):
         if role != "market":
@@ -572,7 +723,9 @@ def _card(mesh, path, width, shade=1, origin=(0,18,-8), loose=False):
             side = m.norm(side-tangent*np.dot(side,tangent))
             if np.dot(side,desired)>.1:
                 side = m.norm(.62*side+.38*desired)
-        half = width*(.33+.21*sin(v[i]*pi)-.19*v[i]**4)
+        # Feather both ends. The atlas is densest at the roots, so a square
+        # leading edge would print a row of dark bars against the forehead.
+        half = width*(.11+.42*sin(v[i]*pi)**.65+.045*(1-v[i]))
         rows.append([center+side*s*half for s in (-1,1)])
         # A soft radial normal lets the fine overlay follow the larger curls.
         n = m.norm(np.cross(tangent,side)+radial*.82)
@@ -587,7 +740,7 @@ def _card(mesh, path, width, shade=1, origin=(0,18,-8), loose=False):
         _surface_uv(mesh,[(u,t) for t in v for u in (0,1)])
 
 
-def _lock(mesh, path, detail, shade=1, slot=m.HAIR, flat=.56, accent=False, smooth=False):
+def _lock(mesh, path, detail, shade=1, slot=m.HAIR, flat=.56, accent=False, smooth=False, split=False):
     """Sweep a convex ribbon. Its narrow, shaded underside faces the scalp."""
     if detail<2:
         guide = np.array(path,dtype=float)[np.round(np.linspace(0,len(path)-1,(len(path)-1)//2+2)).astype(int)]
@@ -605,7 +758,7 @@ def _lock(mesh, path, detail, shade=1, slot=m.HAIR, flat=.56, accent=False, smoo
     elif width<16:
         profile = [(-1,-.03,.12),(-.42,.89,.34),(.38,.95,.62),(1,0,.88),(.02,-.64,.52)]
     else:
-        profile = [(-1,-.04,0),(-.65,.72,.19),(.03,1,.5),(.67,.61,.81),(1,-.05,1),(0,-.54,.5)]
+        profile = [(-1,.03,0),(-.68,.74,.19),(-.07,1,.46),(.61,.79,.78),(1,.04,1),(.09,-.70,.57)]
     n = len(profile)
     if detail==2 and guide[-1,3]<6:
         guide[-1,3] = min(guide[-1,3],.24)
@@ -614,8 +767,12 @@ def _lock(mesh, path, detail, shade=1, slot=m.HAIR, flat=.56, accent=False, smoo
     lengths = np.linalg.norm(directions,axis=1)
     directions /= lengths[:,None]
     progress = np.r_[0,np.cumsum(lengths)]/sum(lengths)
+    phase = np.dot(guide[0,:3], [.073,.112,-.057])
+    crests = []
     for i, (x,y,z,radius) in enumerate(guide):
         p = np.array([x,y,z])
+        if detail==2 and guide[-1,3]<1.:
+            radius *= 1-.46*m.smooth(.77,1,progress[i])
         before, after = directions[max(0,i-1)],directions[min(i,len(directions)-1)]
         axis = m.norm(before+after)
         if i==0:
@@ -624,17 +781,34 @@ def _lock(mesh, path, detail, shade=1, slot=m.HAIR, flat=.56, accent=False, smoo
                 up = np.array([1.,0,0]) if abs(axis[0])<.9 else np.array([0,1.,0])
         up = m.norm(up-axis*np.dot(axis,up))
         across = np.cross(axis,up)
+        if detail==2:
+            # Keep the crest on the lit side of a bend. A small roll and
+            # varying fullness separate adjacent locks along their length.
+            outside = m.norm(p-[0,21,-8])
+            roll = .18*np.dot(across,outside)+.065*sin(phase+progress[i]*7)
+            up = m.norm(up+across*roll)
+            across = np.cross(axis,up)
+            depth = flat*(1+.17*sin(phase+progress[i]*8))
+            crests.append((up,across,depth))
+        else:
+            depth = flat
         # Tight turns compress the inside edge. Constrain it to the local
         # radius of curvature so the ribbon never folds over its own crest.
         curvature = (after-before)/max(1.,.5*(lengths[i-1]+lengths[min(i,len(lengths)-1)]))
         line, lights = [], []
         for u,v,_ in profile:
-            offset = radius*(across*u+up*v*flat)
+            offset = radius*(across*u+up*v*depth)
             offset /= max(1.,np.dot(offset,curvature)/.76)
             line.append(p+offset)
-            lights.append(m.norm(across*u+up*v/flat))
+            lights.append(m.norm(across*u+up*v/depth))
         rows.append(line)
         normals.append(lights)
+    if detail==2 and len(rows)>5:
+        # A smooth centreline alone leaves corners where a broad lock
+        # tightens. Fair the outer rails too, keeping the endpoints fixed.
+        rows = np.asarray(rows)
+        amount = .22 if smooth else .13
+        rows[1:-1] += amount*(rows[2:]+rows[:-2]-2*rows[1:-1])
     def sheen(i,p):
         u = progress[i//n]
         edge = profile[i%n][1]
@@ -642,7 +816,9 @@ def _lock(mesh, path, detail, shade=1, slot=m.HAIR, flat=.56, accent=False, smoo
     start = len(mesh.pos)
     mesh.patch(_metres(rows),slot,JOINT,sheen,wrap=True,reverse=True)
     if detail==2:
-        _surface_uv(mesh, [(u,v) for v in progress for _,_,u in profile])
+        span = .80 + .17*sin(phase)**2
+        base = (1-span)*(.5+.48*cos(phase))
+        _surface_uv(mesh, [(base+span*u,v) for v in progress for _,_,u in profile])
         # Area-weighting alone favours the broad panels next to a bend. Mix
         # in the transported normal to soften the joins and keep the flow.
         geometric = np.array(mesh.normal[start:]).reshape(-1,n,3)
@@ -650,6 +826,8 @@ def _lock(mesh, path, detail, shade=1, slot=m.HAIR, flat=.56, accent=False, smoo
         normals[1:-1] = .17*normals[:-2]+.66*normals[1:-1]+.17*normals[2:]
         normals /= np.maximum(1e-10,np.linalg.norm(normals,axis=2,keepdims=True))
         mesh.normal[start:] = normals.reshape(-1,3)
+        if width < 2.6:
+            return
         # A lock carries a fine layer just above its convex ridge. Sample
         # short cropped wisps more sparsely than long facial tendrils.
         samples = np.rint(np.linspace(0,len(rows)-1,min(len(rows),15 if smooth else 8))).astype(int)
@@ -661,8 +839,22 @@ def _lock(mesh, path, detail, shade=1, slot=m.HAIR, flat=.56, accent=False, smoo
             # vertex when the ribbon turns through a right angle.
             weights = np.exp(np.dot(np.array(rows[i])-root,radial)*4/max(guide[i,3],.1))
             layer = np.average(rows[i],axis=0,weights=weights)
-            overlay.append(layer+radial*(.44+1.1*progress[i]+.14*guide[i,3]))
+            overlay.append(layer+radial*(.36+.12*guide[i,3]))
         _card(mesh,overlay,min(21,4.7+width*.69),.76*shade)
+        if split:
+            # A fine, separately lit lock peels off the wave and rejoins
+            # farther down. Both tips start inside the opaque parent volume.
+            branch = []
+            side = 1. if sin(phase)>0 else -1.
+            for i in np.rint(np.linspace(0,len(rows)-1,10)).astype(int):
+                u = progress[i]
+                normal, lateral, depth = crests[i]
+                wave = sin(pi*u)
+                edge = side*(.27+.54*wave+.15*sin(phase+6*u))
+                pos = guide[i,:3]+guide[i,3]*(edge*lateral+normal*depth*(.41+.42*wave))
+                r = .14+min(4.5, width*.19)*wave**.73
+                branch.append((*pos,r))
+            _lock(mesh,branch,2,shade*.97,flat=.78)
 
 
 def _wisp(mesh, path, width=1.5, shade=.92, smooth=False):
@@ -691,7 +883,7 @@ def _roots(mesh, role, scalp):
     def root(a, dy, extra):
         end = scalp(a,1)
         front = m.smooth(-.32,.64,cos(a))
-        peak = -5*exp(-((a+.07)/.14)**2) + 2.2*sin(13*a+.3)+1.4*cos(21*a-.8)
+        peak = -2.6*exp(-((a+.07)/.20)**2) + .66*sin(12*a+.3)+.35*cos(18*a-.8)
         y = end[1]+dy+peak*front
         width = np.interp(y,stations[:,0],stations[:,1])*_SCULPT[role][0]
         depth = np.interp(y,stations[:,0],stations[:,2])
@@ -711,27 +903,15 @@ def _roots(mesh, role, scalp):
     steps = (.81,.64,.48,.31,.16,.001)
     rows.extend([[scalp(a,t) for a in angles] for t in steps])
     _scalp_strip(mesh,rows,angles,[0,.037,.093]+[1-t for t in steps])
-    # Short growth pointing away from the part. Keep individual tips broken
-    # up along the brow, denser at the temples.
-    if role!="crew":
-        for s in (-1,1):
-            for i in range(7 if short else 5):
-                a = s*(.037+.108*i)
-                base = root(a,1.8,1.6)
-                sweep = root(a+.09*s,6,6)
-                top = root(a+.19*s,13,12)
-                tip = root(a-.036*s,-1.7-1.6*sin(i*1.52),.68)
-                _wisp(mesh,[top,sweep,base,tip],.64+.30*sin(4*i),.74)
-    if role!="crew":
-        # Baby hairs at the part and the temple grow out of the hairline;
-        # their raised ends break the straight edge of the underlying shell.
-        for s in (-1,1):
-            for i in range(10):
-                a = s*(.015+.125*i+.012*sin(3*i))
-                bend = (.06+.07*sin(2*i+1))*s
-                _card(mesh,[root(a,-3.3,.91),root(a+.3*bend,1.1,3.8),
-                            root(a+.86*bend,7.3,8.2),root(a+bend,14,12.7)],
-                      9.5+3*cos(i*7+s),.86)
+    # The dense ends start UNDER the hairline. Only tapered ends meet the
+    # complexion, following the sweep outwards at the temples.
+    for s in (-1,1):
+        for i in range(7 if short else 3):
+            a = s*((.08 if short else .66)+.158*i+.025*sin(i*3+s))
+            bend = s*(.12+.05*cos(2*i+s))
+            _card(mesh,[root(a-bend,10,4),root(a-.62*bend,6.6,6.4),
+                        root(a,2.1,3.2),root(a+.28*bend,-1.6,.15)],
+                  6.8+1.7*cos(i+s),.88)
 
 
 def _cap(mesh, role, detail):
@@ -740,14 +920,16 @@ def _cap(mesh, role, detail):
     width = 103 if bob else (93 if short else 98)
     height = {"niko": 129, "courier": 141}.get(role,145)
     back = -76 if bob else (-70 if role == "bay" else -55)
+    if detail==2 and role in ("bay","market","lea"):
+        back += 13
     depth = 119 if short else 127
 
     def scalp(a, t, extra=0):
         # Recede at the temples to leave the ears and the frame arms clear.
         front = m.smooth(-.52, .94, cos(a))
         hairline = {"courier": 69, "niko": 75, "lea": 75, "market": 61}.get(role,72)
-        end = back+(hairline-back)*front + 3*cos(6*a+.75)-2.4*cos(11*a+.18)
-        end += 1.22*sin(19*a+.46)
+        end = back+(hairline-back)*front
+        end += (3*cos(6*a+.75)-2.4*cos(11*a+.18)+1.22*sin(19*a+.46))*(1-.79*front)
         if role == "courier":
             end += 26*abs(sin(a))**4
         if bob:
@@ -759,7 +941,14 @@ def _cap(mesh, role, detail):
             y += 11*max(0,sin(2*angle))**2*(1-m.smooth(.55,.95,t))
         mass = sin(angle)
         if bob:
-            mass = max(mass, .96*m.smooth(.46,.79,t))
+            mass = max(mass, (.96-.17*front)*m.smooth(.46,.79,t))
+        if detail==2 and not short and role!="crew":
+            # Roll under at the nape, where the thinner ends curl outwards.
+            mass *= 1-.065*m.smooth(.84,1,t)*(1-front)
+            y += 3.8*sin(4*a+1.6)*m.smooth(.53,1,t)*(1-front)
+            # Support the swept fringe from underneath. Keep a little
+            # daylight beside the free ends, never at the part itself.
+            mass *= 1+.115*front*exp(-((t-.72)/.19)**2)
         if short:
             # A padded crown under the coils sits on a close taper. Leave a
             # smaller strip of exposed fade at the forehead than at the ear.
@@ -767,6 +956,11 @@ def _cap(mesh, role, detail):
             pad = 1-m.smooth(threshold,threshold+.14,t)
             mass *= 1+.08*pad+.21*(1-t)**3
             mass *= 1-.07*m.smooth(.86,1,t)*front
+            if detail==2:
+                # Cut close behind the ears but leave a soft shelf under
+                # the curls instead of a vertical wall down the nape.
+                mass *= 1-.032*m.smooth(.48,.98,t)*(1-front)
+                y += 3.8*sin(4*a+1.7)*sin(pi*t)**2
             y += 6*pad
         mass *= 1+.013*cos(a*(11 if short else 8)+3*t)
         if role == "crew":
@@ -791,36 +985,45 @@ def _cap(mesh, role, detail):
     return scalp
 
 
-def _knot(mesh, center, outward, across, size, phase):
+def _knot(mesh, center, outward, across, size, phase, curl):
     """A cropped coil returning into the crown, with a tucked spiral tip."""
     first = m.norm(across-outward*np.dot(outward,across))
     du = first*cos(phase)+np.cross(outward,first)*sin(phase)
     dv = np.cross(outward,du)
-    n = 6
+    # Keep the denser rings around the fringe and temples, where the edge
+    # of each curl is exposed against skin or sky.
+    n = 10 if outward[2]<-.44 else 8 if abs(outward[0])>.62 else 6
     rows, lighting = [], []
-    for r, lift, twist in [(.78,-.47,0),(1,.08,.23),(.93,.39,.61),
-                           (.68,.61,.92),(.34,.71,1.18),(.007,.47,1.6)]:
+    for r, lift, twist in [(.65,-.62,0),(.97,-.09,.22),(.88,.37,.50),
+                           (.53,.68,.77),(.016,.69,1.07)]:
         row = []
         for j in range(n):
             angle = tau*j/n+twist
             cross = du*cos(angle)+dv*sin(angle)
-            sweep = 1.20*du*cos(angle)+.85*dv*sin(angle)
-            reach = r*(1+.10*cos(3*angle+phase))
-            line = center+size*(reach*sweep+lift*(outward+.51*du+.19*dv))
+            sweep = (1.10+.12*cos(phase))*du*cos(angle)+.91*dv*sin(angle)
+            reach = r*(1+.037*cos(3*angle+phase)+.052*sin(angle+4*twist))
+            height = lift+.073*r*sin(2*angle+phase)
+            line = center+size*(reach*sweep+height*(outward+.29*du+.12*dv))
             row.append(line)
-            lighting.append(m.norm((.4*r+.09)*cross+(.76+.32*lift)*outward))
+            lighting.append(m.norm(.72*r*cross+(.47+.49*lift)*outward))
         rows.append(row)
     start = len(mesh.pos)
     mesh.patch(_metres(rows),m.HAIR,JOINT,lambda i,p:
-               (.47,.74,.85,.96,.81,.55)[i//n]*(.93+.07*cos(phase)),wrap=True,reverse=True)
+               (.50,.73,.92,.99,.87)[i//n]*(.91+.09*cos(phase)),wrap=True,reverse=True)
     for i,light in enumerate(lighting):
-        f = (.68,.35,.08,.02,0,0)[i//n]
+        f = (.66,.31,.14,.08,0)[i//n]
         mesh.normal[start+i] = m.norm(f*mesh.normal[start+i]+(1-f)*light)
-    _surface_uv(mesh, [(abs(1-2*c/n),v) for v in (0,.26,.56,.77,.93,1) for c in range(n)])
-    _card(mesh,[center+size*(du*u+dv*v+outward*h) for u,v,h in
-                [(-.75,-.4,.15),(-.61,-.58,.44),(-.39,-.64,.63),(-.07,-.60,.79),
-                 (.25,-.42,.84),(.48,-.17,.85),(.58,.20,.79),(.5,.46,.66),
-                 (.28,.61,.53)]],size*.78,.81)
+    _surface_uv(mesh, [(abs(1-2*c/n),v) for v in (0,.31,.59,.79,1) for c in range(n)])
+    # Lift a return loop from selected tufts. The mass carries the shading,
+    # the loop breaks the silhouette, and the card feathers the free edge.
+    arc = [(center+size*(du*u+dv*v+outward*h)) for u,v,h in
+           [(-.54,-.18,-.21),(-.71,-.41,.40),(-.38,-.56,.71),(.17,-.50,.81),
+            (.64,-.17,.78),(.69,.33,.59),(.36,.53,.44),(.12,.22,.09)]]
+    if curl:
+        _lock(mesh,[(*p,size*r) for p,r in zip(arc,(.12,.21,.23,.19,.16,.13,.09,.015))],
+              2, .99, flat=.82)
+    else:
+        _card(mesh,arc,size*.76,.89)
 
 
 def _coils(mesh, role, detail, scalp):
@@ -828,20 +1031,20 @@ def _coils(mesh, role, detail, scalp):
     if not detail:
         _egg(mesh, (0,99,-12), (88,59,103), m.HAIR, 8, 4)
         return
-    counts = (46 if courier else 48,) if detail==2 else (4,9,13)
+    counts = (42 if courier else 46,) if detail==2 else (4,9,13)
     for k,count in enumerate(counts):
         for i in range(count):
             if detail==2:
                 # A phyllotactic distribution avoids concentric rows even
                 # when the head is seen in silhouette from across the street.
-                a = 2.399963*i+.105*sin(i*1.35)
+                a = 2.399963*i+.139*sin(i*1.35)
                 t = ((i+.42)/count)**.52
             else:
                 a = tau*(i+.48*k+.11*sin(i*2.4))/count
                 t = (k+.74+.21*cos(i*4.8+k))/(len(counts)-.26)
             front = m.smooth(-.3,1,cos(a))
-            sway = .72+.22*front
-            factor = .73+.22*m.smooth(.12,.95,cos(a)) if courier else 1
+            sway = .72+(.174 if detail==2 else .22)*front
+            factor = .81+.14*m.smooth(.12,.95,cos(a)) if courier else 1
             p = scalp(a,t*sway*factor)
             normal = m.norm(p-[0,14,-10])
             along = np.array([cos(a),0,sin(a)])
@@ -850,41 +1053,72 @@ def _coils(mesh, role, detail, scalp):
             if detail==1:
                 _egg(mesh,p,(size*1.35,size*1.3,size*1.35),m.HAIR,5,4)
             else:
-                _knot(mesh,p,normal,along,size*(1.60+.14*sin(i*2.3)),7.3*a)
+                tuck = 1+.56*size*(1-m.smooth(33,82,p[1]))
+                loop = i%4==1 if courier else i%3==0
+                _knot(mesh,p-normal*tuck,normal,along,size*(1.52+.19*sin(i*2.3)),7.3*a,
+                      loop and abs(normal[0])<.73)
     if detail==2:
-        for i in range(5):
-            a = (i-2)*.49
-            t = (.74 if courier else .82)-.058*cos(i*4.1)
+        # Break up the ends of the fade where it meets the centre part.
+        tips = ([(-.71,.82,13.4),(-.08,.88,15.2),(.32,.89,14.4),(.74,.84,14.7)]
+                if courier else [(-.18,.92,14.6)])
+        for a,t,r in tips:
+            p = scalp(a,t)
+            normal = m.norm(p-[0,14,-10])
+            _knot(mesh,p-normal,normal,np.array([cos(a),0,sin(a)]),r,4*a,False)
+        # A broken rim of small ringlets at the temples and over the brow.
+        # Leave the courier's high taper and Niko's fuller crown distinct.
+        for i in range(10 if courier else 15):
+            a = i*2.399963+.31*sin(i)
+            front = m.smooth(-.3,1,cos(a))
+            t = (.53+.31*front if courier else .71+.16*front)-.066*cos(i*4.1)
             p = scalp(a,t)
             axis = m.norm(p-[0,14,-10])
             curl = np.array([cos(a),0,sin(a)])
             up = np.cross(curl,axis)
-            _wisp(mesh,[p+curl*12-axis*6,p+axis*12+curl*11,p+axis*16+up*6,
-                        p+axis*10+up*12-curl*7,p+up*7-curl*10-axis*7],1.28,smooth=True)
+            radius = (10.4 if courier else 12.2)*(1+.18*sin(3*a))
+            # Hook back into the crown. Below the temples an open ring
+            # would project entirely outside the head in three-quarter views.
+            if p[1]<56 or front<.66:
+                continue
+            wave = [p+radius*(axis*z+curl*x+up*y) for x,y,z in
+                    [(.85,-.63,-.50),(.62,-.54,.21),(.24,-.36,.51),
+                     (-.26,-.04,.64),(-.44,.27,.54),(-.38,.54,.27),(-.11,.66,-.41)]]
+            if i%2 and p[1]>73:
+                _lock(mesh,[(*v,r) for v,r in zip(wave,(1.6,2.3,2.5,2.2,1.75,1.3,.24))],
+                      2, .94, flat=.88)
+            _card(mesh,wave,7+2*sin(a),.91)
 
 
 def _bun(mesh, detail):
     if detail==2:
         # The bun has a dark continuous underlayer. Every visible end of
         # the spiral folds into it before reaching the central knot.
-        angles = np.linspace(-pi,pi,15)
-        latitudes = np.linspace(-1.568,1.568,7)
-        _scalp_strip(mesh, [[(21+73*cos(b)*sin(a),157+62*sin(b),57-71*cos(b)*cos(a))
-                            for a in angles] for b in latitudes],angles,np.linspace(0,1,7))
-        for i in range(8):
+        angles = np.linspace(-pi,pi,17)
+        latitudes = np.linspace(-1.568,1.568,9)
+        _scalp_strip(mesh, [[(21+75*cos(b)*sin(a),157+62*sin(b),57-73*cos(b)*cos(a))
+                            for a in angles] for b in latitudes],angles,np.linspace(0,1,9))
+        for i in range(6):
             path = []
-            for t in np.linspace(0,1,11):
-                a = tau*i/8+2.24*t+.24*sin(5*t+i)
-                b = -1.05+2.46*t
-                r = (77+6*sin(3*a+.4))*cos(b)
-                w = 3+20*sin(pi*t)**.54
-                path.append((20+r*sin(a),153+65*sin(b)+7*cos(2*a)-21*t**8,
+            for t in np.linspace(0,1,16):
+                a = tau*i/6+(2.05+.28*sin(4*i))*t+.19*sin(5*t+i)
+                b = -1.05+2.50*t+.08*sin(4*t+i)
+                r = (77+4*sin(3*a+.4)+2.5*sin(7*t+i))*cos(b)
+                w = 3+(21+3*cos(4*i))*sin(pi*t)**.66
+                path.append((20+r*sin(a),153+64*sin(b)+3.6*cos(2*a)-13*t**7,
                              57-r*cos(a),w))
-            _lock(mesh,path,detail,.92+.08*sin(i*1.9),accent=i%3==0)
-        _wisp(mesh,[(6,195,41),(5,219,23),(26,231,15),(60,225,12),
+            _lock(mesh,path,detail,.92+.08*sin(i*1.9),accent=i%3==0,split=i==3)
+        # Loose turns sit across the tie; offset their crests to keep the
+        # knot from reading as a regular radial fan in a three-quarter view.
+        _lock(mesh, [(-15,136,-2,6),(-37,170,7,10),(-27,199,21,10),
+                     (4,215,19,8),(33,211,4,5),(48,192,-7,4),(62,164,-1,1)],
+              detail, flat=.74, smooth=True)
+        _lock(mesh, [(60,132,34,2),(84,145,20,7),(98,168,26,8),(86,195,39,7),
+                     (62,206,35,6),(44,191,21,3),(58,166,19,.4)],
+              detail, flat=.75, smooth=True)
+        _wisp(mesh,[(6,195,41),(5,213,23),(26,224,15),(60,219,12),
                     (79,202,9),(82,176,3),(72,155,0)],2.3,smooth=True)
-        _wisp(mesh,[(-31,166,19),(-56,178,4),(-69,175,8),(-71,155,21),
-                    (-60,143,39),(-37,136,54)],1.8,smooth=True)
+        _wisp(mesh,[(-31,166,19),(-48,178,12),(-57,175,16),(-61,155,25),
+                    (-54,143,39),(-37,136,54)],1.8,smooth=True)
         # A few fibres leave the gathered coil briefly before tucking back
         # under the bun. Starting inside the main volume keeps the roots hidden.
         _wisp(mesh,[(12,191,18),(14,212,15),(35,229,19),(59,224,27),
@@ -906,8 +1140,8 @@ def _bun(mesh, detail):
                 path.append((17+r*cos(phi),100+118*u+12*sin(a)+7*cos(2*phi),63+r*sin(phi),
                              4+21*sin(pi*u)**.4))
             _lock(mesh,path,detail,.96 if i%2 else .81,accent=i%2==0)
-    _stroke(mesh,[(42,143,-64),(52,139,-68),(74,126,-67),(86,114,-54)],
-            [3.7,4.6,4.6,3.8],GOLD,7 if detail==2 else 4)
+    _stroke(mesh,[(37,126,-56),(49,132,-73),(63,124,-83),(75,110,-87),(82,94,-74)],
+            [2.4,4.6,4.6,4.4,2.4],GOLD,6 if detail==2 else 3)
 
 
 def _helmet(mesh, detail):
@@ -946,49 +1180,56 @@ def _helmet(mesh, detail):
             _wisp(mesh,[(s*x,y,z) for x,y,z in [(51,43,-88),(69,29,-91),
                   (86,15,-81),(83,-5,-73),(76,-25,-73),(92,-42,-79),(95,-52,-71)]],
                   1.26,smooth=True)
-            _wisp(mesh,[(s*x,y,z) for x,y,z in [(74,21,-45),(89,10,-43),(97,-6,-37),
-                  (92,-22,-35),(78,-28,-29)]],1.7)
-            _wisp(mesh,[(s*x,y,z) for x,y,z in [(22,-35,96),(55,-29,115),(69,-47,148),
-                  (65,-74,162),(48,-87,154),(39,-105,133),(53,-117,110)]],1.86,smooth=True)
+            _lock(mesh, [(s*x,y,z,r) for x,y,z,r in [(61,46,-82,4),(79,29,-78,9),
+                         (89,17,-63,8),(91,4,-42,5),(87,-13,-33,1.2),(85,-21,-28,.3)]],
+                  detail,smooth=True)
+            _wisp(mesh,[(s*x,y,z) for x,y,z in [(22,-47,101),(49,-33,115),(58,-47,143),
+                  (61,-69,155),(54,-88,154),(36,-100,134),(27,-109,118)]],1.86,smooth=True)
         for i in range(7):
             a = tau*i/7
-            _lock(mesh, [(0,-36,77,18), (30*sin(a),-41,130,21),
-                         (49*sin(a),-61+20*cos(a),133+31*cos(a),20),
-                         (43*sin(a),-96+7*cos(a),134+39*cos(a),16),
-                         (51*sin(a),-119,126+42*cos(a),7),
-                         (66*sin(a),-117,108+40*cos(a),.3)], detail)
+            b = a+.49*sin(2*i)
+            _lock(mesh, [(0,-36,77,18), (30*sin(a),-38,123+15*cos(a),21),
+                         (49*sin(a),-58+10*cos(a),126+39*cos(a),19),
+                         (53*sin(b),-85+12*cos(a),128+41*cos(b),18),
+                         (45*sin(b+.3),-108+6*sin(b),126+39*cos(b+.3),14),
+                         (47*sin(b+.7),-115+9*cos(a),121+39*cos(b+.7),7),
+                         (39*sin(b+.82),-103+10*cos(a),115+41*cos(b+.82),.3)], detail)
 
 
 def _bay_nape(mesh, detail, scalp):
     # Seen continuously by the chase camera. The lower layer curls back up
     # towards the ears. A second layer crosses it from the crown to the nape.
-    n = 9 if detail==2 else 7
+    n = 8 if detail==2 else 7
     for i in range(n):
         a = .89+i*(tau-1.78)/(n-1)
         path=[]
         side = 1 if a<pi else -1
-        for u in np.linspace(0,1,10):
+        for u in np.linspace(0,1,12 if detail==2 else 10):
             wave = sin(6*u+.8*cos(a*3))
             b = a + side*(.20*wave-.15*(1-u))
-            p = scalp(b,.23+.82*u, 2+6*wave)
-            p[1] += 8*cos(2.6*i)-10*u**3+24*u**10
-            p += np.array([sin(a),0,-cos(a)])*(9*sin(pi*u)+7*u**6)
-            width = 2+26*sin(pi*u)**.58
+            if detail==2:
+                b += .13*sin(7.7*u+2.35*i)
+            p = scalp(b,.23+.82*u, 1+4*wave)
+            p[1] += 6*cos(2.6*i)-10*u**3+22*u**9
+            p += np.array([sin(b),0,-cos(b)])*(8*sin(pi*u)+10*u**6)
+            width = 2+(23+5*cos(i*2.9))*sin(pi*u)**.58
             path.append((*p,width))
-        _lock(mesh,path,detail,.92+.08*cos(4*i),accent=i%3==0)
+        _lock(mesh,path,detail,.92+.08*cos(4*i),accent=i%3==0,split=i in (1,5))
     if detail != 2:
         return
     for side in (-1,1):
         def sweep(path,accent=False):
-            _lock(mesh,[(side*x,y+5*side,z+14*sin(i*pi/(len(path)-1)),r)
+            _lock(mesh,[(side*x,y+4*side,z+9*sin(i*pi/(len(path)-1)),r)
                         for i,(x,y,z,r) in enumerate(path)],
-                  detail,smooth=True,accent=accent)
-        sweep([(-12,135,13,9), (24,137,43,23), (46,114,80,27),
+                  detail,smooth=2,accent=accent)
+        sweep([(-12,130,13,9), (24,132,43,23), (46,114,80,27),
                (47,85,103,23), (59,66,103,19), (83,64,78,13),
-               (99,79,63,5), (97,88,49,.7)], True)
+               (92,79,63,5), (86,88,49,.7)], True)
         sweep([(-8,66,99,10), (26,64,110,24), (43,41,117,25),
                (55,17,109,23), (78,14,87,18), (100,33,69,8),
-               (114,43,35,.6)])
+               (105,43,35,.6)])
+        sweep([(11,3,95,6),(40,-25,106,11),(71,-27,94,11),
+               (85,-9,74,7),(103,-11,48,3),(102,-26,45,.3)])
     _lock(mesh, [(23,123,48,8),(-9,117,82,17),(-21,92,111,25),
                  (-11,72,131,22),(10,67,133,18),(22,74,128,12),
                  (26,89,116,7),(15,99,108,.8)],detail,smooth=True,accent=True)
@@ -1009,26 +1250,29 @@ def _waves(mesh, role, detail, scalp):
 
 
 def _sides(mesh, detail, scalp, lea):
-    n = (9 if lea else 16) if detail == 2 else 9
+    n = (7 if lea else 11) if detail == 2 else 9
     for i in range(n):
         edge = 1.17 if lea else .72
         a = edge+i*(tau-2*edge)/(n-1)
         path = []
         sign = 1 if a<pi else -1
-        for u in np.linspace(0,1,8):
-            phase = sin(a*5+u*tau)
-            b = a + sign*(-.52*(1-u)+.11*phase)
-            t = .19 + u*.80
-            p = scalp(b,t,4+5*phase)
+        for u in np.linspace(0,1,(10 if lea else 11) if detail==2 else 8):
+            phase = sin(a*4.7+u*7.7)
             if lea:
-                # Sweep in towards the ear, then bury the end under the tie.
-                p -= np.array([sin(a),-.21,-cos(a)])*23*u**4
-                p[1] += 13*u**5
-            if not lea:
-                p[1] += 12*phase-13*u**3+31*u**7
-                p += np.array([sin(a),.25,-cos(a)])*22*u**7
-                p += np.array([sin(a),.2,-cos(a)])*19*sin(pi*u)**3
-            width = 28*(.065+.96*sin(pi*u)**.68)
+                # Sweep from the nape in towards the tie.
+                b = a + sign*(.46*u+.11*phase-.09)
+                t = 1.02 - u*.81
+                p = scalp(b,t,1+4*phase+8*sin(pi*u))
+                p += np.array([18,0,33])*u**3
+                p[1] += 5*sin(a+3*u)+8*(1-u)**5
+            else:
+                # Shoulder-length waves turn towards the neck at the tips.
+                b = a + sign*(-.27*(1-u)+.14*phase)
+                t = .10 + u*.94
+                p = scalp(b,t,4+4*phase+12*sin(pi*u)**2)
+                p[1] += 6*phase-18*u**3+20*u**7
+                p += np.array([sin(a),.15,-cos(a)])*(14*u**4-19*u**10)
+            width = 2+(26+4*sin(2*i))*sin(pi*u)**.63
             path.append((*p,width))
         _lock(mesh,path,detail,.92+.08*cos(4*i),accent=i%4==0)
 
@@ -1037,51 +1281,65 @@ def _fringe(mesh, detail, bay, lea):
     # Independent left and right fringe, including the curl falling across
     # the forehead and the thin, escaping tendrils beside Lea's gold hoops.
     for s in (-1,1):
-        rise = 0 if s==1 else -8
-        def fore(curve, slot=m.HAIR, accent=False, smooth=False):
-            _lock(mesh, [(s*x,y+rise,z,r) for x,y,z,r in curve],
-                  detail,slot=slot,accent=accent,smooth=smooth)
-        extra = 5 if bay or lea else True
-        fore([(-5,98,-46,8),(20,119,-82,22),(49,110,-102,28),
-              (61,79,-110,26),(74,60,-99,20),(98,61,-80,15),
-              (109,80,-62,9),(96,97,-37,3),(66,101,-30,.2)],accent=True,smooth=extra)
-        fore([(-4,82,-84,1),(4,95,-105,13),(25,101,-119,20),
-              (43,83,-123,21),(46,58,-117,17),(68,43,-105,17),
-              (84,37,-81,19),(88,39,-60,17),(84,37,-41,12),
-              (68,28,-19,1)],accent=True,smooth=extra)
+        rise = 1 if s==1 else -6
+        def fore(curve, slot=m.HAIR, accent=False, smooth=False, split=False):
+            # Start both halves of a part at the same off-centre root;
+            # stagger the crests and vary the fall at the temples.
+            path = []
+            for x,y,z,r in curve:
+                root = (1-m.smooth(0,68,abs(x))) * m.smooth(43,83,y)
+                dx = root*(-9 if lea else 11 if bay else -15)
+                dy = s*3.2*sin(x*.047 + y*.012)*m.smooth(0,57,y)
+                path.append((s*x+dx, y+rise+dy, z-2.8*s*sin(.056*x), r*(1+.07*s)))
+            _lock(mesh, path, detail, slot=slot, accent=accent, smooth=smooth, split=split)
+        extra = 8 if lea else 5 if bay else 3
+        if bay:
+            fore([(-6,104,-37,10),(22,132,-64,21),(58,123,-80,22),
+                  (75,99,-88,23),(82,83,-87,19),(99,80,-71,13),
+                  (106,91,-52,8),(100,104,-46,5),(86,103,-46,.2)],
+                 accent=True,smooth=extra,split=s>0)
+            fore([(-6,86,-78,2),(11,103,-98,13),(41,107,-112,19),
+                  (59,84,-111,22),(60,62,-104,17),(78,45,-96,15),
+                  (94,44,-75,16),(101,58,-58,15),(96,73,-47,8),
+                  (88,76,-55,1)],accent=True,smooth=extra,split=True)
+        else:
+            fore([(-5,92,-55,5),(17,119,-79,19),(45,118,-99,24),
+                  (62,90,-105,22),(76,69,-101,16),(94,66,-84,14),
+                  (101,80,-66,11),(95,94,-46,6),(78,99,-47,.2)],
+                 accent=True,smooth=extra)
+            fore([(-4,76,-92,2),(4,94,-105,12),(21,102,-116,16),
+                  (39,89,-118,18),(48,65,-114,15),(61,48,-105,16),
+                  (80,35,-88,17),(89,31,-68,15),(89,36,-50,10),
+                  (72,29,-26,.24)],accent=True,smooth=extra,split=True)
         if detail==2:
             def stray(points, width, smooth=False):
                 _wisp(mesh,[(s*x,y+rise,z) for x,y,z in points],width,smooth=smooth)
             # A split at the part, then individual strands slip past the
             # main wave and sweep back behind the tops of the ears.
-            stray([(-1,81,-84),(4,90,-114),(17,104,-127),(35,101,-128),
-                   (48,76,-121),(51,63,-115),(64,44,-105)],2.3,True)
-            stray([(50,79,-116),(60,58,-116),(73,46,-113),(86,38,-96),
-                   (88,23,-81),(79,8,-66),(73,-7,-43)],1.9,True)
-            stray([(74,51,-88),(84,30,-72),(85,15,-53),(81,2,-38),
-                   (78,-12,-30)],1.15)
-            stray([(86,51,-81),(109,54,-75),(119,66,-61),(114,87,-46),
+            if not bay:
+                stray([(-1,81,-84),(4,90,-114),(17,104,-127),(35,101,-128),
+                       (48,76,-121),(51,63,-115),(64,44,-105)],2.3,True)
+                stray([(50,79,-116),(60,58,-116),(73,46,-113),(86,38,-96),
+                       (88,23,-81),(83,8,-66),(84,-1,-43)],1.9,True)
+            stray([(80,51,-81),(99,54,-75),(109,66,-61),(107,87,-46),
                    (92,99,-38),(77,86,-32)],1.52,True)
             if bay or lea:
                 # Finer sideburns taper into the skin immediately in front
                 # of the helix, below the wider locks swept over the ear.
-                stray([(87,31,-50),(88,17,-53),(85,6,-49),
-                       (82,-4,-41),(79,-15,-31)],2.28,True)
-                stray([(87,29,-34),(90,13,-41),(84,-1,-37),
-                       (83,-10,-27),(81,-18,-25)],1.86)
+                fore([(75,54,-69,5),(84,36,-74,9),(92,21,-64,9),
+                      (92,9,-45,6),(85,0,-38,3),(83,-12,-32,.15)],smooth=True)
                 stray([(16,94,-74),(17,123,-90),(35,136,-99),
                        (66,123,-95),(76,100,-108),(95,75,-90)],.76,True)
-                stray([(31,80,-126),(47,64,-133),(61,48,-124),
-                       (87,43,-103),(97,53,-76),(96,69,-59),(76,78,-50)],1.13,True)
-                stray([(90,83,-37),(110,65,-40),(117,34,-39),(108,19,-61),
+                if lea:
+                    stray([(31,80,-126),(47,64,-133),(61,48,-124),
+                           (87,43,-103),(97,53,-76),(96,69,-59),(76,78,-50)],1.13,True)
+                stray([(90,83,-37),(102,65,-40),(107,34,-39),(102,19,-61),
                        (92,17,-83),(87,26,-92),(79,34,-92)],.90,True)
-                stray([(66,57,-100),(77,40,-101),(83,23,-91),
-                       (94,8,-66),(92,-3,-56),(86,-12,-46)],.81)
         if lea:
-            fore([(44,69,-109,8),(57,41,-112,11),(77,30,-101,10),
-                  (82,6,-86,9),(72,-16,-77,7),(70,-35,-82,5.4),
-                  (82,-56,-94,4.8),(84,-74,-95,3.9),(73,-90,-87,2.7),
-                  (73,-105,-81,1.17),(86,-119+s*8,-83,.12)],smooth=True)
+            fore([(44,69,-109,8),(57,41,-112,11),(78,30,-101,10),
+                  (84,6,-86,8),(74,-16,-79,7),(71,-33,-84,5.8),
+                  (84,-51,-94,4.8),(87,-70,-96,3.9),(77,-86,-90,2.5),
+                  (72,-102,-82,1.1),(83,-115+s*8,-78,.12)],smooth=8)
             if detail==2:
                 stray([(72,29,-100),(86,12,-92),(83,-6,-89),(74,-27,-81),
                        (80,-44,-91),(89,-67,-91),(86,-84,-87),(71,-99,-82)],1.19,True)
@@ -1089,28 +1347,35 @@ def _fringe(mesh, detail, bay, lea):
                        (84,-60,-96),(79,-81,-96),(71,-87,-91)],.85,True)
                 stray([(68,47,63),(92,20,61),(100,-11,52),(91,-37,47),
                        (77,-54,51),(81,-66,66)],1.6,True)
-                fore([(40,138,26,2),(66,159,27,4),(79,157,42,4),
-                      (81,145,54,2),(75,119,46,1),(66,109,32,.18)])
         elif not bay:
             fore([(44,62,-104,12),(69,49,-106,20),(90,33,-99,19),
                   (101,9,-80,15),(87,-13,-69,11),(95,-38,-61,7),
-                  (113,-46,-46,3),(124,-29,-29,.32)],smooth=True)
+                  (113,-46,-46,3),(124,-29,-29,.32)],smooth=4)
+            if detail==2:
+                fore([(63,91,-67,6),(86,59,-91,12),(99,32,-83,9),
+                      (112,17,-64,7),(122,-8,-49,5),(117,-22,-48,2),(106,-27,-51,.2)],
+                     smooth=True)
         if detail == 2 and not lea:
             fore([(37,124,-40,6), (68,112,-65,16), (83,90,-69,17),
                   (96,83,-57,16), (111,91,-44,7), (105,108,-32,.5)])
+    if detail==2 and lea:
+        _lock(mesh,[(-7,76,-87,2),(-2,91,-114,7),(8,109,-123,6),
+                    (28,116,-117,5),(47,107,-110,3.8),(51,95,-101,.2)],2,smooth=True)
     if bay:
-        _lock(mesh, [(-42,104,-53,7),(-30,132,-84,21),(4,127,-116,27),
-                     (20,94,-132,25),(12,64,-142,19),(0,47,-136,13),
-                     (8,33,-130,7),(23,33,-125,3),(33,45,-118,.20)],
-              detail,accent=True,smooth=True)
+        _lock(mesh, [(-42,104,-53,7),(-31,133,-82,18),(-4,132,-108,24),
+                     (17,106,-127,22),(12,73,-136,17),(-2,51,-132,12),
+                     (5,34,-128,7),(19,34,-125,3),(30,45,-118,.20)],
+              detail,accent=True,smooth=8,split=True)
         if detail==2:
+            _lock(mesh, [(32,106,-82,8),(48,131,-86,11),(39,143,-94,9),
+                         (20,142,-108,8),(13,134,-120,5),(22,121,-121,.4)],2,smooth=3)
             _wisp(mesh,[(-39,124,-65),(-20,146,-81),(12,139,-114),(35,111,-133),
                         (31,78,-143),(14,58,-149),(1,41,-143),(16,28,-132)],2.1,smooth=True)
             _wisp(mesh,[(15,111,-124),(13,85,-152),(-5,63,-152),(-7,45,-147),
                         (6,36,-140),(17,38,-130)],1.61,smooth=True)
             for s in (-1,1):
                 _wisp(mesh,[(s*x,y,z) for x,y,z in [(61,74,99),(93,61,97),
-                      (110,57,79),(116,72,61),(102,93,59),(88,89,61)]],2.08,smooth=True)
+                      (102,57,79),(105,72,61),(95,89,59),(81,86,61)]],2.08,smooth=True)
                 _wisp(mesh,[(s*x,y,z) for x,y,z in [(46,37,110),(75,13,113),
                       (88,3,101),(103,6,80),(109,21,66),(102,35,54)]],1.4)
     if detail == 2 and not lea:

@@ -512,6 +512,8 @@ func _pose_walker(person: Walker, pose: Transform3D, phase: float, gait: float,
 	var chest_rotation := Quaternion.from_euler(Vector3(lean, counter, -roll))
 	var head := chest + chest_rotation * (HEAD_REST - CHEST_REST)
 	var look := _head_turn(person, clock, counter, roll, bounce, breath, gesture)
+	if person.close_up:
+		person.hair_lag = Vector2(.0046*sway + .0013*breath,.0058*bounce*gait+.00095*settle)
 	_batches.joint(row, 0, HIP_REST, pelvis, hip_rotation)
 	_batches.joint(row, 1, CHEST_REST, chest, chest_rotation)
 	_batches.joint(row, 2, HEAD_REST, head, look)
@@ -555,8 +557,28 @@ func _head_turn(person: Walker, clock: float, counter: float, roll: float,
 			var focus := smoothstep(.016,.097,t) * (1.-smoothstep(.37,.54,t))
 			var residual := Vector2(yaw-_glance_aim.x, _glance_aim.y-pitch)
 			person.eyes = person.eyes.lerp(residual.limit_length(.32), focus)
-			person.brow += .085*focus
+			person.brow += .18*focus
+			person.inner_brow -= .11*focus
+			person.smile += .155*follow
+			person.corner += .23*follow*signf(_glance_aim.x)
+			person.squint += .175*follow
 	elif person.idle:
+		if person.close_up:
+			# Eyes on a viewfinder, a closed mouth around the cup, or a
+			# reading fixation on the phone. Follow the prop's own timing.
+			match person.activity:
+				2:
+					person.purse = lerpf(person.purse, .88, gesture)
+					person.smile *= 1.-gesture
+					person.eyes.y -= .12*gesture
+				4:
+					person.squint += .52*gesture
+					person.brow -= .33*gesture
+					person.eyes *= 1.-.94*gesture
+				5:
+					person.eyes.x *= .48
+					person.inner_brow -= .22
+					person.purse -= .26*gesture
 		match person.activity:
 			2:
 				yaw *= 1.0 - gesture
@@ -589,6 +611,9 @@ func _pose_arm(person: Walker, row: int, side: float, chest: Vector3, torso: Qua
 	var swing := -side * person.arm_drive * reach
 	var amplitude := (.235 + .137*person.effort) * (.79 if wide else 1.09 if courier else 1.0)
 	var trailing := .85 * swing - side * .31 * sn * person.arm_drive
+	# Subtle scapular travel before the wrist reaches the end of its arc.
+	shoulder.y += .005*absf(swing) + (.0028*breath-.003*side*settle)*rest
+	shoulder.z += .009*swing
 	var flex := (.10 + .062*side + .040*settle) * rest
 	var upper := -.093 - amplitude*swing - flex
 	var fore := .18 + .083*person.effort - amplitude*trailing + 1.62*flex

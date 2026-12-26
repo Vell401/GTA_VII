@@ -207,8 +207,14 @@ func _pose(stride: float, grounded: bool, reaction: Reaction = null) -> void:
 		_arm(i, chest, torso, gait, rest, airborne, tuck, load, settle)
 	if reaction and reaction.active:
 		reaction.pose(_rig, global_transform, get_world_3d().direct_space_state)
-	_wardrobe[_outfit].express(_clock, gait, maxf(_run, _air) if not (reaction and reaction.active) else 1.0)
-	_rig.draw(_wardrobe[_outfit], Transform3D.IDENTITY, _phase, gait, true, true)
+	var wearer := _wardrobe[_outfit]
+	wearer.express(_clock, gait, maxf(_run, _air) if not (reaction and reaction.active) else 1.0)
+	wearer.eyes.x = clampf(wearer.eyes.x - .215*_turn, -.34, .34)
+	wearer.eyes.y -= .13*load + .15*airborne*fall
+	wearer.squint += .43*load
+	wearer.blink = maxf(wearer.blink, load*.52)
+	wearer.hair_lag = Vector2(.005*support*gait-.012*_turn, .006*cos(2.*_phase-1.6)*gait + .009*load-.006*rise)
+	_rig.draw(wearer, Transform3D.IDENTITY, _phase, gait, true, true)
 	_rig.finish()
 
 
@@ -294,6 +300,8 @@ func _arm(i: int, chest: Vector3, torso: Quaternion, gait: float, rest: float, a
 	# the hand inward, keeping the rear hand clear of the hip.
 	var swing := -side * cos(_phase - .14)
 	var lag := -side * cos(_phase - .49)
+	arm.y += (.005+.008*_run)*gait*absf(swing) + (.003*side*settle+.003*sin(1.76*_clock))*rest
+	arm.z += (.011+.009*_run)*gait*swing
 	var upper := (-.13 - .23 * _run - (.39 + .32 * _run) * swing) * gait
 	var fore := (.30 + .86 * _run - (.46 + .24 * _run) * lag) * gait
 	upper -= (.18 + .09 * side + .044 * settle) * rest

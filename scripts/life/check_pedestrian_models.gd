@@ -186,7 +186,7 @@ func _check_detail_budget(stage: Node3D) -> void:
 				_expect(mesh.get_surface_count() == 1, "One surface for " + prefix + key)
 				if key.begins_with("Look") and prefix.is_empty() and i != Crowd.Cast.Look.MARKET:
 					_check_eyelids(mesh, key)
-				if key.begins_with("Hair") and prefix.is_empty() and hair >= 4:
+				if key.begins_with("Hair") and prefix.is_empty():
 					var format := (mesh as ArrayMesh).surface_get_format(0)
 					_expect((format & Mesh.ARRAY_FORMAT_TANGENT) != 0,
 							"Close hair needs a strand direction: " + key)
@@ -204,8 +204,19 @@ func _check_eyelids(mesh: Mesh, key: String) -> void:
 	var material: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
 	var rig: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
 	var rows := [0, 0]
+	var aperture := [0, 0, 0]
 	for i in points.size():
-		if floori(material[i].x * 32.) != 3 or points[i].y < 1.5:
+		var slot := floori(material[i].x * 32.)
+		if slot in [1, 21, 29] and points[i].y > 1.484 and points[i].y < 1.543 and points[i].z < -.08:
+			var band := 0 if slot == 1 else (1 if slot == 21 else 2)
+			var fraction := fposmod(rig[i].y * 16.,1.)
+			if fraction < .04:
+				aperture[band] |= 1
+			elif fraction > .96:
+				aperture[band] |= 2
+			else:
+				aperture[band] |= 4
+		if slot != 3 or points[i].y < 1.5:
 			continue
 		var packed := rig[i] * 16.
 		var row := (fposmod(packed.x, 1.) - .02) / .96
@@ -220,6 +231,7 @@ func _check_eyelids(mesh: Mesh, key: String) -> void:
 		elif absf(row - .5) < .01:
 			rows[side] |= 4
 	_expect(rows == [7, 7], "Both eyes need a lower edge, a centre and an upper edge in " + key)
+	_expect(aperture == [7,7,7], "Lip rolls and the mouth interior must follow both edges in " + key)
 
 
 ## Match the concept sheet's sample. Cycle all twelve original combinations

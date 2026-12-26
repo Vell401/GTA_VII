@@ -5,6 +5,7 @@ render_mode diffuse_burley, specular_schlick_ggx;
 #include "res://scripts/life/expression.gdshaderinc"
 global uniform float city_twilight;
 uniform sampler2D club_prints : source_color, filter_linear_mipmap, repeat_disable;
+uniform sampler2D face_fibres : filter_linear_mipmap, repeat_enable;
 
 void vertex() {
 	rest_point = VERTEX;
@@ -15,27 +16,29 @@ void vertex() {
 	float shade = OUTPUT_IS_SRGB ? sqrt(UV.y) : UV.y;
 	pigment = texelFetch(wardrobe,ivec2(surface,int(identity+.5)),0).rgb * shade;
 	if (portrait && VERTEX.y > 1.445 && VERTEX.z < -.047 && int(floor(UV2.x*16.)) == 2) {
-		express_face(VERTEX,rest_point,surface,UV.y,UV2.x,INSTANCE_CUSTOM);
-		if (surface == 2 || surface == 26) {
-			// Rigidly skinned brows reserve the weight fractions for a
-			// UV along the arch. Reuse the rest varying for this surface.
-			rest_point.xy = clamp((fract(UV2*16.)-.02)/.96, vec2(0), vec2(1));
-			rest_point.z = VERTEX.y > 1.578 ? 2. : 3.;
-		}
+		express_face(VERTEX,rest_point,surface,UV.y,UV2,INSTANCE_CUSTOM);
+	}
+	if (portrait && (surface == 2 || surface == 26)) {
+		// Follow the beard around to the ears beyond the frontal mask.
+		rest_point.xy = clamp((fract(UV2*16.)-.02)/.96,vec2(0),vec2(1));
+		rest_point.z = VERTEX.y > 1.578 ? 2. : 3.;
 	}
 	vec3 local = VERTEX;
 	pose_walker(VERTEX,NORMAL,UV2,INSTANCE_CUSTOM);
-	if (design == 7 && portrait) {
-		// Project the view ray onto the curved glasses in head space.
-		// Reuse both UV interpolators after skinning. The lens tint and
-		// sky reflection ride on the opaque face, with no glass draw.
+	if (portrait && (surface == 3 || (design == 7 && local.y > 1.465 &&
+			(surface == 0 || surface == 28 || surface == 2 || surface == 5)))) {
+		// Both corneas see a common light direction. Interpolate the
+		// local view ray, not the uneven normals of each small eyelid.
 		vec4 head = texelFetch(joint_poses, ivec2(4,int(INSTANCE_CUSTOM.y+.5)),0);
 		vec3 view = -(MODELVIEW_MATRIX * vec4(VERTEX,1.)).xyz;
 		vec3 ray = turn_quat(vec4(-head.xyz,head.w), normalize(view * mat3(MODELVIEW_MATRIX)));
-		vec3 eye = local-vec3(0.,1.578,0.);
-		float z = -.137+3.6*eye.x*eye.x-.11*eye.y;
-		UV = eye.xy+ray.xy*((eye.z-z)/max(.26,-ray.z));
-		UV2 = vec2(ray.x,ray.y);
+		UV2 = ray.xy;
+		if (design == 7) {
+			// Project the opaque face onto the two brass frames.
+			vec3 eye = local-vec3(0.,1.578,0.);
+			float z = -.137+3.6*eye.x*eye.x-.11*eye.y;
+			UV = eye.xy+ray.xy*((eye.z-z)/max(.26,-ray.z));
+		}
 	}
 }
 
@@ -172,21 +175,29 @@ void fragment() {
 	} else if (portrait && (surface == 2 || surface == 26) && p.z > 1.) {
 		bool beard = surface == 26;
 		bool brow = p.z < 2.5;
-		float slant = (beard ? .028 : (brow ? .165 : -.19))*p.y;
-		float comb = 276.*(p.x-slant+.008*sin(29.*p.x+p.y)+.02*slant*p.y);
-		float hairs = sin(comb)*(.64+.36*cos(.38*comb))*(1.-smoothstep(.42,3.,fwidth(comb)));
-		float edge = beard ? max(p.y,abs(2.*p.x-1.)) : abs(p.y*2.-1.);
-		float fade = smoothstep(.38,1.06,edge+.31*hairs);
-		if (!beard) fade = max(fade,1.-smoothstep(-.02,.18,p.x+.057*hairs));
+		float slant = (beard ? .016 : (brow ? mix(.026,.173,p.x) : -.142))*p.y;
+		vec2 comb = vec2(p.x-slant+.008*sin(25.*p.x+p.y),p.y);
+		vec2 fibres = texture(face_fibres,comb*(beard ? vec2(3.1,.94) : vec2(.64,.36))).rg-.5;
+		float hairs = clamp(3.1*fibres.x+1.27*fibres.y,-1.,1.);
+		float edge = abs(p.y*2.-1.);
+		float fade = smoothstep(.29,1.09,edge+.31*hairs);
+		fade = max(fade,1.-smoothstep(-.02,.215,p.x+.063*hairs));
 		vec3 complexion = texelFetch(wardrobe,ivec2(0,int(identity+.5)),0).rgb;
-		float opacity = brow ? .024+.44*fade : .047+.54*fade;
-		base = mix(base*(1.+.67*hairs),complexion*.78,opacity);
+		float opacity = brow ? .025+.65*fade : .055+.72*fade;
+		if (beard) {
+			float stubble = smoothstep(.068,.355,abs(p.x-.5)+.021*hairs);
+			float tip = smoothstep(.0,.28,p.y+.084*hairs)*(1.-smoothstep(.53,1.0,p.y+.094*hairs));
+			opacity = 1.-tip*mix(.82,.22,stubble);
+			complexion *= mix(1.02,1.30,p.y);
+		}
+		base = mix(base*(1.+.83*hairs),complexion*.69,opacity);
 		gloss = .76;
+	} else if (surface == 26) {
+		base = mix(base,texelFetch(wardrobe,ivec2(0,int(identity+.5)),0).rgb,.49);
 	} else if (portrait && surface == 3) {
-		vec2 angle = clamp(NORMAL.xy-VIEW.xy, vec2(-.55), vec2(.55));
-		base = eye_color(p, base, texelFetch(wardrobe,ivec2(4,int(identity+.5)),0).rgb, angle, city_twilight, reflection);
-		gloss = .38;
-		reflectivity = .18;
+		base = eye_color(p, base, texelFetch(wardrobe,ivec2(4,int(identity+.5)),0).rgb, UV2, city_twilight, reflection);
+		gloss = .31;
+		reflectivity = .135;
 	} else if (skin > .5) {
 		gloss = .61;
 		// Shape the two neck tendons and the hollow above the clavicle
@@ -208,48 +219,64 @@ void fragment() {
 			float face = 1.-smoothstep(-.091,-.045,p.z);
 			float near = 1.-smoothstep(.0006,.0019,aa);
 			float grain = (detail.b-.5)*near;
-			float amount = design == 6 ? .91 : .82;
+			float amount = design == 6 ? .98 : .9;
 			float centre = (1.-smoothstep(.009,.039,side))*smoothstep(1.528,1.552,p.y);
 			float relief = detail.a-.5;
-			height += (.00053*relief+.000046*grain)*face*near;
+			height += (.00085*relief+.000063*grain)*face*near;
 			// Compatibility applies albedo modulation in sRGB space.
 			if (OUTPUT_IS_SRGB) {
 				amount *= .48;
 				grain *= .51;
 				detail.g *= .48;
 			}
-			base *= mix(vec3(1.),vec3(1.,.85,.78),detail.g*face);
+			// Low frequencies in the pore channel describe cooler beard
+			// and orbital zones. Keep the warm bridge and ear cartilage.
+			base *= mix(vec3(1.),vec3(1.02,.835,.775),detail.g*face);
 			// Keep the shadowed side of the nose warm, with a cooler
 			// glancing reflection on the brow, cheek and lower eyelid.
-			float shade = (detail.r-.86)*amount+.25*grain;
-			base *= max(vec3(.09),1.+face*(shade*vec3(.92,1.,1.09)));
+			float shade = (detail.r-.86)*amount+.14*grain;
+			base *= max(vec3(.09),1.+face*(shade*vec3(.93,1.,1.11)));
+			base.b *= 1.+.55*grain*face;
 			// A soft grazing sheen breaks up the matte edge of the
 			// cheek. Fade with the pore map before switching to mid LOD.
 			float edge = 1.-clamp(dot(NORMAL,VIEW),0.,1.);
 			float sheen = edge*edge*near*face;
-			base += sheen*vec3(.050,.038,.029);
-			gloss = .575-.109*centre+.21*grain;
-			reflectivity = .32;
+			base += sheen*vec3(.051,.035,.026);
+			gloss = .56-.098*centre+.18*grain;
+			reflectivity = .30;
 			if (surface == 28) {
 				base *= OUTPUT_IS_SRGB ? vec3(.94,.91,.89) : vec3(.86,.80,.76);
+				base *= 1.-.84*smoothstep(.18,.20,-p.z);
 				gloss = .56;
 				height *= .4;
 			}
 			if (surface == 1 || surface == 29) {
-				float grooves = sin(2160.*p.x+sin(1030.*p.x+192.*p.y)+94.*p.y);
-				// Soft vermilion border and a warmer, fuller lower lip.
-				float border = smoothstep(.016,.032,side);
+				// Lip coordinates follow the roll from the wet seam
+				// towards the dry vermilion border as the mouth opens.
+				vec2 lip = clamp((fract(UV2*16.)-.02)/.96,vec2(0.),vec2(1.));
+				float grooves = sin(125.*lip.x+sin(71.*lip.x+3.*lip.y)+3.*lip.y);
+				float border = smoothstep(.64,1.,lip.y+.045*grooves*near);
+				float corner = smoothstep(.019,.032,side);
 				vec3 tint = texelFetch(wardrobe,ivec2(0,int(identity+.5)),0).rgb;
-				base = mix(base,tint,.24*border)*(1.+.053*grooves*near);
-				height = (.000026*grooves+.000052*grain)*near;
-				gloss = surface == 29 ? .32 : .45;
-				reflectivity = .38;
+				base *= (.82+.18*smoothstep(.03,.46,lip.y))*(1.+.064*grooves*near);
+				base = mix(base,tint*.82,max(.60*border,.4*corner));
+				height = (.000044*grooves+.000052*grain)*near;
+				gloss = (surface == 29 ? .28 : .41) + .13*border;
+				reflectivity = .395;
 			}
 		}
 	} else if (portrait && surface == 21 && p.y >= 2.) {
-		// Upper teeth only appear behind the lips at the peak of a greeting.
-		float teeth = smoothstep(2.23,2.52,p.y)*(1.-smoothstep(.22,.47,p.z));
-		base = mix(vec3(.058,.009,.009),vec3(.39,.30,.24),teeth);
+		// The occluded corners remain dark. Curve the upper incisor
+		// edge, reveal a little tongue below it during open vowels.
+		float gap = smoothstep(2.21,2.59,p.y);
+		float opening = 1.-smoothstep(.48,.85,side);
+		float incisor = abs(fract(3.43*p.x)-.5);
+		float teeth = smoothstep(.09,.20,p.z)*(1.-smoothstep(.41,.54,p.z+.22*p.x*p.x+.13*incisor));
+		float enamel = .78+.21*smoothstep(.005,.11,.5-incisor);
+		float tongue = smoothstep(.57,.76,p.z)*(1.-smoothstep(.73,.97,p.z));
+		base = vec3(.037,.005,.006)+vec3(.119,.021,.027)*tongue*gap*opening;
+		base = mix(base,vec3(.51,.43,.365)*enamel,gap*teeth*opening);
+		gloss = .48;
 	} else if (portrait && surface == 21 && design == 6 && p.y > 1.20 && p.y < 1.38) {
 		gloss = .26;
 		reflectivity = .6;
@@ -325,7 +352,7 @@ void fragment() {
 		height = .00085*braid;
 		cloth = 1.;
 	}
-	if (portrait && design == 7 && (skin > .5 || surface == 2 || surface == 3 || surface == 5)) {
+	if (portrait && design == 7 && ((p.y > 1.523 && (surface == 0 || surface == 28)) || surface == 2 || surface == 3 || surface == 5)) {
 		vec2 q = vec2((abs(UV.x)-.042)/.028,(UV.y-.001)/.017);
 		q.x -= .10*q.y;
 		float rim = length(q*q);
@@ -333,8 +360,9 @@ void fragment() {
 		vec2 reflected = UV2 - vec2(5.8*UV.x,4.2*UV.y);
 		float skyline = smoothstep(-.10,.10,reflected.y-.24*reflected.x);
 		float streak = 1.-smoothstep(.0,.062,abs(reflected.x+.52*reflected.y-.35));
-		base *= mix(vec3(1.),vec3(.93,.90,.85),lens);
-		base += lens*vec3(.016,.026,.037)*(skyline+.39*streak)*(1.-.62*city_twilight);
+		base *= mix(vec3(1.),vec3(.945,.916,.896),lens);
+		base += lens*vec3(.008,.015,.022)*(skyline+.46*streak)*(1.-.68*city_twilight);
+		if (surface == 3) reflection *= 1.-.29*lens;
 	}
 	if (portrait && (cloth > .5 || (skin > .5 && p.y > 1.31 && p.z < -.018))) {
 		vec3 dx = dFdx(VERTEX), dy = dFdy(VERTEX);

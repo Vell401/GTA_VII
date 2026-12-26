@@ -171,7 +171,7 @@ def face_z(x, y, backwards=False):
 
 
 def hairstyle(style, detail):
-    from marea_portraits import _surface_uv
+    from marea_portraits import _surface_uv, _card, _tangents
     mesh=Mesh(PREFIX[detail]+"Hair"+str(style))
     detailed=detail==2
     solid=skin(HEAD)
@@ -209,16 +209,16 @@ def hairstyle(style, detail):
                 skin_z=face_z(p[0],p[1],cos(a)<0)
                 p[2]=min(p[2],skin_z-.005) if cos(a)>0 else max(p[2],skin_z+.004)
         return p
-    slices=(12,24,44)[detail]
-    rows = (5,8,10)[detail]
+    slices=(11,20,36)[detail]
+    rows = (5,7,9)[detail]
     mesh.patch([[hair_point(a,t) for a in np.linspace(0,TAU,slices,endpoint=False)]
                 for t in np.linspace(1,0,rows)],26 if detailed else HAIR,solid,wrap=True)
     if detail==1:
         # A few broad tufts break the outline above the forehead and ears;
         # the individual fibre texture is reserved for the close cut.
         part = [.52,-.47,.72,-.34][style]
-        for j in range(7):
-            angle = -.99+.33*j
+        for j in range(6):
+            angle = -1.+.4*j
             path = []
             for t in (0.,.39,.76,1.):
                 a = angle + (part-angle)*.62*(1-t)
@@ -248,12 +248,21 @@ def hairstyle(style, detail):
                     p+=np.array([sin(a),.28,-cos(a)])*.009*sin(t*TAU+1.5)**2
                 path.append(p)
             width=[.013,.018,.020,.011][style]*(.92+.12*sin(j*1.7))
-            mesh.ribbon(path,[width*k for k in [.20,.60,.82,1,.96,.80,.52,.045]],
-                        HAIR,solid,lambda p:p-[.006,1.615,-.009],.27,
-                        .80+.19*(.5+.5*sin(j*3.1)),6)
-            _surface_uv(mesh,[(.5+.5*cos(c*TAU/6),r/7) for r in range(8) for c in range(6)])
+            widths = np.array([.20,.60,.82,1,.96,.80,.52,.045])*width
+            mesh.ribbon(path,widths,HAIR,solid,lambda p:p-[.006,1.615,-.009],.29,
+                        .80+.19*(.5+.5*sin(j*3.1)),5)
+            _surface_uv(mesh,[(.5+.5*cos(c*TAU/5),r/7) for r in range(8) for c in range(5)])
+            # At the temples and part, swap one hidden facet for a tapered
+            # edge. _card works in mm from eye level, this cut is in metres.
+            if j%2==0 or abs(to_part)<.64:
+                tips = []
+                for r,p in enumerate(path[1:],1):
+                    drift = norm(p-[.006,1.615,-.009])
+                    point = p+drift*(.29*widths[r]+.0007+.0016*(r/7)**2)
+                    tips.append((point-[0,1.578,0])*1000.)
+                _card(mesh,tips,width*880,.91)
     if style==3:
-        strands = (1, 3, 7)[detail]
+        strands = (1, 2, 6)[detail]
         for j in range(strands):
             a=TAU*j/strands
             q=sin(a)*.021
@@ -264,15 +273,17 @@ def hairstyle(style, detail):
                 _surface_uv(mesh,[(abs(1-c/3),r/5) for r in range(6) for c in range(6)])
         if detail:
             mesh.oval((0,1.624,.104),(.038,.024,.025),TRIM,solid,.86,8)
+    if detailed:
+        _tangents(mesh)
     mesh.pos = np.asarray(mesh.pos) - [0, .027, 0]
     return mesh
 
 
-def sleeves_and_hands(mesh,s,style,detail):
-    from marea_leads import _hand
+def sleeves_and_hands(mesh,s,style,detail,hole=None):
+    from marea_leads import _hand, _set_in_sleeve
 
     mid = mesh.name.startswith("Mid")
-    n = 15 if detail else 9 if mid else 6
+    n = 13 if detail else 8 if mid else 6
     bones = lambda p: arm_skin(s,p[1])
     def rings(rows):
         return [(y,s*x,z,w,d) for y,x,z,w,d in rows]
@@ -287,11 +298,6 @@ def sleeves_and_hands(mesh,s,style,detail):
         if not detail:
             forearm = [forearm[i] for i in ([0,2,3,4,5,6,-1] if mid else [0,2,4,5,-1])]
         mesh.profile(rings(forearm),SKIN,bones,n)
-    # The upper arm rounds into the sloping shoulder. Bury the small
-    # last section under the yoke instead of capping it above the torso.
-    cap = [(1.254,.221,.002,.067,.071),(1.300,.209,.000,.068,.074),
-           (1.342,.188,0,.065,.070),(1.366,.169,.001,.056,.060),
-           (1.383,.151,.002,.037,.042),(1.396,.101,.002,.019,.024)]
     if style==2:
         cuff = [(.875,.286,-.025,.034,.033),(.888,.286,-.024,.039,.037),
                 (.905,.285,-.020,.039,.038),(.931,.282,-.016,.040,.041)]
@@ -311,15 +317,15 @@ def sleeves_and_hands(mesh,s,style,detail):
         if not detail:
             cuff = cuff[::2]
             fore = []
-    if not detail:
-        cap = [cap[i] for i in ([0,1,2,3,5] if mid else [0,2,4])]
+    # Match the circular order of the armhole, starting under the arm.
+    angles = np.linspace(-.25*TAU,.75*TAU,len(hole) if hole is not None else n,endpoint=False)
 
     def ring(section):
         y,x,z,w,d = section
         c = smooth(1.235,1.359,y)
         fold = exp(-((y-1.071)/.12)**2) if style==2 else 0
         line = []
-        for a in np.linspace(0,TAU,n,endpoint=False):
+        for a in angles:
             pinch = .003*sin(5*a+8*y)*(1-c)+.006*sin(3*a+43*y+s*.5)*fold
             tilt = -(.006+.011*sin(a))*c
             tilt += .016*sin(a)*(1-c) if style!=2 else .013*fold*cos(a+27*y)
@@ -328,8 +334,16 @@ def sleeves_and_hands(mesh,s,style,detail):
         return line
     rim = [ring(row) for row in cuff]
     mesh.patch(rim,TOP if style==0 else TRIM,bones,.84,True,s<0)
-    mesh.patch([rim[-1]]+[ring(row) for row in fore+cap],UNDER if style==2 else TOP,bones,
-               lambda i,p:.96-.10*exp(-((p[1]-1.12)/.054)**2),True,s<0)
+    fabric = [rim[-1]]+[ring(row) for row in fore]
+    cloth = UNDER if style==2 else TOP
+    if hole is not None:
+        _set_in_sleeve(mesh,s,fabric,hole,cloth,bones,2 if detail else 1,
+                       (.96,.81,1.05)[style])
+    else:
+        # A low-cost cap for the distant silhouette.
+        cap = [(1.254,.221,.002,.067,.071),(1.342,.188,0,.065,.070),
+               (1.383,.151,.002,.037,.042)]
+        mesh.patch(fabric+[ring(row) for row in cap],cloth,bones,.96,True,s<0)
     if detail or mid:
         y,x,z,w,d = cuff[0]
         inset = ring((y+.012,x,z,w*.51,d*.51))
@@ -507,10 +521,10 @@ def bottoms(mesh,s,style,detail):
 
 
 def torso(mesh,style,detail):
-    from marea_leads import _stud, _turned_panel
+    from marea_leads import _armholes, _stud, _turned_panel
 
     mid = mesh.name.startswith("Mid")
-    n = 30 if detail else 16 if mid else 10
+    n = 28 if detail else 16 if mid else 10
     open_shirt = style==0
     breton = style==1
     jacket = style==2
@@ -587,7 +601,12 @@ def torso(mesh,style,detail):
         edge = 2 if detail else 1
         mesh.patch(outer[:edge+1],TRIM,bones,.90,True)
         outer = outer[edge:]
-    mesh.patch(outer,TOP,bones,lambda i,p:.98-.12*smooth(.107,.20,abs(p[0])),wrap=not open_shirt)
+    heights = [row[0] for row in levels]
+    if jacket:
+        heights = heights[edge:]
+    holes = _armholes(mesh,outer,heights[:len(outer)],TOP,bones,
+                      lambda i,p:.98-.12*smooth(.107,.20,abs(p[0])),
+                      2 if detail else 1 if mid else 0,wrap=not open_shirt,underarm=1.236)
     if open_shirt:
         # Match the placket exactly at both endpoints. A broader panel
         # pokes through the coarser facets at the waist in distant views.
@@ -620,7 +639,7 @@ def torso(mesh,style,detail):
                               for row in (chest[0],chest[1],chest[2])]
                     mesh.patch(pocket,TOP,bones,.89,reverse=s<0)
                     mesh.stroke(pocket[-1],[.0018]*5,TOP,bones,.65,4)
-        return
+        return holes
     if jacket:
         rim = [(1.39,0,0,.099,.080),(1.414,0,0,.087,.072),
                (1.435,0,0,.077,.064),(1.438,0,0,.065,.054)]
@@ -633,6 +652,7 @@ def torso(mesh,style,detail):
                 welt = [[shape(row,s*(a+u),.006) for u in (-.048,.048)]
                         for row,a in [(hem[4],1.015),(hem[5],.914),(hem[6],.817),(chest[0],.70)]]
                 mesh.patch(welt,TRIM,bones,.88,reverse=s<0)
+    return holes
 
 
 # Look indices shared with walker_batches.gd. Keep the existing route cuts
@@ -655,10 +675,10 @@ def clothes(style, detail):
         portrait = "bay"
     marea_portraits.head(mesh, portrait, detail)
     if style < 3:
-        torso(mesh, style, detail == 2)
+        holes = torso(mesh, style, detail == 2)
         for side in (-1, 1):
             bottoms(mesh, side, style, detail == 2)
-            sleeves_and_hands(mesh, side, style, detail == 2)
+            sleeves_and_hands(mesh, side, style, detail == 2, holes.get(side))
     elif style < 6:
         marea_street.body(mesh, role, detail)
     else:
@@ -1016,8 +1036,8 @@ def _complexion(role, size, seed):
     shade += .07*mound(45,bag+3,18,3) + .049*mound(36,16,22,4)
     # Cheek plane, temples, underside of the nostril, philtrum and chin.
     shade += .061*mound(48,-23,18,9)-.094*mound(71,12,16,38)
-    shade -= .26*mound(7,-43,12,4)+.11*mound(16,-38,3,7)
-    shade -= .092*mound(0,-51,3.8,6)+.11*mound(31,-63,4,5)
+    shade -= .145*mound(7,-43,12,4)+.073*mound(16,-38,3,7)
+    shade -= .045*mound(0,-51,3.8,6)+.08*mound(31,-63,4,5)
     shade += .046*mound(6,-51,3.6,7)-.14*mound(0,-74,15,4)
     shade -= .07*mound(48,-58-.48*(a-48),24,15)+.15*mound(13,50,68,22)
     # Soft return under the hairline and the fold that runs from the
@@ -1059,7 +1079,7 @@ def _complexion(role, size, seed):
         relief -= (.068+.16*age)*edge
     shade -= .12*mound(37,lid,18,1.35) + .09*mound(24,-7,7,5)
     shade += .09*mound(40,lid-1.6,15,1.3) - .10*mound(36,9,21,6)
-    shade -= .13*mound(19,-38,3,7) + .12*mound(32,-61,3,3)
+    shade -= .071*mound(19,-38,3,7) + .096*mound(32,-61,3,3)
     shade -= .065*mound(52,41,23,26)+.125*mound(62,-49,21,22)
     roses += .14*mound(23,-5,10,7)+.13*mound(46,8,14,12)
     # Sun exposure and glabella folds. Vary their spacing between faces,
@@ -1097,6 +1117,31 @@ def _complexion(role, size, seed):
         patch = np.s_[v-6:v+7,u-6:u+7]
         spot = np.exp(-((x[patch]-cx)**2+(y[patch]-cy)**2)/rng.uniform(.09,.68))
         shade[patch] -= spot*rng.uniform(.09,.27)
+    # Fine, directional creases and colour zones are precomputed in the
+    # existing maps. They remain attached to the rest mesh while smiling.
+    pores += .105*mound(30,-9,24,7) - .056*mound(4,-32,15,12)
+    cheek = mound(46,-26,24,14)
+    flush = .052*field(12)+.059*field(71)+.082*field(157)
+    roses += flush*(.44+cheek) + .14*cheek + .092*mound(19,-34,3,7)
+    roses -= .18*mound(27,-9,15,5)
+    bridge = mound(3,-21,6,16)
+    shade += .066*bridge - .058*mound(12,-17,6,18)
+    shade += .052*mound(8,-48,5,7) + .039*mound(49,-22,19,10)
+    shade -= .047*mound(65,-68,34,27)+.052*mound(5,-103,26,9)
+    # Wrinkles converge on the inner brow and fan out at the corners.
+    for k in range(2):
+        rise = 19+5*k+.087*(a-27)+.73*field(26)
+        arc = mound(31,rise,23,.71)
+        relief -= (.08+.11*age)*arc
+        shade -= (.05+.1*age)*arc
+    # Compress pore spacing on the nose and break up the surface film
+    # around the jaw, independently of the diffuse pigmentation.
+    stain = field(242)
+    bump = field(size)
+    local = (.021*stain+.022*bump)*(.62+.3*cheek+.31*bridge)
+    relief += local-.066*np.maximum(.0,stain-1.42)
+    relief += .055*mound(35,-7.3+.008*(a-35)**2,16,2)
+    shade += .007*bump + .023*field(18)
     pack = np.stack((shade,roses,pores,relief),axis=2)
     return np.uint8(np.clip(pack*255,1,255))
 
@@ -1132,7 +1177,7 @@ def portrait_detail():
 
 
 def strand_detail():
-    """Linear strand colour, slope and gloss variation in a single lookup."""
+    """Linear strand colour, slope, gloss and four cutout patterns."""
     rng = np.random.default_rng(8149)
     v,u = np.indices((256,512),dtype=float)
     v /= 256
@@ -1144,26 +1189,28 @@ def strand_detail():
         left = np.floor(x).astype(int)
         f = x-left
         return noise[left%width]*(1-f)+noise[(left+1)%width]*f
-    clumps = fibres(24,.012,.9)
-    strands = .66*fibres(173,.006,.2)+.39*fibres(330,.004,1.5)
-    light = .51+.089*clumps+.165*strands
-    slope = .50+.30*np.gradient(.75*clumps+strands,axis=1)
-    gloss = .50+.085*clumps+.19*fibres(98,.01,1.1)
+    clumps = .76*fibres(31,.014,.9)+.34*fibres(79,.006,2.4)
+    strands = .61*fibres(193,.009,.2)+.54*fibres(361,.005,1.5)
+    flow = np.cos(TAU*(u*16+v*.99+.13*np.sin(6*TAU*u)))
+    filament = fibres(435,.002,.81)
+    light = .51+.071*clumps+.161*strands+.048*filament+.014*flow
+    slope = .50+.33*np.gradient(.65*clumps+strands+.26*filament,axis=1)
+    gloss = .50+.069*clumps+.136*fibres(111,.008,1.1)+.052*strands+.05*flow
     # Four curved clumps in the spare alpha channel. Root and tip lengths
     # vary by fibre, leaving openings in the outline without a blend pass.
     coverage = np.zeros_like(u)+.005
-    for index,count in enumerate((33,24,17,12)):
+    for index,count in enumerate((37,28,21,17)):
         lane = np.s_[:,index*128:(index+1)*128]
         across = u[lane]*4-index
         t = v[lane]
         bend = (.012+.013*index)*np.sin(t*TAU+.4*index)
         for j in range(count):
-            start = rng.uniform(-.375,.375)
-            end = .40*start + rng.uniform(-.23,.23)
-            length = rng.uniform(.55,.99)
+            start = rng.uniform(-.37,.37)
+            end = .44*start + rng.uniform(-.223,.223)
+            length = rng.uniform(.61,.99)
             track = .5+start+(end-start)*t+bend + rng.uniform(-.13,.13)*np.sin(PI*t)
             track += .033*np.sin(t*rng.uniform(3.,7.)+rng.uniform(0,TAU))
-            width = rng.uniform(.011,.026)*np.sqrt(np.clip(1.-t/length,0,1))
+            width = rng.uniform(.009,.021)*np.sqrt(np.clip(1.-t/length,0,1))
             ink = np.clip((width-np.abs(across-track))*112+.45,0,1)*np.clip(36*(length-t),0,1)
             coverage[lane] = np.maximum(coverage[lane],ink)
     atlas = np.stack([light,slope,gloss,coverage],axis=2)

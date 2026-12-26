@@ -1,5 +1,5 @@
-// One extra pose texel per close-up. The deformed features stay in head
-// space until pose_walker applies the same transform as the skull.
+// Two texels describe a close-up. All displacements happen in head space
+// before skinning. The distance tiers use the static expression.
 uniform sampler2D portrait_detail : filter_linear_mipmap, repeat_disable;
 
 // Named portraits and ordinary route cuts use the same head templates.
@@ -14,108 +14,140 @@ vec2 complexion_uv(vec2 p) {
 	return uv*.25+vec2(.75,.5);
 }
 
-void express_face(inout vec3 p, inout vec3 rest, int part, float dye, float packed_row, vec4 motion) {
-	vec4 face = texelFetch(joint_poses, ivec2(28, int(motion.y+.5)), 0);
-	float side = abs(p.x);
-	float y = p.y-1.578;
-	float smile = face.z;
-	float jaw = face.w;
-	// Keep the frames and earrings rigid. Only vertices on the front of
-	// the head are processed, not hair, hands or clothing.
-	if (part == 23 || part == 25 || (part == 21 && y > -.04)) {
-		return;
+// Upper and lower lid edges share the same curved seam at full closure.
+// The lower lid follows the cheek, the upper lid follows vertical gaze.
+void eyelids(inout vec3 p, inout vec3 rest, int part, float dye, float row,
+		vec4 motion, vec4 face, float cheek, float tension) {
+	float t = (abs(p.x)-.035)/.018;
+	float canthus = (design == 6 || design == 1) ? .00137*smoothstep(.08,1.,t) : 0.;
+	float slant = .00160*t+canthus;
+	float lid = 1.57545+slant+.00236*t*t+.00072*cheek;
+	float blink = motion.z + .15*sign(p.x)*motion.z*(1.-motion.z);
+	float rim = part == 28 ? 1.-smoothstep(.72,1.,dye) : 1.;
+	float low = 1.-smoothstep(1.575,1.581,p.y-slant);
+	float follow = face.y*mix(.010,.006,low);
+	float lift = (.0022*cheek+.0021*tension)*low - (.0016*tension+.0006*cheek)*(1.-low);
+	float radius = max(0.,1.-t*t);
+	float before = p.y + rim*(follow+lift*radius);
+	float shut = blink*rim;
+	p.y = mix(before,lid,shut);
+	// Slide over the bulge of the eyeball, preserving lid thickness.
+	p.z -= (.0018*shut+.00083*shut*(1.-shut))*radius;
+	if (part == 5) {
+		// Slide the lash over the cornea. Preserve its silhouette even
+		// when the upper and lower margins meet in a full blink.
+		p.y += blink*clamp((before-1.578-slant)*.135,-.00059,.00126);
+		p.z -= blink*(.0011+.0017*radius);
+	} else if (part == 28) {
+		// Reserve the cheek depth interpolator for the moving lash line.
+		rest.z = -.16-.04*(1.-smoothstep(.65,.778,dye))*blink;
 	}
+	if (part == 3) {
+		// Project the iris on the deformed sclera, independently of
+		// eye opening. Keep the two pupils focused on the same target.
+		rest.xy = vec2(p.x-.0349*sign(p.x),p.y-1.57869)-face.xy*.0162;
+		rest.z = (fract(row*16.)-.5)/.48;
+	}
+}
+
+void express_face(inout vec3 p, inout vec3 rest, int part, float dye, vec2 packed_uv, vec4 motion) {
+	float y = p.y-1.578;
+	if (part == 23 || part == 25 || (part == 21 && y > -.04)) return;
+	int row = int(motion.y+.5);
+	vec4 face = texelFetch(joint_poses, ivec2(28,row), 0);
+	// One-sided smile, lip funnel / compression, inner brow, eyelid tension.
+	vec4 act = texelFetch(joint_poses, ivec2(29,row), 0);
+	float side = abs(p.x);
+	float bias = act.x * smoothstep(0.,.025,side)*sign(p.x);
+	float smile = face.z*(1.-.52*bias);
+	float jaw = face.w;
+	float cheek = clamp(.82*smile+.24*act.w,0.,1.);
 	if (part == 3 || part == 5 || part == 28) {
-		float t = (side-.035)/.018;
-		bool lea = design == 6 || design == 1;
-		float canthus = lea ? .00137*smoothstep(.08,1.,t) : 0.;
-		float lid = 1.5755+.00165*t+.0021*t*t+canthus;
-		// A slight difference in lead between the lids vanishes at
-		// full closure. Keep the two lines together on every blink.
-		float blink = motion.z + .11*sign(p.x)*motion.z*(1.-motion.z);
-		// The cheek already pushes the lower lid up on a smile. Keep
-		// the pupil visible during a quiet exchange and narrow on effort.
-		float squeeze = .026+max(smile,0.)*.081 + max(-motion.w,0.)*.27;
-		float close = mix(squeeze,1.,blink);
-		float edge = part == 28 ? 1.-smoothstep(.72,1.,dye) : 1.;
-		float low = 1.-smoothstep(-.003,.003,y-.0016*t-canthus);
-		float follow = face.y*.009 + smile*low*.0014;
-		p.y = mix(p.y+follow*edge,lid,close*edge*(part == 5 ? .90 : 1.));
-		p.z -= .0010*blink*edge*(1.-t*t);
-		if (part == 3) {
-			// Project the iris onto the curved sclera AFTER closing the lids.
-			// The pupil keeps its diameter and disappears under the lash line.
-			rest.xy = vec2(p.x-.0347*sign(p.x),p.y-1.57874)-face.xy*.0155;
-			// The rows of the sclera run from the waterline to the lash
-			// shadow. Follow the sculpted arcs through the whole blink.
-			rest.z = (fract(packed_row*16.)-.5)/.48;
-		}
+		eyelids(p,rest,part,dye,packed_uv.x,motion,face,cheek,act.w);
 		return;
 	}
 	float front = 1.-smoothstep(-.095,-.048,p.z);
-	float brow = smoothstep(.007,.017,y)*(1.-smoothstep(.026,.048,y));
-	float arch = 1.-smoothstep(.042,.069,side);
-	float asymmetry = 1.+.27*sign(p.x);
-	// The underside of the brow follows a squint. Its outer end lifts
-	// farther than the glabella during an acknowledgement.
-	arch *= .72+.34*smoothstep(.014,.045,side);
-	p.y += front*brow*arch*(motion.w*.006*asymmetry-.001*motion.z);
-	// Lift the cheek and outer corners together. Preserve the seam shared
-	// by both lips as the lower jaw opens.
-	float cheek = smoothstep(-.059,-.029,y)*(1.-smoothstep(-.026,-.004,y));
-	cheek *= smoothstep(.016,.039,side)*(1.-smoothstep(.055,.078,side))*front;
-	p.y += .0040*cheek*smile;
-	p.z -= .0026*cheek*smile;
+	if (y > -.008) {
+		// Inner lift, outer lift and furrow are different movements.
+		float brow = smoothstep(.007,.017,y)*(1.-smoothstep(.031,.050,y));
+		float arch = front*brow*(1.-smoothstep(.048,.072,side));
+		float outer = smoothstep(.012,.050,side);
+		float lift = motion.w*mix(.0045,.0076,outer) + act.z*(.006-.008*outer);
+		lift += .0031*bias*(1.-.55*outer) - .00135*motion.z;
+		p.y += arch*lift;
+		p.x += sign(p.x)*arch*(1.-outer)*min(0.,act.z)*.0031;
+		p.z -= arch*(.31*lift+.0016*act.w);
+		return;
+	}
+	float pad = smoothstep(-.061,-.028,y)*(1.-smoothstep(-.023,-.008,y));
+	pad *= smoothstep(.015,.038,side)*(1.-smoothstep(.053,.081,side))*front;
+	p.y += .0053*pad*cheek;
+	p.z -= .0031*pad*cheek;
+	p.x += .0013*pad*cheek*sign(p.x);
+	if (y > -.037) return;
+
 	float x = p.x/((design == 6 || design == 1) ? .031 : .029);
-	float line = -.064 + .002*x*x - .0009*x;
 	float centre = max(0.,1.-x*x);
-	float corner = smoothstep(.003,.028,side)*(1.-smoothstep(.030,.050,side));
-	float mouth = smoothstep(-.099,-.069,y)*(1.-smoothstep(-.060,-.039,y))*front;
-	p.y += smile*mouth*(.0069*corner*(1.-.27*sign(p.x))-.00045*centre);
-	p.x += (.0044*smile-.0022*jaw)*mouth*corner*sign(p.x);
-	p.z += (.0015*smile*corner-.0019*jaw*centre)*mouth;
-	float lower = 1.-smoothstep(-.078,-.059,y);
+	float corner = smoothstep(.005,.028,side)*(1.-smoothstep(.031,.051,side));
+	float mouth = smoothstep(-.095,-.073,y)*(1.-smoothstep(-.057,-.039,y))*front;
+	float funnel = max(act.y,0.);
+	float press = max(-act.y,0.);
+	float lower = 1.-smoothstep(-.079,-.055,y);
+	float seam = -.064 + .002*x*x - .0009*x;
+	float seal = .0;
 	if (part == 1 || part == 29 || part == 21) {
-		lower = float(y < line);
+		float v = clamp((fract(packed_uv.y*16.)-.02)/.96,0.,1.);
+		lower = float(part == 29);
 		if (part == 21) {
+			lower = v;
+			rest.x = x;
 			rest.y = 2.+jaw;
-			rest.z = lower;
+			rest.z = v;
+		} else {
+			seal = .18*press*(1.-.5*v);
 		}
 	}
-	float chin = (1.-smoothstep(.029,.073,side))*front;
+	float wide = .0052*smile - .0014*jaw - .0046*funnel;
+	p.x += mouth*(wide*corner*sign(p.x) - .0012*act.x*centre);
+	p.y += mouth*(smile*(.0078*corner-.00039*centre) - .0017*funnel*corner);
+	p.y -= seal*(y-seam)*centre;
+	p.z += (.0016*smile*corner - (.0046*funnel+.0013*jaw-.00082*press)*centre)*mouth;
+	// Hinge the chin backwards, with less travel at the corners. The
+	// recessed mouth follows both edges continuously from top to bottom.
+	float chin = (1.-smoothstep(.027,.070,side))*front;
 	float opening = max(centre*mouth, smoothstep(.074,.10,-y)*chin);
-	p.y += jaw * opening * mix(.0013,-.0073,lower);
-	p.z += .0017*jaw*lower*chin;
+	p.y += jaw * opening * mix(.00175,-.0098,lower);
+	p.z += .0028*jaw*lower*chin;
 }
 
 // The iris sits behind a glossy cornea. Move the reflection across it
 // as the camera passes the face. Distances below are in millimetres.
 vec3 eye_color(vec3 point, vec3 white, vec3 iris, vec2 angle, float dusk, out float reflection) {
 	vec2 uv = point.xy*1000.;
-	vec2 iris_plane = uv - .67*angle;
-	vec4 stroma = texture(portrait_detail, .875 + clamp(iris_plane*.0161,vec2(-.12),vec2(.12)));
+	vec2 iris_plane = uv - .78*angle;
+	vec4 stroma = texture(portrait_detail, .875 + clamp(iris_plane*.01545,vec2(-.12),vec2(.12)));
 	float d = length(iris_plane);
 	float aa = max(.13, fwidth(d)*.60);
 	float lower = 1.-smoothstep(-4.,4.,uv.y);
-	vec3 amber = iris*(.39+1.10*lower)*(.40+stroma.r*1.24);
-	amber += vec3(.105,.058,.021)*(stroma.g*.86+stroma.b);
-	amber *= .15+.85*stroma.a;
-	float radius = 3.14+.88*dusk;
+	vec3 amber = iris*(.32+1.22*lower)*(.23+stroma.r*1.53);
+	amber += vec3(.105,.058,.021)*(stroma.g*.80+stroma.b);
+	amber *= .095+.905*stroma.a;
+	float radius = 3.39+.78*dusk;
 	float pupil = smoothstep(radius-aa,radius+aa,d);
 	vec3 lens = mix(vec3(.006,.003,.004),amber,pupil);
-	vec2 sky = uv + angle*3.4;
-	lens += vec3(.043,.057,.086)*smoothstep(.6,3.3,sky.y+.16*sky.x);
-	float edge = smoothstep(7.08-aa,7.25+aa,d);
+	vec2 sky = uv - angle*3.28;
+	lens += vec3(.027,.041,.061)*smoothstep(.8,2.4,sky.y+.17*sky.x);
+	float edge = smoothstep(7.34-aa,7.56+aa,d);
 	float corner = smoothstep(8.,18.,abs(uv.x));
-	white *= mix(vec3(.74,.73,.72),vec3(.50,.34,.30),corner);
+	white *= mix(vec3(.69,.69,.68),vec3(.47,.29,.26),corner);
 	vec3 color = mix(lens,white,edge);
 	float shadow = smoothstep(-.35,.93,point.z);
 	color *= 1.-.54*shadow-.19*(1.-smoothstep(-1.,-.53,point.z));
-	float light = length((sky-vec2(2.38,1.43))*vec2(.82,1.11));
-	reflection = 1.-smoothstep(.65-aa,1.1+aa,light);
-	reflection += .34*(1.-smoothstep(.2-aa,.65+aa,length(sky+vec2(2.09,2.4))));
+	float light = length((sky-vec2(2.10,1.82))*vec2(.84,1.14));
+	reflection = 1.-smoothstep(.61-aa,1.04+aa,light);
+	reflection += .28*(1.-smoothstep(.18-aa,.61+aa,length(sky+vec2(2.03,1.58))));
 	float wet = 1.-smoothstep(.024,.14,abs(point.z+.89));
-	reflection += .112*wet*(1.-corner);
+	reflection += .152*wet*(1.-corner);
 	reflection *= (1.-smoothstep(.49,2.4,aa))*(1.-.64*shadow)*(1.-.56*dusk);
 	return color;
 }
