@@ -9,6 +9,21 @@ const Actor := Plan.Actor
 ## route walkers' pace, path smoothing and drift without adding graph links.
 class Promenade extends Crowd:
 	const NO_NEIGHBOURS := []
+	const GROUP_SIZE := 64
+
+	# A missed editor prediction leaves the full crowd to update on this
+	# tick. Each worker owns a disjoint range, with read-only path data.
+	class Advance:
+		var walkers: Array[Actor] = []
+		var pace := PackedFloat64Array()
+		var delta: float
+
+		func run(batch: int) -> void:
+			var first := batch * GROUP_SIZE
+			for i in range(first, mini(walkers.size(), first + GROUP_SIZE)):
+				if pace[i] > 0.0:
+					walkers[i].advance(delta * pace[i], 0, NO_NEIGHBOURS)
+
 	var walkers: Array[Actor] = []
 	var variation: float
 	var offsets := PackedVector3Array()
@@ -18,6 +33,19 @@ class Promenade extends Crowd:
 	var route_ends := PackedInt32Array()
 	var _window := Rect2()
 	var _candidates := PackedInt32Array()
+	var _step := Advance.new()
+	var _workers := 0 if OS.has_feature("web") or OS.get_processor_count() < 4 else mini(4, OS.get_processor_count() - 1)
+
+	func _advance_group(step_time: float) -> void:
+		_step.walkers = walkers
+		_step.delta = step_time
+		# Keep the pace evaluated before the step, including an about-turn.
+		_step.pace.resize(walkers.size())
+		for i in walkers.size():
+			_step.pace[i] = pace_at(walkers[i], _time)
+		var count := ceili(float(walkers.size()) / GROUP_SIZE)
+		var task := WorkerThreadPool.add_group_task(_step.run, count, mini(_workers, count))
+		WorkerThreadPool.wait_for_group_task_completion(task)
 
 	func pace_for(actor: Actor) -> float:
 		return pace_at(actor, _time)
@@ -58,20 +86,27 @@ class Promenade extends Crowd:
 		var distant := _batches.distant
 		# After a prepared step, only visible walkers still need a pace for the animation.
 		var advance_here := not _controlled and prepared_frame != _frame and step_time > 0.0
-		var filter := _controlled and walkers.size() >= 128 and not route_bounds.is_empty()
+		var grouped := advance_here and walkers.size() >= GROUP_SIZE * 3 and _workers > 0
+		if grouped:
+			_advance_group(step_time)
+		# Cull only presentation work. A serial fallback also advances walkers
+		# outside the camera, so it must visit every route.
+		var filter := (not advance_here or grouped) and walkers.size() >= 128 and not route_bounds.is_empty()
 		if filter:
 			_select_routes(center, radius)
 		for i in (_candidates.size() if filter else walkers.size()):
 			var actor := walkers[_candidates[i] if filter else i]
 			var pace := 1.0
-			if advance_here:
+			if advance_here and not grouped:
 				pace = pace_at(actor, _time)
 				if pace > 0.0:
 					actor.advance(step_time * pace, 0, NO_NEIGHBOURS)
 			var at := actor.at
 			if Vector2(at.x, at.z).distance_squared_to(center) > radius_sq:
 				continue
-			if not advance_here:
+			if grouped:
+				pace = _step.pace[actor.number]
+			elif not advance_here:
 				pace = pace_at(actor, _time)
 			var heading := actor.walk_heading() if _controlled else actor.forward
 			if actor.finished:

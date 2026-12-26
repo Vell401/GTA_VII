@@ -73,6 +73,7 @@ func _run() -> void:
 	_old_preview()
 	_controlled_pose()
 	_promenade()
+	_dense_promenade()
 	_paints()
 	_fleet_visibility()
 	_diverging_slots()
@@ -503,6 +504,62 @@ func _diverging_slots() -> void:
 	_expect(box.encloses(left * shape.get_aabb()) and box.encloses(right * shape.get_aabb()),
 			"Extending the batch for one interpolated car must retain its neighbour")
 	holder.free()
+
+
+func _dense_promenade() -> void:
+	# Four groups with a partial last group. A cut across the map must
+	# reveal the same actors even after several missed predictions.
+	const DT := 1.0 / 60.0
+	var rows := []
+	for line in 21:
+		var x := 610.0 * (line % 3)
+		var z := 8.0 * (line / 3)
+		rows.append({"points": [[x, 0, z], [x + 80, 0, z], [x + 80, 0, z + 4]], "count": 10})
+	var serial := Preview.new()
+	var grouped := Preview.new()
+	var saved := camera.position
+	camera.position = Vector3(12, 1.8, 0)
+	for preview: Preview in [serial, grouped]:
+		root.add_child(preview)
+		preview.refresh(rows, player, camera)
+		preview._crowd.set_physics_process(false)
+		var walker := preview._crowd.walkers[0]
+		walker.finished = true
+		walker.dwell = .01
+		walker.place(walker.last)
+	var a := serial._crowd
+	var b := grouped._crowd
+	a._workers = 0
+	a.route_bounds.clear()
+	var motion_ok := true
+	var groups_ok := true
+	var starts := a.walkers[-1].metres
+	for tick in 18:
+		var cut := 610 * (tick / 6)
+		camera.position = Vector3(cut + 10 + tick, 1.8, 9)
+		for crowd: Preview.Promenade in [a, b]:
+			if tick % 4 == 2:
+				crowd.prepared_frame = crowd._frame + 2
+				for actor: Actor in crowd.walkers:
+					var dt := DT * 2.0 * crowd.pace_at(actor, crowd._time + DT + DT)
+					if dt > 0.0:
+						actor.advance(dt, 0, [])
+			crowd._physics_process(DT)
+			crowd._physics_process(DT)
+		for i in a.walkers.size():
+			var left := a.walkers[i]
+			var right := b.walkers[i]
+			motion_ok = motion_ok and left.at == right.at and left.direction == right.direction \
+					and left.forward == right.forward and left.metres == right.metres and left.speed == right.speed
+		for i in a._batches._all.size():
+			var before := a._batches._all[i]
+			var after := b._batches._all[i]
+			groups_ok = groups_ok and before.used == after.used and before.anchors == after.anchors
+	_expect(motion_ok and b.walkers[-1].metres > starts, "Advance every distant walker exactly once")
+	_expect(groups_ok and b._candidates.size() == 70, "Reuse route bounds without dropping a visible walker")
+	camera.position = saved
+	serial.free()
+	grouped.free()
 
 
 func _editor_preview() -> void:
