@@ -78,10 +78,8 @@ func _directory() -> Array:
 		var distance: float = _session.player.global_position.distance_to(at)
 		if nearest.has(shop.model) and nearest[shop.model].distance <= distance:
 			continue
-		var marker := Vector2(at.x, at.z)
-		var pin: Vector2 = _session.ui.minimap.navigation.waypoint
-		var replace := pin.is_finite() and not pin.is_equal_approx(marker)
-		nearest[shop.model] = {"id": "pin." + shop.model, "label": shop.title, "marker": marker,
+		var replace: bool = _session.ui.minimap.navigation.replaces_pin(at)
+		nearest[shop.model] = {"id": "pin." + shop.model, "label": shop.title, "marker": at,
 				"distance": distance, "detail": "%d м по прямой · На карту" % roundi(distance),
 				"confirm": "Заменить текущую метку на карте?" if replace else ""}
 	var rows := nearest.values()
@@ -109,11 +107,8 @@ func use(action: Dictionary, bag: Dictionary) -> Dictionary:
 				return {"message": "На вас любимый комплект."}
 			_:
 				if row.has("marker"):
-					_session.ui.minimap.set_waypoint(row.marker)
-					var hint := "Метка у входа. Нажмите M, чтобы увидеть путь."
-					if _session.ui.minimap.navigation.mission:
-						hint = "Метка сохранена. Маршрут появится после дела."
-					return {"message": hint, "title": row.label}
+					_session.ui.minimap.set_place(row.marker, row.label)
+					return {"message": _session.ui.minimap.waypoint_hint(), "title": row.label}
 	return {"ok": false, "message": "Вещь недоступна."}
 
 

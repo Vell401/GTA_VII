@@ -60,7 +60,7 @@ class Search:
 		var begin := graph.snap(start, 12.0 if graph.mode == "walk" else 8.0, false)
 		if begin.is_empty():
 			return
-		# A manual pin has no height. A mission can be below a bridge.
+		# Only a free click has no height. An entrance can be below a bridge.
 		var finish := graph.snap(end, 18.0, flat)
 		if finish.is_empty():
 			return
@@ -79,17 +79,33 @@ var metres := 0.0
 var mode := "walk"
 var origin := Vector3.ZERO
 var waypoint := Vector2.INF
+var waypoint_title := ""
 var objective := Vector3.INF
 var caption := ""
+var shift := Vector3.INF
+var shift_caption := ""
 var in_port := false
 var mission: bool:
 	get: return not in_port and objective.is_finite()
+var on_shift: bool:
+	get: return not in_port and shift.is_finite()
+## Compare the resolved position, including its floor, before searching.
+## Changing a label or updating a lower-priority pin costs no graph work.
+var goal: Vector3:
+	get:
+		if mission:
+			return objective
+		if on_shift:
+			return shift
+		var pin := manual()
+		return Vector3(pin.x, INF if in_port else _waypoint_y, pin.y)
 var destination: Vector2:
-	get: return _xz(objective) if mission else manual()
+	get: return _xz(goal)
 
 var _network: Network
 var _layout: Layout
 var _port_pin := Vector2.INF
+var _waypoint_y := INF
 var _last_search := Vector3.INF
 var _retry := 0.0
 var _chain := PackedFloat32Array()
@@ -118,21 +134,37 @@ func manual() -> Vector2:
 	return _port_pin if in_port else waypoint
 
 
-func set_waypoint(at: Vector2) -> void:
+func replaces_pin(at: Vector3) -> bool:
+	var pin := manual()
+	return pin.is_finite() and (pin.distance_squared_to(_xz(at)) > .01 or (
+			not in_port and is_finite(_waypoint_y) and absf(_waypoint_y - at.y) > .1))
+
+
+func set_waypoint(at: Vector2, height := INF, title := "") -> void:
+	var previous := goal
 	if in_port:
 		_port_pin = at
 	else:
 		waypoint = at
-	if not mission:
+		_waypoint_y = height
+		waypoint_title = title
+	if previous != goal:
 		_replan()
 
 
 func set_objective(at: Vector3, text: String) -> void:
+	var previous := goal
 	caption = text
-	if at == objective:
-		return
 	objective = at
-	if not in_port:
+	if previous != goal:
+		_replan()
+
+
+func set_shift(at: Vector3, text: String) -> void:
+	var previous := goal
+	shift_caption = text
+	shift = at
+	if previous != goal:
 		_replan()
 
 
@@ -170,7 +202,8 @@ func track(at: Vector3, kind: String, port: bool, delta: float) -> bool:
 
 
 func _direct() -> float:
-	return origin.distance_to(objective) if mission else _xz(origin).distance_to(destination)
+	var end := goal
+	return origin.distance_to(end) if end.is_finite() else _xz(origin).distance_to(_xz(end))
 
 
 func _replan() -> void:
@@ -189,13 +222,16 @@ func _replan() -> void:
 	if not _network:
 		_network = Network.new()
 		_network.build(_layout)
-	var end := objective if mission else Vector3(destination.x, origin.y, destination.y)
+	var end := goal
+	var flat := not is_finite(end.y)
+	if flat:
+		end.y = origin.y
 	_search = Search.new()
 	if _background:
-		_task = WorkerThreadPool.add_task(_search.run.bind(_network, mode, origin, end, not mission))
+		_task = WorkerThreadPool.add_task(_search.run.bind(_network, mode, origin, end, flat))
 		if pending():
 			return
-	_search.run(_network, mode, origin, end, not mission)
+	_search.run(_network, mode, origin, end, flat)
 	_apply()
 
 

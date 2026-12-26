@@ -47,20 +47,14 @@ func actions(target: Dictionary) -> Array:
 					"at": at})
 	list.append({"id": "home", "label": "К началу маршрута", "detail": "Поставить метку на карте",
 			"at": _session.district.home.origin})
-	var pin: Vector2 = _session.ui.minimap.navigation.manual()
-	if pin.is_finite():
-		for action: Dictionary in list:
-			if action.has("at") and pin.distance_squared_to(Vector2(action.at.x, action.at.z)) > .01:
-				action.confirm = "Заменить вашу метку на карте?"
+	for action: Dictionary in list:
+		if action.has("at") and _session.ui.minimap.navigation.replaces_pin(action.at):
+			action.confirm = "Заменить вашу метку на карте?"
 	return list
 
 
 func perform(target: Dictionary, action: Dictionary, _amount: int) -> Dictionary:
 	if action.id == "read":
 		return {"message": target.text}
-	var at: Vector3 = action.at
-	_session.ui.minimap.set_waypoint(Vector2(at.x, at.z))
-	var message := "Метка на карте. Нажмите M, чтобы увидеть путь."
-	if _session.ui.minimap.navigation.mission:
-		message = "Метка сохранена. Маршрут появится после текущего дела."
-	return {"title": action.label, "message": message}
+	_session.ui.minimap.set_place(action.at, action.label)
+	return {"title": action.label, "message": _session.ui.minimap.waypoint_hint()}

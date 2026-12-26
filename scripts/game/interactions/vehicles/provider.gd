@@ -128,10 +128,9 @@ func inventory_actions() -> Array:
 		return []
 	var at := _parked.global_position
 	var gap: float = _host.player.global_position.distance_to(at)
-	var pin: Vector2 = _host.ui.minimap.navigation.manual()
 	var action := {"id": "vehicle.find", "label": "Найти машину", "car": _parked,
 			"detail": "%s   ·   %d м по прямой" % [_record(_parked).title, roundi(gap)]}
-	if pin.is_finite() and pin.distance_squared_to(Vector2(at.x, at.z)) > .01:
+	if _host.ui.minimap.navigation.replaces_pin(at):
 		action.confirm = "Заменить вашу метку на карте?"
 	return [action]
 
@@ -141,12 +140,14 @@ func _locate(action: Dictionary) -> Dictionary:
 		return {"ok": false, "message": "Машины уже нет на стоянке."}
 	var at := _parked.global_position
 	var map = _host.ui.minimap
-	map.set_waypoint(Vector2(at.x, at.z))
+	map.set_place(at, _record(_parked).title)
 	if _host.player.global_position.distance_squared_to(at) <= 42.0 * 42.0:
 		_lamps.operate(_parked, {"id": "locate"})
 	var text := "Машина отмечена на карте. Нажмите M, чтобы увидеть путь."
 	if map.navigation.mission:
 		text = "Машина отмечена. Путь появится после текущего дела."
+	elif map.navigation.on_shift:
+		text = "Машина отмечена. Путь появится после подработки."
 	return {"title": _record(_parked).title, "message": text}
 
 

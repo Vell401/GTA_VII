@@ -161,7 +161,6 @@ func actions(target: Dictionary) -> Array:
 	if inventory and inventory.has_bouquet() and not _thanked.has(target.actor):
 		list.append({"id": "gift", "label": "Подарить букет", "detail": "Цветы из Bayglass",
 				"confirm": "Передать букет этому человеку?", "receipt": inventory.gift_receipt()})
-	var pin: Vector2 = _session.ui.minimap.navigation.manual()
 	var origin: Vector3 = _session.player.global_position
 	for kind: String in QUESTIONS:
 		var place := StreetObjects.nearest(_hub.get_ref().targets(kind), origin)
@@ -170,7 +169,7 @@ func actions(target: Dictionary) -> Array:
 		var at: Vector3 = place.get("approach", place.point)
 		var action := {"id": kind, "label": QUESTIONS[kind], "place": place,
 				"detail": "Показать на карте"}
-		if pin.is_finite() and pin.distance_squared_to(Vector2(at.x, at.z)) > .01:
+		if _session.ui.minimap.navigation.replaces_pin(at):
 			action.confirm = "Заменить вашу метку на карте?"
 			action.detail = "Заменить метку на карте"
 		list.append(action)
@@ -250,7 +249,7 @@ func perform(target: Dictionary, action: Dictionary, _amount: int) -> Dictionary
 			var place: Dictionary = action.place
 			var at: Vector3 = place.get("approach", place.point)
 			message = _directions(place.title, at - _session.player.global_position)
-			_session.ui.minimap.set_waypoint(Vector2(at.x, at.z))
+			_session.ui.minimap.set_place(at, place.title)
 			message += " Вот, смотрите на карте."
 			direction = _motion.to_local(at) - actor.at
 	var duration := clampf(.85 + message.length() * .044, 2.0, 3.65)

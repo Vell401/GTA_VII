@@ -13,6 +13,7 @@ const INK := Color("#12191c")
 const KEY := Color("#131917e8")
 const PIN := Color("#69d7ff")
 const MISSION := Color("#ffb75a")
+const SHIFT := Color("#74edb5")
 
 var data: Data
 var navigation: Navigation
@@ -28,6 +29,9 @@ var expanded := false:
 
 var _city: Data
 var _catalog: Data.Catalog
+var _session: Node
+var _shop: RefCounted
+var _work_places: Array[Dictionary] = []
 var _port_id := 0
 var _patrol := Vector2.INF
 var _airborne := false
@@ -87,6 +91,8 @@ func configure(plan: Data.Document, start: Vector3, network: Navigation.Network 
 		if lights:
 			fixtures = lights.pending_placements
 	navigation = Navigation.new(plan.layout, start, network, is_inside_tree(), fixtures)
+	if _session:
+		bind_interactions(null)
 	set_process(false)
 	_port_id = 0
 	_patrol = Vector2.INF
@@ -94,6 +100,33 @@ func configure(plan: Data.Document, start: Vector3, network: Navigation.Network 
 	data = _city
 	location = data.home
 	_layout()
+
+
+## Offers are snapshots of the current play copy. Only a change of order
+## (or a new session) needs a fresh list, even when resuming a saved shift.
+func bind_interactions(session: Node) -> void:
+	if _shop:
+		_shop.work_changed.disconnect(_sync_work)
+	_session = session
+	_shop = session.interactions.inventory_provider() if session else null
+	if _shop:
+		_shop.work_changed.connect(_sync_work)
+	_sync_work()
+
+
+func _sync_work() -> void:
+	_work_places.clear()
+	if _shop:
+		_work_places = _shop.work_places()
+	var at := Vector3.INF
+	var caption := ""
+	for place in _work_places:
+		if place.active:
+			at = place.approach
+			caption = place.caption
+			break
+	navigation.set_shift(at, caption)
+	_refresh_navigation()
 
 
 func _exit_tree() -> void:
@@ -122,6 +155,22 @@ func set_waypoint(at: Vector2) -> void:
 	if navigation:
 		navigation.set_waypoint(at)
 		_refresh_navigation()
+
+
+func set_place(at: Vector3, title: String) -> void:
+	if navigation and not navigation.in_port and at.is_finite():
+		navigation.set_waypoint(Data.xz(at), at.y, title)
+		_refresh_navigation()
+
+
+func waypoint_hint() -> String:
+	if navigation.on_shift and navigation.mission:
+		return "Метка сохранена. Сначала завершите дело и заказ."
+	if navigation.on_shift:
+		return "Метка сохранена. Маршрут появится после заказа."
+	if navigation.mission:
+		return "Метка сохранена. Маршрут появится после дела."
+	return "Метка на карте. Нажмите M, чтобы увидеть путь."
 
 
 func clear_waypoint() -> void:
@@ -324,10 +373,16 @@ func project(point: Vector2) -> Vector2:
 	return _clip.size * .5 + (point - _center) * _zoom
 
 
+func _route_color() -> Color:
+	if navigation.mission:
+		return MISSION
+	return SHIFT if navigation.on_shift else PIN
+
+
 func _status(canvas: CanvasItem, box: Rect2) -> void:
 	if not navigation.destination.is_finite():
 		return
-	var color := MISSION if navigation.mission else PIN
+	var color := _route_color()
 	var font := get_theme_default_font()
 	var pixels := 13 if box.size.x < 200 else 15
 	var line := Vector2(0, roundf((box.size.y + font.get_ascent(pixels) - font.get_descent(pixels)) * .5))
@@ -349,7 +404,7 @@ func _draw_route() -> void:
 	var completed := line[-1] == Data.xz(navigation.points[-1])
 	var world_to_view := Transform2D(0.0, Vector2.ONE * _zoom, 0.0, project(Vector2.ZERO))
 	line = world_to_view * line
-	var color := MISSION if navigation.mission else PIN
+	var color := _route_color()
 	var width := 4.0 if expanded else 3.0
 	_pins.draw_polyline(line, INK, width + 2.5, true)
 	_pins.draw_polyline(line, color, width, true)
@@ -379,21 +434,24 @@ func _marker_at(at: Vector2, color: Color) -> Vector2:
 	return point
 
 
-func _draw_pin(at: Vector2, objective: bool, occupied: Array[Rect2]) -> void:
-	var color := MISSION if objective else PIN
-	if objective:
+func _draw_pin(at: Vector2, color: Color, title: String, occupied: Array[Rect2]) -> void:
+	if color == MISSION:
 		var diamond := PackedVector2Array([at + Vector2.UP * 10, at + Vector2.RIGHT * 10,
 				at + Vector2.DOWN * 10, at + Vector2.LEFT * 10, at + Vector2.UP * 10])
 		_pins.draw_colored_polygon(diamond.slice(0, 4), INK)
 		_pins.draw_polyline(diamond, INK, 5, true)
 		_pins.draw_polyline(diamond, color, 2.5, true)
+	elif color == SHIFT:
+		_pins.draw_circle(at, 11.0, INK, true, -1, true)
+		_pins.draw_rect(Rect2(at - Vector2(3, 7), Vector2(6, 4)), color, false, 1.6, true)
+		_pins.draw_rect(Rect2(at - Vector2(7, 4), Vector2(14, 10)), color)
+		_pins.draw_line(at + Vector2(-7, 0), at + Vector2(7, 0), INK, 1.5)
 	else:
 		_pins.draw_circle(at, 9.0, INK, true, -1, true)
 		_pins.draw_circle(at, 6.5, color, false, 2.5, true)
-	_pins.draw_circle(at, 2.5, color, true, -1, true)
+	_pins.draw_circle(at, 1.5 if color == SHIFT else 2.5, color, true, -1, true)
 	occupied.append(Rect2(at, Vector2.ZERO).grow(12))
 	if expanded:
-		var title := navigation.caption if objective else "Метка"
 		for offset: float in [-23, 23]:
 			if _label(occupied, at + Vector2(0, offset), title, 15, color):
 				break
@@ -432,10 +490,19 @@ func _draw_markers() -> void:
 		if expanded:
 			_label(occupied, beacon + Vector2(0, 21), "Патруль", 14, S.PAPER)
 	var pin := navigation.manual()
-	if pin.is_finite() and (not navigation.mission or expanded or frame.has_point(project(pin))):
-		_draw_pin(_marker_at(pin, PIN), false, occupied)
+	var title := "Метка" if navigation.in_port or navigation.waypoint_title.is_empty() else navigation.waypoint_title
 	if navigation.mission:
-		_draw_pin(_marker_at(navigation.destination, MISSION), true, occupied)
+		_draw_pin(_marker_at(navigation.destination, MISSION), MISSION, navigation.caption, occupied)
+	if navigation.on_shift:
+		if not navigation.mission:
+			_draw_pin(_marker_at(navigation.destination, SHIFT), SHIFT, navigation.shift_caption, occupied)
+		elif expanded:
+			_secondary(Data.xz(navigation.shift), SHIFT, navigation.shift_caption, occupied)
+	if pin.is_finite():
+		if not navigation.mission and not navigation.on_shift:
+			_draw_pin(_marker_at(pin, PIN), PIN, title, occupied)
+		elif expanded:
+			_secondary(pin, PIN, title, occupied)
 	if expanded:
 		occupied.append(Rect2(0, _clip.size.y - 36, 152, 36))
 		for runway: Data.Feature in data.layers[Data.Layer.RUNWAY]:
@@ -463,6 +530,17 @@ func _draw_markers() -> void:
 		var key := frame.end - Vector2(30, 26)
 		_pins.draw_style_box(_shortcut, Rect2(key, Vector2(23, 19)))
 		_pins.draw_string(get_theme_default_font(), key + Vector2(0, 14), "M", HORIZONTAL_ALIGNMENT_CENTER, 23, 13, S.PAPER)
+
+
+func _secondary(point: Vector2, color: Color, title: String, occupied: Array[Rect2]) -> void:
+	var at := project(point)
+	var marker := Rect2(at, Vector2.ZERO).grow(12)
+	if not Rect2(Vector2.ZERO, _clip.size).encloses(marker):
+		return
+	for previous in occupied:
+		if previous.intersects(marker):
+			return
+	_draw_pin(at, color, title, occupied)
 
 
 func _label(used: Array[Rect2], center: Vector2, title: String, pixels: int, tint: Color, gap := 6.0) -> bool:

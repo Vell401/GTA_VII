@@ -116,6 +116,9 @@ func _parked(car: Car) -> void:
 	_select("vehicle.find")
 	_tap(KEY_ENTER)
 	_check(not paused and game.ui.minimap.navigation.manual().is_zero_approx(), "Locate the remembered car")
+	_check(game.ui.minimap.navigation.goal.is_equal_approx(car.global_position) and
+			game.ui.minimap.navigation.waypoint_title == car.get_meta(&"title"),
+			"Parking pins retain the model and the actual deck height")
 	game.ui.minimap.clear_waypoint()
 
 
