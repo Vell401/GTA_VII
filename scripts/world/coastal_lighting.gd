@@ -4,6 +4,7 @@ const Clock := preload("res://scripts/world/time_of_day.gd")
 const Surfaces := preload("res://scripts/world/surface_materials.gd")
 const ShopfrontLighting := preload("res://scripts/world/shopfront_lighting.gd")
 const MAX_LAMPS := 14
+const LIGHTMAP_END := 72.0
 const SHADOW_LAMPS := 4
 const MAX_HEADLIGHTS := 6
 const LAMP_DISTANCE := 195.0
@@ -328,7 +329,7 @@ func _refresh_lamps() -> void:
 		if eye.distance_squared_to(marker.global_position) >= LAMP_DISTANCE * LAMP_DISTANCE:
 			continue
 		var has_lightmap := marker.has_meta(&"road_lightmap")
-		if evening and has_lightmap and eye.distance_squared_to(marker.global_position) >= 72.0 * 72.0:
+		if evening and has_lightmap and eye.distance_squared_to(marker.global_position) >= LIGHTMAP_END * LIGHTMAP_END:
 			continue
 		if not near_kit:
 			near_kit = true
@@ -381,7 +382,7 @@ func _refresh_lamps() -> void:
 		var distance := eye.distance_to(at)
 		var fade := 1.0 - smoothstep(116.0, LAMP_DISTANCE, distance)
 		if evening and source.get("lightmap", false):
-			fade = 1.0 - smoothstep(26.0, 72.0, distance)
+			fade = 1.0 - smoothstep(26.0, LIGHTMAP_END, distance)
 		lamp.light_energy = intensity * fade
 		lamp.show()
 	for slot in range(count, _lamps.size()):

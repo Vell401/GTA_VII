@@ -63,6 +63,7 @@ func _run() -> void:
 	_check(root.use_occlusion_culling, "Respect existing viewport setting")
 	_lamps()
 	_editor_lamps()
+	_faded_lamps()
 	print("DISTRICT_GEOMETRY_CHECK ", JSON.stringify({"errors": errors}))
 	quit(0 if errors.is_empty() else 1)
 
@@ -145,6 +146,44 @@ func _lamps() -> void:
 	_check(sun.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS, "Small plans recover their lighting")
 	isolated.free()
 	district.free()
+
+
+func _faded_lamps() -> void:
+	var stage := Node3D.new()
+	root.add_child(stage)
+	var camera := Camera3D.new()
+	var lighting := Lighting.new()
+	stage.add_child(camera)
+	stage.add_child(lighting)
+	lighting.set_process(false)
+	lighting._forward_plus = true
+	lighting.configure_plan(true)
+	lighting.set_evening(true)
+	# Reserve all but one slot. The forward distance bonus would let a
+	# completely faded fixture beat a still useful one behind the viewer.
+	var lights: Array[Marker3D] = []
+	for i in Lighting.MAX_LAMPS + 1:
+		var marker := Marker3D.new()
+		marker.set_meta(&"fixture", "boulevard")
+		marker.set_meta(&"beam", Vector3.DOWN)
+		marker.set_meta(&"road_lightmap", true)
+		marker.add_to_group(&"road_kit_lamp")
+		stage.add_child(marker)
+		marker.position = Vector3(i - 6, 0, -8)
+		lights.append(marker)
+	var front := lights[-1]
+	var behind := lights[-2]
+	front.position.z = -Lighting.LIGHTMAP_END
+	behind.position.z = Lighting.LIGHTMAP_END - 8.0
+	lighting.follow(camera, [], null)
+	var last := lighting._lamps[-1]
+	_check(last.visible and last.global_position == behind.global_position and last.light_energy > 0.0,
+			"Fully faded lights leave the slot to an active source")
+	front.remove_meta(&"road_lightmap")
+	lighting._refresh_lamps()
+	_check(last.visible and last.global_position == front.global_position and last.light_energy > 0.0,
+			"Dynamic fixtures without a lightmap retain their full range")
+	stage.free()
 
 
 func _editor_lamps() -> void:
