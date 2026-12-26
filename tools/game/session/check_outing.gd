@@ -137,6 +137,8 @@ func _departure() -> void:
 	var run := game.outing
 	var map := game.ui.minimap
 	var nav := map.navigation
+	if DisplayServer.get_name() == "headless":
+		await _hud_layout()
 	_check(run.state.stage == "offer" and not nav.mission and run.store.history().is_empty(),
 			"Free roam until the player accepts the offer")
 	_key(KEY_J)
@@ -182,6 +184,42 @@ func _departure() -> void:
 			"Dispatcher starts the real marked patrol")
 	_key(KEY_ESCAPE)
 	_check(paused and game.ui.pause_menu.visible and FileAccess.file_exists(slot), "Leave mid-chase via pause")
+
+
+func _hud_layout() -> void:
+	var original := root.size
+	var hud := game.outing.hud
+	var map := game.ui.minimap
+	var prompt := game.interactions.prompt
+	var place := game.ui.get("_place") as Label
+	var marker := PanelContainer.new()
+	marker.size = Vector2(220, 56)
+	hud.flash("Адрес", "Загляните в ателье после доставки.\nВ журнале останется запись\nо встрече.")
+	for screen in [Vector2i(1280, 720), Vector2i(2560, 1440), Vector2i(800, 600)]:
+		root.size = screen
+		await _settle()
+		var title := hud._job.get_global_rect()
+		var notice := hud._flash.get_global_rect()
+		var chart := map.get_global_transform_with_canvas() * map.hud_rect()
+		var frame := Rect2(Vector2.ZERO, Vector2(screen))
+		_check(hud._job.is_visible_in_tree() and hud._flash.is_visible_in_tree() and map.is_visible_in_tree()
+				and frame.encloses(chart) and frame.encloses(title) and frame.encloses(notice)
+				and not title.intersects(notice) and not title.intersects(chart) and not notice.intersects(chart),
+				"Two job cards and map fit at " + str(screen))
+		if place and place.is_visible_in_tree():
+			_check(not title.intersects(place.get_global_rect()), "Leave the district name visible at " + str(screen))
+		var clear := true
+		for y in range(0, int(prompt.size.y), 4):
+			prompt._place(marker, Vector2(100, y), 48)
+			var bounds := prompt.get_global_transform_with_canvas() * marker.get_rect()
+			if title.intersects(bounds) or notice.intersects(bounds) or chart.intersects(bounds) or not frame.encloses(bounds):
+				clear = false
+				break
+		_check(clear, "Projected E marker clears both cards and the minimap at " + str(screen))
+	marker.free()
+	hud._process(hud.FLASH_TIME)
+	root.size = original
+	await _settle()
 
 
 func _escape() -> void:

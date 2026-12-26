@@ -91,6 +91,7 @@ var _pin := Vector2.INF
 func _init() -> void:
 	name = "JobHUD"
 	process_mode = Node.PROCESS_MODE_PAUSABLE
+	_stack.name = "StoryCards"
 	_stack.position = Vector2(26, 24)
 	_stack.size = Vector2(286, 254)
 	_stack.add_child(_job)
@@ -104,6 +105,11 @@ func _init() -> void:
 func bind(camera: Camera3D) -> void:
 	_camera = camera
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# Leave room for the district sign if the HUD shows one.
+	var layer := get_canvas_layer_node()
+	var district := layer.get("_place") as Label if layer else null
+	if district and district.is_visible_in_tree():
+		_stack.position.y = 80
 
 
 func update_job(state: Dictionary, can_interact: bool, driving: bool, near_base: bool, patrol: Dictionary) -> void:

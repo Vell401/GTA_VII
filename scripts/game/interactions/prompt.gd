@@ -15,6 +15,7 @@ var _name: Label
 var _message: Label
 var _time := 0.0
 var _reply_id := ""
+@onready var _cards := get_node_or_null(^"../JobHUD/StoryCards") as Control
 
 
 func _init() -> void:
@@ -81,11 +82,20 @@ func _place(card: PanelContainer, at: Vector2, gap: float) -> void:
 	if corner.y < 18:
 		corner.y = at.y + gap
 	corner = corner.clamp(Vector2(18, 18), size - card.size - Vector2(18, 85))
-	if corner.x < 268 and corner.y + card.size.y > size.y - 206:
-		corner.y = size.y - 206 - card.size.y
-	if corner.x < 318 and corner.y < 176:
-		corner.x = 318
-	card.position = corner.round()
+	# The minimap may also sit above a row of keyboard hints.
+	if corner.x < 268 and corner.y + card.size.y > size.y - 245:
+		corner.y = size.y - 245 - card.size.y
+	card.position = _clear_cards(corner)
+
+
+func _clear_cards(corner: Vector2) -> Vector2:
+	if corner.x < 318:
+		var bottom := 176.0
+		if _cards and _cards.is_visible_in_tree():
+			bottom = maxf(bottom, _cards.position.y + _cards.get_combined_minimum_size().y + 6)
+		if corner.y < bottom:
+			corner.x = 318
+	return corner.round()
 
 
 func track(camera: Camera3D, target: Dictionary, progress: float, help: bool, delta: float) -> void:
@@ -128,7 +138,7 @@ func track(camera: Camera3D, target: Dictionary, progress: float, help: bool, de
 	# A reply to a previous target can still be visible as the player
 	# approaches a lower sign, a bench or a new vehicle.
 	if reply.visible and marker.get_rect().grow(8).intersects(reply.get_rect()):
-		marker.position.y = maxf(18, reply.position.y - marker.size.y - 8)
+		marker.position = _clear_cards(Vector2(marker.position.x, maxf(18, reply.position.y - marker.size.y - 8)))
 	_bar.visible = progress > 0
 	if _bar.visible:
 		_bar.position = marker.position + Vector2(3, marker.size.y - 3)
