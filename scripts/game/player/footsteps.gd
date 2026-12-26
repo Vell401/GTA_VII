@@ -44,9 +44,12 @@ static func surface(body: Node3D, feet: Vector3) -> String:
 	if style == "sand":
 		return "path"
 	if style in ["lawn", "clover"]:
-		for path: Dictionary in ground.get_parent().footpaths:
-			if Paving.hits_trail(path, hit.position):
-				return "path"
+		# Only plots intersecting a trail keep their own wear atlas.
+		var lawn := ground.get_parent() as Paving.LawnSurface
+		if lawn:
+			for path: Dictionary in lawn.footpaths:
+				if Paving.hits_trail(path, hit.position):
+					return "path"
 		return "lawn"
 	return "concrete" if style == "asphalt" else style
 

@@ -3,6 +3,7 @@ extends SceneTree
 const Document := preload("res://tools/city_editor/document.gd")
 const Lighting := preload("res://scripts/world/coastal_lighting.gd")
 const Geometry := preload("res://scripts/game/session/district_geometry.gd")
+const Footsteps := preload("res://scripts/game/player/footsteps.gd")
 var errors: Array[String] = []
 
 
@@ -199,6 +200,8 @@ func _detached_plots() -> void:
 		doc.add_surface({"style": "lawn", "rect": [x, 1, x + 3, 4]})
 		doc.add_surface({"style": "stone", "rect": [x, 8, x + 3, 10], "yaw": .25 if x == 8 else 0})
 	doc.add_surface({"style": "worn_path", "strip": [[14, 2], [17, 3]], "width": 1.0})
+	for x in [2, 8]:
+		doc.add_surface({"style": "clover", "rect": [x, 14, x + 3, 17]})
 	var plots: Array[Node3D] = []
 	var game := Node3D.new()
 	Geometry.build_paving(doc, game, doc.surfaces, Document._paths_in(doc.surfaces), plots)
@@ -208,6 +211,11 @@ func _detached_plots() -> void:
 			"Draw grass above the combined base without individual meshes")
 	_check(plots[4].mesh and not plots[4].footpaths.is_empty() and plots[6].has_meta(&"trail_axis"),
 			"Preserve wear atlas and the editable trail axis")
+	_check(Footsteps.surface(game, Vector3(3, .15, 2)) == "lawn" and
+			Footsteps.surface(game, Vector3(3, .15, 15)) == "lawn",
+			"Steps on a merged lawn use grass even without an individual wear atlas")
+	_check(Footsteps.surface(game, Vector3(15, .15, 2.333)) == "path",
+			"Steps on a worn path still use the path material")
 	_check(plots[1].mesh and plots[3].mesh and plots[5].mesh,
 			"Leave the complete rotated group on the regular batching path")
 	game.free()
