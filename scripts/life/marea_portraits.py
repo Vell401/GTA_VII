@@ -75,7 +75,7 @@ _STATIONS = [
 # Width, chin, nasal bridge, tip projection, nose breadth, cheek volume.
 _SCULPT = {
     "bay":     (1.00,  3, 16, 15,  .95, 6),
-    "lea":     ( .98,  0, 11, 18, 1.02, 8),
+    "lea":     ( .98,  0, 11, 15, 1.03, 9),
     "niko":    ( .96,  4, 18, 17, 1.08, 7),
     "crew":    (1.03,  3, 11, 16, 1.13, 9),
     "courier": ( .96,  1,  9, 15, 1.26, 7),
@@ -85,7 +85,7 @@ _SCULPT = {
 # to chin length, chin breadth, jaw angle, zygoma, chin projection, nasal tip.
 _LANDMARKS = {
     "bay":     ( 2.7, 3.0,  2.9, 1.0, 3.4,  .1),
-    "lea":     (-1.0,  .6, -1.8, 2.5, 1.5, 1.4),
+    "lea":     ( 1.3, 1.5,  -.5, 1.4, 2.6, .35),
     "niko":    ( 5.2, 1.0,  1.3, 3.1, 5.0,-2.3),
     "crew":    (-4.2, 2.2,  1.4,  .2, -.8, 2.6),
     "courier": ( 2.0,  .8, -1.8, 4.1, 2.9, 1.0),
@@ -96,7 +96,7 @@ _LANDMARKS = {
 # upper dentition; curvature of the bridge; height of the angle of the jaw.
 _PLANES = {
     "bay":     (9.5, 54,-24, 2.8, 1.2, 1.8,  7),
-    "lea":     (7.7, 43,-30,  .2, 1.8,-1.8, 10),
+    "lea":     (7.0, 42,-29, 1.7, 1.1,-1.1,  8),
     "niko":    (10., 56,-22, 1.1, 2.6, 3.2,  6),
     "crew":    (8.7, 46,-34, 3.2,  .5, -.8,  4),
     "courier": (9.1, 50,-24, 1.7, 5.2, -.7,  9),
@@ -111,15 +111,15 @@ def _nose_shape(role, x, y):
     dy = y+36-tip_y
     # The upper cartilage narrows below the glabella. The tip has a broad
     # dome and a tight return to the septum, with a notch at each nostril.
-    taper = 1-m.smooth(33,46,-y)
+    taper = 1-m.smooth(29,48,-y)
     ridge = (bridge*exp(-((y+16)/31)**2)
              + _PLANES[role][5]*exp(-((y+17)/12)**2))
     ridge *= taper*exp(-(u/(12.1+3.1*m.smooth(6,31,-y)))**2)
-    dome = tip*1.06*exp(-((u/13.8)**2.20+(dy/(14.2 if dy>0 else 9.3))**2))
-    wing = 12.9*exp(-((u-14.5)/6.9)**2-((dy+1.6)/8.3)**2)
-    septum = 6.7*exp(-(u/5.9)**2-((dy+6.6)/5.5)**2)
-    alar_groove = 2.4*exp(-((u-20.4)/3.8)**2-((dy+2.2)/6.8)**2)
-    nostril = 3.9*exp(-((u-11)/4.7)**2-((dy+6.4)/3.3)**2)
+    dome = tip*1.04*exp(-((u/12.3)**2.42+abs((dy+.6)/(14.0 if dy>0 else 10.1))**2.5))
+    wing = 13.7*exp(-((u-15.35)/5.6)**2-((dy+2.3)/7.4)**2)
+    septum = 4.5*exp(-(u/5.6)**2-((dy+7.9)/5.5)**2)
+    alar_groove = 3.2*exp(-((u-20.8)/3.9)**2-((dy+2.2)/6.8)**2)
+    nostril = 4.8*exp(-((u-10.4)/4.4)**2-((dy+6.9)/3.1)**2)
     return ridge+dome+wing+septum-alar_groove-nostril
 
 
@@ -224,26 +224,26 @@ def _skull(mesh, role, detail):
 
             # The tear trough slopes towards the cheek, while the orbital
             # ridge sweeps upwards towards the outer third of each brow.
-            orbital_y = -10.8-.20*(abs(x)-23)-age*3
+            orbital_y = -11.9-.18*(abs(x)-23)-age*3
             socket = (-eye_depth*hill(36,1.3,22.5,12.8)
                       + (6.4 if hard else 4.0)*hill(33,19+.16*(abs(x)-31),29,10.5)
                       - (1.55+1.55*age)*hill(28,orbital_y,17,6.6)
-                      + (1.85+1.7*age)*hill(35,orbital_y+4.4,19,5.2)
+                      + (2.96+1.7*age)*hill(35,orbital_y+4.4,19,5.2)
                       + 2.2*hill(16,-11,8,19)-2.4*hill(69,14,16,19))
             cheekbone = (cheek*hill(cheek_x,cheek_y,26,22)
                          + (2.6+zygoma)*hill(63,-18,20,17)
                          - (2.6 if hard else 1.2)*hill(59,-52,22,22)
                          + masseter*hill(55,-72,17,22)
-                         + (2.6+1.4*age)*hill(41,-46,17,16)
+                         + (3.4+1.4*age)*hill(41,-46,17,16)
                          - (1.3+age*2.0)*hill(34,-62,7.3,14))
             # Two columns of the philtrum, the canine eminences and the
             # incisor arc form the platform underneath the moving lips.
             maxilla = ((4.8+dental)*hill(0,-63,31,19)
                        + 2.15*hill(5.2,-52,3.7,7.8) - .85*hill(0,-53,3.3,7.6)
-                       + 4.7*hill(18,-58,11,19) - 2.7*hill(30,-61,6.7,6.2)
+                       + 4.3*hill(18,-58,11,19) - 3.5*hill(31,-60,6.7,6.2)
                        - (1.5+age*3.5)*hill(22-.45*(y+43),-52,4.6,14))
             jawline = (3.4*hill(21,-72,22,17)
-                       + (6.3+projection)*hill(0,-95-length,25+chin,14)
+                       + (6.3+projection)*hill(0,-95-length,25+chin,16)
                        - (2.8 if hard else 1.84)*hill(0,-81,21,6.8)
                        + 1.2*hill(13,-91,12,10)-.94*hill(0,-79,6,4.8))
             relief = _nose_shape(role,x,y)+socket+cheekbone+maxilla+jawline
@@ -261,13 +261,17 @@ def _skull(mesh, role, detail):
     x,y,z = grid.transpose(2,0,1)
     lateral = np.clip((np.abs(x)-31)/42,0,1)
     y += .67*angle_y*lateral*lateral*(3-2*lateral)*np.exp(-((y+81)/30)**2)
+    # Round off the underside of the mandible into the throat. Keep the
+    # lip platform, chin tip and temples on their original landmarks.
+    y -= 6.3*np.exp(-((y+85)/25)**2-((z+31)/43)**2)
     start = len(mesh.pos)
     mesh.patch(_metres(grid),m.SKIN,JOINT,wrap=True)
     if detail==2:
         # Bake skin normals on the continuous face. The inside of the
         # mouth is inset afterwards, so its sides cannot shade the philtrum.
         normals = np.array(mesh.normal[start:]).reshape(-1,len(rings[0]),3)
-        blend = .52*np.exp(-(x/19)**2-((y+13)/35)**4)
+        blend = .49*np.exp(-(x/16)**2-((y+13)/34)**4)
+        blend += .28*np.exp(-(x/25)**2-((y+93)/16)**2)
         blend += .58*np.exp(-((np.abs(x)-54)/28)**2-((y+55)/43)**2)
         blend += .35*np.exp(-((np.abs(x)-36)/20)**2-((y+16)/15)**2)
         blend = np.minimum(.80,blend)[:,:,None]
@@ -357,7 +361,7 @@ def _eye(mesh, role, detail, point, s):
         _stripe(mesh,point,[(s*17,-1,.6),(s*35,1,4),(s*53,2,.5)],m.BROW,4)
         return
     female = role in ("lea","crew")
-    h,depth = {"lea":(7.8,6.1),"bay":(7.1,5.35),"crew":(6.1,4.85),
+    h,depth = {"lea":(8.2,5.3),"bay":(7.1,5.20),"crew":(6.1,4.85),
                "niko":(6.7,5.0),"courier":(6.25,4.85)}[role]
     count = 15 if detail==2 else 7
     steps = np.linspace(-.997,.997,count)
@@ -376,7 +380,7 @@ def _eye(mesh, role, detail, point, s):
     outer_z = point(s*53,edge(1,True),1.02)[2]
     def eye(x, y, lift):
         t = (x*s-35)/18
-        arc = (8.75-.034*(y-.64)**2)*max(0,1-t*t)
+        arc = (7.64-.030*(y-.64)**2)*max(0,1-t*t)
         lens = inner_z+(outer_z-inner_z)*(.5+.5*t)-arc
         return x,y,min(lens,point(x,y,.76)[2])-lift
 
@@ -400,12 +404,12 @@ def _eye(mesh, role, detail, point, s):
             # below the brow while the lower roll spreads over the cheek.
             rows = []
             bands = (0,.12,.39,.72,1)
-            lifts = (.21,1.37,1.53,.29,-.65) if upper else (.22,.94,1.07,.42,-.57)
+            lifts = (.21,1.5,1.69,.13,-.76) if upper else (.22,.94,.83,-.45,-1.25)
             for r, lift in zip(bands,lifts):
                 line = []
                 for t in steps:
                     x = s*(35+18*t+3.3*r*t)
-                    y = edge(t,upper)+(1-.73*t*t)*r*(8.4 if upper else -10.7)
+                    y = edge(t,upper)+(1-.73*t*t)*r*(8.4 if upper else -7.3)
                     inner = eye(s*(35+18*t),edge(t,upper),0)
                     outer = point(x,y)
                     z = outer[2]+(inner[2]-outer[2])*(1-r)**1.38-lift*(1-.65*t*t)
@@ -448,7 +452,7 @@ def _lips(mesh, role, detail, point):
     # The edge positions on the last row of the cavity and the lips must
     # stay identical at every corner, including in an open-jaw pose.
     fullness, bow, depth = {
-        "lea": (1.19,1.64,1.05), "bay": (1.00,1.27,.97),
+        "lea": (1.29,1.53,1.01), "bay": (1.00,1.27,.97),
         "niko": (.97,1.37,.93), "crew": (.92,1.26,.83),
         "courier": (1.31,1.53,1.14), "market": (.82,1.32,.82)}[role]
     steps = np.linspace(-.995,.995,21 if detail==2 else 9)
@@ -463,13 +467,14 @@ def _lips(mesh, role, detail, point):
             for t in steps:
                 w = 1-t*t
                 peak = exp(-((abs(t)-.245)/.196)**2)
-                height = (8.58*w**1.16*(1-.07*cos(t*9)) if sign<0
-                          else (5.14+bow*peak)*w**1.07)
+                height = (8.65*w**1.01*(1-.047*cos(t*9)) if sign<0
+                          else (5.15+bow*peak)*w**.88)
                 height *= 1+.082*t+.033*cos(11*t+sign)
                 # The upper lip's small central tubercle presses onto the
                 # lower roll. Keep the seam on opposite sides of its rig line.
-                notch = .31*w*(exp(-(t/.19)**2)-.5*peak)
-                y = -64+2*t*t-.9*t+sign*(.09+.51*w+height*f*fullness)-notch
+                notch = .76*w*(exp(-(t/.21)**2)-.5*peak)
+                curve = 2*t*t-.9*t+(1.45*t**4 if role=="lea" else 0)
+                y = -64+curve+sign*(.09+.51*w+height*f*fullness)-notch
                 roll = (3.19-.5*t*t if sign<0 else 2.37+.65*peak)
                 follow = m.smooth(.73,1,f) if detail==2 else 0
                 lift = .53+w*(2.18*(1-f)+depth*roll*sin(pi*f)**.9)-1.44*follow**2
@@ -505,34 +510,34 @@ def _lips(mesh, role, detail, point):
 def _nostril(mesh, point, role, detail, s):
     """Recessed aperture, thin reflected rim, and an alar fold on each side."""
     breadth = _SCULPT[role][4]
-    base = -42.1+.60*_LANDMARKS[role][-1]-.23*s
+    base = -42.65+.70*_LANDMARKS[role][-1]-.19*s
     lead = role in ("lea","bay","niko")
     count = (12 if lead else 7) if detail==2 else 5
     steps = np.linspace(-.994,.994,count)
     def aperture(t, f):
-        x = s*(11.7+5.25*t)*breadth
-        y = base+.83*t+.52*(1-t*t)
-        h = (1.24+.19*t)*max(0,1-t*t)**.63
-        return point(x,y+f*h,1.19+.23*f)
+        x = s*(10.3+4.15*t)*breadth
+        y = base+.76*t+.54*(1-t*t)
+        h = (.94+.14*t)*max(0,1-t*t)**.67
+        return point(x,y+f*h,.86+.13*f)
     rows = [[aperture(t,f) for t in steps] for f in (-1,1)]
     mesh.patch(_metres(rows),m.FRECKLE,JOINT,
-               lambda i,p:.47+.24*(i<count)+.16*steps[i%count]**2,reverse=s<0)
+               lambda i,p:.69+.17*(i<count)+.12*steps[i%count]**2,reverse=s<0)
     if detail!=2:
         return
     if lead:
         # A soft rolled edge on the underside catches bounce from the street.
         for sign in (-1,1):
             rim = [rows[int(sign>0)]]
-            for u, lift in ((.42,1.54),(1,-.34)):
+            for u, lift in ((.42,2.25 if sign<0 else 1.58),(1,-.34)):
                 outer = []
                 for t,p in zip(steps,rim[0]):
                     x = p[0]+s*t*u*2.15
-                    y = p[1]+sign*u*(2.58-1.6*t*t)
+                    y = p[1]+sign*u*(3.25-1.8*t*t)
                     outer.append(point(x,y,lift))
                 rim.append(outer)
             mesh.patch(_metres(rim),m.SKIN,JOINT,
-                       lambda i,p:(.67,.94,1)[i//count],reverse=s*sign<0)
-            _soft_join(mesh,rim,point,(.25,.40,.96))
+                       lambda i,p:(.73,1,1)[i//count],reverse=s*sign<0)
+            _soft_join(mesh,rim,point,(.20,.29,.96))
     crease = [(16,-.7,.06),(18,.2,.32),(20,2.7,.43),(21,6,.08)]
     _stripe(mesh,point,[(s*x*breadth,base+y,w) for x,y,w in crease],m.SKIN,.81,.76)
 
@@ -581,23 +586,30 @@ def _smile(mesh, role, detail, point):
 
 
 def _ears(mesh, role, detail, s):
-    n = 10 if detail == 2 else 6
-    # Tuck the lobe into the jaw. The helix opens behind the top of the ear.
-    stations = [(-46,74,-13,4,5),(-42,77,-14,8,9),(-32,81,-11,10,12),
-                (-17,83,-8,11,15),(-4,84,-6,10,14),(3,82,-5,7,9),(5,81,-5,2,2)]
+    # One continuous shell wraps from the back over the rounded helix,
+    # through the antihelix and down into the concha. The lower folds
+    # diminish towards the earring. The front rim is buried in the temple.
+    contour = [( 0,28),( 6,27),(11,24),(14,18),(15,11),(14,4),(12,-4),
+               ( 8,-12),(4,-19),(-1,-23),(-6,-23),(-10,-19),(-11,-13),
+               (-10,-7),(-13,2),(-12,13),(-7,24)]
+    # Radius, projection, and bounce light in each ring.
+    rings = [(.15,-11,.86),(.77,-7,.83),(.97,-2,.83),(1,1,.88),(.89,4,.95),
+             (.73,.7,.76),(.57,3.8,.88),(.39,1.4,.74),(.21,-1,.62),(.03,-1.7,.49)]
     if detail==1:
-        stations = stations[::2]
-    mesh.patch(_metres([[(s*x+rx*sin(a),y,z-rz*cos(a)) for a in np.arange(n)*tau/n]
-                        for y,x,z,rx,rz in stations]),m.SKIN,JOINT,.91,wrap=True)
-    if detail == 2:
-        _egg(mesh,(s*90,-19,-13),(4.6,15,8.5),m.SKIN,7,5,.60)
-        _stroke(mesh,[(s*x,y,z) for x,y,z in [(84,-34,-20),(89,-23,-22),
-                (91,-12,-20),(90,-3,-16),(87,3,-10),(89,2,-3),
-                (93,-5,2),(95,-17,-1),(93,-24,-5),(87,-33,-9)]],
-                [.86,2.1,2.55,2.8,2.8,2.7,2.7,2.6,2.2,.4],m.SKIN,5)
-        _stroke(mesh,[(s*x,y,z) for x,y,z in [(92,-8,-14),(94,-14,-9),
-                (94,-20,-11),(91,-24,-16),(92,-29,-14)]],
-                [.5,1.9,1.8,1.7,.45],m.SKIN,5,.91)
+        contour = contour[::3]
+        rings = [rings[i] for i in (0,1,3,9)]
+    rows = []
+    for radius,depth,shade in rings:
+        row = []
+        for u,v in contour:
+            forward = radius*u-.12*v*radius+1.6*radius
+            relief = depth if depth<0 else depth*(.31+.69*m.smooth(-17,2,v))
+            relief += 2.5*exp(-((u+10)/5)**2-((v+6)/7)**2)*sin(pi*radius)
+            row.append((s*(87.4+.55*forward+.835*relief),
+                        -22+radius*v,-11+.835*forward-.55*relief))
+        rows.append(row)
+    mesh.patch(_metres(rows),m.SKIN,JOINT,
+               lambda i,p:rings[i//len(contour)][2],wrap=True,reverse=s>0)
     if role in ("lea", "crew", "market", "courier", "bay"):
         if role == "bay" and s < 0:
             return
@@ -652,10 +664,18 @@ def head(mesh, role, detail):
     start = len(mesh.pos)
     point = _skull(mesh, role, detail)
     neck = .93 if role in ("lea", "market") else 1.04
+    def contour(p,angle,ring):
+        if ring < 2:
+            return p
+        # A pair of tendons travel from the clavicle behind the ear.
+        axis = abs(np.arctan2(sin(angle),cos(angle)))
+        tendon = exp(-((axis-(.71 if ring==2 else 1.14))/.32)**2)
+        return p[0]+.0031*tendon*sin(angle),p[1],p[2]-.0046*tendon*cos(angle)
     mesh.profile([(1.365,0,.001,.083,.061), (1.412,0,0,.060*neck,.053),
-                  (1.459,0,-.013,.048*neck,.046), (1.517,0,-.013,.054*neck,.056)],
+                  (1.459,0,-.011,.052*neck,.049), (1.517,0,-.012,.059*neck,.058)],
                  m.SKIN, lambda p: m.skin(m.CHEST,m.HEAD,m.smooth(1.405,1.503,p[1])),
-                 (8,12,18)[detail], shade=lambda i,p: 1-.27*m.smooth(1.423,1.478,p[1]))
+                 (8,12,18)[detail], shape=contour,
+                 shade=lambda i,p: 1-.39*m.smooth(1.416,1.484,p[1]))
     if detail==2:
         # A soft tangent transition where the neck enters the skull. Leave
         # the jaw line in front and the sewn chest ring at 1.412 m intact.
