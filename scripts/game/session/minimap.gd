@@ -421,15 +421,23 @@ func _route_color() -> Color:
 	return SHIFT if navigation.on_shift else PIN
 
 
-func _status(canvas: CanvasItem, box: Rect2) -> void:
+func _show_status() -> bool:
 	if not navigation.destination.is_finite():
+		return false
+	if expanded or navigation.mode != "walk":
+		return true
+	if navigation.metres < 1.5:
+		return false
+	# Only the live photo step needs room for its viewfinder. Keep the
+	# selected story route and the return trip to the publisher visible.
+	return navigation.mission or not navigation.on_shift or _work_places.is_empty() \
+			or not _work_places[0].get("viewfinder", false) \
+			or navigation.origin.distance_squared_to(navigation.shift) > 81
+
+
+func _status(canvas: CanvasItem, box: Rect2) -> void:
+	if not _show_status():
 		return
-	if not expanded and navigation.mode == "walk":
-		# Keep the lower corner of the press viewfinder clear in its 9 m
-		# capture zone. The pin and the directions on M remain available.
-		if navigation.metres < 1.5 or (navigation.on_shift and not _work_places.is_empty()
-				and _work_places[0].work == "press" and navigation.origin.distance_squared_to(navigation.shift) <= 81):
-			return
 	var color := _route_color()
 	var font := get_theme_default_font()
 	var pixels := 13 if box.size.x < 200 else 15

@@ -67,6 +67,7 @@ func _refresh() -> void:
 				"hint": "Снять вывеску", "quick": "work.photo", "point": frame.point, "owner": next.owner,
 				"custom_prompt": _camera, "preferred": true,
 				"reach": 6.7, "front": frame.front, "approach": frame.approach}
+		marker.viewfinder = true
 		marker.approach = frame.approach
 		marker.point = frame.aim
 	_places.append(marker)

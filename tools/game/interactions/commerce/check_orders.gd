@@ -154,7 +154,21 @@ func _campaign() -> void:
 	_tap(KEY_J)
 
 
+func _press_status(taking_photo: bool) -> void:
+	var map := game.ui.minimap
+	var nav := map.navigation
+	var place := _marker(Shifts.PRESS)
+	_check(place.get("viewfinder", false) == taking_photo and nav.on_shift and nav.shift == place.approach,
+			"Only the assignment at the sign has a viewfinder")
+	# Stay outside the arrival margin, inside the camera's nine-metre zone.
+	nav.track(place.approach + Vector3.RIGHT * 6.0, "walk", false, 0.0)
+	_check(nav.metres > 1.5 and map._show_status() == (nav.mission or not taking_photo),
+			"Keep directions for a story or the return trip, hide them while framing the sign")
+	map.track(game.player, game.ports, 0.0)
+
+
 func _shoot() -> bool:
+	_press_status(true)
 	var mark := _marker(Shifts.PRESS)
 	var at: Vector3 = mark.point
 	var feet: Vector3 = mark.approach + Vector3.UP * .03
@@ -188,6 +202,7 @@ func _shoot() -> bool:
 	_tap(KEY_E)
 	await physics_frame
 	await _shot("work-07-ready")
+	_press_status(false)
 	return _check(not menu.visible and _marker(Shifts.PRESS).point != at, "Advance after the composed shot")
 
 
