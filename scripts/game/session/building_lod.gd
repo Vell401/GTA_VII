@@ -166,9 +166,14 @@ class Batch:
 		last.resize(points.size())
 		for i in indices.size():
 			last[indices[i]] = i
-		const ERRORS := [.44, 1.0]
-		var levels: Array[PackedInt32Array] = [PackedInt32Array(), PackedInt32Array()]
-		var discarded: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+		const ERRORS := [.44, .9, 1.50, 2.45]
+		# Maximum fraction of projected surface area removed per axis.
+		const MAX_LOSS := [.105, .17, .245, .32]
+		var levels: Array[PackedInt32Array] = []
+		var discarded := PackedVector3Array()
+		for _error in ERRORS:
+			levels.append(PackedInt32Array())
+		discarded.resize(ERRORS.size())
 		var total := Vector3.ZERO
 		var area := Vector3.ZERO
 		var start := 0
@@ -184,13 +189,16 @@ class Batch:
 			area += (points[indices[i - 1]] - a).cross(points[index] - a).abs()
 			if i < end:
 				continue
-			# Bound the whole part by the screen-space error, in metres.
-			# Every run belongs to one finish. Keep emissive beacons visible.
+			# Use projected area to distinguish a thin rail from a wall of
+			# the same length. Each cross product counts twice the area.
+			# Preserve lights, long cornices and every substantial panel.
 			var luminous := uv[index] != Vector2.ZERO or uv2[index].x != 0.0
 			var size := bounds.size.length()
+			var extent := sqrt(.5 * area.length())
+			var structural := luminous or area.length_squared() >= 1.6 or size >= 8.9
 			var part := indices.slice(start, i + 1)
 			for k in levels.size():
-				if luminous or size >= ERRORS[k]:
+				if structural or size >= ERRORS[k] * 3.8 or extent >= ERRORS[k] * .46:
 					levels[k].append_array(part)
 				else:
 					discarded[k] += area
@@ -199,11 +207,11 @@ class Batch:
 			start = i + 1
 		# UV seams can split a continuous wall into disconnected pieces.
 		# Bound the cumulative projected area lost along each axis.
-		var limit := total * .10
 		var previous := indices.size()
 		for k in levels.size():
 			var reduced := levels[k]
 			var lost := discarded[k]
+			var limit: Vector3 = total * MAX_LOSS[k]
 			if reduced.size() < 48 or lost.x > limit.x or lost.y > limit.y or lost.z > limit.z:
 				break
 			if reduced.size() < previous * .95:
