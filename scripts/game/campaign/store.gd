@@ -116,6 +116,24 @@ func history(personal_only := false) -> Array[Dictionary]:
 	return _recent(personal_only, false)
 
 
+## A gift remains a shared memory after its receipt leaves the journal's
+## short list. Only a personal purchase can supply the one carried bouquet.
+func bouquet_recipients() -> Dictionary[String, String]:
+	var result: Dictionary[String, String] = {}
+	if not ready:
+		return result
+	var source := ""
+	for event: Dictionary in _book.events:
+		if event.member != _member:
+			continue
+		if event.kind == "purchase" and event.product == "bouquet":
+			source = event.shop
+		elif event.kind == "gift":
+			result[event.recipient] = source
+			source = ""
+	return result
+
+
 func bank_history() -> Array[Dictionary]:
 	return _recent(true, true)
 

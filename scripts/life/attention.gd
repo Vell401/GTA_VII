@@ -3,6 +3,7 @@ extends RefCounted
 ## A short, local layer on one Boardwalk walker. Keep the route tangent
 ## independent of the visible turn so traffic never sees a change of lane.
 const Cast := preload("res://scripts/life/walker_batches.gd")
+enum Gesture { WAVE, NOD, POINT, TIME, THANK, RECEIVE, UNSURE }
 
 var remaining := 0.0
 var finished := false
@@ -12,17 +13,19 @@ var _weight := 0.0
 var _reply := -1.0
 var _point := Vector3.ZERO
 var _distance := 0.0
-var _receiving := false
+var _gesture := Gesture.NOD
+var _pitch := 0.0
 
 
 func _init(heading: Vector3) -> void:
 	_yaw = atan2(-heading.x, -heading.z)
 
 
-func answer(seconds: float, point := Vector3.ZERO, receiving := false) -> void:
+func answer(seconds: float, point := Vector3.ZERO, gesture := Gesture.WAVE) -> void:
 	remaining = seconds
 	_reply = 0.0
-	_receiving = receiving
+	_gesture = gesture
+	_pitch = clampf(atan2(point.y, maxf(.5, point.slide(Vector3.UP).length())), -.32, .32)
 	_point = point.slide(Vector3.UP).normalized()
 
 
@@ -38,7 +41,13 @@ func turn(heading: Vector3, to_eyes: Vector3, delta: float) -> Vector3:
 	# then unwind towards the original route when the exchange ends.
 	if remaining > 0.0:
 		var error := angle_difference(_yaw, aim)
-		_yaw = rotate_toward(_yaw, aim - clampf(error, -.34, .34), delta * 6.1 * _weight)
+		var facing := aim - clampf(error, -.34, .34)
+		if _gesture == Gesture.POINT and not _point.is_zero_approx():
+			# Open the stance toward the landmark before extending the arm.
+			var towards := angle_difference(aim, atan2(-_point.x, -_point.z))
+			var turn := smoothstep(.19, .62, _reply) * (1. - smoothstep(1.09, 1.65, _reply))
+			facing = lerp_angle(facing, aim + clampf(.44 * towards, -.72, .72), turn)
+		_yaw = rotate_toward(_yaw, facing, delta * 6.1 * _weight)
 	else:
 		_yaw = rotate_toward(_yaw, route, delta * 6.7)
 		finished = _weight <= 0.0 and absf(angle_difference(_yaw, route)) < .001
@@ -53,25 +62,43 @@ func pose(rig: Cast, person: Cast.Appearance) -> void:
 	var gesture := smoothstep(.26, .62, _reply) * (1.0 - smoothstep(.93, 1.42, _reply)) * _weight
 	var point := _point.rotated(Vector3.UP, -_yaw)
 	var point_yaw := atan2(-point.x, -point.z) if not point.is_zero_approx() else 0.0
-	var head := _focus * .77 + Vector2(0, -.125 * nod)
-	if _receiving:
-		head.y -= .27 * gesture
-		gesture = smoothstep(.14, .51, _reply) * _weight
-	if not point.is_zero_approx():
-		head.x = lerpf(head.x, clampf(point_yaw, -.95, .95), .75 * gesture)
+	var focus := _focus
+	var head := focus * .77 + Vector2(0, -.125 * nod)
+	match _gesture:
+		Gesture.RECEIVE:
+			head.y -= .27 * gesture
+			gesture = smoothstep(.14, .51, _reply) * _weight
+		Gesture.POINT:
+			# Look toward the destination a beat before lifting the hand.
+			var glance := smoothstep(.14, .43, _reply) * (1. - smoothstep(.96, 1.34, _reply))
+			focus = focus.lerp(Vector2(clampf(point_yaw, -1.1, 1.1), _pitch), glance)
+			head = head.lerp(focus * .83, glance)
+		Gesture.UNSURE:
+			head.x += .13 * sin(10. * _reply) * gesture
+		Gesture.TIME:
+			head.y -= .37 * gesture
+		Gesture.THANK:
+			head.y -= .11 * gesture
+		Gesture.NOD:
+			gesture = 0.
 	var look := Quaternion(Vector3.UP, head.x) * Quaternion(Vector3.RIGHT, head.y)
 	rig.blend_joint(2, Cast.HEAD_REST, rig.posed_point(2, Cast.HEAD_REST), look, _weight)
 	if person.close_up:
-		var eyes := Vector2(head.x - _focus.x, _focus.y - head.y)
+		var eyes := Vector2(head.x - focus.x, focus.y - head.y)
 		person.eyes = person.eyes.lerp(eyes.limit_length(.25), _weight)
 		person.brow += .13 * nod * _weight
-		person.smile += (.53 if _receiving else .27) * _weight
+		if _gesture in [Gesture.RECEIVE, Gesture.THANK]:
+			person.smile += .53 * _weight
+			person.squint += .19 * _weight
+		elif _gesture == Gesture.UNSURE:
+			person.inner_brow += .32 * gesture
+		else:
+			person.smile += .27 * _weight
 		if _reply >= .10:
 			var beat := .35 + .16 * sin(21.3 * _reply) + .09 * cos(13.5 * _reply)
 			person.jaw += beat * _weight * smoothstep(0., .3, remaining)
 	# Leave the basket and the messenger strap in their owner's hands.
-	# A place behind the speaker gets a glance over the shoulder instead.
-	if gesture <= 0.0 or absf(point_yaw) > 1.82 or _distance < .95 or person.prop >= 0:
+	if gesture <= 0.0 or _distance < .95 or person.prop >= 0:
 		return
 	var left := point.x < -.02 if not point.is_zero_approx() else person.look == Cast.Look.COURIER
 	if (left and person.look == Cast.Look.MARKET) or (not left and person.look == Cast.Look.COURIER):
@@ -86,12 +113,23 @@ func _hand(rig: Cast, left: bool, point: Vector3, weight: float) -> void:
 	var elbow := Vector3(side * .254, 1.123, .010)
 	var wrist := Vector3(side * .286, .880, -.025)
 	var start := rig.posed_point(id, shoulder)
-	var target := start + point * .47 + Vector3.DOWN * .08
-	if _receiving:
-		var take := Vector3(side * .18, 1.24, -.47)
-		target = take.lerp(Vector3(side * .23, 1.14, -.31), smoothstep(.60, 1.35, _reply))
-	elif point.is_zero_approx():
-		target = Vector3(side * (.39 + .038 * sin(13. * _reply)), 1.50, -.20)
+	var target := Vector3(side * (.39 + .038 * sin(13. * _reply)), 1.50, -.20)
+	match _gesture:
+		Gesture.RECEIVE:
+			var take := Vector3(side * .18, 1.24, -.47)
+			target = take.lerp(Vector3(side * .23, 1.14, -.31), smoothstep(.60, 1.35, _reply))
+		Gesture.THANK:
+			target = Vector3(side * .054, 1.31, -.16)
+		Gesture.TIME:
+			target = Vector3(side * .025, 1.19, -.35)
+		Gesture.UNSURE:
+			target = Vector3(side * .37, 1.15, -.27)
+		Gesture.POINT:
+			# Indicate a place behind the speaker over one shoulder rather
+			# than reaching the elbow through the torso.
+			var shoulder_cue := Vector3(side * .37, 1.51, -.045)
+			var reach := start + point * .47 + Vector3.UP * (.44 * _pitch - .075)
+			target = reach.lerp(shoulder_cue, smoothstep(.02, .44, point.z))
 	var hand := rig.posed_point(id + 1, wrist).lerp(target, weight)
 	hand.z -= .24 * weight * (1.0 - weight)
 	hand = start + (hand - start).limit_length(.501)

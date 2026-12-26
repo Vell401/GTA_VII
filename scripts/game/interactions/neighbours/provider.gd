@@ -9,12 +9,14 @@ const Cast := Crowd.Cast
 const StreetObjects := preload("res://scripts/game/interactions/street_objects.gd")
 const Clock := preload("res://scripts/world/time_of_day.gd")
 const Bouquet := preload("res://scripts/game/interactions/neighbours/bouquet.gd")
+const Leads := preload("res://scripts/game/interactions/neighbours/leads.gd")
+const Gesture := Crowd.Attention.Gesture
 const REACH := 2.45
 const SAME_LEVEL := .72
 const QUESTIONS := {
 	"Магазин": "Где ближайший магазин?",
 	"Банкомат": "Где снять наличные?",
-	"Остановка": "Где сесть на автобус?",
+	"Остановка": "Где ближайшая остановка?",
 	"Скамья": "Где можно присесть?",
 	"Питьевой фонтанчик": "Где попить воды?",
 }
@@ -31,6 +33,9 @@ var _answered := false
 var _next_sight := 0.0
 var _time := 0.0
 var _last_greeting: Dictionary[Actor, float] = {}
+var _greetings: Dictionary[Actor, int] = {}
+var _suggested: Dictionary[Actor, String] = {}
+var _familiar: Dictionary[Actor, bool] = {}
 var _thanked: Dictionary[Actor, bool] = {}
 
 
@@ -53,6 +58,28 @@ func setup(session, hub) -> void:
 			_people[actor] = promenade._people[actor.number]
 	if not _people.is_empty():
 		Bouquet.prepare()
+		if session.outing:
+			_remember(session.outing.store.bouquet_recipients())
+
+
+static func _recipient(actor: Actor) -> String:
+	# Traffic seed, route geometry (including height), duplicate and person
+	# index are stable across sessions. An instance ID or outfit is not.
+	return "walker_%08x" % actor.variant_key
+
+
+func _remember(recipients: Dictionary) -> void:
+	if recipients.is_empty():
+		return
+	var unique := {}
+	for actor in _people:
+		var id := _recipient(actor)
+		if recipients.has(id):
+			# Do not assign a personal memory to either of two ambiguous IDs.
+			unique[id] = null if unique.has(id) else actor
+	for actor in unique.values():
+		if actor:
+			_familiar[actor] = true
 
 
 func nearby(feet: Vector3) -> Array:
@@ -95,6 +122,12 @@ static func _title(person: Crowd.Walker) -> String:
 		Cast.Look.COURIER: return "Курьер"
 		Cast.Look.MARKET: return "Покупатель с корзиной"
 		Cast.Look.CREW: return "Рабочий"
+		Cast.Look.BARISTA: return "Бариста"
+		Cast.Look.SKATER: return "Скейтер"
+		Cast.Look.MARINER: return "Моряк"
+		Cast.Look.RUNNER: return "На пробежке"
+		Cast.Look.PHOTOGRAPHER: return "Фотограф"
+		Cast.Look.VISITOR: return "Турист"
 		_: return "Местный житель"
 
 
@@ -155,22 +188,27 @@ func advance(delta: float) -> void:
 
 
 func actions(target: Dictionary) -> Array:
+	var hub = _hub.get_ref()
+	var map = _session.ui.minimap
+	var origin: Vector3 = _session.player.global_position
 	var list := [{"id": "greet", "label": "Поздороваться"},
+			Leads.question(hub, origin, _suggested.get(target.actor, ""), map),
 			{"id": "time", "label": "Который сейчас час?"}]
-	var inventory = _hub.get_ref().inventory_provider()
+	var inventory = hub.inventory_provider()
 	if inventory and inventory.has_bouquet() and not _thanked.has(target.actor):
 		list.append({"id": "gift", "label": "Подарить букет", "detail": "Цветы из Bayglass",
 				"confirm": "Передать букет этому человеку?", "receipt": inventory.gift_receipt()})
-	var origin: Vector3 = _session.player.global_position
 	for kind: String in QUESTIONS:
-		var place := StreetObjects.nearest(_hub.get_ref().targets(kind), origin)
+		var place := StreetObjects.nearest(hub.targets(kind), origin)
 		if place.is_empty():
 			continue
 		var at: Vector3 = place.get("approach", place.point)
 		var action := {"id": kind, "label": QUESTIONS[kind], "place": place,
 				"detail": "Показать на карте"}
-		if _session.ui.minimap.navigation.replaces_pin(at):
-			action.confirm = "Заменить вашу метку на карте?"
+		if kind == "Остановка":
+			action.detail = place.title
+		Leads.protect_pin(action, map, at)
+		if action.has("confirm") and kind != "Остановка":
 			action.detail = "Заменить метку на карте"
 		list.append(action)
 	return list
@@ -179,10 +217,13 @@ func actions(target: Dictionary) -> Array:
 func _greeting(actor: Actor) -> String:
 	var again: bool = _time - _last_greeting.get(actor, -INF) < 14.0
 	_last_greeting[actor] = _time
-	if _thanked.has(actor):
-		return "Ещё раз спасибо за цветы! Замечательного вам дня."
+	var visit: int = _greetings.get(actor, 0)
+	_greetings[actor] = visit + 1
+	if _familiar.has(actor) and visit % 3 == 0:
+		return "О, это вы! Спасибо за те пионы." if visit == 0 else "Когда вижу пионы, сразу вас вспоминаю."
+	var choice := actor.variant_key + visit
 	if again:
-		return "Ещё раз привет! Что-то подсказать?"
+		return ["Да, слушаю.", "Ещё что-нибудь подсказать?", "Вы хотели о чём-то спросить?"][posmod(choice, 3)]
 	var hour := floori(_session.time_minutes / 60.0)
 	var hello := "Добрый день!"
 	if hour < 5 or hour >= 23:
@@ -191,22 +232,35 @@ func _greeting(actor: Actor) -> String:
 		hello = "Доброе утро!"
 	elif hour >= 18:
 		hello = "Добрый вечер!"
-	match _people[actor].look:
-		Cast.Look.COURIER: return hello + " Я на доставке, но минутка есть."
-		Cast.Look.MARKET: return hello + " Магазин ищете?"
-		Cast.Look.CREW: return hello + " У меня как раз перерыв."
-	var reply := [" Хорошей прогулки!", " Как дела?", " Вам подсказать дорогу?", " Вы здесь впервые?"]
-	return hello + reply[posmod(actor.variant_key, reply.size())]
+	if visit % 3 == 0:
+		match _people[actor].look:
+			Cast.Look.COURIER: return hello + " Я на доставке, но минутка есть."
+			Cast.Look.MARKET: return hello + " Магазин ищете?"
+			Cast.Look.CREW: return hello + " У меня как раз перерыв."
+			Cast.Look.RUNNER: return hello + " Дайте отдышаться. Куда вам?"
+			Cast.Look.PHOTOGRAPHER: return hello + " Хороший свет сегодня. Вы тоже снимаете?"
+			Cast.Look.VISITOR: return hello + " Я здесь проездом. Давайте сверимся с картой."
+		var offers := Leads.available(_hub.get_ref())
+		if not offers.is_empty() and not offers[0].active:
+			var offer := StreetObjects.nearest(offers, _session.player.global_position)
+			var tips := [" Ищете подработку? Могу показать «%s».",
+					" В «%s» есть заказ. Подсказать дорогу?",
+					" Нужна работа? Загляните в «%s»."]
+			return hello + tips[posmod(choice, tips.size())] % offer.title
+	var reply := [" Хорошей прогулки!", " Как дела?", " Подсказать дорогу?", " Вы здесь впервые?"]
+	return hello + reply[posmod(choice, reply.size())]
 
 
 func _give_bouquet(actor: Actor, receipt: String) -> Dictionary:
 	var inventory = _hub.get_ref().inventory_provider()
 	if not inventory or _thanked.has(actor):
 		return {"ok": false, "message": "Букет уже вручён."}
-	var result: Dictionary = inventory.give_bouquet(receipt, "walker_%08x" % actor.variant_key)
+	var result: Dictionary = inventory.give_bouquet(receipt, _recipient(actor))
 	if not result.ok:
 		return result
 	_thanked[actor] = true
+	_familiar[actor] = true
+	_greetings.erase(actor)
 	var crowd := _motion._crowd
 	var group := _motion._contacts.promenade
 	if group and actor.number < group.walkers.size() and group.walkers[actor.number] == actor:
@@ -235,25 +289,55 @@ func perform(target: Dictionary, action: Dictionary, _amount: int) -> Dictionary
 		return {"ok": false, "message": "Прохожий уже отошёл."}
 	var message := ""
 	var direction := Vector3.ZERO
+	var gesture := Gesture.WAVE
 	match action.id:
 		"greet":
 			message = _greeting(actor)
+			if _familiar.has(actor):
+				gesture = Gesture.THANK
+			elif _greetings[actor] % 2 == 0:
+				gesture = Gesture.NOD
 		"time":
 			message = "Сейчас %s." % Clock.format_time(_session.time_minutes)
+			gesture = Gesture.TIME
 		"gift":
 			var result := _give_bouquet(actor, action.receipt)
 			if not result.ok:
 				return result
+			gesture = Gesture.RECEIVE
 			message = "Мне? Спасибо! Очень люблю пионы. Поставлю их у окна."
+		"work":
+			var place: Dictionary = action.get("place", {})
+			if place.is_empty():
+				message = "Пока о заказах в округе не слышно."
+				gesture = Gesture.UNSURE
+			elif not Leads.current(_hub.get_ref(), place):
+				message = "Похоже, заказ сменился. Давайте проверим адрес ещё раз."
+				gesture = Gesture.UNSURE
+			else:
+				var at: Vector3 = place.approach
+				message = _directions(place.title, at - _session.player.global_position)
+				if place.active:
+					message += " Это ваш следующий адрес."
+				else:
+					_session.ui.minimap.set_place(at, place.title)
+					_suggested[actor] = place.id
+					message += " Спросите у продавца."
+				gesture = Gesture.POINT
+				direction = _motion.to_local(at) - actor.at
 		_:
 			var place: Dictionary = action.place
 			var at: Vector3 = place.get("approach", place.point)
 			message = _directions(place.title, at - _session.player.global_position)
 			_session.ui.minimap.set_place(at, place.title)
-			message += " Вот, смотрите на карте."
+			if action.id == "Остановка" and not place.title.contains(place.get("plate", "")):
+				message += " Ищите табличку %s." % place.plate
+			else:
+				message += " Вот, смотрите на карте."
+			gesture = Gesture.POINT
 			direction = _motion.to_local(at) - actor.at
 	var duration := clampf(.85 + message.length() * .044, 2.0, 3.65)
 	_listen(actor, duration)
 	_answered = true
-	_people[actor].attention.answer(duration - .28, direction, action.id == "gift")
+	_people[actor].attention.answer(duration - .28, direction, gesture)
 	return {"title": target.title, "speaker": true, "message": message}
