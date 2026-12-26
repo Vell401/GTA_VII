@@ -9,6 +9,7 @@ const Banking := preload("res://scripts/game/interactions/commerce/banking.gd")
 const Equipment := preload("res://scripts/game/interactions/commerce/equipment.gd")
 const Board := preload("res://scripts/game/interactions/commerce/work/board.gd")
 const Talk := preload("res://scripts/game/interactions/neighbours/shop_talk.gd")
+const Hosts := preload("res://scripts/game/interactions/shops/hosts.gd")
 const Store := preload("res://scripts/game/campaign/store.gd")
 const Goods := Store.Goods
 
@@ -17,6 +18,7 @@ var _bank: Banking
 var _equipment: Equipment
 var _work: Board
 var _talk: Talk
+var _hosts: Hosts
 var _hub: WeakRef
 var _player: CharacterBody3D
 var _demo := Goods.empty_bag()
@@ -36,8 +38,11 @@ func setup(session, hub) -> void:
 	if not atm.is_empty():
 		hub.add_target(self, atm)
 	_equipment.restore(_bag())
-	_work = Board.new(session, hub.targets("Магазин"), _store)
+	var shops: Array[Dictionary] = hub.targets("Магазин")
+	_work = Board.new(session, shops, _store)
 	_talk = Talk.new(session, hub)
+	_hosts = Hosts.new()
+	_hosts.mount(session.district, session.player, shops)
 
 
 func work_places() -> Array[Dictionary]:
@@ -213,8 +218,10 @@ func perform(target: Dictionary, action: Dictionary, amount: int) -> Dictionary:
 	if action.id == "neighbour.tip" and target.kind == "Магазин":
 		return _talk.send(target, action)
 	var sale := _purchase(target.model, action)
-	if sale.ok and action.id == "bouquet":
-		_talk.sold(target)
+	if sale.ok:
+		_hosts.sold(target)
+		if action.id == "bouquet":
+			_talk.sold(target)
 	return sale
 
 
@@ -270,7 +277,12 @@ func back(_target: Dictionary) -> bool:
 	return reading
 
 
-func closed(_target: Dictionary) -> void:
+func opened(target: Dictionary) -> void:
+	_hosts.opened(target)
+
+
+func closed(target: Dictionary) -> void:
+	_hosts.closed(target)
 	_equipment.reading = false
 
 
