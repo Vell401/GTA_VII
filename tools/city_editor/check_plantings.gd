@@ -62,6 +62,7 @@ func _run() -> void:
 		_reuse()
 		_surface_reuse()
 		_append_strokes()
+		_append_validation()
 		_live()
 		await _files()
 		await _editor()
@@ -309,6 +310,45 @@ func _large_neighbors() -> void:
 	for x: float in [.5, 16.5, -.5, -16.5, .5]:
 		_expect(site.height(Vector2(x, .5)) == original.height_at(x, .5) + Document.Ground.LEVEL,
 				"Recheck the lattice position before reusing its exact height")
+
+
+func _append_validation() -> void:
+	var plan := Document.new()
+	var parent := Node3D.new()
+	stage.add_child(parent)
+	plan.bind_stage(parent, ground)
+	var first := _row()
+	var cut := {"erase": true, "points": [[5, 5]], "radius": 1.0}
+	_expect(plan.append_planting(first), "A brush can start an empty layer")
+	var layer := plan._planting_node
+	var probes := layer._probes
+	_expect(not plan.append_planting({"erase": true, "points": [], "radius": 1.}), "Validate every new stroke")
+	var rows := plan.plantings
+	var species: Array = rows[0].species
+	species[0] = &"live_oak"
+	_expect(not plan.append_planting(cut) and is_same(plan.plantings, rows), "Validate type changes through a nested alias")
+	species[0] = "live_oak"
+	_expect(plan.append_planting(cut) and layer._probes == probes, "Append to a verified prefix")
+	cut.points[0][0] = -12
+	_expect(plan.plantings[-1].points[0][0] == 5 and _matches_replay(plan), "Detach the input stroke")
+	var last := plan.plantings[-1]
+	rows[0].radius = 0
+	_expect(not plan.undo() and plan.plantings.size() == 2, "Reject damaged history without moving the cursor")
+	rows[0].radius = 4
+	_expect(plan.undo(), "Undo the verified append")
+	last.points[0][0] = false
+	_expect(not plan.redo() and plan.plantings.size() == 1, "Reject a mutation through the old erase row")
+	last.points[0][0] = 5
+	_expect(plan.redo() and _matches_replay(plan), "Redo after the row is fixed")
+	probes = layer._probes
+	rows[0].points[0][0] = 4
+	_expect(plan.append_planting(cut) and layer._probes != probes and _matches_replay(plan),
+			"Replay a valid change through a retained reference")
+	rows[0].radius = .25
+	_expect(plan.bind_stage(parent, ground) == OK and not plan.append_planting(cut),
+			"Binding a raw layer does not certify malformed strokes")
+	plan.bind_stage(null)
+	parent.free()
 
 
 func _append_strokes() -> void:

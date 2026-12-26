@@ -557,6 +557,20 @@ func replace_layer(layer: String, rows: Array) -> bool:
 	return _commit(layer, -1, current, updated, selection)
 
 
+## The brush supplies exactly one new row. The live layer owns a deep
+## snapshot of the verified prefix. Unbound plans and raw edits still
+## go through full validation just like other public layer replacements.
+func append_planting(stroke: Dictionary) -> bool:
+	if not Plantings.validate(stroke):
+		return false
+	var rows := plantings.duplicate()
+	if not _planting_node or not _planting_node.matches_strokes(plantings):
+		rows.append(stroke)
+		return replace_layer("plantings", rows)
+	rows.append(stroke.duplicate(true))
+	return _commit("plantings", plantings.size(), plantings, rows, selection)
+
+
 func set_traffic(enabled: bool) -> bool:
 	if presentation.get("traffic", false) == enabled:
 		return true
@@ -592,7 +606,7 @@ func _change_traffic(changes: Dictionary) -> bool:
 func _commit(kind: String, index: int, before: Variant, after: Variant, chosen: Dictionary) -> bool:
 	var edit := {"kind": kind, "index": index, "before": before, "after": after,
 			"previous_selection": selection, "selection": chosen}
-	if not _apply(edit, true):
+	if not _apply(edit, true, true):
 		return false
 	if _cursor < _history.size():
 		if _saved_cursor > _cursor:
@@ -644,13 +658,16 @@ func _notify_edit(previous: Dictionary) -> void:
 	history_changed.emit()
 
 
-func _apply(edit: Dictionary, forward: bool) -> bool:
+func _apply(edit: Dictionary, forward: bool, committing := false) -> bool:
 	var value: Variant = edit.after if forward else edit.before
 	match edit.kind:
 		"terrain":
 			terrain = value
 			terrain_revision += 1
 		"plantings":
+			# Undo and redo may hold aliases to rows since modified in place.
+			if not committing and not _layer_problem("plantings", value).is_empty():
+				return false
 			plantings = value
 			planting_revision += 1
 		"routes":
@@ -667,7 +684,9 @@ func _apply(edit: Dictionary, forward: bool) -> bool:
 			if not _apply_row(edit, forward):
 				return false
 	if is_instance_valid(_content) and edit.kind not in ["routes", "traffic"]:
-		if not _planting_node or not _planting_node.apply_edit(self, edit, forward):
+		# Only the initial append has already compared the entire prefix.
+		var appended: bool = committing and edit.kind == "plantings" and edit.index >= 0
+		if not _planting_node or not _planting_node.apply_edit(self, edit, forward, appended):
 			_refresh_plantings()
 	selection = edit.selection if forward else edit.previous_selection
 	return true

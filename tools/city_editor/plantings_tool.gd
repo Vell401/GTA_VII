@@ -299,9 +299,7 @@ func finish() -> void:
 	elif n == 0:
 		_editor.notice("Под ластиком нет посадок." if _mode == "erase" else "Нет свободного места для посадки.")
 	else:
-		var rows: Array = _editor.doc.plantings.duplicate()
-		rows.append(_stroke())
-		if _editor.doc.replace_layer("plantings", rows):
+		if _editor.doc.append_planting(_stroke()):
 			_editor.notice(("Убрано растений — %d" if _mode == "erase" else "Высажено растений — %d") % n)
 		else:
 			_editor.notice("Не удалось сохранить посадки.")

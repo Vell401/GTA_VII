@@ -527,19 +527,24 @@ class PlacementProbes:
 		return not _differs(areas[0], areas[1]) and not _differs(areas[1], areas[0])
 
 
-func apply_edit(doc: Variant, edit: Dictionary, forward: bool) -> bool:
+func matches_strokes(rows: Array[Dictionary]) -> bool:
+	return not _strokes.is_empty() and rows == _strokes
+
+
+func apply_edit(doc: Variant, edit: Dictionary, forward: bool, checked_append := false) -> bool:
 	var site: Site = _brush.get_ref() if _brush else null
 	_brush = null
 	if edit.kind != "plantings":
 		return can_keep_groves(doc, edit)
 	# An appended stroke reads the complete result of the previous strokes.
 	# Compare the values too, since the document exposes mutable dictionaries.
-	if not forward or _neighbors.is_empty() or not _probes or _probes._count > PlacementProbes.LIMIT \
+	if not forward or _strokes.is_empty() or _neighbors.is_empty() or not _probes or _probes._count > PlacementProbes.LIMIT \
 			or doc.plantings.size() != _strokes.size() + 1 or edit.before.size() != _strokes.size():
 		return false
-	for i in _strokes.size():
-		if doc.plantings[i] != _strokes[i]:
-			return false
+	if not checked_append:
+		for i in _strokes.size():
+			if doc.plantings[i] != _strokes[i]:
+				return false
 	if not site or not site._shared or not is_same(site._planted, _neighbors):
 		site = Site.new(doc, null, _neighbors)
 	var stroke: Dictionary = doc.plantings[-1]
@@ -597,7 +602,8 @@ func refresh(doc: Variant, exporting := false) -> void:
 	_neighbors = site._planted if _probes and _probes._count <= PlacementProbes.LIMIT else {}
 	site = null
 	_strokes.clear()
-	if not _neighbors.is_empty():
+	# A stage can also bind to records filled by direct dictionary writes.
+	if not _neighbors.is_empty() and doc.plantings.all(validate):
 		_strokes = doc.plantings.duplicate(true)
 	_refresh_tiles(groups, not exporting and doc.layout.pieces.size() >= Street.LARGE_PLAN)
 
