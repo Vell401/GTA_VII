@@ -64,6 +64,15 @@ func _run() -> void:
 	var sun := app.lighting._sun
 	var noon_height := sun.global_basis.z.y
 	_check(sun.shadow_enabled and sun.light_energy > night_energy, "Brighter daylight and shadows")
+	var sky := app.lighting._environment
+	var midday := Vector4(sky.fog_density, sky.tonemap_exposure, sky.adjustment_contrast, sun.light_color.b)
+	slider.value = 17 * 60 + 36
+	_check(sky.fog_density < midday.x and sky.tonemap_exposure > midday.y
+			and sky.adjustment_contrast > midday.z and sun.light_color.b < midday.w,
+			"Clearer distance and warmer low sun in the island opening view")
+	slider.value = 12 * 60
+	_check(midday.is_equal_approx(Vector4(sky.fog_density, sky.tonemap_exposure, sky.adjustment_contrast,
+			sun.light_color.b)), "Changing the time restores the noon grade without accumulation")
 	slider.value = 8 * 60
 	var morning := sun.global_basis.z
 	slider.value = 17 * 60
