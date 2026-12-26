@@ -61,6 +61,7 @@ func _run() -> void:
 				expected += int(route.get("count", 1))
 		_check(actors.get(mode, 0) == expected, "All scheduled participants on %s routes" % mode)
 	_island()
+	_shore(district.plan)
 	_expansion(district.plan)
 	_caleta(district.plan)
 	_occidente()
@@ -105,6 +106,35 @@ func _island() -> void:
 	_check(paths - departures == trips.size() * 2, "All island walks pass in both directions")
 	for name: String in ["hill", "north", "brisa", "airport", "port", "sol", "garza", "core", "seams"]:
 		_check(sectors.has(name), name + " needs walking coverage")
+
+
+## Test the actual pose of each asset. The pole and side table leave one
+## passable lane under each parasol. Check both sides of the fruit stalls.
+func _shore(plan: Doc) -> void:
+	var aisles := {
+		"brisa_loungers": [[[.487, -1.87], [.487, 1.87]]],
+		"costa_board_rack": [[[-1.95, -1.52], [1.95, -1.52]]],
+		"huerta_fruit_stall": [[[-1.6, -1.92], [1.6, -1.92]],
+				[[0, 2.26], [0, .73], [1, .73]]],
+	}
+	var counts := {}
+	var departures := paths
+	for item: Dictionary in plan.objects:
+		if not aisles.has(item.id):
+			continue
+		counts[item.id] = counts.get(item.id, 0) + 1
+		var pose: Transform3D = item.pose
+		for aisle: Array in aisles[item.id]:
+			var points := PackedVector3Array()
+			for p: Array in aisle:
+				points.append(pose * Vector3(p[0], 0, p[1]))
+			if item.id == "brisa_loungers":
+				var foot := points[0].lerp(points[-1], .5)
+				_check(FootstepSurface.surface(game.player, foot) == "path", "Sand under the canopy at %s" % foot)
+			_return_trip("%s at %s" % [item.id, pose.origin], points)
+	for id: String in aisles:
+		_check(counts.has(id), "Missing " + id)
+	print("ISLAND_SHORE ", paths - departures, " paths ", counts)
 
 
 func _station_preview(services: Array, station: String) -> void:
