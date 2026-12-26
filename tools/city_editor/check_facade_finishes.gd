@@ -22,6 +22,11 @@ func _check(ok: bool, message: String) -> void:
 func _run() -> void:
 	_materials()
 	_editor()
+	# Let the mixer retire playback handles after the editor and its
+	# placement and undo sounds have been removed from the scene tree.
+	if DisplayServer.get_name() != "headless":
+		for frame in 4:
+			await process_frame
 	print("FACADE_FINISHES_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))
 	quit(0 if errors.is_empty() else 1)
 
