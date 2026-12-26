@@ -61,6 +61,7 @@ func _run() -> void:
 	stage.free()
 	_check(root.use_occlusion_culling, "Respect existing viewport setting")
 	_lamps()
+	_editor_lamps()
 	print("DISTRICT_GEOMETRY_CHECK ", JSON.stringify({"errors": errors}))
 	quit(0 if errors.is_empty() else 1)
 
@@ -111,3 +112,59 @@ func _lamps() -> void:
 	_check(sun.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS, "Small plans recover their lighting")
 	isolated.free()
 	district.free()
+
+
+func _editor_lamps() -> void:
+	const GROUP := &"road_kit_lamp"
+	var host := Node3D.new()
+	root.add_child(host)
+	var lighting := Lighting.new()
+	root.add_child(lighting)
+	var doc := Document.new()
+	doc.bind_stage(host)
+	doc.changed.connect(lighting.configure_plan.bind(true, true))
+	lighting.selected_placement = func():
+		return null if doc.selection.is_empty() else doc.node_for("object", doc.selection.index)
+	var far := Vector3(-430, 0, 0)
+	var a := doc.add_object("marina_streetlamp", far)
+	var b := doc.add_object("marina_streetlamp", Vector3(3, 0, 0))
+	var pole := doc.node_for("object", a)
+	var first := pole.get_node("MarinaLens")
+	var second := doc.node_for("object", b).get_node("MarinaLens")
+	var static_pole := Node3D.new()
+	static_pole.set_meta(&"road_piece", 0)
+	host.add_child(static_pole)
+	var fixed := Marker3D.new()
+	fixed.set_meta(&"fixture", "marina")
+	fixed.add_to_group(GROUP)
+	static_pole.add_child(fixed)
+	fixed.position = far
+	var local := func() -> Array[Node]: return lighting.nearby_road_lamps(Vector3.ZERO, 12, GROUP)
+	_check(local.call() == [second], "No far manual or generated lamps in editor candidates")
+	doc.select("object", a)
+	pole.position = Vector3(-3, 0, 0)
+	_check(local.call() == [first, second], "A moving light enters in placement order")
+	pole.position = far
+	doc.select("object", b)
+	_check(local.call() == [second], "Cancel and select another lamp before the next refresh")
+	doc.select("object", a)
+	pole.position = Vector3(-3, 0, 0)
+	lighting.configure_plan(true, true)
+	_check(local.call() == [first, second], "Index created during a drag")
+	pole.position = far
+	doc.clear_selection()
+	_check(local.call() == [second], "Restore the pre-drag position after rebuilding the index")
+	_check(doc.set_transform("object", a, Vector3(-3, 0, 0), 0) and local.call() == [first, second]
+			and doc.undo() and local.call() == [second] and doc.redo() and local.call() == [first, second],
+			"Programmatic placement, undo and redo update the grid")
+	var detached := SubViewport.new()
+	detached.own_world_3d = true
+	root.add_child(detached)
+	lighting.reparent(detached, false)
+	_check(local.call().is_empty(), "A detached viewport cannot keep its previous light grid")
+	lighting.reparent(root, false)
+	_check(local.call() == [first, second], "Restore markers on return to the original viewport")
+	doc.bind_stage(null)
+	lighting.free()
+	host.free()
+	detached.free()

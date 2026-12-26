@@ -78,6 +78,7 @@ func _ready() -> void:
 	_resize_preview()
 	stage.add_child(ground)
 	stage.add_child(lighting)
+	lighting.selected_placement = func(): return outline.selected
 	stage.add_child(motion)
 	lighting.follow(camera, [], motion, _storefronts)
 	doc.bind_stage(%Authored, ground, motion)

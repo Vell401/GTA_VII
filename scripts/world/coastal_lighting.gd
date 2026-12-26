@@ -32,7 +32,8 @@ var _forward_plus := false
 var _until_update := 0.0
 var _large_plan := false
 var _overview := false
-var _lamp_cells := {}
+var selected_placement := Callable()
+var _lamp_cells: Dictionary[StringName, LampGrid] = {}
 
 
 func _ready() -> void:
@@ -90,6 +91,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_lamp_cells.clear()
 	if not road_lamps_only:
 		_notify_road_networks()
 
@@ -197,32 +199,91 @@ func _process(delta: float) -> void:
 		_update_headlights()
 
 
-## Cache by world and fixture group, then keep the exact visibility,
-## distance and light budget tests in the pool. Placed streetlamps can
-## move with the editor gizmo before the document commits the drag.
-func nearby_road_lamps(eye: Vector3, radius: float, group: StringName) -> Array[Node]:
+## The editor's Marina markers used to be checked across the entire map.
+## Keep their original order before the other cells so equal light scores
+## still select the same fixtures. Only the active gizmo bypasses a revision.
+class LampGrid:
 	const CELL := 96.0
+	var fixed: Dictionary[Vector2i, Array] = {}
+	var marina: Array[Node3D] = []
+	var by_cell: Dictionary[Vector2i, Array] = {}
+	var positions: Array[Vector2i] = []
+	var by_object: Dictionary[Node3D, int] = {}
+	var loose: Array[int] = []
+	var last := -1
+
+	static func cell(point: Vector3) -> Vector2i:
+		return Vector2i(floori(point.x / CELL), floori(point.z / CELL))
+
+	func add(marker: Node3D, overview: bool, track_selection: bool) -> void:
+		var key := cell(marker.global_position)
+		if not overview or marker.get_meta(&"fixture", "") != "marina":
+			fixed.get_or_add(key, []).append(marker)
+			return
+		var slot := marina.size()
+		marina.append(marker)
+		positions.append(key)
+		var owner_node := marker.get_parent()
+		if track_selection and owner_node is Node3D and marker.name == &"MarinaLens" \
+				and owner_node.get_meta(&"editor_kind", "") == "object":
+			by_object[owner_node as Node3D] = slot
+		elif not owner_node.has_meta(&"road_piece"):
+			# Standalone or custom markers can move independently of selection.
+			loose.append(slot)
+			return
+		by_cell.get_or_add(key, []).append(slot)
+
+	func relocate(slot: int) -> void:
+		if slot < 0 or not is_instance_valid(marina[slot]) or not marina[slot].is_inside_tree():
+			return
+		var key := cell(marina[slot].global_position)
+		var old := positions[slot]
+		if old == key:
+			return
+		by_cell[old].erase(slot)
+		if by_cell[old].is_empty():
+			by_cell.erase(old)
+		by_cell.get_or_add(key, []).append(slot)
+		positions[slot] = key
+
+	func query(eye: Vector3, radius: float, selected: Callable) -> Array[Node]:
+		if not by_object.is_empty() and selected.is_valid():
+			var owner_node: Variant = selected.call()
+			var current: int = by_object.get(owner_node, -1) if is_instance_valid(owner_node) else -1
+			# Cancelling a drag restores the previous transform without a
+			# document edit, even if the user immediately selects another item.
+			if current != last:
+				relocate(last)
+			relocate(current)
+			last = current
+		var local: Array[Node] = []
+		var slots := loose.duplicate()
+		for x in range(floori((eye.x - radius) / CELL), floori((eye.x + radius) / CELL) + 1):
+			for z in range(floori((eye.z - radius) / CELL), floori((eye.z + radius) / CELL) + 1):
+				var key := Vector2i(x, z)
+				if fixed.has(key):
+					local.append_array(fixed[key])
+				if by_cell.has(key):
+					slots.append_array(by_cell[key])
+		if slots.is_empty():
+			return local
+		slots.sort()
+		var nearby: Array[Node] = []
+		for slot in slots:
+			nearby.append(marina[slot])
+		nearby.append_array(local)
+		return nearby
+
+
+func nearby_road_lamps(eye: Vector3, radius: float, group: StringName) -> Array[Node]:
 	if not _lamp_cells.has(group):
-		var grid := {&"movable": []}
+		var grid := LampGrid.new()
+		var world := get_world_3d()
 		for marker: Node3D in get_tree().get_nodes_in_group(group):
-			if marker.get_world_3d() != get_world_3d():
-				continue
-			if _overview and marker.get_meta(&"fixture", "") == "marina":
-				grid[&"movable"].append(marker)
-				continue
-			var point := marker.global_position
-			var key := Vector2i(floori(point.x / CELL), floori(point.z / CELL))
-			grid.get_or_add(key, []).append(marker)
+			if marker.get_world_3d() == world:
+				grid.add(marker, _overview, selected_placement.is_valid())
 		_lamp_cells[group] = grid
-	var cells: Dictionary = _lamp_cells[group]
-	var nearby: Array[Node] = []
-	nearby.append_array(cells[&"movable"])
-	for x in range(floori((eye.x - radius) / CELL), floori((eye.x + radius) / CELL) + 1):
-		for z in range(floori((eye.z - radius) / CELL), floori((eye.z + radius) / CELL) + 1):
-			var key := Vector2i(x, z)
-			if cells.has(key):
-				nearby.append_array(cells[key])
-	return nearby
+	return _lamp_cells[group].query(eye, radius, selected_placement)
 
 
 func _refresh_lamps() -> void:
@@ -244,7 +305,7 @@ func _refresh_lamps() -> void:
 	else:
 		markers = get_tree().get_nodes_in_group(kit_group)
 	for marker: Node3D in markers:
-		if not is_instance_valid(marker):
+		if not is_instance_valid(marker) or not marker.is_inside_tree():
 			continue
 		if marker.get_world_3d() != get_world_3d() or not marker.is_visible_in_tree():
 			continue
