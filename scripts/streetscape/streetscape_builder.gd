@@ -94,7 +94,7 @@ static func configure_large_plant(instance: Node3D, spec: Array) -> void:
 
 ## Apply the same distances to the play session's individual catalog instances.
 ## Only instance properties change. Meshes, pick shapes and trunk bodies stay intact.
-static func configure_game_object(instance: Node3D, id: String, catalog_plants: Dictionary) -> void:
+static func configure_game_object(instance: Node3D, id: String, catalog_plants: Dictionary, large := false) -> void:
 	if catalog_plants.has(id) and instance is MeshInstance3D:
 		var kind: String = catalog_plants[id][0]
 		var distance := float(GAME_PLANT_RANGES[kind]) * instance.basis.y.length()
@@ -102,17 +102,46 @@ static func configure_game_object(instance: Node3D, id: String, catalog_plants: 
 		return
 	if not Furniture.Library.MODELS.has(id) or Furniture.LOCAL_LIGHTS.has(id):
 		return
-	# Match Furniture.template's size rule for small props. Leave landmarks,
-	# multi-part models and light fixtures at their authored distances.
 	var meshes := instance.find_children("*", "MeshInstance3D", true, false)
 	if instance is MeshInstance3D:
 		meshes.append(instance)
 	if meshes.size() != 1:
+		if large and meshes.size() > 1:
+			_static_parts(instance, meshes)
 		return
+	# Match Furniture.template's size rule for small individual meshes.
 	var mesh := meshes[0] as MeshInstance3D
 	var extent := (mesh.get_aabb().size * mesh.global_basis.get_scale()).length()
 	if extent <= 4.0:
 		_set_game_range(mesh, maxf(85.0, extent * 52.0))
+
+
+## A compact item such as a case and its reel can have several meshes.
+## Only ordinary map placements qualify. Exclude scripts, light markers,
+## moving bodies, animation players and authored visibility hierarchies.
+static func _static_parts(instance: Node3D, meshes: Array[Node]) -> void:
+	if instance.get_meta(&"editor_kind", "") != "object" or instance.get_script() or instance.get_class() != "Node3D":
+		return
+	for node in instance.find_children("*", "", true, false):
+		if node.get_script() or node.get_class() not in ["Node3D", "MeshInstance3D", "StaticBody3D", "CollisionShape3D"]:
+			return
+	var inverse := instance.global_transform.affine_inverse()
+	var bounds := AABB()
+	for part: MeshInstance3D in meshes:
+		if not part.mesh or part.skin or part.get_blend_shape_count() or part.custom_aabb != AABB() \
+				or not part.visibility_parent.is_empty() or part.visibility_range_begin > 0. or part.visibility_range_end > 0.:
+			return
+		var box := (inverse * part.global_transform) * part.get_aabb()
+		bounds = box if bounds == AABB() else bounds.merge(box)
+	var extent := (bounds.size * instance.global_basis.get_scale()).length()
+	if extent > 4.0:
+		return
+	# Distance culling uses the centre of each box. Give all parts one
+	# centre so a small attachment cannot linger alone on a camera cut.
+	var distance := maxf(145.0, extent * 120.0)
+	for part: MeshInstance3D in meshes:
+		part.custom_aabb = (inverse * part.global_transform).affine_inverse() * bounds
+		_set_game_range(part, distance)
 
 
 static func _set_game_range(node: GeometryInstance3D, distance: float) -> void:

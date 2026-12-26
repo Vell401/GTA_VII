@@ -62,6 +62,58 @@ func _prop_ranges() -> void:
 	layer.free()
 
 
+func _static_parts() -> void:
+	const Street := District.Catalog.Streetscape
+	const Plants := District.Catalog.PLANTS
+	var doc := Doc.new()
+	var row := {"id": "concert_reel_case", "pose": Transform3D(Basis(Vector3.UP, .47), Vector3(240, 0, 68))}
+	var cargo := doc.catalog.instantiate_object(row.id)
+	root.add_child(cargo)
+	Street.configure_game_object(cargo, row.id, Plants, true)
+	_check(cargo.get_node(^"concert_reel_case/Extension").visibility_range_end == 0.,
+			"A job instance of the same model keeps its original visibility")
+	cargo.free()
+	var item := doc._build_object(0, row, [], {}, true)
+	root.add_child(item)
+	var meshes := item.find_children("*", "MeshInstance3D", true, false)
+	var body := item.find_child("StreetCollision", true, false) as StaticBody3D
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	_check(meshes.size() == 2 and body and body.get_shape_owners().size() == 4, "Keep the real case, reel and hull")
+	var main := meshes[0] as MeshInstance3D
+	var reel := meshes[1] as MeshInstance3D
+	var source := main.mesh
+	Street.configure_game_object(item, row.id, Plants)
+	_check(main.visibility_range_end == 0., "Small plans keep the original multipart asset")
+	var marker := Marker3D.new()
+	item.add_child(marker)
+	Street.configure_game_object(item, row.id, Plants, true)
+	_check(main.visibility_range_end == 0., "An attached marker protects the whole placement")
+	marker.free()
+	var pose := reel.transform
+	reel.position.x += 8.
+	Street.configure_game_object(item, row.id, Plants, true)
+	_check(reel.visibility_range_end == 0., "A wide assembly of small parts keeps its original range")
+	reel.transform = pose
+	Street.configure_game_object(item, row.id, Plants, true)
+	var center := main.global_transform * main.custom_aabb.get_center()
+	_check(center.is_equal_approx(reel.global_transform * reel.custom_aabb.get_center())
+			and main.visibility_range_end == reel.visibility_range_end and main.visibility_range_end_margin > 0.,
+			"Case and contents switch together using the combined bounds")
+	# Headless has no draw counters. Check the actual renderer ranges from
+	# two distances on the same sight line, well outside the hysteresis band.
+	for distance: float in [5., 650., 5.]:
+		camera.look_at_from_position(center + Vector3.BACK * distance, center)
+		var margin := main.visibility_range_end_margin
+		var limit := main.visibility_range_end
+		_check(camera.is_position_in_frustum(center) and (distance < limit - margin if distance < 10.
+				else limit > 0. and distance > limit + margin), "Switch a static case at %d m" % distance)
+	_check(main.mesh == source and body.is_inside_tree() and body.get_shape_owners().size() == 4,
+			"Only instance visibility changes, leaving shared meshes and the physical case intact")
+	item.free()
+	camera.free()
+
+
 func _overloaded_queue() -> void:
 	var doc := Doc.new()
 	var layer := Details.new(doc.catalog, doc._facades, Lod.new(true))
@@ -99,6 +151,7 @@ func _overloaded_queue() -> void:
 
 func _run() -> void:
 	_prop_ranges()
+	_static_parts()
 	_overloaded_queue()
 	var district := District.new()
 	root.add_child(district)
