@@ -39,6 +39,44 @@ func _verify(label: String, driver: Node3D = null) -> void:
 	_check(city._grid.cells == expected.cells, label + " ordered cells")
 
 
+class ParkingPlan:
+	var bodies: Array[Node3D] = []
+
+	func node_for(_kind: String, index: int) -> Node3D:
+		return bodies[index]
+
+
+func _registered(lot: Node3D, pilot: Car, adjacent: Node3D) -> void:
+	var plan := ParkingPlan.new()
+	plan.bodies.assign(lot.get_children())
+	for i in Motion.ParkingIndex.MIN_CARS:
+		city.parking.append({"id": "juniper", "scale": 1.0, "pose": Transform3D.IDENTITY,
+				"index": i if i < plan.bodies.size() else -1})
+	city._start(plan)
+	_verify("Registered plan")
+	_check(city._parked.is_read_only() and city._drivers.is_read_only(), "Freeze only registration tables")
+	var initial: WeakRef = weakref(city._parking_index._poses)
+	paused = true
+	adjacent.global_position += Vector3(80, 3, 0)
+	city._parked[-1].at += Vector3(0, 0, 120)
+	_verify("Moved bodies and fixed slots", pilot)
+	lot.remove_child(adjacent)
+	_verify("Unloaded registered body")
+	lot.add_child(adjacent)
+	_verify("Reconnect and exit")
+	paused = false
+	_check(initial.get_ref() == city._parking_index._poses, "Boarding and relocation keep one pose observer")
+	city._clear()
+	_check(not initial.get_ref() and not city._parked.is_read_only() and not city._drivers.is_read_only()
+			and adjacent.get_signal_connection_list(&"parking_pose_changed").is_empty(), "Clear releases the sealed plan")
+	plan.bodies.reverse()
+	city._start(plan)
+	_verify("Rebuild with different owners")
+	_check(city._drivers[city._parked[0]] == plan.bodies[0]
+			and adjacent.get_signal_connection_list(&"parking_pose_changed").size() == 1, "Connect each new body once")
+	city._clear()
+
+
 func _run() -> void:
 	root.add_child(city)
 	var area := Node3D.new()
@@ -127,6 +165,7 @@ func _run() -> void:
 		_verify("Several edits in one frame %d" % tick)
 	city._clear()
 	_check(adjacent.get_signal_connection_list(&"parking_pose_changed").is_empty(), "Release pose observers")
+	_registered(lot, pilot, adjacent)
 	city.free()
 	area.free()
 	print("PARKING_POSES_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))

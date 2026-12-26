@@ -159,8 +159,8 @@ func _clear() -> void:
 	_trains.clear()
 	_grid.cells.clear()
 	_near.clear()
-	_parked.clear()
-	_drivers.clear()
+	_parked = []
+	_drivers = {}
 	_parking_index = null
 	for child in get_children():
 		child.free()
@@ -180,6 +180,11 @@ func _start(doc = null) -> void:
 			var live: Node3D = doc.node_for("object", row.index)
 			if live is RigidBody3D:
 				_drivers[obstacle] = live
+	if doc and _parked.size() >= ParkingIndex.MIN_CARS and not _drivers.is_empty():
+		# The plan fixes membership until _clear(). Each body and actor
+		# remains mutable, with transforms tracked by ParkingPoses.
+		_parked.make_read_only()
+		_drivers.make_read_only()
 	var duplicates := {}
 	var walker_keys := PackedInt64Array()
 	var remaining := CAPACITY.duplicate()
@@ -273,6 +278,7 @@ class ParkingIndex:
 	const MIN_CARS := 512
 	var cells: Dictionary[Vector2i, Array] = {}
 	var _owners: Array[Actor] = []
+	var _links: Dictionary[Actor, Node3D] = {}
 	var _moving: Array[Actor] = []
 	var _targets: Array[Node3D] = []
 	var _static: Array[Actor] = []
@@ -282,15 +288,15 @@ class ParkingIndex:
 
 	func refresh(parked: Array[Actor], drivers: Dictionary[Actor, Node3D], occupied: Node3D,
 			contacts: Contacts, inverse: Transform3D) -> void:
-		# Array order and driver identity matter even when the number of
-		# entries stays fixed. The same transform can host a different car.
-		var moving := drivers.keys()
-		var targets := drivers.values()
-		var rebuild := not _poses or parked != _owners or moving != _moving or targets != _targets
+		# A live plan fixes the registration order and body bindings only.
+		# For editable lists keep a separate snapshot so reorders and
+		# replacement bodies are detected even when the sizes match.
+		var rebuild := not _poses or parked != _owners or drivers != _links
 		if rebuild:
-			_owners.assign(parked)
-			_moving = moving
-			_targets = targets
+			_owners = parked if parked.is_read_only() else parked.duplicate()
+			_links = drivers if drivers.is_read_only() else drivers.duplicate()
+			_moving = drivers.keys()
+			_targets = drivers.values()
 			_poses = Poses.new(_targets)
 			_static.clear()
 			_fixed.clear()
