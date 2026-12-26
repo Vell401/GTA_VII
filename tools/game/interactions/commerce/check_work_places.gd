@@ -146,7 +146,7 @@ func _decks() -> void:
 func _delivery_options() -> void:
 	var stage := Node3D.new()
 	root.add_child(stage)
-	for y in [0, 7]:
+	for y in [0, 7, 14, 21]:
 		var floor_body := StaticBody3D.new()
 		var slab := CollisionShape3D.new()
 		slab.shape = BoxShape3D.new()
@@ -157,6 +157,7 @@ func _delivery_options() -> void:
 	var shops: Array[Dictionary] = []
 	for item in [["citrus_market", Vector3.ZERO], ["citrus_market", Vector3(-20, 0, 0)],
 			["redwood_corner", Vector3(16, 0, 0)], ["redwood_corner", Vector3(40, 0, 0)],
+			["redwood_corner", Vector3(16, 14, 0)], ["redwood_corner", Vector3(16, 21, 0)],
 			["sienna_tailor", Vector3(16, 7, 2)]]:
 		var node := Node3D.new()
 		node.position = item[1]
@@ -170,7 +171,28 @@ func _delivery_options() -> void:
 	_check(routes.offers(Vector3.ZERO, Shifts.fresh()).is_empty() and routes.searches == 1,
 			"Do not repeat a failed customer search at every market")
 	stage.add_child(customer)
+	var far_bakery: Node3D = shops[3].owner
+	stage.remove_child(far_bakery)
+	routes.searches = 0
+	_check(routes.offers(Vector3.ZERO, Shifts.fresh()).is_empty() and routes.searches == 1,
+			"One customer search rules out the entire stack of bakeries")
+	stage.add_child(far_bakery)
 	var orders := routes.offers(Vector3.ZERO, Shifts.fresh())
 	_check(orders.size() == 1 and orders[0].stops[1] == routes.at_target(shops[3].id).address,
 			"Recheck the customer and use the farther bakery when the nearer one is directly below")
+	var near_bakery: Node3D = shops[2].owner
+	stage.remove_child(near_bakery)
+	var state := Shifts.fresh()
+	var direct := Addresses.new([shops[0], shops[3], shops[-1]])
+	for i in 5:
+		orders = routes.offers(Vector3.ZERO, state)
+		_check(orders.size() == 1 and orders == direct.offers(Vector3.ZERO, state)
+				and orders[0].number == i + 1 and orders[0].reward == Shifts.quote(Shifts.BREAKFAST, orders[0].stops),
+				"Skipping an unavailable bakery preserves the offer and receipt number")
+		if orders.is_empty():
+			break
+		state.number += 1
+		state.completed[Shifts.BREAKFAST] = state.number
+		state.last[Shifts.BREAKFAST] = orders[0].stops
+	stage.add_child(near_bakery)
 	stage.free()

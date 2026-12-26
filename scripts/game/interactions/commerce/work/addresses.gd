@@ -16,6 +16,14 @@ var _photos := {}
 ## result only for the current search, since owners can leave the scene.
 class Survey:
 	var exhausted := false
+	var close_customers := PackedVector2Array()
+
+	func serves_customer(at: Vector3) -> bool:
+		var point := Vector2(at.x, at.z)
+		for customer in close_customers:
+			if point.distance_to(customer) >= 3.0:
+				return true
+		return false
 
 
 func _init(targets: Array[Dictionary]) -> void:
@@ -104,19 +112,24 @@ func _nearest(models: Array, from: Vector3) -> Array:
 
 
 func _next(models: Array, source: Dictionary, previous: String, round_index: int,
-		survey: Survey, photo := false, excluded := {}) -> Dictionary:
+		survey: Survey, photo := false) -> Dictionary:
 	var candidates := []
 	var short_leg := []
 	var reachable := false
+	var filter_bakeries := not survey.close_customers.is_empty() and models == Shifts.BAKERIES
+	var close_customers := PackedVector2Array()
 	for branch: Dictionary in _nearest(models, source.approach):
 		if resolve(branch.address).is_empty() or (photo and frame(branch).is_empty()):
 			continue
-		reachable = true
-		if excluded.has(branch.address):
+		if filter_bakeries and not survey.serves_customer(branch.owner.global_position):
 			continue
+		reachable = true
 		var delta: Vector3 = source.owner.global_position - branch.owner.global_position
 		var distance := Vector2(delta.x, delta.z).length()
 		if distance < 3:
+			if models == Shifts.CUSTOMERS:
+				var at: Vector3 = branch.owner.global_position
+				close_customers.append(Vector2(at.x, at.z))
 			continue
 		if distance < 12:
 			short_leg.append(branch)
@@ -129,6 +142,8 @@ func _next(models: Array, source: Dictionary, previous: String, round_index: int
 	if candidates.is_empty():
 		# A target closer than 3 m may still work from another counter.
 		survey.exhausted = not reachable
+		if not close_customers.is_empty():
+			survey.close_customers = close_customers
 		return {}
 	var next := round_index % candidates.size()
 	if candidates[next].address == previous:
@@ -150,17 +165,15 @@ func proposal(source: Dictionary, state: Dictionary, survey := Survey.new()) -> 
 		return {}
 	var final := source
 	if work == Shifts.BREAKFAST:
-		var tried := {}
 		final = _next(Shifts.CUSTOMERS, pickup, last[2], round_index, survey)
-		while final.is_empty():
-			if survey.exhausted:
-				return {}
-			# A customer directly above a bakery is not a delivery leg.
-			tried[pickup.address] = true
-			pickup = _next(Shifts.BAKERIES, source, last[1], round_index, survey, false, tried)
-			if pickup.is_empty():
-				return {}
-			final = _next(Shifts.CUSTOMERS, pickup, last[2], round_index, survey)
+		if final.is_empty() and not survey.exhausted:
+			# All reachable customers share a block with this bakery. We now
+			# know the full set and can filter the other bakeries in one pass.
+			pickup = _next(Shifts.BAKERIES, source, last[1], round_index, survey)
+			if not pickup.is_empty():
+				final = _next(Shifts.CUSTOMERS, pickup, last[2], round_index, survey)
+		if final.is_empty():
+			return {}
 	var stops := [source.address, pickup.address, final.address]
 	var reward := Shifts.quote(work, stops)
 	if reward <= 0:
