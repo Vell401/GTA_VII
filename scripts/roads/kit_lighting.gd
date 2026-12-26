@@ -29,9 +29,6 @@ var _lightmap := Lightmap.new()
 
 func _enter_tree() -> void:
 	add_to_group(NETWORKS)
-
-
-func _ready() -> void:
 	_notify_networks()
 
 

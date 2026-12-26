@@ -182,6 +182,16 @@ func _exported_lights() -> void:
 	_check(lit.size() > 4 and lit.size() <= (Coastal.MAX_LAMPS if climate._forward_plus else 6), "Evening street and tunnel budget")
 	_check(network._lightmap.copies.size() == layout.pieces.size(), "Every exported road receives distant evening light")
 	_check_pool_grid(network._lightmap.copies[0].get_parent())
+	# Visiting a port takes the district out of the tree and brings the
+	# same nodes back without a second _ready or a change of time.
+	root.remove_child(content)
+	await process_frame
+	_check(network._lightmap.copies.is_empty(), "Release the road lightmaps outside the city")
+	root.add_child(content)
+	await process_frame
+	_check(network._lightmap.copies.size() == layout.pieces.size()
+			and network._lightmap.copies.all(func(copy: MeshInstance3D) -> bool: return copy.is_visible_in_tree()),
+			"Restore evening light on every road when returning to the city")
 	camera.position = Vector3(0, 1.65, 360)
 	climate._process(.2)
 	var soffit := false
