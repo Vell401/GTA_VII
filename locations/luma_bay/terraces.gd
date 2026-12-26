@@ -70,19 +70,20 @@ func _sync(plan: Document) -> void:
 	_document = plan.get_instance_id()
 	var streets := {}
 	var posts := {}
-	for row in plan.objects:
+	for i in plan.matching_indices(ROOFS.merged({"marina_streetlamp": true})):
+		var row := plan.objects[i]
+		var at := Vector2(row.pose.origin.x, row.pose.origin.z)
 		if row.id == "marina_streetlamp":
+			var slot := MASTS.find(at)
+			if slot < 0:
+				continue
 			var post := Document._render_pose(row)
-			var slot := MASTS.find(Vector2(post.origin.x, post.origin.z))
-			if slot >= 0 and is_equal_approx(post.origin.y, .137) and post.basis.get_scale().is_equal_approx(Vector3.ONE) and post.basis.y.is_equal_approx(Vector3.UP):
+			if is_equal_approx(post.origin.y, .137) and post.basis.get_scale().is_equal_approx(Vector3.ONE) and post.basis.y.is_equal_approx(Vector3.UP):
 				posts[slot] = post * Vector3(0, 3.405, .47)
 			continue
-		if not ROOFS.has(row.id):
-			continue
-		var pose := Document._render_pose(row)
-		var at := Vector2(pose.origin.x, pose.origin.z)
 		if not STREETS.has_point(at):
 			continue
+		var pose := Document._render_pose(row)
 		var key := "West" if at.x < 150.0 else "East"
 		if at.y < -90.0:
 			key = "Plaza"

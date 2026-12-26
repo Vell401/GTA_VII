@@ -182,7 +182,7 @@ func _suspend_edit() -> void:
 	_view_dirty = true
 
 
-func _document_changed() -> void:
+func _refresh_preview() -> bool:
 	ground.material.set_shader_parameter("coastal_ground", doc.presentation.get("coastal_ground", false))
 	var basins := doc.harbor_poses()
 	if _road_revision != doc.road_revision:
@@ -198,7 +198,11 @@ func _document_changed() -> void:
 		_road_revision = doc.road_revision
 		_terrain_revision = doc.terrain_revision
 		_basins = basins
-	var motion_rebuilt := motion.refresh(doc, camera, navigation.walker)
+	return motion.refresh(doc, camera, navigation.walker)
+
+
+func _document_changed() -> void:
+	var motion_rebuilt := doc.refresh_preview(_refresh_preview)
 	walkers.refresh(doc.presentation.get("walkers", []), navigation.walker, camera,
 			doc.traffic_seed, doc.traffic_variation)
 	_sync_lighting(motion_rebuilt)

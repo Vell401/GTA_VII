@@ -67,6 +67,7 @@ func _run() -> void:
 	_routes()
 	_signals()
 	_obstacles()
+	_indexed_preview()
 	_transit()
 	_driveway()
 	_automatic()
@@ -199,6 +200,31 @@ func _signals() -> void:
 	_simulate(12, 0)
 	_expect(person.direction < 0 and person.at.z < -5.0 and person.speed < .01, "Opposite kerb on return")
 	_empty()
+
+
+func _indexed_preview() -> void:
+	var city := Document.new()
+	var plan := Motion.Plan.new()
+	city.add_road("street_parking_48", Vector3.ZERO)
+	city.add_road("street_bus_bay", Vector3(48, 0, 0))
+	city.replace_layer("routes", [{"mode": "car", "points": [[0, 1.8], [48, 1.8]]}])
+	for i in 512:
+		city.objects.append({"id": "palisade_bench", "pose": Transform3D.IDENTITY})
+	city.objects.append({"id": "caprietta", "pose": Transform3D.IDENTITY})
+	city.objects.append(city.layout.roadside_objects()[0])
+	city.objects.append({"id": "juniper_stop_post", "pose": Transform3D(Basis.IDENTITY, Vector3(10, 0, 4))})
+	var refresh := plan.update.bind(city)
+	_expect(city.refresh_preview(refresh) and plan.parked.size() == 7 and plan.parked[0].index == 512
+			and plan.parked[1].index == 513 and plan.parked[2].index == -1, "Preserve order and prefer the placed car")
+	_expect(plan._road_key[-1] == PackedVector3Array([Vector3(10, 0, 4)]), "Keep built-in stops on their section")
+	city.remove("object", 0)
+	_expect(city.refresh_preview(refresh) and plan.parked[0].index == 511, "Shift parking after deletion")
+	city.undo()
+	_expect(city.refresh_preview(refresh) and plan.parked[0].index == 512, "Undo restores parking indices")
+	city.objects[0].id = Document.Catalog.WATER_ID
+	city.objects[512].pose.origin.x = 2
+	_expect(city.harbor_poses().size() == 1 and plan.update(city) and plan.parked[0].pose.origin.x == 2,
+			"Public queries must see direct edits after a preview")
 
 
 func _obstacles() -> void:

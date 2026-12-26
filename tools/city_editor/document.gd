@@ -48,6 +48,8 @@ var object_revision := 0
 var object_model_revisions: Dictionary[String, int] = {}
 # Only the immediately preceding edit can be replayed by an attached preview.
 var object_change := {}
+# Only valid while the editor refreshes its plan.
+var _edit_indices := {}
 var surface_revision := 0
 var surface_change := {}
 var terrain_revision := 0
@@ -188,6 +190,7 @@ func _swap_content(stage: Node3D, content: Node3D, roads: Array[Node3D], props: 
 	_content = content
 	preview_buildings = null
 	object_change = {}
+	_edit_indices.clear()
 	surface_change = {}
 	_road_nodes = roads
 	_object_nodes = props
@@ -266,8 +269,43 @@ func estate_poses() -> Array[Transform3D]:
 	return _site_poses(Catalog.ESTATE_ID)
 
 
+# Multiple readers in one preview share a scan. Discard on reentry, even
+# for a smaller plan, so the outer refresh resumes with the new objects.
+func refresh_preview(refresh: Callable) -> bool:
+	_edit_indices.clear()
+	if objects.size() >= 512:
+		var by_id := {}
+		for i in objects.size():
+			var id: String = objects[i].id
+			if not by_id.has(id):
+				by_id[id] = []
+			by_id[id].append(i)
+		_edit_indices = by_id
+	var rebuilt: Variant = refresh.call()
+	_edit_indices.clear()
+	return rebuilt is bool and rebuilt
+
+
+func matching_indices(ids: Dictionary) -> Array[int]:
+	var indices: Array[int] = []
+	if _edit_indices.is_empty():
+		for i in objects.size():
+			if ids.has(objects[i].id):
+				indices.append(i)
+	else:
+		for id in ids:
+			if _edit_indices.has(id):
+				indices.append_array(_edit_indices[id])
+		indices.sort()
+	return indices
+
+
 func _site_poses(id: String) -> Array[Transform3D]:
 	var poses: Array[Transform3D] = []
+	if not _edit_indices.is_empty():
+		for i in _edit_indices.get(id, []):
+			poses.append(_render_pose(objects[i]))
+		return poses
 	for row in objects:
 		if row.id == id:
 			poses.append(_render_pose(row))

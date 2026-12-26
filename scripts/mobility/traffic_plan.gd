@@ -14,12 +14,12 @@ var traffic_variation := VARIATION
 var network := Network.new()
 var _road_key: Array = []
 var _service_key: Array = []
-var _vehicle_ids := {Actor.TRAIN: true}
+var _traffic_ids := {Actor.TRAIN: true, "juniper_stop_post": true}
 
 
 func _init() -> void:
 	for car: Dictionary in Actor.Cars.Library.MODELS:
-		_vehicle_ids[car.id] = true
+		_traffic_ids[car.id] = true
 
 
 func preview_network(doc, stops: PackedVector3Array) -> Network:
@@ -36,17 +36,19 @@ func update(doc, resolved: Array[Dictionary] = []) -> bool:
 	var stops := PackedVector3Array()
 	var placements: Array[Dictionary] = []
 	var seen := {}
-	var index := 0
-	for row: Dictionary in doc.objects + doc.layout.roadside_objects():
-		# Built-in stops already belong to the section tracks. Like
-		# Network.build(), include only independently placed stop posts here.
-		if row.id == "juniper_stop_post" and index < doc.objects.size():
-			stops.append(row.pose.origin)
-		if _vehicle_ids.has(row.id) and not seen.has(row.pose):
+	var indices: Array[int] = doc.matching_indices(_traffic_ids)
+	var built_in: Array[Dictionary] = doc.layout.roadside_objects()
+	for i in indices.size() + built_in.size():
+		var index := indices[i] if i < indices.size() else -1
+		var row: Dictionary = doc.objects[index] if index >= 0 else built_in[i - indices.size()]
+		# Section stops already belong to their tracks. Placed cars win
+		# over built-ins at the same pose and keep the original object index.
+		if row.id == "juniper_stop_post":
+			if index >= 0:
+				stops.append(row.pose.origin)
+		elif _traffic_ids.has(row.id) and not seen.has(row.pose):
 			seen[row.pose] = true
-			placements.append({"id": row.id, "pose": row.pose, "scale": row.get("scale", 1.0),
-					"index": index if index < doc.objects.size() else -1})
-		index += 1
+			placements.append({"id": row.id, "pose": row.pose, "scale": row.get("scale", 1.0), "index": index})
 	var automatic: bool = doc.presentation.get("traffic", false)
 	var restart: bool = traffic_seed != doc.traffic_seed or traffic_variation != doc.traffic_variation
 	traffic_seed = doc.traffic_seed
