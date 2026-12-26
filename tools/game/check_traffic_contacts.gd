@@ -93,6 +93,7 @@ func _run() -> void:
 	await _prepared_traffic()
 	await _route_turnover()
 	await _stationary_queue()
+	_catch_up_routes()
 	_reader_cells()
 	await _single_local_step()
 	if "--bench" in OS.get_cmdline_user_args():
@@ -475,6 +476,82 @@ func _stationary_queue() -> void:
 				"Propagate a repeated stop only when the car starts moving")
 	job.close()
 	city.free()
+
+
+func _catch_up_routes() -> void:
+	# Both parties approach a cell boundary and the walker starts to
+	# check the full crossing. Even a rejected reader must be isolated
+	# from concurrent writes to the distant end of that same cell.
+	var line: Array[Actor] = []
+	for x: float in [28.7, 93.4, 603.0, 711.0]:
+		var actor := Actor.new()
+		actor.mode = "car"
+		actor.at.x = x
+		actor.number = line.size()
+		line.append(actor)
+	line[0].mode = "walk"
+	line[2].mode = "rail"
+	var groups := Motion.RouteBatches.new()
+	groups._rebuild(line)
+	line[0].at.x += 3.3
+	line[1].at.x -= 3.8
+	line[0].approach = {"distance": 1.0}
+	_check(groups._valid(line) and groups._roots[0] == groups._roots[1]
+			and groups._roots[2] == groups._roots[3] and groups._roots[0] != groups._roots[2],
+			"Pad candidate and reader cells, keep trains' long lookahead")
+	line[1].at.x += 8.0
+	_check(not groups._valid(line), "Rebuild before a route leaves its padded area")
+	if OS.get_processor_count() < 4 or OS.has_feature("web"):
+		return
+	var routes: Array[Dictionary] = []
+	for i in 12:
+		var center := Vector3.RIGHT * (500 + i * 320)
+		routes.append(_line("car", Vector3.RIGHT, center, 8))
+		routes.append(_line("car", Vector3.LEFT, center + Vector3.BACK * 4.0, 8))
+	var serial := LiveProbe.new()
+	var live := LiveProbe.new()
+	for trial: LiveProbe in [serial, live]:
+		root.add_child(trial)
+		trial.enable_contacts()
+		trial.refresh(Document.new(), player.camera, player, routes)
+	serial._contacts._parallel = false
+	# Three frames with eight physics steps each. No idle prediction is
+	# available. The observer, an admission and a retirement force
+	# parts of the route order onto the main thread.
+	var saved := player.global_position
+	player.global_position = live.actors[3].at + Vector3.BACK * 15.0
+	for tick in 24:
+		if tick == 6:
+			for trial: LiveProbe in [serial, live]:
+				var actor := trial.actors[37]
+				actor.place(actor.last)
+				actor.finished = true
+				actor.dwell = 0.0
+				actor.speed = 0.0
+		serial._step(DT, tick * 17)
+		live._step(DT, tick * 17)
+		if tick == 0:
+			_check(not serial._batches and live._batches and live._batches.done.count(1) > 140,
+					"An unprepared step can advance independent routes together")
+			_check(live.actors[3].physical and not live._batches.done[3],
+					"The observer's contact group stays on the main thread")
+		if tick in [6, 7]:
+			_check(not live._batches.done[37] and live.actors[37].active == (tick == 7),
+					"Use the live camera when a vehicle leaves and re-enters")
+		var equal := true
+		for i in live.actors.size():
+			var a := serial.actors[i]
+			var b := live.actors[i]
+			if a.at != b.at or a.forward != b.forward or a.speed != b.speed or a.along != b.along \
+					or a.braking != b.braking or a.active != b.active or a._forecast != b._forecast:
+				equal = false
+				break
+		_check(equal, "Parallel catch-up agrees with serial traffic on step %d" % tick)
+	player.global_position = saved
+	live._clear()
+	_check(not live._batches, "Release old groups when replacing a plan")
+	serial.free()
+	live.free()
 
 
 func _reader_cells() -> void:

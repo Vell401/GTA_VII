@@ -72,8 +72,8 @@ class Grid:
 		else:
 			cells[key] = [actor]
 
-	static func reach(actor: Actor) -> float:
-		if actor.mode == "walk" and actor.approach.is_empty() and actor.crossing.is_empty():
+	static func reach(actor: Actor, include_crossings := false) -> float:
+		if actor.mode == "walk" and not include_crossings and actor.approach.is_empty() and actor.crossing.is_empty():
 			return 7.0
 		return 110.0 if actor.mode == "rail" else 29.0
 

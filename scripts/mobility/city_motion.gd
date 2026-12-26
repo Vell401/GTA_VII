@@ -9,6 +9,7 @@ const Crowd := preload("res://scripts/life/pedestrians.gd")
 const Contacts := preload("res://scripts/mobility/traffic_contacts.gd")
 const PreviewWalkers := preload("res://tools/city_editor/preview_walkers.gd")
 const MotionStep := preload("res://scripts/mobility/motion_step.gd")
+const RouteBatches := preload("res://scripts/mobility/route_batches.gd")
 const Fleet := preload("res://scripts/mobility/traffic_fleet.gd")
 const TrafficModels := preload("res://scripts/mobility/traffic_models.gd")
 const Train := preload("res://scripts/mobility/line_train.gd")
@@ -41,6 +42,7 @@ var _radius := 0.0
 var _contacts: Contacts
 var _editor_walkers: PreviewWalkers
 var _prediction: MotionStep
+var _batches: RouteBatches
 var _prepare_delta := 0.0
 var _prepare_camera := 0
 
@@ -136,6 +138,7 @@ func _read_plan(doc, resolved: Array[Dictionary] = []) -> bool:
 
 func _clear() -> void:
 	_stop_preview()
+	_batches = null
 	set_process(false)
 	set_physics_process(false)
 	for actor in actors:
@@ -398,9 +401,17 @@ func _step(delta: float, msec: int) -> void:
 func _advance(delta: float, msec: int, prepared: MotionStep = null) -> void:
 	_view()
 	_index(delta, prepared)
+	var batched := false
 	if prepared:
 		prepared.check_contacts(actors)
+	elif actors.size() >= RouteBatches.MIN_ROUTES and OS.get_processor_count() >= 4 and not OS.has_feature("web") \
+			and (not _contacts or _contacts._parallel):
+		if not _batches:
+			_batches = RouteBatches.new()
+		batched = _batches.run(_grid, actors, delta, msec)
 	for actor in actors:
+		if batched and _batches.done[actor.number]:
+			continue
 		if not actor.active:
 			if not _in_view(actor):
 				var admitted := _admit(actor)

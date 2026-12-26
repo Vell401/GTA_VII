@@ -1,0 +1,145 @@
+extends RefCounted
+
+## Independent groups for a physics tick without a usable prediction.
+## Only plain route data enters a worker. Contact resolution, visibility
+## and admissions still run on the main thread after every worker joins.
+const Actor := preload("res://scripts/mobility/motion_actor.gd")
+const Grid := preload("res://scripts/mobility/motion_step.gd").Grid
+const MIN_ROUTES := 192
+const WORKERS := 4
+const BATCHES := WORKERS * 2
+const MARGIN := 4.0
+const REFIT := MARGIN - .1
+
+
+class Batch:
+	var routes: Array[Actor] = []
+	var grid := Grid.new()
+
+	func advance(delta: float, msec: int) -> void:
+		for actor in routes:
+			grid.nearby(actor)
+			actor.advance(delta, msec, grid.near)
+
+
+var done := PackedByteArray()
+var _owners: Array[Actor] = []
+var _origins := PackedVector3Array()
+var _roots := PackedInt32Array()
+var _slots := PackedInt32Array()
+var _local := PackedByteArray()
+var _batches: Array[Batch] = []
+
+
+func _init() -> void:
+	for i in BATCHES:
+		_batches.append(Batch.new())
+
+
+func _root(i: int) -> int:
+	while _roots[i] != i:
+		_roots[i] = _roots[_roots[i]]
+		i = _roots[i]
+	return i
+
+
+func _join(a: int, b: int) -> void:
+	_roots[_root(a)] = _root(b)
+
+
+func _valid(routes: Array[Actor]) -> bool:
+	if routes.size() != _owners.size():
+		return false
+	for i in routes.size():
+		var actor := routes[i]
+		if actor != _owners[i] or _origins[i].distance_squared_to(actor.at) >= REFIT * REFIT:
+			return false
+	return true
+
+
+## A reader must share a worker with every route whose cell it can
+## inspect, even if the exact distance test usually rejects that actor.
+## Pad BOTH the occupied cells and the read area for movement between
+## rebuilds. Include inactive routes, which may enter during this step.
+func _rebuild(routes: Array[Actor]) -> void:
+	_owners.assign(routes)
+	_origins.resize(routes.size())
+	_roots.resize(routes.size())
+	_slots.resize(routes.size())
+	_local.resize(routes.size())
+	done.resize(routes.size())
+	var cells: Dictionary[Vector2i, int] = {}
+	for i in routes.size():
+		var p := routes[i].at
+		_origins[i] = p
+		_roots[i] = i
+		var lo := Grid.cell(p - Vector3.ONE * MARGIN)
+		var hi := Grid.cell(p + Vector3.ONE * MARGIN)
+		for x in range(lo.x, hi.x + 1):
+			for z in range(lo.y, hi.y + 1):
+				var key := Vector2i(x, z)
+				if cells.has(key):
+					_join(i, cells[key])
+				else:
+					cells[key] = i
+	for i in routes.size():
+		var extent := Vector3.ONE * (Grid.reach(routes[i], true) + MARGIN)
+		var lo := Grid.cell(_origins[i] - extent)
+		var hi := Grid.cell(_origins[i] + extent)
+		for x in range(lo.x, hi.x + 1):
+			for z in range(lo.y, hi.y + 1):
+				var key := Vector2i(x, z)
+				if cells.has(key):
+					_join(i, cells[key])
+
+	# Pack largest components first. A component is never split.
+	var counts: Dictionary[int, int] = {}
+	for i in routes.size():
+		var root := _root(i)
+		_roots[i] = root
+		counts[root] = counts.get(root, 0) + 1
+	var ordered := counts.keys()
+	ordered.sort_custom(func(a: int, b: int) -> bool: return counts[a] > counts[b])
+	var sizes := PackedInt32Array()
+	sizes.resize(BATCHES)
+	for root: int in ordered:
+		var slot := 0
+		for j in range(1, BATCHES):
+			if sizes[j] < sizes[slot]:
+				slot = j
+		_slots[root] = slot
+		sizes[slot] += counts[root]
+
+
+func run(grid: Grid, routes: Array[Actor], delta: float, msec: int) -> bool:
+	if not _valid(routes):
+		_rebuild(routes)
+	for batch in _batches:
+		batch.routes.clear()
+		# Shared cell contents stay read-only. Each batch owns its near list.
+		batch.grid.cells = grid.cells
+	_local.fill(0)
+	var count := 0
+	# Within each component only the leading uninterrupted sequence of
+	# ordinary steps can precede the live pass. Preserve original order.
+	for i in routes.size():
+		var actor := routes[i]
+		if actor.number != i:
+			# Hand-built previews can remove a route without re-numbering.
+			return false
+		var root := _roots[i]
+		if actor.physical or not actor.active or (actor.finished and actor.mode != "walk" and actor.dwell <= 0.0):
+			_local[root] = 1
+		done[i] = 1 - _local[root]
+		if done[i]:
+			_batches[_slots[root]].routes.append(actor)
+			count += 1
+	if count < MIN_ROUTES / 2:
+		return false
+	for batch in _batches:
+		if batch.routes.size() * 4 > count * 3:
+			return false
+	var solve := func(i: int) -> void: _batches[i].advance(delta, msec)
+	var task := WorkerThreadPool.add_group_task(solve, BATCHES, WORKERS, true)
+	WorkerThreadPool.wait_for_group_task_completion(task)
+	return true
