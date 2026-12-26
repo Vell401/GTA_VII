@@ -435,7 +435,7 @@ func _advance(delta: float, msec: int, prepared: MotionStep = null) -> void:
 	_index(delta, prepared)
 	var steps := PackedFloat64Array()
 	if _distance and not prepared and delta > 0.0 and is_instance_valid(_camera):
-		_distance.prepare(actors, _eye, _radius, _observer.at if _contacts else _eye, delta)
+		_distance.prepare(actors, _eye, _radius, _observer.at if _contacts else _eye, delta, msec)
 		steps = _distance.steps
 	var batched := false
 	if prepared:

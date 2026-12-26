@@ -4,6 +4,7 @@ extends RefCounted
 ## Hidden actors keep their places in the traffic grid and take turns
 ## consuming accumulated simulation time. Never slow the player or trains.
 const Actor := preload("res://scripts/mobility/motion_actor.gd")
+const Lamps := Actor.Course.Lamps
 const MIN_ROUTES := 384
 const MIN_WALKERS := 512
 const PERIOD := 5
@@ -11,18 +12,28 @@ const ROUTE_PAD := 170.0
 # Stop deferring *before* another tick at the current rate would exceed
 # this interval. A rate change can still flush a longer, already owed step.
 const DEFER_LIMIT := .10
+const WATCH_MS := int(1000.0 * DEFER_LIMIT)
 
 var _phase := 0
 var _carry := PackedFloat64Array()
 var steps := PackedFloat64Array()
 
 
-func prepare(routes: Array[Actor], eye: Vector3, radius: float, observer: Vector3, delta: float) -> void:
+func prepare(routes: Array[Actor], eye: Vector3, radius: float, observer: Vector3,
+		delta: float, msec: int = -1) -> void:
 	if _carry.size() != routes.size():
 		_carry.clear()
 		_carry.resize(routes.size())
 		steps.resize(routes.size())
 	_phase = (_phase + 1) % PERIOD
+	# A deferred step must not turn a green crossing into a full wait.
+	# Check the closed side of the change when a hidden interval starts.
+	var phase := msec % Lamps.HALF_CYCLE_MS
+	var check_time := -1
+	if phase >= Lamps.GREEN_MS - WATCH_MS and phase < Lamps.GREEN_MS:
+		check_time = msec + WATCH_MS
+	elif phase >= Lamps.HALF_CYCLE_MS - WATCH_MS:
+		check_time = msec
 	var full := (radius + ROUTE_PAD) * (radius + ROUTE_PAD)
 	for i in routes.size():
 		var actor := routes[i]
@@ -38,7 +49,8 @@ func prepare(routes: Array[Actor], eye: Vector3, radius: float, observer: Vector
 			step += _carry[i]
 			if i % PERIOD != _phase and step + delta <= DEFER_LIMIT and not actor.finished \
 					and actor.dwell <= 0.0 and actor.at.distance_squared_to(eye) > full \
-					and actor.at.distance_squared_to(observer) > 100.0 * 100.0:
+					and actor.at.distance_squared_to(observer) > 100.0 * 100.0 \
+					and (check_time < 0 or _carry[i] > 0.0 or not _at_signal(actor, check_time)):
 				_carry[i] = step
 				steps[i] = 0.0
 				continue
@@ -46,6 +58,13 @@ func prepare(routes: Array[Actor], eye: Vector3, radius: float, observer: Vector
 		# collision sweep or transfer time to a newly admitted actor.
 		_carry[i] = 0.0
 		steps[i] = step
+
+
+func _at_signal(actor: Actor, msec: int) -> bool:
+	if actor.speed <= .1 or actor.mode not in Actor.ROAD_VEHICLES or not actor.path:
+		return false
+	var lines := actor.path.signals if actor.direction > 0 else actor.path.reverse_signals
+	return not lines.is_empty() and actor.path.red_light(actor.along, actor.direction, actor.half_length, msec) < 2.0
 
 
 ## Pavement walks are independent outside physical contact. Select whole

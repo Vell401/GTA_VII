@@ -96,6 +96,7 @@ func _run() -> void:
 	_catch_up_routes()
 	_index_order()
 	_distance_schedule()
+	_distant_signals()
 	await _distant_camera()
 	_reader_cells()
 	await _single_local_step()
@@ -667,6 +668,35 @@ func _distance_schedule() -> void:
 	routes[5].number = 0
 	schedule.prepare(routes, Vector3.ZERO, 245.0, observer, DT)
 	_check(schedule.steps.is_empty() and schedule._carry.is_empty(), "Fall back safely for reordered slots")
+
+
+func _distant_signals() -> void:
+	const Lamps := Motion.Course.Lamps
+	for phase in 2:
+		var line := _line("car", Vector3.RIGHT, Vector3.RIGHT * 900.0)
+		var direction := 1 if phase == 0 else -1
+		line["signals" if direction > 0 else "reverse_signals"] = [{"distance": 95.0, "phase": phase}]
+		var path := Motion.Course.new(line)
+		var amber := Lamps.GREEN_MS + phase * Lamps.HALF_CYCLE_MS
+		# Without the stop-line check, slot zero waits until amber in
+		# both cases. Only the closer car can cross on the final green.
+		for gap: float in [.35, 1.6]:
+			var schedule := Motion.DistanceSteps.new()
+			var car := Actor.new()
+			car.vehicle_size("mistral")
+			car.configure(path, RandomNumberGenerator.new(), 0, 1, false, 0.0)
+			car.active = true
+			car.direction = direction
+			car.place(95.0 - direction * (car.half_length + gap))
+			car.speed = 9.0
+			for i in 60:
+				var now := amber + roundi((i - 3) * DT * 1000.0)
+				schedule.prepare([car], Vector3.ZERO, 245.0, Vector3.ZERO, DT, now)
+				if schedule.steps[0] > 0.0:
+					car.advance(schedule.steps[0], now, [])
+			var front := (car.along - 95.0) * direction + car.half_length
+			_check(front > 0.0 if gap < 1.0 else front < 0.0 and car.speed == 0.0,
+					"Respect the final green and the stop line on signal phase %d" % phase)
 
 
 func _distant_camera() -> void:
