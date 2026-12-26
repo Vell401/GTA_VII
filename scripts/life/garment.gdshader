@@ -6,6 +6,7 @@ render_mode diffuse_burley, specular_schlick_ggx;
 global uniform float city_twilight;
 uniform sampler2D club_prints : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2D face_fibres : filter_linear_mipmap, repeat_enable;
+varying flat int grooming;
 
 void vertex() {
 	rest_point = VERTEX;
@@ -14,7 +15,10 @@ void vertex() {
 	// Occlusion is baked in linear light. Compatibility multiplies
 	// palette colours in sRGB, so compensate before interpolation.
 	float shade = OUTPUT_IS_SRGB ? sqrt(UV.y) : UV.y;
-	pigment = texelFetch(wardrobe,ivec2(surface,int(identity+.5)),0).rgb * shade;
+	vec4 dye = texelFetch(wardrobe,ivec2(surface,int(identity+.5)),0);
+	int options = int(round(255.*dye.a));
+	grooming = options >> 3;
+	pigment = dye.rgb * shade;
 	if (portrait && VERTEX.y > 1.445 && VERTEX.z < -.047 && int(floor(UV2.x*16.)) == 2) {
 		express_face(VERTEX,rest_point,surface,UV.y,UV2,INSTANCE_CUSTOM);
 	}
@@ -24,7 +28,7 @@ void vertex() {
 		rest_point.z = VERTEX.y > 1.578 ? 2. : 3.;
 	}
 	vec3 local = VERTEX;
-	pose_walker(VERTEX,NORMAL,UV2,INSTANCE_CUSTOM);
+	pose_walker(VERTEX,NORMAL,UV2,INSTANCE_CUSTOM,options & 7);
 	if (portrait && (surface == 3 || (design == 7 && local.y > 1.465 &&
 			(surface == 0 || surface == 28 || surface == 2 || surface == 5)))) {
 		// Both corneas see a common light direction. Interpolate the
@@ -122,7 +126,7 @@ void fragment() {
 			base = mix(base,trim,letter*front);
 			float yoke = seam(y-(1.331+.28*p.x*p.x),.003,aa);
 			base *= 1.0-.17*yoke;
-		} else if (!distant && (design == 5 || design == 9)) {
+		} else if (!distant && (design == 5 || design == 9 || design == 16)) {
 			// A repeated pattern in rest space. Sample gradients before
 			// wrapping so a tile boundary doesn't pull a distant mip.
 			vec2 uv = vec2(p.x+.62*p.z, -p.y)*(design==5 ? 3.15 : 2.45);
@@ -157,7 +161,7 @@ void fragment() {
 			height += .0019*lower*bias + .0013*flank*pinch;
 			base *= 1.0+.042*lower*bias+.039*flank*pinch;
 		}
-	} else if (surface == 9 && design == 6) {
+	} else if (surface == 9 && (design == 6 || design == 13)) {
 		float cream = seam(mod(p.y,.034)-.017,.007,aa);
 		base = mix(base,texelFetch(wardrobe,ivec2(22,int(identity+.5)),0).rgb,
 				mix(cream,.41,smoothstep(.003,.014,aa)));
@@ -222,6 +226,23 @@ void fragment() {
 			float amount = design == 6 ? .98 : .9;
 			float centre = (1.-smoothstep(.009,.039,side))*smoothstep(1.528,1.552,p.y);
 			float relief = detail.a-.5;
+			if (grooming == 1) {
+				// Blend the low-frequency flush without moving facial occlusion.
+				vec2 q = vec2(p.x/.20 + .5,(1.658-p.y)/.22);
+				vec4 marks = texture(portrait_detail,clamp(q,vec2(.014),vec2(.986))*.5);
+				float sun = (1.-smoothstep(.013,.032,abs(p.y-1.552)))*face;
+				detail.r = mix(detail.r,min(detail.r,marks.r),sun);
+				detail.g = mix(detail.g,marks.g,sun);
+			} else if (grooming == 2) {
+				float beard = (1.-smoothstep(1.512,1.54,p.y-.35*side))*face;
+				float lips = 1.-smoothstep(.90,1.34,length((p.xy-vec2(0.,1.515))/vec2(.032,.014)));
+				float stubble = beard*(1.-lips)*(.83+.9*grain);
+				base *= 1.-vec3(.41,.34,.26)*stubble;
+				relief += .31*stubble*grain;
+			} else if (grooming == 3) {
+				detail.g = min(1.,detail.g*1.35+.09);
+				amount *= .74;
+			}
 			height += (.00085*relief+.000063*grain)*face*near;
 			// Compatibility applies albedo modulation in sRGB space.
 			if (OUTPUT_IS_SRGB) {
@@ -280,7 +301,8 @@ void fragment() {
 	} else if (portrait && surface == 21 && design == 6 && p.y > 1.20 && p.y < 1.38) {
 		gloss = .26;
 		reflectivity = .6;
-	} else if (portrait && surface == 21 && design == 5 && p.y > 1.51 && p.z < -.11) {
+	} else if (portrait && ((surface == 21 && design == 5 && p.y > 1.51 && p.z < -.11)
+			|| (surface == 30 && design == 16 && p.y > 1.54))) {
 		// The dark acetate shade has a broad sky reflection across its top.
 		float sky = smoothstep(1.569,1.586,p.y-.004*VIEW.y);
 		base *= vec3(.45,.51,.63);

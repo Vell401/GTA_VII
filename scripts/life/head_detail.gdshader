@@ -10,9 +10,10 @@ void vertex() {
 	rest_point = VERTEX;
 	surface = int(floor(UV.x*32.));
 	identity = INSTANCE_CUSTOM.x;
-	pigment = texelFetch(wardrobe,ivec2(surface,int(identity+.5)),0).rgb * (OUTPUT_IS_SRGB ? sqrt(UV.y) : UV.y);
+	vec4 dye = texelFetch(wardrobe,ivec2(surface,int(identity+.5)),0);
+	pigment = dye.rgb * (OUTPUT_IS_SRGB ? sqrt(UV.y) : UV.y);
 	lock_uv = clamp((fract(UV2*16.)-.02)/.96, vec2(0), vec2(1));
-	pose_walker(VERTEX,NORMAL,UV2,INSTANCE_CUSTOM);
+	pose_walker(VERTEX,NORMAL,UV2,INSTANCE_CUSTOM,int(round(dye.a*255.)) & 7);
 	// Every close cut has a baked increasing-V tangent. Cards and opaque
 	// curls use the same flow at grazing angles, even during a head turn.
 	int row = int(INSTANCE_CUSTOM.y+.5);
@@ -99,6 +100,15 @@ void fragment() {
 		float fuzz = rim*rim*max(.0,dot(strand,sky)+.28)*close;
 		bounce += (vec3(.039,.021,.012)+.5*hue)*fuzz*(1.+sample_lock.b);
 		bounce *= 1.-.84*city_twilight;
+	} else if (design == 11 && surface == 30) {
+		float roll = atan(p.x,-p.z-.006)*114.;
+		float rib = cos(roll)*(.64+.36*cos(1870.*p.y+sin(roll)));
+		rib *= 1.-smoothstep(.72,3.3,fwidth(roll));
+		hue *= 1.+.23*rib;
+	} else if (design == 15 && surface == 11) {
+		vec2 weave = vec2(p.x+.44*p.z,p.y+.49*p.z)*vec2(1443.,1670.);
+		float straw = sin(weave.x+sin(weave.y))*cos(weave.y*.5);
+		hue *= 1.+.29*straw*(1.-smoothstep(.74,3.3,fwidth(weave.y)));
 	} else if (design == 4 && surface == 21 && p.z < -.120) {
 		// Inset harbour insignia: two rising waves below the breakwater.
 		vec2 q = vec2(p.x/.017,(p.y-1.657)/.011);

@@ -74,6 +74,8 @@ func _run() -> void:
 			var title := String(node.name).trim_prefix("Mid")
 			if title.begins_with("Look"):
 				body_count += node.multimesh.visible_instance_count
+				if String(node.name).begins_with("Mid") and int(title.trim_prefix("Look")) in Crowd.Cast.RESIDENTS:
+					hair_count += node.multimesh.visible_instance_count
 			if title.begins_with("Hair"):
 				hair_count += node.multimesh.visible_instance_count
 		_expect(body_count > 0 and body_count == hair_count and body_count == crowd.near_count(),
@@ -93,6 +95,7 @@ func _run() -> void:
 			_expect(node.multimesh.visible_instance_count == 0, "Offsite crowd geometry must be culled")
 	_check_batch_bounds(stage, player)
 	_check_detail_budget(stage)
+	_check_distribution(stage)
 	_check_stride()
 	var crossing := _crossing_triangles(stage)
 	_check_wardrobe(stage)
@@ -167,6 +170,8 @@ func _check_detail_budget(stage: Node3D) -> void:
 		for batch: MultiMeshInstance3D in group.get_children():
 			var title := String(batch.name).rstrip("0123456789")
 			active[title] = active.get(title, 0) + batch.multimesh.visible_instance_count
+			if title == "MidLook" and int(String(batch.name).trim_prefix(title)) in Crowd.Cast.RESIDENTS:
+				active["MidHair"] = active.get("MidHair",0) + batch.multimesh.visible_instance_count
 		var close_count: int = [4, 1, 0][pass_id]
 		_expect(active.get("Look", 0) == close_count and active.get("Hair", 0) == close_count
 				and active.get("MidLook", 0) == count-close_count and active.get("MidHair", 0) == count-close_count,
@@ -174,16 +179,22 @@ func _check_detail_budget(stage: Node3D) -> void:
 	group.free()
 	var catalog := Crowd.Cast.CAST.instantiate()
 	for i in Crowd.Cast.Look.size():
-		var hair := mini(i + 1, Crowd.Cast.PLAYER_HAIR) if i >= 3 else i
+		var hair: int = Crowd.Cast.DEFAULT_CUTS[i]
 		var tiers := [""]
-		if i < Crowd.Cast.Look.BAY:
+		if i < Crowd.Cast.Look.BAY or i > Crowd.Cast.Look.GARAGE:
 			tiers.append_array(["Mid", "Far"])
-		var budget := 28000 if i >= Crowd.Cast.Look.LEA else 21000
+		var budget := 28000 if i >= Crowd.Cast.Look.LEA and i <= Crowd.Cast.Look.GARAGE else 21000
 		for prefix: String in tiers:
 			var triangles := 0
-			for key in ["Look%d" % i, "Hair%d" % hair]:
+			var combined := not prefix.is_empty() and i in Crowd.Cast.RESIDENTS
+			var keys := ["Look%d" % i]
+			if not combined:
+				keys.append("Hair%d" % hair)
+			for key: String in keys:
 				var mesh := (catalog.get_node(prefix + key) as MeshInstance3D).mesh
 				_expect(mesh.get_surface_count() == 1, "One surface for " + prefix + key)
+				if combined:
+					_check_combined_cut(mesh,prefix + key)
 				if key.begins_with("Look") and prefix.is_empty() and i != Crowd.Cast.Look.MARKET:
 					_check_eyelids(mesh, key)
 				if key.begins_with("Hair") and prefix.is_empty():
@@ -192,8 +203,58 @@ func _check_detail_budget(stage: Node3D) -> void:
 							"Close hair needs a strand direction: " + key)
 				triangles += mesh.get_faces().size() / 3
 			_expect(triangles > 0 and triangles <= budget, "Triangle budget %sLook%d (%d)" % [prefix,i,triangles])
-			budget = mini(triangles - 1, 9500 if prefix == "" else 2500)
+			var cap := 9500 if prefix == "" else 2500
+			if i in Crowd.Cast.RESIDENTS:
+				cap = 5500 if prefix == "" else 1600
+			budget = mini(triangles - 1, cap)
 	catalog.free()
+
+
+func _check_combined_cut(mesh: Mesh, key: String) -> void:
+	var arrays := mesh.surface_get_arrays(0)
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var rig: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
+	var crown := 0
+	for i in points.size():
+		if points[i].y > 1.71 and floori(rig[i].x*16.) == 2:
+			crown += 1
+	_expect(crown >= 3, "Missing hair or hat geometry in "+key)
+
+
+## A larger, repeatable population exercises rare roles without making
+## every block of the city load every haircut. Actor keys survive edits.
+func _check_distribution(stage: Node3D) -> void:
+	var crowd := Crowd.new()
+	stage.add_child(crowd)
+	var keys := PackedInt64Array()
+	for i in 512:
+		keys.append(39447+i)
+	crowd.setup_controlled(keys.size(),null,517,keys)
+	var designs := {}
+	var shapes := {}
+	var people := {}
+	for person in crowd._people:
+		designs[person.look] = true
+		shapes[person.head_shape] = true
+		var fingerprint := [person.look,person.haircut,person.head_shape,person.skin_detail,person.skin,
+				person.hair,person.iris,person.top,person.lower,person.scale,person.width,person.bag]
+		people[keys[person.index]] = fingerprint
+	_expect(designs.size() == 3+Crowd.STREET_CUTS.size(),"All ordinary and specialist street cuts occur")
+	_expect(shapes.size() == 6,"All six head shapes appear in the city")
+	for id in Crowd.STREET_CUTS:
+		_expect(designs.has(id),"Missing street cut %d"%id)
+	var sample := PackedInt64Array()
+	for i in 40:
+		sample.append(keys[511-i*8])
+	var other := Crowd.new()
+	stage.add_child(other)
+	other.setup_controlled(sample.size(),null,517,sample)
+	for person in other._people:
+		var fingerprint := [person.look,person.haircut,person.head_shape,person.skin_detail,person.skin,
+				person.hair,person.iris,person.top,person.lower,person.scale,person.width,person.bag]
+		_expect(people[sample[person.index]] == fingerprint,"Reordered actor changed appearance")
+	crowd.free()
+	other.free()
 
 
 ## Check the imported UV2, including any quantization applied by Godot.

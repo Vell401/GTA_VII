@@ -6,6 +6,8 @@ const Crowd := preload("res://scripts/life/pedestrians.gd")
 const Look := Crowd.Cast.Look
 const ROLES := [Look.BAY, Look.LEA, Look.NIKO, Look.CREW, Look.COURIER, Look.MARKET]
 const HEIGHTS := [1.02, .95, 1.05, .97, 1.04, .92]
+const NEIGHBORS := [Look.BARISTA,Look.SKATER,Look.MARINER,Look.RUNNER,Look.PHOTOGRAPHER,Look.VISITOR]
+const SCALES := [.945,1.01,1.044,.974,.956,1.016]
 const SIZE := Vector2i(2000, 900)
 const WARM := 8
 var screen := SubViewport.new()
@@ -42,7 +44,7 @@ func _run() -> void:
 	screen.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	root.add_child(screen)
 	var options := OS.get_cmdline_user_args()
-	if "--street" in options or "--reel" in options or "--portraits" in options:
+	if "--street" in options or "--reel" in options or "--portraits" in options or "--acting" in options:
 		await _street()
 		return
 	stage = Node3D.new()
@@ -107,6 +109,22 @@ func _run() -> void:
 	for i in 6:
 		_actor(i, (2.5-i)*.81, 1., .14, 48.)
 	await _shoot("far", 5.12, .91)
+	_clear()
+	for view in [0.,PI*.5,PI,-PI*.5]:
+		for i in NEIGHBORS.size():
+			_actor(NEIGHBORS[i],(2.5-i)*.83,SCALES[i],view)
+		await _shoot("street-%03d" % posmod(roundi(rad_to_deg(view)),360),5.24,.928)
+		_clear()
+	for distance in [1.,14.,48.]:
+		for i in NEIGHBORS.size():
+			_actor(NEIGHBORS[i],(2.5-i)*.83,SCALES[i],[.37,2.38,-.37,.59,-.34,.32][i],distance,true)
+		await _shoot("street-%02d" % int(distance),5.24,.928)
+		_clear()
+	for row in 2:
+		for i in 3:
+			_actor(NEIGHBORS[3*row+i], (1-i)*.50, 1., .42 if i==1 else -.25)
+		await _shoot("street-heads-%d"%row,1.51,1.525)
+		_clear()
 	print("CAST_CAPTURE ", renderer, " ", SIZE, " ", RenderingServer.get_video_adapter_name(), " warmup=", WARM)
 	quit()
 
@@ -135,6 +153,9 @@ func _street() -> void:
 	player.spawn_at(home.origin, home.origin + Vector3.UP*1.65 - home.basis.z*12.)
 	district.add_child(contacts)
 	contacts.configure(player, jobs.place("records"), jobs.place("clock"))
+	if "--acting" in OS.get_cmdline_user_args():
+		await _acting(player, lighting, contacts, jobs)
+		return
 	if "--portraits" in OS.get_cmdline_user_args():
 		await _quay_portraits(player, lighting)
 		return
@@ -222,6 +243,42 @@ func _quay_portraits(player, lighting) -> void:
 		_clear()
 	var result := sheet.save_jpg(directory+"quay-portraits.jpg",.97)
 	print("QUAY_CAPTURE ",sheet.get_size()," ",error_string(result))
+	quit(0 if result == OK else 1)
+
+
+## Sample a greeting at the actual quest doors. No pose overrides. Keep the
+## camera fixed for the duration of a row to expose discontinuities.
+func _acting(player, lighting, contacts, jobs) -> void:
+	player.set_physics_process(false)
+	player._avatar.hide()
+	screen.size = Vector2i(640, 800)
+	camera.fov = 18.5
+	var sheet := Image.create_empty(2560, 1600, false, Image.FORMAT_RGB8)
+	for row in 2:
+		var lead := row == 0
+		var subject: Node3D = contacts._lea if lead else contacts._niko
+		var mark: Vector3 = jobs.place("records" if lead else "clock")
+		lighting.set_time_minutes((17 * 60 + 15) if lead else (16 * 60 + 40))
+		var axis := subject.basis.x * (1. if lead else -1.)
+		player.global_position = mark + axis * .28
+		contacts.show_contacts(lead, not lead)
+		var eye := mark + axis * .69 + Vector3.UP * (1.531 if lead else 1.65)
+		var target := subject.global_position + Vector3.UP * (1.488 if lead else 1.635)
+		camera.look_at_from_position(eye, target)
+		_portrait_lens(eye.distance_to(target) - .075)
+		var ticks := [-5, 17, 30, 55] if lead else [-5, 14, 38, 63]
+		for i in range(-52, 70):
+			if i == 0:
+				contacts.greet()
+			await physics_frame
+			await RenderingServer.frame_post_draw
+			if i not in ticks:
+				continue
+			var still := screen.get_texture().get_image()
+			still.convert(Image.FORMAT_RGB8)
+			sheet.blit_rect(still, Rect2i(Vector2i.ZERO, screen.size), Vector2i(ticks.find(i),row)*screen.size)
+	var result := sheet.save_jpg(directory+"acting.jpg",.97)
+	print("ACTING_CAPTURE ",sheet.get_size()," ",error_string(result))
 	quit(0 if result == OK else 1)
 
 
@@ -373,7 +430,7 @@ func _actor(cut: int, x: float, height: float, yaw: float, distance := 1., movin
 	crowd._people.append(person)
 	crowd._batches.setup(crowd, crowd._people)
 	crowd.begin_walkers(.15)
-	var pace := 1.2 if moving and cut in [Look.BAY, Look.COURIER, Look.MARKET] else 0.
+	var pace := 1.2 if moving and (cut in [Look.BAY, Look.COURIER, Look.MARKET] or cut in NEIGHBORS) else 0.
 	crowd.draw_walker(0, Vector3(x,0,0), Vector3.FORWARD.rotated(Vector3.UP, yaw), .57 if moving else 0., pace, distance*distance)
 	crowd.finish_walkers(Vector3(0,1.65,-4), .016)
 

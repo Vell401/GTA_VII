@@ -9,6 +9,8 @@ var cpu := DisplayServer.get_name() == "headless"
 var screen := SubViewport.new()
 var camera := Camera3D.new()
 var draws := 0
+var geometry := 0
+var styles := 0
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -57,6 +59,7 @@ func _run() -> void:
 			"size": str(screen.size), "shadows": false, "hz": 60, "warmup": 60 if cpu else 30,
 			"samples": 300 if cpu else 60, "metric": "cpu_mean_us" if cpu else "gpu_median_ms",
 			"series": series, "median": sorted[2], "lod_counts": [1, 0, 0] if portrait else [4, 20, 36],
+			"body_hair_triangles": geometry, "body_variants": styles,
 			"draw_calls": draws if not cpu else null,
 		}))
 	quit()
@@ -93,10 +96,19 @@ func _measure(portrait: bool) -> float:
 				gpu.append(RenderingServer.viewport_get_measured_render_time_gpu(screen.get_viewport_rid()))
 	var elapsed := Time.get_ticks_usec() - start
 	var counts := Vector3i.ZERO
+	geometry = 0
+	var designs := {}
 	for node: MultiMeshInstance3D in crowd.get_children():
-		var lod := ["Look", "MidLook", "FarLook"].find(String(node.name).rstrip("0123456789"))
+		var title := String(node.name).rstrip("0123456789")
+		var lod := ["Look", "MidLook", "FarLook"].find(title)
+		var instances := node.multimesh.visible_instance_count
+		if instances > 0 and (lod >= 0 or title.ends_with("Hair")):
+			geometry += instances * node.multimesh.mesh.get_faces().size() / 3
 		if lod >= 0:
-			counts[lod] += node.multimesh.visible_instance_count
+			counts[lod] += instances
+			if instances > 0:
+				designs[String(node.name).trim_prefix(title)] = true
+	styles = designs.size()
 	if not cpu:
 		draws = screen.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME)
 	crowd.free()

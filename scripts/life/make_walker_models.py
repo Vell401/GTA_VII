@@ -662,6 +662,11 @@ BODIES = ("club", "breton", "varsity", "crew", "courier", "market",
           "lea", "niko", "bay", "shore", "garage")
 HAIRCUTS = ("crew", "courier", "market", "lea", "niko", "bay")
 
+# Additional residents start after the three playable outfits. Their
+# silhouettes each have their own mid and far cut, including headgear.
+RESIDENTS = ("barista", "skater", "mariner", "runner", "photographer", "visitor")
+FACES = ("lea", "bay", "courier", "lea", "crew", "bay")
+
 
 def clothes(style, detail):
     import marea_leads
@@ -688,6 +693,10 @@ def clothes(style, detail):
 
 def models():
     import marea_portraits
+    import marea_barista, marea_skater, marea_mariner, marea_runner, marea_photographer, marea_visitor
+
+    extras = (marea_barista, marea_skater, marea_mariner, marea_runner, marea_photographer, marea_visitor)
+    assert tuple(mod.__name__[6:] for mod in extras) == RESIDENTS
 
     for detail in (2, 1, 0):
         for style in range(len(BODIES) if detail == 2 else 8):
@@ -700,6 +709,25 @@ def models():
             mesh = marea_portraits.hair(role, detail)
             mesh.name = PREFIX[detail]+"Hair"+str(style)
             yield mesh
+        for i, mod in enumerate(extras):
+            body = Mesh(PREFIX[detail]+"Look"+str(i+11))
+            marea_portraits.head(body, FACES[i], detail)
+            mod.body(body,detail)
+            hair = mod.hair(detail)
+            hair.name = PREFIX[detail]+"Hair"+str(i+10)
+            count = (len(body.index)+len(hair.index))//3
+            if count > (1600,5500,21000)[detail]:
+                raise ValueError(f"{RESIDENTS[i]} at tier {detail}: {count} triangles")
+            if detail != 2:
+                # Each route role owns a fixed cut. At street scale both
+                # halves need only opaque dyes and the same pose row. Join
+                # them here so a new role costs one draw instead of two.
+                body.index.extend(len(body.pos)+v for v in hair.index)
+                for attr in ("pos","normal","uv","rig"):
+                    getattr(body,attr).extend(getattr(hair,attr))
+            yield body
+            if detail == 2:
+                yield hair
     yield bag(1)
     yield bag(2)
     for i in range(3):
@@ -758,7 +786,7 @@ def handheld(kind):
     return mesh
 
 
-def bake_folds(mesh, hair=None):
+def bake_folds(mesh):
     """Short-range ambient occlusion, packed with the existing vertex dye.
 
     Voxelise the rest surface with a 5 mm grid. Only sample a few centimetres
@@ -767,20 +795,15 @@ def bake_folds(mesh, hair=None):
     step = .005
     vertices = np.asarray(mesh.pos)
     indices = np.asarray(mesh.index)
-    if hair is not None:
-        # Named characters have a fixed cut. Include its shadow on the
-        # temples, forehead and ears, without baking it onto swappable heads.
-        # A clipped card is mostly empty. Only its solid underlayer may
-        # occlude the forehead and temples in this conservative bake.
-        hair_indices = np.asarray(hair.index).reshape(-1,3)
-        slot = (np.asarray(hair.uv)[:,0]*32).astype(int)
-        solid = hair_indices[slot[hair_indices[:,0]]!=27].flatten()
-        indices = np.concatenate((indices, len(vertices) + solid))
-        vertices = np.vstack((vertices, hair.pos))
+    # Keep removable hair and hats out of the face bake. Only their real
+    # shadows should move over the brow when changing styles in the studio.
+    slots = (np.asarray(mesh.uv)[:,0]*32).astype(int)
+    if "Hair" in mesh.name:
+        faces = indices.reshape(-1,3)
+        indices = faces[slots[faces[:,0]]!=27].flatten()
     points = (vertices - vertices.min(axis=0)) / step + 14
     volume = np.zeros(tuple(np.ceil(points.max(axis=0)).astype(int)+15), dtype=bool)
     triangles = points[indices.reshape(-1, 3)]
-    points = points[:len(mesh.pos)]
     while len(triangles):
         a, b, c = triangles.transpose(1, 0, 2)
         volume[tuple(((a+b+c)/3).astype(int).T)] = True
@@ -808,8 +831,8 @@ def bake_folds(mesh, hair=None):
         occlusion[ids] += blocked*weight[ids]
     uv = np.asarray(mesh.uv)
     # Eyelid dye also encodes distance to the lash line for the blink.
-    slots = (uv[:,0]*32).astype(int)
-    uv[:,1] *= np.where(((slots>=3)&(slots<=6))|(slots==28), 1, np.clip(1-occlusion*.105,.38,1))
+    strength = np.where((slots==SKIN)&(vertices[:,1]>1.45), .067, .105)
+    uv[:,1] *= np.where(((slots>=3)&(slots<=6))|(slots==28), 1, np.clip(1-occlusion*strength,.38,1))
     mesh.uv = uv
 
 
@@ -843,15 +866,9 @@ def export(meshes):
             item.update(min=arr.min(axis=0).tolist(),max=arr.max(axis=0).tolist())
         doc["accessors"].append(item)
         return len(doc["accessors"])-1
-    assets = {mesh.name: mesh for mesh in meshes}
     for i,mesh in enumerate(meshes):
         if "Far" not in mesh.name and ("Look" in mesh.name or "Hair" in mesh.name):
-            cut = None
-            if mesh.name.startswith("Look"):
-                look = int(mesh.name[4:])
-                if look >= 3:
-                    cut = assets["Hair"+str(min(9,look+1))]
-            bake_folds(mesh, cut)
+            bake_folds(mesh)
         if not (0 < len(mesh.pos) <= 65536 and len(mesh.index) % 3 == 0
                 and min(mesh.index) >= 0 and max(mesh.index) < len(mesh.pos)
                 and all(np.isfinite(v).all() for v in (mesh.pos, mesh.normal, mesh.uv, mesh.rig))):

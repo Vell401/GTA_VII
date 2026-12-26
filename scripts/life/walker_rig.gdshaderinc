@@ -35,7 +35,9 @@ void far_leg(int joint, vec3 p, vec3 n, float phase, float moving, bool sitting,
 	float swing = clamp((t-.62)/.38, 0.0, 1.0);
 	// Match WALK_STRIDES and _footfall, including the two seam tangents.
 	float stride = design == 4 ? 1.19 : design == 5 ? 1.02 : design == 3 ? 1.09 :
-			design == 2 ? 1.18 : design == 1 ? 1.11 : 1.16;
+			design == 2 ? 1.18 : design == 1 ? 1.11 : design == 11 ? 1.09 :
+			design == 12 ? 1.21 : design == 13 ? 1.10 : design == 14 ? 1.24 :
+			design == 15 ? 1.13 : design == 16 ? 1.07 : 1.16;
 	float arc = swing*(1.0-swing);
 	float travel = t-.31-smoothstep(0.0,1.0,swing);
 	float lift = 1.20*arc*arc*(1.27-.54*swing)*stride/1.16;
@@ -125,6 +127,14 @@ void far_joint(int joint, vec3 p, vec3 n, float phase, float gait, out vec3 pose
 			fore = 1.79;
 		} else if (design == 4) {
 			fore += .227;
+		} else if (design == 14) {
+			upper -= .19*moving;
+			fore += .62*moving;
+		} else if (design == 12 || design == 15) {
+			fore += .12;
+		} else if (design == 16) {
+			upper += .07*wave;
+			fore += .06*wave;
 		} else if ((right && activity != 0) || activity == 4) {
 			float gesture = .5+.5*sin(TIME+phase);
 			upper = activity == 4 ? .98 : .15+.23*gesture;
@@ -185,13 +195,19 @@ void pose_joint(int joint, int row, vec3 p, vec3 n, vec4 motion, out vec3 posed,
 	}
 }
 
-void pose_walker(inout vec3 p, inout vec3 n, vec2 weights, vec4 motion) {
+void pose_walker(inout vec3 p, inout vec3 n, vec2 weights, vec4 motion, int profile) {
 	float packed = weights.x*16.0;
 	int first = int(floor(packed));
 	int second = int(floor(weights.y*16.0));
 	float blend = clamp((fract(packed)-.12)/.46,0.0,1.0);
-	if (vary_head && (first == 2 || second == 2) && p.y > 1.443) {
-		vec3 character = 2.0*fract((motion.x+.5)*vec3(.618034,.278125,.413731))-1.0;
+	if ((first == 2 || second == 2) && p.y > 1.443 && (profile == 7 ? vary_head : profile != 0)) {
+		vec3 character = vec3(0.);
+		if (profile == 7) character = 2.0*fract((motion.x+.5)*vec3(.618034,.278125,.413731))-1.0;
+		else if (profile == 1) character = vec3(.84,-.13,.77);
+		else if (profile == 2) character = vec3(-.69,.55,-.51);
+		else if (profile == 3) character = vec3(.46,-.57,-.62);
+		else if (profile == 4) character = vec3(-.24,.79,.69);
+		else if (profile == 5) character = vec3(.84,.24,-.98);
 		float jaw = 1.0 - smoothstep(1.475,1.584,p.y);
 		vec3 scale = vec3(1.0 + .072*character.x + .112*jaw*character.z,
 			1.0 + .061*character.y, 1.0 + .048*character.z);

@@ -7,6 +7,9 @@ uniform sampler2D portrait_detail : filter_linear_mipmap, repeat_disable;
 vec2 complexion_uv(vec2 p) {
 	vec2 uv = clamp(vec2(.5+p.x/.20,(1.658-p.y)/.22),vec2(.014),vec2(.986));
 	if (design == 6 || design == 1) return uv*.5;
+	if (design == 13 || design == 16) return uv*.25+vec2(.5,.75);
+	if (design == 15) return uv*.25+vec2(.5);
+	if (design == 14) return uv*.25+vec2(.75,.5);
 	if (design == 0 || design >= 8) return uv*.5+vec2(.5,0);
 	if (design == 7) return uv*.5+vec2(0,.5);
 	if (design == 3) return uv*.25+vec2(.5);
@@ -19,7 +22,7 @@ vec2 complexion_uv(vec2 p) {
 void eyelids(inout vec3 p, inout vec3 rest, int part, float dye, float row,
 		vec4 motion, vec4 face, float cheek, float tension) {
 	float t = (abs(p.x)-.035)/.018;
-	float canthus = (design == 6 || design == 1) ? .00137*smoothstep(.08,1.,t) : 0.;
+	float canthus = (design == 6 || design == 1 || design == 11 || design == 14) ? .00137*smoothstep(.08,1.,t) : 0.;
 	float slant = .00160*t+canthus;
 	float lid = 1.57545+slant+.00236*t*t+.00072*cheek;
 	float blink = motion.z + .15*sign(p.x)*motion.z*(1.-motion.z);
@@ -52,7 +55,7 @@ void eyelids(inout vec3 p, inout vec3 rest, int part, float dye, float row,
 
 void express_face(inout vec3 p, inout vec3 rest, int part, float dye, vec2 packed_uv, vec4 motion) {
 	float y = p.y-1.578;
-	if (part == 23 || part == 25 || (part == 21 && y > -.04)) return;
+	if (part == 23 || part == 25 || (part == 21 && y > -.04) || (part == 30 && design == 16)) return;
 	int row = int(motion.y+.5);
 	vec4 face = texelFetch(joint_poses, ivec2(28,row), 0);
 	// One-sided smile, lip funnel / compression, inner brow, eyelid tension.
@@ -86,7 +89,7 @@ void express_face(inout vec3 p, inout vec3 rest, int part, float dye, vec2 packe
 	p.x += .0013*pad*cheek*sign(p.x);
 	if (y > -.037) return;
 
-	float x = p.x/((design == 6 || design == 1) ? .031 : .029);
+	float x = p.x/((design == 6 || design == 1 || design == 11 || design == 14) ? .031 : .029);
 	float centre = max(0.,1.-x*x);
 	float corner = smoothstep(.005,.028,side)*(1.-smoothstep(.031,.051,side));
 	float mouth = smoothstep(-.095,-.073,y)*(1.-smoothstep(-.057,-.039,y))*front;

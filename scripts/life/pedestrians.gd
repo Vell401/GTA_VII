@@ -14,7 +14,11 @@ const STANCE := 0.62
 const STRIDE := 1.16
 # In-place cycles. The route owns translation. The same stride sets the
 # phase per metre and the reverse travel of a planted sole (see far_leg).
-const WALK_STRIDES: Array[float] = [STRIDE, 1.11, 1.18, 1.09, 1.19, 1.02, STRIDE, STRIDE, STRIDE, STRIDE, STRIDE]
+const WALK_STRIDES: Array[float] = [STRIDE, 1.11, 1.18, 1.09, 1.19, 1.02, STRIDE, STRIDE, STRIDE, STRIDE, STRIDE,
+		1.09,1.21,1.10,1.24,1.13,1.07]
+const STREET_CUTS := [Cast.Look.COURIER,Cast.Look.MARKET,Cast.Look.BARISTA,Cast.Look.SKATER,
+		Cast.Look.MARINER,Cast.Look.RUNNER,Cast.Look.PHOTOGRAPHER,Cast.Look.VISITOR]
+const STREET_SCALE := [1.02,.92,.95,1.01,1.043,.97,.99,1.]
 const Steps := preload("res://scripts/game/player/footsteps.gd")
 const Sounds := preload("res://scripts/audio/sounds.gd")
 const CLOSE_ENTER := 29.0
@@ -199,16 +203,24 @@ func _dress(routes: Array[Dictionary], seed_value := 104551, actor_keys := Packe
 				person.top = [person.top, Color("#a5ad6a"), Color("#cfa65b")][i % 3]
 				person.outfit = 0
 			elif not person.idle and not route.has("outfit") and not route.has("top"):
-				var variation := posmod(hash([person.phase, person.pause]), 8)
-				if variation < 2:
+				var key := hash([person.phase, person.pause])
+				var variation := posmod(key,20)
+				if variation < STREET_CUTS.size():
 					var dye := person.top
 					var complexion := person.skin
-					person.wear(Cast.Look.COURIER if variation == 0 else Cast.Look.MARKET)
+					person.wear(STREET_CUTS[variation])
 					if person.hair_style != 0:
-						person.top = person.top.lerp(dye, .61)
-						person.skin = person.skin.lerp(complexion, .5)
-					person.width = lerpf(1.0, person.width, .6)
-					person.scale = lerpf(1.02 if variation == 0 else .92, person.scale, .5)
+						person.top = person.top.lerp(dye, .64 if person.hair_style == 1 else .42)
+						person.skin = person.skin.lerp(complexion, .37)
+						person.lower = person.lower.lerp(PANTS[posmod(key>>9, PANTS.size())], .34)
+					person.width = lerpf(1.0, person.width, .46)
+					person.scale = lerpf(STREET_SCALE[variation],person.scale,.44)
+				# Use the stable route identity for the head and the hair.
+				# Reordering other streets must not re-roll someone's face.
+				person.head_shape = posmod(key>>5,6)
+				person.skin_detail = [0,0,1,3,0,0][posmod(key>>10,6)]
+				person.iris = [Color("#745035"),Color("#563e2d"),Color("#537269"),
+						Color("#535e6e")][posmod(key>>12,4)]
 			if person.idle:
 				person.prop = {2: 0, 4: 1, 5: 2}.get(person.activity, -1)
 			_people.append(person)
@@ -314,7 +326,8 @@ func _choose_portraits() -> void:
 func _notice_player(player: Vector3) -> void:
 	for person in _portraits:
 		if person.gait < .56 or person.idle or person.seated or person.prop >= 0 or person.reaction \
-				or person.look >= Cast.Look.LEA or person.phase > 4.65 or _time-person.last_glance < 12.:
+				or (person.look >= Cast.Look.LEA and person.look <= Cast.Look.GARAGE) \
+				or person.phase > 4.65 or _time-person.last_glance < 12.:
 			continue
 		var delta := player - person.at
 		var ahead := delta.dot(person.heading)
@@ -522,6 +535,15 @@ func _pose_walker(person: Walker, pose: Transform3D, phase: float, gait: float,
 		lean -= .046*gait
 	elif crew:
 		lean += .024*gait
+	elif person.look == Cast.Look.RUNNER:
+		lean -= .054*gait
+	elif person.look == Cast.Look.MARINER:
+		lean -= .033
+	elif person.look == Cast.Look.SKATER:
+		lean -= .039
+		counter += .078*rest
+	elif person.look == Cast.Look.VISITOR:
+		lean += .046
 	var roll := .031 * sway + .067 * settle * rest - (.034 if loaded else 0.)
 	var chest_rotation := Quaternion.from_euler(Vector3(lean, counter, -roll))
 	var head := chest + chest_rotation * (HEAD_REST - CHEST_REST)
@@ -620,7 +642,7 @@ func _pose_arm(person: Walker, row: int, side: float, chest: Vector3, torso: Qua
 	var basket := person.look == Cast.Look.MARKET and not right
 	var courier := person.look == Cast.Look.COURIER
 	var crew := person.look == Cast.Look.CREW
-	var wide := crew or person.look == Cast.Look.MARKET
+	var wide := crew or person.look == Cast.Look.MARKET or person.look == Cast.Look.VISITOR
 	var rest := 1.0 - person.arm_drive
 	var swing := -side * person.arm_drive * reach
 	var amplitude := (.235 + .137*person.effort) * (.79 if wide else 1.09 if courier else 1.0)
@@ -638,6 +660,13 @@ func _pose_arm(person: Walker, row: int, side: float, chest: Vector3, torso: Qua
 		fore = -.061 - .052*trailing + .025*sn*person.arm_drive
 	elif courier:
 		fore += .227 + .059*maxf(0., -trailing)
+	elif person.look == Cast.Look.RUNNER:
+		upper -= .19 * person.arm_drive
+		fore += .62 * person.arm_drive
+	elif person.look == Cast.Look.PHOTOGRAPHER:
+		fore += .09 + .055*rest
+	elif person.look == Cast.Look.SKATER:
+		fore += .12
 	elif crew:
 		fore += .07
 	# The elbow leads on the return and the wrist swings in towards the
