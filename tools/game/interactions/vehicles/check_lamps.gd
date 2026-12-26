@@ -38,6 +38,7 @@ func _run() -> void:
 func _active() -> int:
 	# In headless mode the renderer does not schedule light pool updates.
 	game.lighting._refresh_lamps()
+	game.lighting._physics_process(0.0)
 	game.lighting._update_headlights()
 	var count := 0
 	for light in game.lighting._headlights:
@@ -73,12 +74,13 @@ func _switches(car: Car, twin: Car) -> void:
 			"Blend the beam edges on the active renderer")
 	game.lighting._headlight_cars = [PassingCar.new()]
 	game.lighting._update_headlights()
-	_check(first == game.lighting._headlights[0] and is_equal_approx(first.light_energy, 2.45)
+	_check(first == game.lighting._headlights[0] and first.shadow_enabled and is_equal_approx(first.light_energy, 2.45)
 			and is_equal_approx(first.spot_range, 34) and is_equal_approx(first.spot_attenuation, .92)
 			and is_equal_approx(first.spot_angle, 20) and is_equal_approx(first.spot_angle_attenuation, .85),
 			"Reuse a pooled slot without changing traffic lighting")
 	_check(_active() == 2 and first.light_energy > 2.45 and sources.size() == 2,
 			"Return to the paired beam profile without extra lights")
+	await _obstructions(car)
 	_tap(KEY_E)
 	_select("hazards")
 	var state: Lamps.Switches = lamps._states[car.get_instance_id()]
@@ -123,6 +125,42 @@ func _switches(car: Car, twin: Car) -> void:
 	_check(_trim(car) != null and not paused, "Flash a nearby remembered car")
 	await _ticks(97)
 	_check(not _trim(car) and lamps._states.is_empty(), "Locator expires after two pulses")
+
+
+func _obstructions(car: Car) -> void:
+	var light := game.lighting._headlights[0]
+	var barrier := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(4, 2, .4)
+	shape.shape = box
+	barrier.add_child(shape)
+	barrier.transform = car.global_transform.translated_local(Vector3(0, 1, -10.7))
+	game._world.add_child(barrier)
+	await _ticks(4)
+	_active()
+	var stopped := light.spot_range
+	if game.lighting._forward_plus:
+		_check(light.shadow_enabled and is_equal_approx(stopped, 40) and not game.lighting._beam_probe,
+				"Forward+ keeps its shadows and does not create physical probes")
+	else:
+		_check(not light.shadow_enabled and stopped > 8 and stopped < 9.5 and
+				is_equal_approx(stopped, game.lighting._headlights[1].spot_range),
+				"A solid wall truncates both Compatibility beams")
+		box.size = Vector3(.16, 2, .16)
+		await _ticks(3)
+		_active()
+		_check(light.spot_range > stopped and light.spot_range < 40, "Reopen gradually after the wall")
+		await _ticks(35)
+		_active()
+		_check(is_equal_approx(light.spot_range, 40), "Do not switch off the pair for a thin post")
+		box.size = Vector3(7, .12, 6)
+		barrier.rotation.x = .18
+		barrier.position.y = .65
+		await _ticks(8)
+		_active()
+		_check(is_equal_approx(light.spot_range, 40), "Ignore the surface of an uphill ramp")
+	barrier.free()
 
 
 func _pool() -> void:

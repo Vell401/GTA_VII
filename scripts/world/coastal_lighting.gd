@@ -29,6 +29,9 @@ var _headlights: Array[SpotLight3D] = []
 var _shops: ShopfrontLighting
 var _headlight_cars: Array = []
 var _day_headlights := false
+var _beam_car: Node3D
+var _beam_reach := 40.0
+var _beam_probe: PhysicsRayQueryParameters3D
 var _forward_plus := false
 var _until_update := 0.0
 var _large_plan := false
@@ -408,6 +411,28 @@ func _lamp_at(index: int) -> SpotLight3D:
 	return lamp
 
 
+func _physics_process(delta: float) -> void:
+	# In Compatibility a shadow pass per headlight can add the contribution
+	# of the street lamps again on shared road sections. Limit the nearest
+	# controllable pair together using one to three physical probes.
+	if _forward_plus:
+		return
+	if _headlight_cars.is_empty() or not _headlight_cars[0].has_method(&"road_limit"):
+		_beam_car = null
+		return
+	var emitter: RefCounted = _headlight_cars[0]
+	if not is_instance_valid(emitter.target):
+		return
+	if not _beam_probe:
+		_beam_probe = PhysicsRayQueryParameters3D.new()
+		_beam_probe.collision_mask = 1 | 2
+		_beam_probe.hit_from_inside = true
+	var clear: float = emitter.road_limit(_beam_probe)
+	# Cut at a wall immediately, then reopen over roughly half a second.
+	_beam_reach = minf(clear, _beam_reach + delta * 68.0) if _beam_car == emitter.target else clear
+	_beam_car = emitter.target
+
+
 func _update_headlights() -> void:
 	var eye := _camera.global_position
 	for index in _headlight_cars.size():
@@ -420,7 +445,6 @@ func _update_headlights() -> void:
 			source.spot_angle = 20.0
 			source.spot_attenuation = 0.92
 			source.spot_angle_attenuation = 0.85
-			source.shadow_enabled = index < 2
 			source.shadow_bias = 0.04
 			add_child(source)
 			_headlights.append(source)
@@ -431,15 +455,23 @@ func _update_headlights() -> void:
 		# and a single distant traffic cone. Restore its profile on handoff.
 		var controlled := emitter.has_method(&"beam_scale")
 		var soften := controlled and not _forward_plus
+		var shadows := index < 2 and not soften
+		if light.shadow_enabled != shadows:
+			light.shadow_enabled = shadows
+		var reach := 40.0 if controlled else 34.0
+		if soften and index < 2:
+			# Do not flash through a wall during the first frame of a new pair.
+			reach = _beam_reach if emitter.target == _beam_car else .25
+		if not is_equal_approx(light.spot_range, reach):
+			light.spot_range = reach
 		var falloff := (.56 if soften else .62) if controlled else .92
 		if not is_equal_approx(light.spot_attenuation, falloff):
-			light.spot_range = 40.0 if controlled else 34.0
 			light.spot_attenuation = falloff
 			light.spot_angle = 26.0 if soften else 20.0
 			light.spot_angle_attenuation = 3.4 if soften else .85
 		var power := 2.45
 		if controlled:
-			power = (9.2 if _forward_plus else 3.35) * emitter.beam_scale()
+			power = (9.2 if _forward_plus else 7.035) * emitter.beam_scale()
 		light.light_energy = power * (1.0 - smoothstep(45.0, HEADLIGHT_DISTANCE, eye.distance_to(light.global_position)))
 		light.show()
 	for index in range(_headlight_cars.size(), _headlights.size()):

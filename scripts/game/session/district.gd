@@ -62,6 +62,30 @@ class Beam:
 	func beam_scale() -> float:
 		return _scale
 
+	func road_limit(ray: PhysicsRayQueryParameters3D) -> float:
+		if not is_instance_valid(target) or not target.is_inside_tree():
+			return 40.0
+		ray.exclude = [target.get_rid()]
+		var start := target.to_global(Vector3(0, mount.origin.y, mount.origin.z + .08))
+		var center := _distance(ray, start)
+		if center >= 39:
+			return 40.0
+		# A wall covers the centre and at least one adjacent ray. A single
+		# post or a narrow sign must not extinguish both headlights.
+		var across := target.global_basis.x * .58
+		if absf(_distance(ray, start + across) - center) > 1.65 and \
+				absf(_distance(ray, start - across) - center) > 1.65:
+			return 40.0
+		return center + clampf(.14 * center, .56, 1.0)
+
+	func _distance(ray: PhysicsRayQueryParameters3D, at: Vector3) -> float:
+		ray.from = at
+		ray.to = at - target.global_basis.z * 40.0
+		var hit := target.get_world_3d().direct_space_state.intersect_ray(ray)
+		if hit.is_empty() or hit.normal.y > .55:
+			return 40.0 # The uphill road ahead is not an obstruction.
+		return at.distance_to(hit.position)
+
 	func headlight_pose() -> Transform3D:
 		if is_instance_valid(target) and target.is_inside_tree():
 			return target.global_transform * mount
