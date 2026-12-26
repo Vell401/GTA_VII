@@ -63,6 +63,7 @@ func _run() -> void:
 		_surface_reuse()
 		_append_strokes()
 		_append_validation()
+		_streaming()
 		_live()
 		await _files()
 		await _editor()
@@ -429,6 +430,149 @@ func _surface_reuse() -> void:
 			and _matches_replay(plan) and plan.undo() and _matches_replay(plan), "Open trail and undo update the grove")
 	plan.bind_stage(null)
 	parent.free()
+
+
+func _streaming() -> void:
+	var plan := Document.new()
+	for x in [20., 980., 4510.]:
+		plan.plantings.append({"species": ["live_oak"], "points": [[x, 20], [x, 56]],
+				"radius": 1, "pattern": "row", "spacing": 9})
+		plan.plantings.append({"species": ["shrub"], "points": [[x, 72]],
+				"radius": 1, "pattern": "row", "spacing": 3})
+	var expected := Plantings.Site.new(plan).tiles()
+	var layer := Plantings.new()
+	stage.add_child(layer)
+	layer.prepare_stream(plan)
+	_expect(layer.count == 18 and layer._groves.size() == 3 and not layer._probes,
+			"Prepare the game without an editor brush")
+	var near := layer._groves[0]
+	var edge := layer._groves[-1]
+	for grove in layer._groves:
+		var body := grove.tile as StaticBody3D
+		var ids := body.get_shape_owners()
+		_expect(ids.size() == 5 and not body.get_child_count() and body.has_meta(&"planting_trunks"),
+				"One compact body with no visual nodes before the camera arrives")
+		var trees := grove.data.trees.rows()
+		for i in ids.size():
+			var tree: Dictionary = expected[grove.key][i]
+			var shape := body.shape_owner_get_shape(ids[i], 0) as CylinderShape3D
+			var pose := body.shape_owner_get_transform(ids[i])
+			_expect(tree.position == trees[i].position and tree.rotation == trees[i].rotation
+					and tree.scale == trees[i].scale and tree.variant == trees[i].variant
+					and pose.origin.is_equal_approx(tree.position + Vector3.UP * shape.height * tree.scale * .5)
+					and pose.basis.get_scale().is_equal_approx(Vector3.ONE * tree.scale),
+					"Keep exact row order, rotation, root and collider size")
+	layer.stream_at(Vector3.ZERO, Vector3.ZERO, true)
+	var original: WeakRef = weakref(near.detail)
+	_expect(near.detail and near.low and near.horizon and not edge.horizon and not edge.detail and not edge.low,
+			"A distant stand keeps only its physical trunks")
+	var ray := PhysicsRayQueryParameters3D.create(Vector3(4507, 1, 20), Vector3(4513, 1, 20), 1)
+	var hit := layer.get_world_3d().direct_space_state.intersect_ray(ray)
+	_expect(hit.get("collider") == edge.tile, "Remote spawn checks still see distant trunks")
+	# Suspend the district with a queued peripheral tile, as on a trip to a port.
+	layer.stream_at(Vector3(768, 0, 0), Vector3.ZERO)
+	_expect(not layer._prefetch.is_empty() and not edge.horizon, "Only spare coverage waits in the queue")
+	stage.remove_child(layer)
+	stage.add_child(layer)
+	layer.stream_at(Vector3.ZERO, Vector3.ZERO, true)
+	layer.stream_at(Vector3.ZERO, Vector3.ZERO)
+	_expect(not edge.horizon and layer._prefetch.is_empty(), "A different view cancels old prefetch requests")
+	var prior := camera.global_position
+	var altitude := Plantings.HorizonCanopy.watch(layer)
+	camera.global_position = Vector3(0, 1200, 0)
+	altitude._check()
+	layer.stream_at(camera.global_position, Vector3.ZERO)
+	_expect(edge.horizon and edge.horizon.visibility_range_end == Plantings.HorizonCanopy.PANORAMA,
+			"Extend skyline coverage in flight without a horizontal move")
+	layer.stream_at(camera.global_position, camera.global_position)
+	_expect(not near.detail and not near.low and edge.horizon,
+			"Flying high above the same grove drops ground-level batches")
+	camera.global_position = Vector3.ZERO
+	altitude._check()
+	layer.stream_at(camera.global_position, Vector3.ZERO)
+	_expect(not edge.horizon, "Release the extra horizon after landing")
+	original = weakref(near.detail)
+	camera.global_position = prior
+	var cut := Vector3(4510, 0, 20)
+	layer.stream_at(cut, Vector3.ZERO)
+	_expect(near.detail == original.get_ref() and not near.horizon and edge.detail and edge.low and edge.horizon,
+			"The camera can leave the player behind")
+	layer.stream_at(cut, cut)
+	_expect(not original.get_ref() and not near.low, "Retire distant meshes when both observers have left")
+	layer.stream_at(Vector3.ZERO, Vector3.ZERO)
+	_expect(near.detail and near.low and not edge.horizon, "A teleport restores all visible levels immediately")
+	_replay_cache(plan, expected)
+	var editor := Plantings.new()
+	var copy := Plantings.new()
+	stage.add_child(editor)
+	stage.add_child(copy)
+	editor._refresh_tiles(expected, true)
+	copy.prepare_stream(plan, editor)
+	copy.stream_at(Vector3.ZERO, Vector3.ZERO, true)
+	var sky := editor.get_node(^"Grove_0_0/HorizonCanopy") as MeshInstance3D
+	_expect(copy._groves[0].horizon.mesh == sky.mesh and copy._groves[0].horizon != sky
+			and copy.count == editor.count and not copy._groves[-1].detail,
+			"A suspended editor shares only immutable buffers with active tiles")
+	copy.free()
+	editor.free()
+	plan.plantings[0].points[0][0] += 1
+	plan.add_object("palisade_bench", Vector3(21, 0, 20))
+	var changed := layer._placements(plan, null)
+	_expect(changed.tiles[near.key].trees.points.size() < 5, "A moved obstacle invalidates the accepted trees")
+	layer.free()
+
+
+func _replay_cache(plan: Document, expected: Dictionary) -> void:
+	if not Plantings.Replay.available():
+		return
+	var path := output.path_join("replay-%d-%d.bin" % [OS.get_process_id(), Time.get_ticks_usec()])
+	var file := FileAccess.open(path, FileAccess.WRITE_READ)
+	_expect(file != null, "Open an isolated binary cache")
+	if not file:
+		return
+	var replay := Plantings.Replay.new()
+	replay.capture(expected)
+	var site := Plantings.Site.new(plan, null, {}, false)
+	var inputs := Plantings.Replay.signature(plan, site, Plantings)
+	_expect(not inputs.is_empty() and replay.write(file, inputs), "Save only packed numeric arrays")
+	file.seek(0)
+	var restored := Plantings.Replay.new()
+	_expect(restored.restore(file, inputs) and restored.encode() == replay.encode(),
+			"Every position, turn, scale, variant and tile survives loading")
+	file.seek(0)
+	_expect(not Plantings.Replay.new().restore(file, Plantings.Replay.signature(plan, site, Document)),
+			"Invalidate an older implementation")
+	plan.plantings[0].points[0][0] += 1
+	file.seek(0)
+	_expect(not Plantings.Replay.new().restore(file, Plantings.Replay.signature(plan, site, Plantings)),
+			"Notice an edit through a retained reference")
+	plan.plantings[0].points[0][0] -= 1
+	plan.presentation.walkers = [{"points": [[0, 0, 3], [9, 0, 3]], "count": 1}]
+	var other := Plantings.Site.new(plan, null, {}, false)
+	file.seek(0)
+	_expect(not Plantings.Replay.new().restore(file, Plantings.Replay.signature(plan, other, Plantings)),
+			"Recheck derived obstacle geometry")
+	plan.presentation.erase("walkers")
+	var raw := replay.encode()
+	file.seek(Plantings.Replay.HEADER + 5)
+	file.store_8(raw[5] ^ 1)
+	file.seek(0)
+	_expect(not Plantings.Replay.new().restore(file, inputs), "Reject a changed byte before decoding arrays")
+	for offset in [8, 16, raw.size() - 1]:
+		var broken := raw.duplicate()
+		if offset == 8: broken.encode_u32(offset, 4294967295)
+		elif offset == 16: broken.encode_float(offset, NAN)
+		else: broken[offset] = 255
+		file.seek(0)
+		file.store_buffer(Plantings.Replay.checksum(inputs, broken))
+		file.store_buffer(broken)
+		file.seek(0)
+		_expect(not Plantings.Replay.new().restore(file, inputs), "Reject bad counts, non-finite roots and invalid kinds")
+	file.resize(Plantings.Replay.HEADER + 1)
+	file.seek(0)
+	_expect(not Plantings.Replay.new().restore(file, inputs), "Reject incomplete writes")
+	file.close()
+	DirAccess.remove_absolute(path)
 
 
 func _live() -> void:

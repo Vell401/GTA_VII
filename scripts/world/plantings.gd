@@ -99,7 +99,7 @@ class Site:
 	static func kind_for(id: String) -> String:
 		return Catalog.PLANTS[id][0] if Catalog.PLANTS.has(id) else id
 
-	func _init(doc: Variant, probes: PlacementProbes = null, neighbors: Dictionary = {}) -> void:
+	func _init(doc: Variant, probes: PlacementProbes = null, neighbors: Dictionary = {}, paint_history := true) -> void:
 		_probes = probes
 		_terrain = GroundSamples.new(doc.layout, doc.terrain, doc.harbor_poses())
 		# Even when terrain grading is switched off, keep all streets, paths,
@@ -136,10 +136,13 @@ class Site:
 			# Largest validated radius for an existing tree (1.25 * 2 * 1.5).
 			_widest = 1.25 * 2.0 * 1.5
 			_shared = true
-		else:
-			# Replay has no caller waiting for the list of erased trees.
-			for row: Dictionary in doc.plantings:
-				_paint(row, true, false, false)
+		elif paint_history:
+			replay(doc.plantings)
+
+	func replay(rows: Array) -> void:
+		# Replay has no caller waiting for the list of erased trees.
+		for row: Dictionary in rows:
+			_paint(row, true, false, false)
 
 	static func _obstacle(catalog: Catalog, id: String, pose: Transform3D, box: AABB) -> Dictionary:
 		var a := box.position
@@ -635,6 +638,351 @@ func _refresh_tiles(groups: Dictionary, large: bool) -> void:
 		_tiles[key] = {"node": tile, "rows": rows}
 
 
+## The game retains the ordered placements only. Omit brush-only metadata
+## and keep rotations and sizes at the same precision as the original rows.
+class Batch:
+	var points := PackedVector3Array()
+	var turns := PackedFloat64Array()
+	var sizes := PackedFloat64Array()
+	var styles := PackedByteArray()
+	var reach := 0.0
+
+	func add(row: Dictionary) -> void:
+		points.append(row.position)
+		turns.append(row.rotation)
+		sizes.append(row.scale)
+		styles.append(Street.PLANTS.find(row.kind) * Street.PLANT_VARIANT_COUNT + row.variant)
+		reach = maxf(reach, Street.GAME_PLANT_RANGES[row.kind])
+
+	func kind(i: int) -> String:
+		@warning_ignore("integer_division")
+		return Street.PLANTS[styles[i] / Street.PLANT_VARIANT_COUNT]
+
+	func rows() -> Array[Dictionary]:
+		var result: Array[Dictionary] = []
+		for i in points.size():
+			result.append({"position": points[i], "kind": kind(i), "rotation": turns[i],
+					"scale": sizes[i], "variant": styles[i] % Street.PLANT_VARIANT_COUNT})
+		return result
+
+
+class PlantTile:
+	var trees := Batch.new()
+	var low := Batch.new()
+
+	func _init(rows: Array) -> void:
+		for row: Dictionary in rows:
+			if Street.is_canopy(row.kind):
+				trees.add(row)
+			else:
+				low.add(row)
+
+
+## Keep one verified result per project, never a serialised Variant or scene.
+## The file contains a digest, then signed tile coordinates, two counts and
+## raw arrays (three float32, two float64 and one style byte per plant).
+class Replay:
+	const CACHE := "res://.godot/luma-bay-plantings-v1.bin"
+	const LIMIT := 16 * 1024 * 1024
+	const HEADER := 32
+	var tiles: Dictionary[Vector2i, PlantTile] = {}
+
+	# Both the editor executable and the local release template can run
+	# project.godot directly. Packaged games have a binary project instead.
+	static func available() -> bool:
+		if Engine.is_editor_hint() or OS.has_feature("double") or OS.has_feature("web"):
+			return false
+		var project := ProjectSettings.globalize_path("res://project.godot")
+		return project.is_absolute_path() and FileAccess.file_exists(project) \
+				and FileAccess.file_exists("res://project.godot") and not FileAccess.file_exists("res://project.binary") \
+				and DirAccess.dir_exists_absolute("res://.godot")
+
+	static func signature(doc: Variant, site: Site, layer_script: GDScript) -> PackedByteArray:
+		var context := HashingContext.new()
+		context.start(HashingContext.HASH_SHA256)
+		# Include the sources actually loaded by this game.
+		var scripts := [layer_script, Terrain, Terrain.RoadGrade, Ground, Catalog, Street, Paving]
+		var terrain_script: GDScript = Terrain
+		var island: GDScript = terrain_script.get_script_constant_map().get("Island")
+		if island:
+			scripts.append(island)
+		for script: GDScript in scripts:
+			if not script or script.source_code.is_empty():
+				return PackedByteArray()
+			context.update(script.source_code.sha256_buffer())
+		for data: Variant in [Engine.get_version_info(), Street.PLANTS, Catalog.PLANTS, doc.plantings,
+				doc.terrain, site._areas, site._roads.by_tile, site._terrain.roads.by_tile]:
+			var bytes := var_to_bytes(data)
+			if bytes.is_empty():
+				return PackedByteArray()
+			context.update(bytes)
+		return context.finish()
+
+	static func checksum(inputs: PackedByteArray, raw: PackedByteArray) -> PackedByteArray:
+		var context := HashingContext.new()
+		context.start(HashingContext.HASH_SHA256)
+		context.update(inputs)
+		context.update(raw)
+		return context.finish()
+
+	func capture(groups: Dictionary) -> void:
+		for key: Vector2i in groups:
+			tiles[key] = PlantTile.new(groups[key])
+
+	func encode() -> PackedByteArray:
+		var raw := PackedByteArray()
+		for key in tiles:
+			var tile := tiles[key]
+			if raw.size() + 16 + 29 * (tile.trees.points.size() + tile.low.points.size()) > LIMIT - HEADER:
+				return PackedByteArray()
+			raw.append_array(PackedInt32Array([key.x, key.y, tile.trees.points.size(), tile.low.points.size()]).to_byte_array())
+			for batch: Batch in [tile.trees, tile.low]:
+				raw.append_array(batch.points.to_byte_array())
+				raw.append_array(batch.turns.to_byte_array())
+				raw.append_array(batch.sizes.to_byte_array())
+				raw.append_array(batch.styles)
+		return raw
+
+	func decode(raw: PackedByteArray) -> bool:
+		var offset := 0
+		while offset < raw.size():
+			if raw.size() - offset < 16:
+				return false
+			var key := Vector2i(raw.decode_s32(offset), raw.decode_s32(offset + 4))
+			var trees := raw.decode_u32(offset + 8)
+			var low := raw.decode_u32(offset + 12)
+			offset += 16
+			if tiles.has(key) or trees + low < 1 or 29 * (trees + low) > raw.size() - offset:
+				return false
+			var tile := PlantTile.new([])
+			for batch: Batch in [tile.trees, tile.low]:
+				var n := trees if batch == tile.trees else low
+				if n == 0:
+					continue
+				var xyz := raw.slice(offset, offset + n * 12).to_float32_array()
+				batch.turns = raw.slice(offset + n * 12, offset + n * 20).to_float64_array()
+				batch.sizes = raw.slice(offset + n * 20, offset + n * 28).to_float64_array()
+				batch.styles = raw.slice(offset + n * 28, offset + n * 29)
+				offset += n * 29
+				batch.points.resize(n)
+				for i in n:
+					var at := Vector3(xyz[3*i], xyz[3*i+1], xyz[3*i+2])
+					if not at.is_finite() or absf(at.x) > Terrain.LIMIT \
+							or absf(at.z) > Terrain.LIMIT or absf(at.y) > Terrain.LIMIT \
+							or Vector2i((Vector2(at.x, at.z) / TILE).floor()) != key \
+							or not Terrain._number(batch.turns[i], 0., TAU + .00001) \
+							or not Terrain._number(batch.sizes[i], .125, 3.) \
+							or batch.styles[i] >= Street.PLANTS.size() * Street.PLANT_VARIANT_COUNT:
+						return false
+					var kind := batch.kind(i)
+					if Street.is_canopy(kind) != (batch == tile.trees):
+						return false
+					batch.points[i] = at
+					batch.reach = maxf(batch.reach, Street.GAME_PLANT_RANGES[kind])
+			tiles[key] = tile
+		return not tiles.is_empty()
+
+	func restore(file: FileAccess, inputs: PackedByteArray) -> bool:
+		var length := file.get_length()
+		if length <= HEADER or length > LIMIT:
+			return false
+		var header := file.get_buffer(HEADER)
+		var data := file.get_buffer(length - HEADER)
+		if data.size() != length - HEADER or checksum(inputs, data) != header:
+			return false
+		if decode(data):
+			return true
+		tiles.clear()
+		return false
+
+	func write(file: FileAccess, inputs: PackedByteArray) -> bool:
+		var data := encode()
+		if data.is_empty():
+			return false
+		file.store_buffer(checksum(inputs, data))
+		file.store_buffer(data)
+		file.flush()
+		return file.get_error() == OK and file.get_position() == HEADER + data.size()
+
+
+func _placements(doc: Variant, preview: Variant) -> Replay:
+	var result := Replay.new()
+	if preview and preview._large_plan:
+		for key: Vector2i in preview._tiles:
+			result.tiles[key] = PlantTile.new(preview._tiles[key].rows)
+		return result
+	var site := Site.new(doc, null, {}, false)
+	# Only a large, in-project game can read or publish the binary cache.
+	# Opening a unique sibling first also handles read-only project folders.
+	var temporary := ""
+	var output: FileAccess
+	var inputs := PackedByteArray()
+	var restored := false
+	if doc.plantings.size() >= 512 and doc.layout.pieces.size() >= Street.LARGE_PLAN \
+			and not doc.preview_ground and Replay.available():
+		temporary = "%s.%d.%d.tmp" % [Replay.CACHE, OS.get_process_id(), Time.get_ticks_usec()]
+		output = FileAccess.open(temporary, FileAccess.WRITE)
+		if output:
+			inputs = Replay.signature(doc, site, get_script())
+			if not inputs.is_empty() and FileAccess.file_exists(Replay.CACHE):
+				var file := FileAccess.open(Replay.CACHE, FileAccess.READ)
+				if file:
+					restored = result.restore(file, inputs)
+					file.close()
+	if not restored:
+		site.replay(doc.plantings)
+		result.capture(site.tiles())
+	if output:
+		var saved := not restored and not inputs.is_empty() and result.write(output, inputs)
+		output.close()
+		if not saved or DirAccess.rename_absolute(temporary, Replay.CACHE) != OK:
+			DirAccess.remove_absolute(temporary)
+	return result
+
+
+class LiveGrove:
+	var data: PlantTile
+	var key: Vector2i
+	var bounds: AABB
+	var tile: Node3D
+	var horizon: MeshInstance3D
+	var detail: Node3D
+	var low: Node3D
+	var source: MeshInstance3D
+
+
+var _groves: Array[LiveGrove] = []
+var _stream_eye := Vector3.INF
+var _stream_focus := Vector3.INF
+var _stream_far := 0.
+var _prefetch: Array[Callable] = []
+
+
+func prepare_stream(doc: Variant, preview_layer: Variant = null) -> void:
+	var replay := _placements(doc, preview_layer)
+	_large_plan = true
+	if preview_layer and preview_layer._large_plan:
+		_templates = preview_layer._templates.duplicate()
+	for key in replay.tiles:
+		var grove := LiveGrove.new()
+		grove.key = key
+		grove.data = replay.tiles[key]
+		var trees := grove.data.trees
+		count += trees.points.size() + grove.data.low.points.size()
+		var floor_y := INF
+		var top_y := -INF
+		for batch: Batch in [trees, grove.data.low]:
+			for point in batch.points:
+				floor_y = minf(floor_y, point.y)
+				top_y = maxf(top_y, point.y)
+		# Include the highest crowns even on a steep hillside. A camera
+		# directly overhead can still be kilometres above the undergrowth.
+		grove.bounds = AABB(Vector3(key.x * TILE, floor_y, key.y * TILE),
+				Vector3(TILE, top_y - floor_y + 96., TILE))
+		if not trees.points.is_empty():
+			if preview_layer and preview_layer._large_plan:
+				grove.source = preview_layer._tiles[key].node.get_node_or_null(^"HorizonCanopy")
+			var body := StaticBody3D.new()
+			body.name = "Grove_%d_%d" % [key.x, key.y]
+			body.set_meta(&"planting_trunks", true)
+			body.collision_mask = 0
+			for i in trees.points.size():
+				var kind := trees.kind(i)
+				var variant := trees.styles[i] % Street.PLANT_VARIANT_COUNT
+				var model_key := "%s_%d" % [kind, variant]
+				if not _templates.has(model_key):
+					_templates[model_key] = {"mesh": Street._large_plant(kind, variant)}
+				var shape := _trunk_shape(_templates[model_key], kind)
+				var size := trees.sizes[i]
+				var at := trees.points[i] + Vector3.UP * shape.height * size * .5
+				var owner_id := body.create_shape_owner(body)
+				body.shape_owner_set_transform(owner_id, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * size), at))
+				body.shape_owner_add_shape(owner_id, shape)
+			add_child(body)
+			grove.tile = body
+		_groves.append(grove)
+
+
+func _detail(batch: Batch, key: Vector2i, title: String) -> Node3D:
+	var node := Node3D.new()
+	node.name = "%s_%d_%d" % [title, key.x, key.y]
+	Street.build_game(node, batch.rows(), _templates, true)
+	add_child(node)
+	return node
+
+
+func _show_horizon(grove: LiveGrove) -> void:
+	if is_instance_valid(grove.source):
+		grove.horizon = grove.source.duplicate(0)
+		grove.horizon.visibility_range_end = HorizonCanopy.watch(self).far
+		grove.tile.add_child(grove.horizon)
+	else:
+		grove.horizon = HorizonCanopy.add_to(grove.tile, grove.data.trees.rows(), _templates, self)
+
+
+func _show_detail(grove: LiveGrove, trees: bool) -> void:
+	if trees:
+		grove.detail = _detail(grove.data.trees, grove.key, "Trees")
+	else:
+		grove.low = _detail(grove.data.low, grove.key, "Groundcover")
+
+
+func _request(job: Callable, spare: float) -> void:
+	# The visible band plus camera travel, mesh extents and visibility
+	# margins is always synchronous. Spread only the outer strip over ticks.
+	if spare <= 80.:
+		job.call()
+	else:
+		_prefetch.append(job)
+
+
+func stream_at(camera_world: Vector3, focus_world: Vector3, immediate := false) -> void:
+	if _groves.is_empty():
+		return
+	var eye := to_local(camera_world)
+	var focus := to_local(focus_world)
+	var far := HorizonCanopy.PANORAMA if camera_world.y > 320. or (
+			_stream_far == HorizonCanopy.PANORAMA and camera_world.y >= 240.) else HorizonCanopy.RANGE
+	if not immediate and _stream_far == far and _stream_eye.distance_squared_to(eye) < 24.*24. \
+			and _stream_focus.distance_squared_to(focus) < 24.*24.:
+		if not _prefetch.is_empty():
+			_prefetch.pop_back().call()
+		return
+	_prefetch.clear()
+	_stream_eye = eye
+	_stream_focus = focus
+	_stream_far = far
+	for grove in _groves:
+		var camera_range := eye.distance_to(eye.clamp(grove.bounds.position, grove.bounds.end))
+		var near := minf(camera_range, focus.distance_to(focus.clamp(grove.bounds.position, grove.bounds.end)))
+		if grove.tile:
+			if not grove.horizon and camera_range <= far + 144.:
+				_request(_show_horizon.bind(grove), camera_range - far)
+			elif grove.horizon and camera_range > far + 256.:
+				grove.horizon.free()
+				grove.horizon = null
+			if not grove.detail and near <= grove.data.trees.reach + 144.:
+				_request(_show_detail.bind(grove, true), near - grove.data.trees.reach)
+			elif grove.detail and near > grove.data.trees.reach + 224.:
+				grove.detail.free()
+				grove.detail = null
+		if not grove.data.low.points.is_empty():
+			if not grove.low and near <= grove.data.low.reach + 144.:
+				_request(_show_detail.bind(grove, false), near - grove.data.low.reach)
+			elif grove.low and near > grove.data.low.reach + 224.:
+				grove.low.free()
+				grove.low = null
+
+
+static func _trunk_shape(model: Dictionary, kind: String) -> CylinderShape3D:
+	if not model.has("trunk"):
+		var trunk := CylinderShape3D.new()
+		trunk.height = model.mesh.get_aabb().size.y * .64
+		trunk.radius = Street.trunk_radius(kind)
+		model.trunk = trunk
+	return model.trunk
+
+
 func _trunks(tile: Node3D, rows: Array) -> void:
 	var body: StaticBody3D
 	for tree: Dictionary in rows:
@@ -646,16 +994,12 @@ func _trunks(tile: Node3D, rows: Array) -> void:
 			body.collision_mask = 0
 			tile.add_child(body)
 		var model: Dictionary = _templates["%s_%d" % [tree.kind, tree.variant]]
-		if not model.has("trunk"):
-			var trunk := CylinderShape3D.new()
-			trunk.height = model.mesh.get_aabb().size.y * .64
-			trunk.radius = Street.trunk_radius(tree.kind)
-			model.trunk = trunk
+		var trunk := _trunk_shape(model, tree.kind)
 		var collider := CollisionShape3D.new()
 		collider.name = "Trunk_%d" % body.get_child_count()
-		collider.shape = model.trunk
+		collider.shape = trunk
 		collider.scale = Vector3.ONE * tree.scale
-		collider.position = tree.position + Vector3.UP * model.trunk.height * tree.scale * .5
+		collider.position = tree.position + Vector3.UP * trunk.height * tree.scale * .5
 		body.add_child(collider)
 
 
