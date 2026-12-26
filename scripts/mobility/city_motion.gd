@@ -446,10 +446,11 @@ func _advance(delta: float, msec: int, prepared: MotionStep = null) -> void:
 			and (not _contacts or _contacts._parallel):
 		if not _batches:
 			_batches = RouteBatches.new()
-		batched = _batches.run(_grid, actors, delta, msec, steps, _contacts != null and not steps.is_empty())
-	for i in actors.size():
-		if batched and _batches.done[i]:
-			continue
+		var scheduled := not steps.is_empty()
+		var due := _distance.due if scheduled else PackedInt32Array()
+		batched = _batches.run(_grid, actors, delta, msec, steps, _contacts != null and scheduled, due)
+	for slot in _batches.main_routes.size() if batched else actors.size():
+		var i := _batches.main_routes[slot] if batched else slot
 		var actor := actors[i]
 		var step := delta if steps.is_empty() else steps[i]
 		if step <= 0.0 and not steps.is_empty():

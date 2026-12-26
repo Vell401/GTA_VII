@@ -23,7 +23,9 @@ class Batch:
 			actor.advance(delta if steps.is_empty() else steps[actor.number], msec, grid.near)
 
 
-var done := PackedByteArray()
+## Original route order for all participants that need the main thread.
+## Valid only if run() returns true.
+var main_routes := PackedInt32Array()
 var _owners: Array[Actor] = []
 var _origins := PackedVector3Array()
 var _roots := PackedInt32Array()
@@ -69,7 +71,6 @@ func _rebuild(routes: Array[Actor]) -> void:
 	_roots.resize(routes.size())
 	_slots.resize(routes.size())
 	_local.resize(routes.size())
-	done.resize(routes.size())
 	var cells: Dictionary[Vector2i, int] = {}
 	for i in routes.size():
 		var actor := routes[i]
@@ -120,20 +121,25 @@ func _rebuild(routes: Array[Actor]) -> void:
 
 
 func run(grid: Grid, routes: Array[Actor], delta: float, msec: int,
-		steps := PackedFloat64Array(), overlap := false) -> bool:
+		steps := PackedFloat64Array(), overlap := false, due := PackedInt32Array()) -> bool:
 	if not _valid(routes):
 		_rebuild(routes)
 	for batch in _batches:
 		batch.routes.clear()
 		# Shared cell contents stay read-only. Each batch owns its near list.
 		batch.grid.cells = grid.cells
+	main_routes.clear()
 	_local.fill(0)
+	var scheduled := not due.is_empty()
+	var size := due.size() if scheduled else routes.size()
 	if overlap:
 		# Let the main thread resolve contacts while other components move.
 		# Reserve the whole component, even the routes before its first
 		# contact. An admission can mutate the shared grid, so keep the
 		# synchronous path whenever a slot is vacant.
-		for i in routes.size():
+		# Physical, finished and inactive routes are never deferred.
+		for slot in size:
+			var i := due[slot] if scheduled else slot
 			var actor := routes[i]
 			if not actor.active:
 				_local.fill(0)
@@ -144,20 +150,23 @@ func run(grid: Grid, routes: Array[Actor], delta: float, msec: int,
 	var count := 0
 	# Within each component only the leading uninterrupted sequence of
 	# ordinary steps can precede the live pass. Preserve original order.
-	for i in routes.size():
+	for slot in size:
+		var i := due[slot] if scheduled else slot
 		var actor := routes[i]
-		if actor.number != i:
-			# Hand-built previews can remove a route without re-numbering.
-			return false
-		if not steps.is_empty() and steps[i] <= 0.0:
-			done[i] = 1
-			continue
+		if not scheduled:
+			# The distance schedule already verified each slot and skipped
+			# zero steps. Hand-built previews may contain holes.
+			if actor.number != i:
+				return false
+			if not steps.is_empty() and steps[i] <= 0.0:
+				continue
 		var root := _roots[i]
 		if not overlap and (actor.physical or not actor.active or (
 				actor.finished and actor.mode != "walk" and actor.dwell <= 0.0)):
 			_local[root] = 1
-		done[i] = 1 - _local[root]
-		if done[i]:
+		if _local[root]:
+			main_routes.append(i)
+		else:
 			_batches[_slots[root]].routes.append(actor)
 			count += 1
 	if count < MIN_ROUTES / 2:

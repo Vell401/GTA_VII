@@ -608,12 +608,12 @@ func _catch_up_routes() -> void:
 		serial._step(DT, tick * 17)
 		live._step(DT, tick * 17)
 		if tick == 0:
-			_check(not serial._batches and live._batches and live._batches.done.count(1) > 140,
+			_check(not serial._batches and live._batches and live.actors.size() - live._batches.main_routes.size() > 140,
 					"An unprepared step can advance independent routes together")
-			_check(live.actors[3].physical and not live._batches.done[3],
+			_check(live.actors[3].physical and 3 in live._batches.main_routes,
 					"The observer's contact group stays on the main thread")
 		if tick in [6, 7]:
-			_check(not live._batches.done[37] and live.actors[37].active == (tick == 7),
+			_check(37 in live._batches.main_routes and live.actors[37].active == (tick == 7),
 					"Use the live camera when a vehicle leaves and re-enters")
 		var equal := true
 		for i in live.actors.size():
@@ -652,14 +652,27 @@ func _contact_batches() -> void:
 	# Car 0 would normally lead the group. It must stay available to
 	# the main thread while car 1 resolves a physical contact.
 	_check(groups.run(grid, routes, DT, 0, steps, true) and groups._task != -1
-			and not groups.done[0] and not groups.done[1], "Hold the entire contact group until the live pass")
+			and groups.main_routes == PackedInt32Array([0, 1]), "Hold the entire contact group until the live pass")
 	groups.finish()
 	_check(groups._task == -1 and routes[0].dwell == 1.0 and routes[2].dwell == 1.0 - DT,
 			"Only disjoint groups advance before joining")
+	# Car 0 is now deferred, although it shares car 1's contact group.
+	# Keep it in the grid, but advance neither its pose nor its timer.
+	routes[0].dwell = 0.0
+	var schedule := Motion.DistanceSteps.new()
+	var far := Vector3.LEFT * 1000.0
+	schedule.prepare(routes, far, 245.0, far, DT)
+	_check(0 not in schedule.due and groups.run(grid, routes, DT, 17, schedule.steps, true, schedule.due)
+			and groups._task != -1 and groups.main_routes == PackedInt32Array([1]),
+			"Skip a deferred neighbour without losing the physical contact")
+	groups.finish()
+	routes[0].dwell = 1.0
 	routes[-1].active = false
 	grid.cells.erase(Motion.MotionStep.Grid.cell(routes[-1].at))
-	_check(groups.run(grid, routes, DT, 17, steps, true) and groups._task == -1 and groups.done[0]
-			and not groups.done[-1], "Finish all readers before an admission can change the grid")
+	schedule.prepare(routes, far, 245.0, far, DT)
+	_check(groups.run(grid, routes, DT, 34, schedule.steps, true, schedule.due) and groups._task == -1
+			and groups.main_routes == PackedInt32Array([1, routes.size() - 1]),
+			"Finish all readers before an admission can change the grid")
 	groups.finish()
 
 
@@ -731,6 +744,11 @@ func _distance_schedule() -> void:
 				visits[i] += 1
 				due += 1
 				paid[i] += schedule.steps[i]
+		var expected := PackedInt32Array()
+		for i in routes.size():
+			if schedule.steps[i] > 0.0:
+				expected.append(i)
+		_check(schedule.due == expected, "List only positive steps in route order on tick %d" % tick)
 		balanced = balanced and due == 2
 		for i in range(10, routes.size()):
 			immediate = immediate and schedule.steps[i] == dt
@@ -756,7 +774,12 @@ func _distance_schedule() -> void:
 	_check(conserved, "A longer tick flushes exactly the outstanding intervals, excluding handovers")
 	routes[5].number = 0
 	schedule.prepare(routes, Vector3.ZERO, 245.0, observer, DT)
-	_check(schedule.steps.is_empty() and schedule._carry.is_empty(), "Fall back safely for reordered slots")
+	_check(schedule.steps.is_empty() and schedule._carry.is_empty() and schedule.due.is_empty(),
+			"Fall back safely for reordered slots")
+	routes[5].number = 5
+	schedule.prepare(routes, Vector3.RIGHT * 600.0, 480.0, observer, DT)
+	_check(schedule.due == PackedInt32Array(range(routes.size())) and schedule.steps.count(DT) == routes.size(),
+			"Rebuild a complete schedule after restoring the route numbers")
 
 
 func _distant_signals() -> void:

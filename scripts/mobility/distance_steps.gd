@@ -17,10 +17,14 @@ const WATCH_MS := int(1000.0 * DEFER_LIMIT)
 var _phase := 0
 var _carry := PackedFloat64Array()
 var steps := PackedFloat64Array()
+## The local solver and route workers only need the slots due this tick.
+## Deferred actors stay in the shared grid, with their current poses.
+var due := PackedInt32Array()
 
 
 func prepare(routes: Array[Actor], eye: Vector3, radius: float, observer: Vector3,
 		delta: float, msec: int = -1) -> void:
+	due.clear()
 	if _carry.size() != routes.size():
 		_carry.clear()
 		_carry.resize(routes.size())
@@ -40,6 +44,7 @@ func prepare(routes: Array[Actor], eye: Vector3, radius: float, observer: Vector
 		if actor.number != i:
 			# Hand-built previews sometimes remove individual slots.
 			steps.clear()
+			due.clear()
 			_carry.clear()
 			return
 		var step := delta
@@ -58,6 +63,7 @@ func prepare(routes: Array[Actor], eye: Vector3, radius: float, observer: Vector
 		# collision sweep or transfer time to a newly admitted actor.
 		_carry[i] = 0.0
 		steps[i] = step
+		due.append(i)
 
 
 func _at_signal(actor: Actor, msec: int) -> bool:
