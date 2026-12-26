@@ -306,6 +306,14 @@ func _attach(model: Node3D, prop: bool, placement_scale := 0.0) -> void:
 		return
 	if has_custom_overrides(original):
 		return
+	var scale_factor := placement_scale if placement_scale > 0.0 else model.basis.x.length()
+	attach_prepared(original, prop, scale_factor)
+
+
+## Streamed copies use a single mesh already checked on the catalog sample.
+## Reuse the same thresholds and shadow passes at each placement's scale.
+func attach_prepared(original: MeshInstance3D, prop: bool, scale_factor: float) -> void:
+	var source := original.mesh as ArrayMesh
 	if not _cache.has(source):
 		_cache[source] = _merge(source, prop)
 	var levels := _cache[source]
@@ -313,7 +321,6 @@ func _attach(model: Node3D, prop: bool, placement_scale := 0.0) -> void:
 		return
 	# Godot tests the centre of the AABB. Include the radius so the nearest
 	# face keeps full detail even on a deep or uniformly scaled building.
-	var scale_factor := placement_scale if placement_scale > 0.0 else model.basis.x.length()
 	var radius := source.get_aabb().size.length() * 0.5
 	var parent := original
 	var paint: ShaderMaterial = original.get_meta(&"_facade_paint", {}).get("batch")

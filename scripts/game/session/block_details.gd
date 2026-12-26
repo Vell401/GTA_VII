@@ -18,9 +18,9 @@ const LIT_DISTANCE := 264.0
 
 class Model:
 	var id: String
-	var coat: String
 	var prop: bool
 	var mesh: ArrayMesh
+	var facade: PackedScene
 	var mesh_pose: Transform3D
 	var body_pose: Transform3D
 	var body_name: StringName
@@ -81,6 +81,14 @@ class Model:
 		if prop:
 			lod.attach_prop(root)
 		else:
+			# Preserve the exact mesh node, including its painted surfaces.
+			# The anchor already owns all collision. Keep it out of the
+			# template before LOD links and dynamic lights are attached.
+			if body.get_parent() == part:
+				body.free()
+			facade = PackedScene.new()
+			if facade.pack(part) != OK:
+				return false
 			lod.attach(root)
 		var far := root.get_node_or_null(^"DistantProp" if prop else ^"DistantBuilding") as MeshInstance3D
 		if not far or not far.mesh is ArrayMesh:
@@ -140,12 +148,12 @@ class Tile:
 
 
 var _models: Dictionary[String, Model] = {}
-var _scenes: Dictionary[String, PackedScene] = {}
 var _bands: Dictionary[int, Dictionary] = {}
 var _active: Dictionary[Tile, bool] = {}
 var _load: Array[Tile] = []
 var _drop: Array[Tile] = []
 var _catalog: Catalog
+var _register_facade := Callable()
 var _finishes: Lod.Finishes
 var _lod: Lod
 var _eye := Vector3.INF
@@ -167,6 +175,11 @@ func _init(catalog: Catalog, finishes: Lod.Finishes, lod: Lod) -> void:
 	_catalog = catalog
 	_finishes = finishes
 	_lod = lod
+	# Only catalogs with an occupied-window pass register facade roots.
+	var source: GDScript = Catalog
+	var windows: GDScript = source.get_script_constant_map().get(&"WindowLighting")
+	if windows:
+		_register_facade = Callable(windows, &"register")
 
 
 func _read(id: String, coat: String, prop: bool, scenes: Dictionary[String, PackedScene]) -> Model:
@@ -176,17 +189,11 @@ func _read(id: String, coat: String, prop: bool, scenes: Dictionary[String, Pack
 	var model := Model.new()
 	model.id = id
 	model.prop = prop
-	model.coat = coat
 	# Picking and navigation may query bounds before a single near mesh exists.
 	_catalog.bounds(id, root)
 	var ok := (coat.is_empty() or _finishes.apply(root, id, coat)) and model.read(root, _lod)
 	root.free()
-	if not ok:
-		return null
-	if not prop:
-		var path: String = _catalog.entry(id).path
-		_scenes[path] = scenes[path]
-	return model
+	return model if ok else null
 
 
 ## Use the same cutoff for the permanent proxy and the loaded hierarchy.
@@ -272,33 +279,27 @@ func place(row: Dictionary, pose: Transform3D, scenes: Dictionary[String, Packed
 
 func _mount(anchor: Anchor) -> void:
 	var model := anchor.model
-	var visual: Node3D
+	var factor := anchor.basis.x.length()
+	var visual := Node3D.new()
+	var part: MeshInstance3D
 	if model.prop:
-		visual = Node3D.new()
-		var part := MeshInstance3D.new()
+		part = MeshInstance3D.new()
 		part.transform = model.mesh_pose
 		part.mesh = model.mesh
 		part.layers = model.layers
 		part.cast_shadow = model.shadow
 		part.gi_mode = model.gi
-		var limit := _prop_range(model, anchor.basis.x.length())
+		var limit := _prop_range(model, factor)
 		part.visibility_range_end = limit.x
 		part.visibility_range_end_margin = limit.y
-		visual.add_child(part)
 	else:
-		# The catalog registers the original shop glass and evening windows.
-		visual = _catalog.instantiate_object(model.id, false, _scenes)
-		for body in visual.find_children("*", "StaticBody3D", true, false):
-			body.free()
-		if not model.coat.is_empty():
-			_finishes.apply(visual, model.id, model.coat)
+		part = model.facade.instantiate() as MeshInstance3D
+		if _register_facade.is_valid():
+			_register_facade.call(visual)
 	visual.name = "CloseDetail"
-	visual.transform = Transform3D.IDENTITY
+	visual.add_child(part)
+	_lod.attach_prepared(part, model.prop, factor)
 	anchor.add_child(visual)
-	if model.prop:
-		_lod.attach_prop(visual, anchor.basis.x.length())
-	else:
-		_lod.attach(visual, anchor.basis.x.length())
 	if anchor.far:
 		anchor.far.hide()
 	anchor.close = visual

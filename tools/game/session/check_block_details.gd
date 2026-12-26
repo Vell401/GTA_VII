@@ -149,10 +149,80 @@ func _overloaded_queue() -> void:
 	layer.free()
 
 
+func _facade_state(building: Node3D) -> Array:
+	var result := []
+	for part: MeshInstance3D in building.find_children("*", "MeshInstance3D", true, false):
+		var materials := []
+		for i in part.mesh.get_surface_count():
+			materials.append(part.get_surface_override_material(i))
+		result.append([part.mesh, part.transform, part.layers, part.cast_shadow, part.gi_mode,
+				part.visibility_parent, part.visibility_range_begin, part.visibility_range_begin_margin,
+				part.visibility_range_end, part.visibility_range_end_margin, part.is_visible_in_tree(),
+				materials, part.get_meta(&"_facade_paint", {}), part.get_meta(&"_window_finishes", {})])
+	return result
+
+
+func _facade_template() -> void:
+	var source: GDScript = District.Catalog
+	var window_script: GDScript = source.get_script_constant_map().get(&"WindowLighting")
+	var doc := Doc.new()
+	var lod := Lod.new(true)
+	var layer := Details.new(doc.catalog, doc._facades, lod)
+	root.add_child(layer)
+	var scenes: Dictionary[String, PackedScene] = {}
+	var pose := Transform3D(Basis(Vector3.UP, .27), Vector3(837, 0, 144)).scaled_local(Vector3.ONE * 1.18)
+	var shop := layer.place({"id": "paper_nautilus", "facade": "clay"}, pose, scenes)
+	layer.add_child(shop)
+	var template := shop.model.facade.get_state()
+	_check(template.get_node_count() == 1 and template.get_node_type(0) == &"MeshInstance3D",
+			"Only the painted visual is instantiated on approach")
+	# The original shop uses the catalog path, including its material overrides.
+	var original := doc.catalog.instantiate_object("paper_nautilus", false, scenes)
+	original.transform = pose
+	_check(doc._facades.apply(original, "paper_nautilus", "clay"), "Prepare the reference paint")
+	lod.attach(original)
+	root.add_child(original)
+	scenes.clear()
+	var windows: RefCounted
+	if window_script:
+		windows = window_script.new()
+		windows.set_storefronts(true)
+		windows._dress_shop(original)
+	for visit in 2:
+		layer.stream_at(pose.origin, true)
+		var fresh := shop.close
+		_check(fresh.find_children("*", "CollisionObject3D", true, false).is_empty()
+				and shop.find_children("*", "StaticBody3D", true, false).size() == 1,
+				"Never rebuild the street collision in CloseDetail")
+		# Headless has no global evening host. Drive the real glass, stock and
+		# occupied-window passes ourselves, including a return at dusk.
+		if windows:
+			_check(layer._register_facade.is_valid() and fresh.is_in_group(windows.GROUP) == original.is_in_group(windows.GROUP),
+					"Use the catalog lighting registration in the active renderer")
+			windows._dress_shop(fresh)
+			windows.set_sun_height(.18, .72)
+			windows.display(original, layer)
+			windows.display(fresh, layer)
+			_check(fresh.has_node(^"OccupiedWindows") and fresh.has_node(^"NearShadows")
+					and fresh.get_child(0).has_meta(&"_window_finishes") and not windows._stock.is_empty(),
+					"Keep storefront glass, merchandise, lighting and the near shadow pass")
+			_check(_facade_state(fresh) == _facade_state(original),
+					"Match the original layers, materials, transforms and shadow distances at dusk")
+			windows.set_sun_height(.9, 0.0)
+			windows.display(original, layer)
+			windows.display(fresh, layer)
+		_check(_facade_state(fresh) == _facade_state(original), "Restore the same shop in daylight")
+		layer.stream_at(Vector3.UP * 3000, true)
+		_check(not is_instance_valid(fresh) and shop.far.visible, "Release the near visual and its light pass")
+	original.free()
+	layer.free()
+
+
 func _run() -> void:
 	_prop_ranges()
 	_static_parts()
 	_overloaded_queue()
+	_facade_template()
 	var district := District.new()
 	root.add_child(district)
 	district.add_child(district.ground)
