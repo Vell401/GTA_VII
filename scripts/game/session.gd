@@ -17,7 +17,7 @@ const Overlay := preload("res://scripts/game/session/overlay.gd")
 const Soundscape := preload("res://scripts/audio/soundscape.gd")
 const AudioWarmup := preload("res://scripts/game/session/audio_warmup.gd")
 const StyleBook := preload("res://scripts/life/style_book.gd")
-const WALK := "WASD • шаг   Shift • бег   Пробел • прыжок   C • образ   K • гардероб"
+const WALK := "WASD • шаг    Shift • бег    Пробел • прыжок    C • образ    K • гардероб"
 const DRIVE := "W/S • газ / тормоз    A/D • руль    Пробел • ручник"
 
 var player: Player

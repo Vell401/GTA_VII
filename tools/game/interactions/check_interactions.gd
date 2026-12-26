@@ -124,6 +124,7 @@ func _run() -> void:
 		return
 	hub = game.interactions
 	hub.register(counter)
+	_controls()
 	await _replies()
 	await _signs()
 	await _visibility()
@@ -137,6 +138,31 @@ func _run() -> void:
 		await process_frame
 	print("GAME_INTERACTIONS_CHECK ", JSON.stringify({"checks": checks, "errors": failures}))
 	quit(0 if failures.is_empty() else 1)
+
+
+func _controls() -> void:
+	# Check the actual key labels in the HUD or in the pause settings.
+	var walking := PackedStringArray()
+	var bar := game.ui.get("_movement") as Control
+	if bar:
+		for label: Label in bar.find_children("*", "Label", true, false):
+			walking.append(label.text)
+	else:
+		var guide := game.ui.get("_controls") as Label
+		if guide:
+			walking = guide.text.replace("·", " ").replace("\n", " ").split(" ", false)
+	_check(walking.slice(0, 10) == PackedStringArray(["WASD", "шаг", "Shift", "бег", "Пробел", "прыжок",
+			"C", "образ", "K", "гардероб"]), "Show each walking key with the corresponding action")
+	var prompt := hub.prompt
+	var cab := {"id": "test.cab", "title": "Sunline Taxi", "hint": "Посигналить", "screen_pin": true,
+			"driving": true, "driver_help": "Удерживайте E · Меню Sunline"}
+	prompt.track(game.player.camera, cab, 0, false, .016)
+	_check(prompt._hint.text == "Посигналить" and prompt._more.visible and prompt._more.text == cab.driver_help,
+			"One prompt explains the horn and held E even with optional hints off")
+	cab.erase("driver_help")
+	prompt.track(game.player.camera, cab, 0, false, .016)
+	_check(prompt._more.text == "Удерживайте E для выбора", "Clear the taxi hint in an ordinary car")
+	prompt.clear()
 
 
 func _replies() -> void:

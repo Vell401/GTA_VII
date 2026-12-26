@@ -113,16 +113,18 @@ func track(camera: Camera3D, target: Dictionary, progress: float, help: bool, de
 		return
 	var hint: String = target.hint
 	var more := "%s    ·    Удерживайте E для выбора" % target.title
-	if target.get("driving", false):
+	var driving: bool = target.get("driving", false)
+	if driving:
 		help = true
-		more = "Удерживайте E для выбора"
+		more = target.get("driver_help", "Удерживайте E для выбора")
 	if hint != _hint.text or _more.text != more or _more.visible != help:
 		_hint.text = hint
 		_more.text = more
 		_more.visible = help
 		marker.reset_size()
 	marker.show()
-	_place(marker, at, 48)
+	# Leave a gap above the separate F exit prompt on the 720p canvas.
+	_place(marker, at, 56 if driving else 48)
 	# A reply to a previous target can still be visible as the player
 	# approaches a lower sign, a bench or a new vehicle.
 	if reply.visible and marker.get_rect().grow(8).intersects(reply.get_rect()):
