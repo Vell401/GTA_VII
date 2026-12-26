@@ -5,15 +5,23 @@ extends RefCounted
 const BREAKFAST := "breakfast"
 const PRESS := "press"
 const FLOWERS := "bayglass_delivery"
-const TITLES := {BREAKFAST: "Завтрак для смены", PRESS: "Свежий номер", FLOWERS: "Бережная доставка"}
+const TAXI := "sunline_ride"
+const TITLES := {BREAKFAST: "Завтрак для смены", PRESS: "Свежий номер",
+		FLOWERS: "Бережная доставка", TAXI: "Смена в Sunline"}
 const OPEN := "shift_start"
 const VISIT := "shift_visit"
 const CANCEL := "shift_cancel"
+const BOARD := "taxi_board"
 const LOAD := "cargo_load"
 const IMPACT := "cargo_impact"
 const RETURN := "cargo_return"
 const UNLOAD := "cargo_unload"
 const CARGO := [LOAD, IMPACT, RETURN, UNLOAD]
+const PROGRESS := [OPEN, VISIT, CANCEL, BOARD] + CARGO
+const Goods := preload("res://scripts/game/campaign/goods.gd")
+const TAXI_MODEL := "sunline_taxi"
+const TAXI_RADIUS := 6.0
+const TAXI_MIN_DISTANCE := 65.0
 const TIP := 5
 const LOAD_RADIUS := 22.0
 const UNLOAD_RADIUS := 14.0
@@ -66,27 +74,33 @@ static func _beside(a: Dictionary, b: Dictionary, radius: float) -> bool:
 	return absf(a.level - b.level) <= 1.5 and a.at.distance_to(b.at) <= radius
 
 
-## The four stops are the florist, the two kerbside bays and the recipient.
+## Two real businesses and the two kerbside bays between them.
 ## Reconstruct the agreed price from fixed locations, never the odometer.
-static func _freight_quote(stops: Array) -> int:
+static func _driving_quote(work: String, stops: Array) -> int:
 	if stops.size() != 4:
 		return 0
 	var source := _decode(stops[0])
 	var pickup := _decode(stops[1])
 	var parking := _decode(stops[2])
 	var destination := _decode(stops[3])
-	if source.get("model") not in FLORISTS or destination.get("model") not in RECIPIENTS \
-			or pickup.get("model") != "bay" or parking.get("model") != "bay":
+	if work == TAXI:
+		if source.get("model") not in Goods.STOCK or destination.get("model") not in Goods.STOCK:
+			return 0
+	elif source.get("model") not in FLORISTS or destination.get("model") not in RECIPIENTS:
+		return 0
+	if pickup.get("model") != "bay" or parking.get("model") != "bay":
 		return 0
 	if not _beside(source, pickup, 32) or not _beside(parking, destination, 32):
 		return 0
 	var gap: float = pickup.at.distance_to(parking.at)
+	if work == TAXI:
+		return clampi(8 + roundi(gap * .075), 14, 30) if gap >= TAXI_MIN_DISTANCE else 0
 	return clampi(18 + roundi(gap * .07), 24, 40) if gap >= 65 else 0
 
 
 static func quote(work: String, stops: Array) -> int:
-	if work == FLOWERS:
-		return _freight_quote(stops)
+	if work in [FLOWERS, TAXI]:
+		return _driving_quote(work, stops)
 	if stops.size() != 3:
 		return 0
 	var a := _decode(stops[0])
@@ -137,14 +151,56 @@ static func cargo(kind: String, id: String, order: Dictionary, vehicle: String, 
 			"at": at, "metres": metres, "amount": 0}
 
 
-static func _cargo(order: Dictionary, event: Dictionary) -> bool:
-	if order.get("work") != FLOWERS or event.get("order") != order.id or event.get("load") != order.load:
-		return false
+static func _valid_distance(event: Dictionary) -> bool:
 	var metres: Variant = event.get("metres")
 	if not (metres is int or metres is float) or not is_finite(metres) or metres < 0 \
 			or metres > 1_000_000 or floorf(metres) != metres:
 		return false
 	event.metres = int(metres)
+	return true
+
+
+## A restarted session has no live passenger or odometer. Reboarding at
+## the pickup replaces the previous ride while retaining the quoted fare.
+static func board_taxi(id: String, order: Dictionary, vehicle: String, at: String) -> Dictionary:
+	return {"kind": BOARD, "id": id, "order": order.id, "ride": order.ride,
+			"vehicle": vehicle, "at": at, "amount": 0}
+
+
+static func _board_taxi(order: Dictionary, event: Dictionary) -> bool:
+	if order.get("work") != TAXI or event.get("order") != order.id or event.get("ride") != order.ride \
+			or event.get("vehicle") != TAXI_MODEL or event.id.is_empty() or event.id == order.ride:
+		return false
+	var origin := _decode(event.get("at"))
+	if origin.get("model") != "car" or not _beside(origin, _decode(order.stops[1]), TAXI_RADIUS):
+		return false
+	order.ride = event.id
+	order.vehicle = event.vehicle
+	order.origin = event.at
+	order.step = 2
+	return true
+
+
+## Drop-off and payment are a single receipt, even across a restart.
+static func taxi_payment(order: Dictionary, vehicle: String, at: String, metres: int) -> Dictionary:
+	var result := payment(order)
+	result.merge({"ride": order.ride, "vehicle": vehicle, "at": at, "metres": metres})
+	return result
+
+
+static func _arrived(order: Dictionary, event: Dictionary) -> bool:
+	if event.get("ride") != order.ride or event.get("vehicle") != order.vehicle \
+			or event.has("tip") or not _valid_distance(event):
+		return false
+	var end := _decode(event.get("at"))
+	return end.get("model") == "car" and _beside(end, _decode(order.stops[2]), TAXI_RADIUS) \
+			and event.metres >= required_metres(order.origin, event.at)
+
+
+static func _cargo(order: Dictionary, event: Dictionary) -> bool:
+	if order.get("work") != FLOWERS or event.get("order") != order.id or event.get("load") != order.load \
+			or not _valid_distance(event):
+		return false
 	if event.kind == LOAD:
 		var start := _decode(event.get("at"))
 		if order.step != 1 or start.get("model") != "car" or not _beside(start, _decode(order.stops[1]), LOAD_RADIUS):
@@ -170,7 +226,7 @@ static func _cargo(order: Dictionary, event: Dictionary) -> bool:
 			var end := _decode(event.get("at"))
 			if end.get("model") != "car" or not _beside(end, _decode(order.stops[2]), UNLOAD_RADIUS):
 				return false
-			if metres < required_metres(order.origin, event.at):
+			if event.metres < required_metres(order.origin, event.at):
 				return false
 			order.step = 3
 		_:
@@ -197,10 +253,14 @@ static func apply(state: Dictionary, event: Dictionary) -> bool:
 					"stops": event.stops, "step": 1, "reward": reward}
 			if event.work == FLOWERS:
 				state.active.merge({"load": "", "vehicle": "", "origin": "", "tip": TIP})
+			elif event.work == TAXI:
+				state.active.merge({"ride": "", "vehicle": "", "origin": ""})
+		BOARD:
+			return _board_taxi(order, event)
 		LOAD, IMPACT, RETURN, UNLOAD:
 			return _cargo(order, event)
 		VISIT:
-			if order.is_empty() or order.work == FLOWERS or order.step != 1 or event.id != "visit_" + order.id \
+			if order.is_empty() or order.work in [FLOWERS, TAXI] or order.step != 1 or event.id != "visit_" + order.id \
 					or not event.get("at") is String or event.at != order.stops[1]:
 				return false
 			order.step = 2
@@ -216,6 +276,8 @@ static func apply(state: Dictionary, event: Dictionary) -> bool:
 					return false
 				event.tip = int(event.tip)
 			elif order.step != 2 or event.amount != order.reward:
+				return false
+			elif order.work == TAXI and not _arrived(order, event):
 				return false
 			state.completed[order.work] = state.completed.get(order.work, 0) + 1
 			state.last[order.work] = order.stops

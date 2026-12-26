@@ -295,6 +295,7 @@ func _wallet() -> void:
 			Store.Shifts.OPEN: label.text = "Принят заказ"
 			Store.Shifts.VISIT: label.text = "Заказ готов к сдаче"
 			Store.Shifts.CANCEL: label.text = "Отмена заказа"
+			Store.Shifts.BOARD: label.text = "Пассажир в такси"
 			Store.Shifts.LOAD: label.text = "Коробка в машине"
 			Store.Shifts.IMPACT: label.text = "Сильный удар по кузову"
 			Store.Shifts.RETURN: label.text = "Повторная выдача цветов"

@@ -18,6 +18,7 @@ var _member: String
 var _path: String
 var _stamp: String
 var _book := {}
+var _restored_ride := ""
 
 
 static func _id(value: Variant) -> bool:
@@ -73,6 +74,8 @@ func open(campaign_id := "marea", member_id := "solo", directory := "user://camp
 			return _error(ERR_FILE_CORRUPT, last_error if not last_error.is_empty() else
 					"Не удалось прочитать кампанию и резервную копию. Файлы сохранены.")
 	ready = true
+	# The saved order survives, but its passenger and vehicle do not.
+	_restored_ride = shift_state().active.get("ride", "")
 	return OK
 
 
@@ -221,6 +224,25 @@ func move_cargo(transaction_id: String, kind: String, order: Dictionary, vehicle
 	return _shift(Shifts.cargo(kind, transaction_id, order, vehicle, at, metres))
 
 
+static func _taxi_order(order: Dictionary) -> bool:
+	return order.get("work") == Shifts.TAXI and _id(order.get("id")) \
+			and order.get("ride") is String and order.get("reward") is int
+
+
+func board_taxi(transaction_id: String, order: Dictionary, vehicle: String, at: String) -> Error:
+	if not _taxi_order(order):
+		return _error(ERR_INVALID_PARAMETER, "Проверьте заказ Sunline.")
+	return _shift(Shifts.board_taxi(transaction_id, order, vehicle, at))
+
+
+func pay_taxi(order: Dictionary, vehicle: String, at: String, metres: Variant) -> Error:
+	if not _taxi_order(order) or not metres is int:
+		return _error(ERR_INVALID_PARAMETER, "Проверьте заказ и пройденный путь Sunline.")
+	if not _restored_ride.is_empty() and order.ride == _restored_ride:
+		return _error(ERR_INVALID_DATA, "Заберите пассажира на месте посадки ещё раз.")
+	return _shift(Shifts.taxi_payment(order, vehicle, at, metres))
+
+
 func pay_shift(transaction_id: String, work_id: String, reward: Variant, tip := 0) -> Error:
 	if not _id(transaction_id) or not _id(work_id) or not reward is int:
 		return _error(ERR_INVALID_PARAMETER, "Проверьте подработку, номер смены и оплату.")
@@ -255,7 +277,7 @@ func give_bouquet(transaction_id: String, recipient: String) -> Error:
 
 
 static func _valid_amount(kind: String, value: Variant) -> bool:
-	if kind in [Shifts.OPEN, Shifts.VISIT, Shifts.CANCEL] or kind in Shifts.CARGO:
+	if kind in Shifts.PROGRESS:
 		return (value is int or value is float) and value == 0
 	var minimum := 0 if kind in ["purchase", "outfit", "gift"] else 1
 	return (value is int or value is float) and is_finite(value) and value >= minimum \
@@ -291,7 +313,7 @@ static func _replay(events: Array, point: Dictionary) -> Dictionary:
 				if not contact.is_empty():
 					book.contacts[contact] = true
 				wallet += item.amount
-			Shifts.OPEN, Shifts.VISIT, Shifts.CANCEL, Shifts.LOAD, Shifts.IMPACT, Shifts.RETURN, Shifts.UNLOAD, "shift":
+			_ when item.kind == "shift" or item.kind in Shifts.PROGRESS:
 				if not _replay_shift(book, item):
 					return {}
 				wallet += item.amount
@@ -363,7 +385,7 @@ func _commit(point: Dictionary, event := {}) -> Error:
 		return OK
 	var pending := _replay(events, point.duplicate(true))
 	if pending.is_empty():
-		if event.get("kind") in [Shifts.OPEN, Shifts.VISIT, Shifts.CANCEL] or event.get("kind") in Shifts.CARGO:
+		if event.get("kind") in Shifts.PROGRESS or event.get("work") == Shifts.TAXI:
 			return _error(ERR_INVALID_DATA, "Заказ уже изменился. Проверьте задание в рюкзаке.")
 		if event.get("kind") in ["purchase", "gift", "outfit"]:
 			return _error(ERR_INVALID_DATA, "Проверьте наличные и вещи в рюкзаке.")
