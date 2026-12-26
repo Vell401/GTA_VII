@@ -20,6 +20,15 @@ const Marea := preload("res://scripts/game/session/marea.gd")
 class PlayPlan extends Document:
 	var preview: Document
 
+	func _refresh_plantings() -> void:
+		# Only the initial bind has an exact, suspended editor snapshot.
+		# A plan loaded directly from disk still resolves all its own strokes.
+		if preview and preview._planting_node and not _planting_node:
+			_planting_node = preview._planting_node.play_copy()
+			_content.add_child(_planting_node)
+		else:
+			super()
+
 	func _instantiate(kind: String, index: int, record: Dictionary, paths: Array[Dictionary] = [],
 			scenes: Dictionary[String, PackedScene] = {}) -> Node3D:
 		var instance := super(kind, index, record, paths, scenes)

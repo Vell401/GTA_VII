@@ -3,6 +3,7 @@ extends Node3D
 ## The plan stores brush strokes in map coordinates. Replaying a stroke uses
 ## the same catalogue meshes, road profiles and height field in all three modes.
 const Street := preload("res://scripts/streetscape/streetscape_builder.gd")
+const HorizonCanopy := preload("res://scripts/streetscape/trees/horizon_canopy.gd")
 const Terrain := preload("res://scripts/terrain/terrain.gd")
 const Catalog := preload("res://tools/city_editor/catalog.gd")
 const Paving := preload("res://scripts/world/paving_patch.gd")
@@ -429,6 +430,25 @@ func preview_site(doc: Variant) -> Site:
 	return Site.new(doc, null, _neighbors)
 
 
+## Play starts from the same brushes and obstacles as the suspended editor.
+## Clone the nodes for the second physics space, sharing only finished mesh
+## buffers, shape resources and read-only placement rows. The new camera has
+## its own horizon range and no reference to the editor's brush probes.
+func play_copy():
+	var copy := new()
+	copy._large_plan = _large_plan
+	copy.count = count
+	for key: Vector2i in _tiles:
+		var source: Node3D = _tiles[key].node
+		var tile := source.duplicate(0) as Node3D
+		var horizon := tile.get_node_or_null(^"HorizonCanopy") as GeometryInstance3D
+		if horizon:
+			horizon.visibility_range_end = HorizonCanopy.watch(copy).far
+		copy.add_child(tile)
+		copy._tiles[key] = {"node": tile, "rows": _tiles[key].rows}
+	return copy
+
+
 func refresh(doc: Variant, exporting := false) -> void:
 	_probes = PlacementProbes.new() if not exporting and is_instance_valid(doc.preview_ground) else null
 	var site := Site.new(doc, _probes)
@@ -455,6 +475,8 @@ func refresh(doc: Variant, exporting := false) -> void:
 		var tile := Node3D.new()
 		tile.name = "Grove_%d_%d" % [key.x, key.y]
 		Street.build_game(tile, rows, _templates, large)
+		if large:
+			HorizonCanopy.add_to(tile, rows, _templates, self)
 		_trunks(tile, rows)
 		add_child(tile)
 		_tiles[key] = {"node": tile, "rows": rows}
