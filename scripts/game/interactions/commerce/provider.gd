@@ -8,6 +8,7 @@ const Terminal := preload("res://scripts/game/interactions/commerce/terminal.gd"
 const Banking := preload("res://scripts/game/interactions/commerce/banking.gd")
 const Equipment := preload("res://scripts/game/interactions/commerce/equipment.gd")
 const Board := preload("res://scripts/game/interactions/commerce/work/board.gd")
+const Talk := preload("res://scripts/game/interactions/neighbours/shop_talk.gd")
 const Store := preload("res://scripts/game/campaign/store.gd")
 const Goods := Store.Goods
 
@@ -15,6 +16,7 @@ var _store: Store
 var _bank: Banking
 var _equipment: Equipment
 var _work: Board
+var _talk: Talk
 var _hub: WeakRef
 var _player: CharacterBody3D
 var _demo := Goods.empty_bag()
@@ -35,6 +37,7 @@ func setup(session, hub) -> void:
 		hub.add_target(self, atm)
 	_equipment.restore(_bag())
 	_work = Board.new(session, hub.targets("Магазин"), _store)
+	_talk = Talk.new(session, hub)
 
 
 func work_places() -> Array[Dictionary]:
@@ -116,6 +119,8 @@ func subtitle(target: Dictionary) -> String:
 			line += "\n" + note
 		elif _bag().owned.is_empty():
 			line += "\nЗдесь появятся вещи из магазинов."
+	elif target.kind == "Магазин":
+		line += _talk.remark(target)
 	return line
 
 
@@ -150,6 +155,9 @@ func actions(target: Dictionary) -> Array:
 			rows.append(shift)
 		else:
 			rows.push_front(shift)
+	var tip := _talk.tip(target)
+	if not tip.is_empty():
+		rows.append(tip)
 	return rows
 
 
@@ -198,7 +206,12 @@ func perform(target: Dictionary, action: Dictionary, amount: int) -> Dictionary:
 			return {"message": "Вы сменили комплект. Нажмите C, чтобы примерить следующий."}
 	if action.id == "look" and target.model == "poppy_surf":
 		return _equipment.look()
-	return _purchase(target.model, action)
+	if action.id == "neighbour.tip" and target.kind == "Магазин":
+		return _talk.send(target, action)
+	var sale := _purchase(target.model, action)
+	if sale.ok and action.id == "bouquet":
+		_talk.sold(target)
+	return sale
 
 
 func _purchase(shop: String, action: Dictionary) -> Dictionary:
