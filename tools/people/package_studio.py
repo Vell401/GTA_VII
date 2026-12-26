@@ -20,6 +20,9 @@ def manifest():
     yield SCENE
     yield "project.godot"
     yield "default_bus_layout.tres"
+    # Native resources for the avatar's sip animation. No vehicle scene or importer.
+    yield "assets/people/boardwalk_takeaway.res"
+    yield "assets/people/lirio_mug.res"
     yield "tools/people/portable.py"
     yield "tools/people/portable_face.py"
     for module in (
@@ -40,6 +43,7 @@ def manifest():
     for path in (
         *(f"scripts/life/{name}" for name in scripts),
         "scripts/game/player/avatar.gd", "scripts/game/player/footsteps.gd",
+        "scripts/game/player/hand_pose.gd", "scripts/game/player/reply.gd", "scripts/game/player/sip.gd",
         "scripts/game/jobs/contacts.gd", PAVING,
         "scripts/audio/sounds.gd", "scripts/audio/profiles.gd",
         "tools/game/player/capture_wardrobe.gd", "tools/game/performance/boardwalk.gd",
