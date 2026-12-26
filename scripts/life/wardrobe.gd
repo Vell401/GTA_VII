@@ -43,7 +43,11 @@ var _tabs: Array[Button] = []
 var _slots: Array[Button] = []
 var _zoom: Button
 var _walk: Button
+var _face: Button
 var _sun: Button
+var _photo_button: Button
+var _file: FileDialog
+var _photo: Image
 var _previous_zoom := 0.
 var _rng := RandomNumberGenerator.new()
 
@@ -76,7 +80,7 @@ func _layout() -> void:
 	studio.position = Vector2(x-133.,0.)
 	studio.size = Vector2(viewport.x-x+266.,viewport.y)
 	studio.sync_resolution()
-	_top.position = Vector2(viewport.x-421.,25.)
+	_top.position = Vector2(viewport.x-533.,25.)
 	_toolbar.position = Vector2(mid-_toolbar.size.x*.5,viewport.y-63.).round()
 	_gallery.position = ((viewport-_gallery.size)*.5).round()
 	_back.set_shader_parameter("aspect",size.aspect())
@@ -133,7 +137,7 @@ func _build() -> void:
 	_pill(shuffle,false)
 	var cancel := _btn(_column,"Назад" if in_game else "Отмена",315,647,85,45,_cancel,17)
 	cancel.tooltip_text = "Esc"
-	UI.place(_canvas,_top,0,0,397,39)
+	UI.place(_canvas,_top,0,0,509,39)
 	_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var copy := _btn(_top,"Копировать",1,0,119,37,_copy,16)
 	copy.tooltip_text = "Скопировать код образа"
@@ -143,14 +147,18 @@ func _build() -> void:
 	_pill(paste,false)
 	_sun = _btn(_top,"Свет  ·  Закат",226,0,155,37,_lighting,16)
 	_pill(_sun,false)
-	UI.place(_canvas,_toolbar,0,0,507,40)
+	_photo_button = _btn(_top,"Снимок",387,0,106,37,_take_photo,16)
+	_photo_button.tooltip_text = "P  ·  PNG без фона и интерфейса"
+	_pill(_photo_button,false)
+	UI.place(_canvas,_toolbar,0,0,623,40)
 	var left := _btn(_toolbar,"↶",0,0,41,38,_rotate.bind(-1),23)
 	_zoom = _btn(_toolbar,"Портрет",47,0,126,38,_toggle_zoom,16)
 	_walk = _btn(_toolbar,"Шаг",179,0,94,38,_walking,16)
 	var greet := _btn(_toolbar,"Приветствие",279,0,139,38,studio.greet,16)
-	var right := _btn(_toolbar,"↷",424,0,41,38,_rotate.bind(1),23)
-	_toolbar.size.x = 465.
-	for item in [left,_zoom,_walk,greet,right]:
+	_face = _btn(_toolbar,FittingRoom.EXPRESSIONS[0],424,0,152,38,_expression,16)
+	_face.tooltip_text = "M  ·  Выражение лица для примерки и снимка"
+	var right := _btn(_toolbar,"↷",582,0,41,38,_rotate.bind(1),23)
+	for item in [left,_zoom,_walk,greet,_face,right]:
 		_pill(item,false)
 	left.tooltip_text = "Повернуть влево. Модель можно вращать мышью"
 	right.tooltip_text = "Повернуть вправо"
@@ -374,6 +382,57 @@ func _walking() -> void:
 		studio.set_close(false)
 
 
+func _expression() -> void:
+	studio.set_expression(studio.expression+1)
+	_face.text = FittingRoom.EXPRESSIONS[studio.expression]
+	_pill(_face,studio.expression!=0)
+	studio.set_close(true)
+
+
+func _take_photo() -> void:
+	if _photo_button.disabled:
+		return
+	_photo_button.disabled = true
+	var name_hint := Styles.code(draft)+("-portrait" if studio.close else "-body")+".png"
+	_photo = await studio.snapshot()
+	if not _photo or _photo.is_empty():
+		_note.text = "Не удалось получить изображение"
+		_photo = null
+		_photo_button.disabled = false
+		return
+	if not _file:
+		_setup_photo_dialog(OS.get_system_dir(OS.SYSTEM_DIR_PICTURES))
+	_file.current_file = name_hint
+	_file.popup_centered_ratio(.66)
+
+
+func _setup_photo_dialog(folder: String, native := true) -> void:
+	_file = FileDialog.new()
+	_file.title = "Сохранить снимок без фона"
+	_file.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+	_file.access = FileDialog.ACCESS_FILESYSTEM
+	_file.use_native_dialog = native
+	_file.add_filter("*.png","PNG")
+	_file.file_selected.connect(_save_photo)
+	_file.canceled.connect(_cancel_photo)
+	add_child(_file)
+	if DirAccess.dir_exists_absolute(folder):
+		_file.current_dir = folder
+
+
+func _save_photo(path: String) -> void:
+	if _photo:
+		var result := _photo.save_png(path)
+		_note.text = "Снимок сохранён  ·  PNG  %d × %d" % [_photo.get_width(),_photo.get_height()] \
+				if result == OK else "Сбой сохранения  ·  "+error_string(result)
+	_cancel_photo()
+
+
+func _cancel_photo() -> void:
+	_photo = null
+	_photo_button.disabled = false
+
+
 func _lighting() -> void:
 	_mode = (_mode+1)%3
 	_sun.text = "Свет  ·  "+LIGHTS[_mode]
@@ -389,6 +448,8 @@ func _process(_delta: float) -> void:
 
 func _input(event: InputEvent) -> void:
 	if not is_visible_in_tree() or not (event is InputEventKey):
+		return
+	if _file and _file.visible:
 		return
 	# Keep modal shortcuts away from the session's pause, map and journal.
 	get_viewport().set_input_as_handled()
@@ -409,6 +470,8 @@ func _input(event: InputEvent) -> void:
 		KEY_Q: _rotate(-1)
 		KEY_E: _rotate(1)
 		KEY_L: _lighting()
+		KEY_M: _expression()
+		KEY_P: _take_photo()
 		KEY_SPACE: studio.greet()
 		KEY_Z: _toggle_zoom()
 		KEY_R: _random()

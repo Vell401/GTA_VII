@@ -93,6 +93,12 @@ func _play() -> void:
 	_check(menu._mode == 1 and session.time_minutes == original_time,"Studio light is independent")
 	_key(KEY_TAB)
 	_check(menu._tab == 1 and not session.ui.transport_menu.visible,"Modal keyboard focus")
+	for i in Room.FittingRoom.EXPRESSIONS.size():
+		_key(KEY_M)
+		_check(menu.studio.expression==(i+1)%Room.FittingRoom.EXPRESSIONS.size() and
+				menu.studio.actor.expression==menu.studio.expression and menu.studio.close,
+				"Facial preview "+str(i))
+	_check(menu.draft==before and avatar.style()==before,"Expression preview is not persisted")
 	menu._open_gallery()
 	_key(KEY_TAB)
 	_check(menu._gallery.visible and menu._residents,"Second page of the catalog")

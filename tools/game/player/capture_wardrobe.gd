@@ -34,6 +34,16 @@ func _run() -> void:
 	menu.file_path = "user://boardwalk-capture-unused.json"
 	root.add_child(menu)
 	menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if "--cutouts" in OS.get_cmdline_user_args():
+		await _cutouts(menu)
+		menu.free()
+		quit(int(failed))
+		return
+	if "--expressions" in OS.get_cmdline_user_args():
+		await _expressions(menu)
+		menu.free()
+		quit(int(failed))
+		return
 	await _capture("studio",34)
 	menu._choose("look",Look.LEA)
 	menu._select_tab(0)
@@ -67,6 +77,120 @@ func _capture(id: String, warm: int) -> void:
 	var picture := root.get_texture().get_image()
 	if picture.save_jpg(directory+id+".jpg",.97) != OK:
 		failed = true
+
+
+func _center_head(preview: Preview) -> void:
+	# Centre the head, not the planted foot. Joint 2 uses texture
+	# columns 4 and 5 for its skinning rotation and translation.
+	var actor := preview.actor
+	var q := actor._batches._poses.get_pixel(4,0)
+	var p := actor._batches._poses.get_pixel(5,0)
+	var skull := Quaternion(q.r,q.g,q.b,q.a)*Vector3(0,1.576,-.039)+Vector3(p.r,p.g,p.b)
+	skull.x *= actor.person.width
+	preview.camera.position.x = actor.to_global(skull).x
+
+
+func _cutouts(menu: Room) -> void:
+	# Native portrait cards keep the game lighting and materials. The
+	# independent GLB inspection sheets still show the actual PBR export.
+	var preview := menu.studio
+	menu._select_tab(0)
+	preview.set_process(false)
+	preview._zoom = 1.
+	preview._frame()
+	var count := 0
+	for residents in [false,true]:
+		var folder := directory+"cards/"+("residents/" if residents else "base/")
+		DirAccess.make_dir_recursive_absolute(folder)
+		for i in (Styles.RESIDENTS.size() if residents else Styles.ORDER.size()):
+			var data := Styles.resident(i) if residents else Styles.fresh(i)
+			preview.display(data)
+			var actor := preview.actor
+			actor.rotation.y = [.34,-.23,-.38,.22,.11,-.27][i%6]
+			actor._time = .10
+			actor._gesture = actor.GREETING
+			actor.sample(.21,false)
+			if actor.person.blink > .01:
+				actor.sample(.37,false)
+			if actor.person.blink > .01:
+				actor.sample(.53,false)
+			_center_head(preview)
+			preview.camera.fov = 19.5
+			for j in 4:
+				await RenderingServer.frame_post_draw
+			var image := await preview.snapshot()
+			if not image or image.get_used_rect().position.y<4 or image.get_pixel(720,700).a<.9:
+				push_error("Portrait coverage "+folder+str(i))
+				failed = true
+				continue
+			image.resize(720,900,Image.INTERPOLATE_LANCZOS)
+			if image.save_png(folder+("%02d.png"%i)) != OK:
+				failed = true
+				continue
+			count += 1
+	print("WARDROBE_CUTOUTS ",count," 720x900 ",not failed)
+
+
+func _expressions(menu: Room) -> void:
+	const TILE := Vector2i(516,630)
+	var preview := menu.studio
+	var sheet := Image.create_empty(TILE.x*3,TILE.y*2,false,Image.FORMAT_RGBA8)
+	sheet.fill(Color("#586a70"))
+	menu._choose("look",Look.LEA)
+	menu._select_tab(0)
+	preview.yaw = .25
+	for i in Preview.EXPRESSIONS.size():
+		for warm in 44:
+			await RenderingServer.frame_post_draw
+		# Match head position and blink timing across the six examples.
+		preview.actor._time = .31
+		preview.actor.sample(0.,false)
+		_center_head(preview)
+		var image := await preview.snapshot()
+		if not image or image.get_size()!=Vector2i(1440,1800) or image.get_pixel(0,0).a>.001 \
+				or image.get_pixel(720,700).a<.99:
+			failed = true
+			push_error("Missing or opaque portrait")
+			return
+		if i==1:
+			# Test both signal paths without opening a native system picker.
+			root.gui_embed_subwindows = true
+			menu._setup_photo_dialog(ProjectSettings.globalize_path(directory),false)
+			await menu._take_photo()
+			if not menu._file.visible or not menu._file.current_file.ends_with("-portrait.png"):
+				failed = true
+			menu._file.hide()
+			menu._file.canceled.emit()
+			if menu._photo or menu._photo_button.disabled:
+				failed = true
+			await menu._take_photo()
+			menu._file.hide()
+			menu._file.file_selected.emit(ProjectSettings.globalize_path(directory+"photo-lea.png"))
+			if not FileAccess.file_exists(directory+"photo-lea.png") or menu._photo or menu._photo_button.disabled:
+				failed = true
+			await _capture("studio-smile",1)
+		var face := image.get_region(Rect2i(225,105,990,1210))
+		face.resize(TILE.x,TILE.y,Image.INTERPOLATE_LANCZOS)
+		sheet.blend_rect(face,Rect2i(Vector2i.ZERO,TILE),Vector2i(i%3,i/3)*TILE)
+		menu._expression()
+	sheet.convert(Image.FORMAT_RGB8)
+	if sheet.save_jpg(directory+"expressions.jpg",.97)!=OK:
+		failed = true
+	menu._choose("look",Look.MARINER)
+	menu._select_tab(2)
+	menu._walking()
+	for i in 44:
+		await RenderingServer.frame_post_draw
+	var figure := await preview.snapshot()
+	if not figure or figure.get_size()!=Vector2i(1200,1800):
+		failed = true
+		return
+	var bounds := figure.get_used_rect()
+	if bounds.size.y<1200 or bounds.position.y<1 or bounds.end.y>=figure.get_height():
+		failed = true
+	if figure.save_png(directory+"photo-mariner.png") != OK:
+		failed = true
+	print("WARDROBE_EXPRESSIONS ",Preview.EXPRESSIONS.size()," cutout ",bounds," ", not failed)
 
 
 func _lineup(residents: bool) -> void:

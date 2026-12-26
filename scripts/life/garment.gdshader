@@ -82,6 +82,7 @@ void fragment() {
 	float reflectivity = .36;
 	float skin = (surface == 0 || surface == 28 || surface == 29 || surface == 1) ? 1.0 : 0.;
 	float reflection = 0.;
+	float mouth_bounce = 0.;
 	if (surface == 8) {
 		vec3 trim = texelFetch(wardrobe,ivec2(10,int(identity+.5)),0).rgb;
 		float y = p.y;
@@ -296,7 +297,11 @@ void fragment() {
 		float enamel = .78+.21*smoothstep(.005,.11,.5-incisor);
 		float tongue = smoothstep(.57,.76,p.z)*(1.-smoothstep(.73,.97,p.z));
 		base = vec3(.037,.005,.006)+vec3(.119,.021,.027)*tongue*gap*opening;
-		base = mix(base,vec3(.51,.43,.365)*enamel,gap*teeth*opening);
+		base = mix(base,vec3(.57,.49,.415)*enamel,gap*teeth*opening);
+		// The recessed strip faces away from the sky. A little indirect
+		// light reaches the upper teeth, fading towards the lip corners.
+		if (OUTPUT_IS_SRGB) base = sqrt(base);
+		mouth_bounce = gap*opening*(OUTPUT_IS_SRGB ? .25+.24*teeth : .048+.122*teeth);
 		gloss = .48;
 	} else if (portrait && surface == 21 && design == 6 && p.y > 1.20 && p.y < 1.38) {
 		gloss = .26;
@@ -403,6 +408,7 @@ void fragment() {
 	EMISSION=base*city_twilight*(.011+skin*(.035+.067*sky_facing))*vec3(.87,.98,1.10);
 	EMISSION+=base*(1.0-city_twilight)*skin*vec3(.059,.046,.039);
 	EMISSION += vec3(1.5,1.38,1.23)*reflection;
+	EMISSION += base*mouth_bounce*(1.-.91*city_twilight);
 	if (surface == 6) {
 		// The pinpoint catchlights on the iris remain visible under an awning.
 		EMISSION+=base*mix(.36,.055,city_twilight);

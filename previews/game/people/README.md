@@ -37,6 +37,10 @@
 
 ## Движение и мимика
 
+В гардеробе нажимайте **M** или кнопку «Мимика». В верхнем ряду показаны живое выражение, улыбка и скепсис. В нижнем ряду — удивление, прищур и задумчивость. Переключение плавное, взгляд и моргание продолжают работать. **P** или «Снимок» открывает сохранение PNG без фона. Примеры — [портрет Леи](photo-lea.png) и [рыбак в полный рост](photo-mariner.png).
+
+![Шесть выражений Леи при одинаковом свете](expressions.jpg)
+
 ![Глаза, улыбка, веки и приветствия Леи и Нико](acting.jpg)
 
 Глаза первыми следят за игроком. Голова догоняет взгляд, затем доворачиваются плечи. При улыбке приподнимается щека, уголки губ двигаются с разной амплитудой. У Нико при повороте головы меняется отражение в очках. [Шейдер мимики](../../../scripts/life/expression.gdshaderinc) перемещает веки, брови, щёки, губы и подбородок до поворота головы. Для движений используются две компоненты данных экземпляра и два пикселя RGBAF в строке позы. У Леи кончики локонов догоняют движение головы.
@@ -104,6 +108,8 @@ foreach ($mode in 'street','portraits','neighbors','acting','reel') {
 }
 godot --path . --resolution 1600x900 --fixed-fps 60 --script res://tools/game/player/capture_wardrobe.gd
 godot --path . --resolution 1600x900 --fixed-fps 60 --script res://tools/game/player/capture_wardrobe.gd -- --matrix
+godot --path . --resolution 1600x900 --fixed-fps 60 --script res://tools/game/player/capture_wardrobe.gd -- --expressions
+godot --path . --resolution 1600x900 --fixed-fps 60 --script res://tools/game/player/capture_wardrobe.gd -- --cutouts
 ```
 
 [Сценарий съёмки](../../../tools/game/player/capture_cast.gd) сохраняет материалы в `.godot/cast/<рендерер>/`. Студийная группа 2000×900, город 1920×1080, прогрев 8 кадров на ракурс. Для портретной сетки 2400×1920 используются шесть камер 800×960 с прогревом 16 кадров на каждую. Чтобы снять оба листа для гардероба после правок геометрии, передайте `-- --lineup` в [capture_wardrobe.gd](../../../tools/game/player/capture_wardrobe.gd), перенесите `lineup.jpg` и `residents.jpg` в `assets/people/` и повторите импорт.
