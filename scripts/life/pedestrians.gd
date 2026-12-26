@@ -42,6 +42,11 @@ static var _arm_axis := (ELBOW - SHOULDER).normalized()
 static var _forearm_axis := (WRIST - ELBOW).normalized()
 
 
+class Pending:
+	var far: Array[Walker] = []
+	var rows := PackedInt32Array()
+
+
 class Walker extends Cast.Appearance:
 	var detailed := false
 	var available_lane: float
@@ -77,7 +82,8 @@ class Walker extends Cast.Appearance:
 	# Route walkers supply speed in metres per second. Free walks have
 	# already blended the pause into the gait value.
 	func submit(point: Vector3, along_route: Vector3, distance: float, pace: float, dist_sq: float,
-			nearby: Array[Walker], distant: Cast.Distant, incident: Reaction = null, on_route := true) -> void:
+			nearby: Array[Walker], distant: Cast.Distant, incident: Reaction = null, on_route := true,
+			later: Pending = null) -> void:
 		reaction = incident if incident and incident.active else null
 		if reaction and reaction.locked:
 			pace = 0.0
@@ -85,19 +91,23 @@ class Walker extends Cast.Appearance:
 		var motion := smoothstep(0.0, .85, pace) if on_route else pace
 		var limit := CLOSE_EXIT if detailed else CLOSE_ENTER
 		detailed = (dist_sq < limit * limit or reaction != null) and nearby.size() < Cast.POSE_CAPACITY
-		if detailed:
+		if detailed or later:
 			at = point
 			heading = along_route
 			stride_phase = cycle
 			gait = motion
-			effort = smoothstep(.72, 1.76, pace if on_route else speed)
 			eye_distance_sq = dist_sq
+		if detailed:
+			effort = smoothstep(.72, 1.76, pace if on_route else speed)
 			nearby.append(self)
 		else:
 			close_up = false
 			drive = -1.0
 			detour = 0.0
-			draw_distant(distant, transform_at(point, along_route), cycle, motion, dist_sq < 65.0 * 65.0)
+			if later:
+				later.far.append(self)
+			else:
+				draw_distant(distant, transform_at(point, along_route), cycle, motion, dist_sq < 65.0 * 65.0)
 
 	func transform_at(point: Vector3, along_route: Vector3) -> Transform3D:
 		if _facing != along_route or _last_width != width or _last_scale != scale:
@@ -116,6 +126,11 @@ var _people: Array[Walker] = []
 var _nearby: Array[Walker] = []
 var _portraits: Array[Walker] = []
 var _batches := Cast.new()
+var _buffer := Pending.new()
+var _pending: Pending
+var _pose_clock := 0.0
+var _last_draw := -2
+var _catch_up := -2
 var _time := 0.0
 var _frame := 0
 var _foot_ray := PhysicsRayQueryParameters3D.new()
@@ -236,6 +251,13 @@ func _physics_process(delta: float) -> void:
 
 
 func _exit_tree() -> void:
+	# A play session can detach this same crowd and reattach it later.
+	# Settle the last submitted pose, without leaving a callback on the old tree.
+	if get_tree().process_frame.is_connected(_publish):
+		get_tree().process_frame.disconnect(_publish)
+		_publish()
+	_last_draw = -2
+	_catch_up = -2
 	for person in _people:
 		if person.reaction:
 			person.reaction.release_native()
@@ -244,8 +266,7 @@ func _exit_tree() -> void:
 func _draw_people(step_time: float) -> void:
 	var eye := _viewer.global_position if is_instance_valid(_viewer) else explorer.global_position
 	var radius := clampf(218.0 + (eye.y - 18.0) * 1.75, 218.0, 395.0)
-	_batches.begin()
-	_nearby.clear()
+	_begin_frame(step_time)
 	_draw_routes(eye, radius, step_time)
 	finish_walkers(eye, step_time)
 
@@ -279,7 +300,7 @@ func _draw_routes(eye: Vector3, radius: float, _step_time: float) -> void:
 		if mirror:
 			along = -along
 		var dist_sq := p.distance_squared_to(eye)
-		person.submit(p, along, travel * person.speed, gait, dist_sq, _nearby, _batches.distant, null, false)
+		person.submit(p, along, travel * person.speed, gait, dist_sq, _nearby, _batches.distant, null, false, _pending)
 
 
 ## Integral of smoothstep over a window centred on zero.
@@ -292,13 +313,53 @@ static func _ramp(t: float, width: float) -> float:
 
 func begin_walkers(delta: float) -> void:
 	_time += delta
+	_begin_frame(delta)
+
+
+func _begin_frame(delta: float) -> void:
 	_batches.begin()
 	_nearby.clear()
+	_pose_clock = _time
+	if delta <= 0.0 or _people.size() < 128 or not Engine.is_in_physics_frame() \
+			or not is_inside_tree() or is_physics_interpolated_and_enabled():
+		_pending = null
+		return
+	# Ordinary frames incur no queue. Start on the second submission
+	# and retain for one frame so sustained catch-up needs only one fill.
+	var frame := Engine.get_process_frames()
+	if _last_draw == frame:
+		_catch_up = frame + 1
+	_last_draw = frame
+	if frame <= _catch_up:
+		_pending = _buffer
+		_pending.far.clear()
+		_pending.rows.clear()
+		if not get_tree().process_frame.is_connected(_publish):
+			get_tree().process_frame.connect(_publish, CONNECT_ONE_SHOT)
+	else:
+		_pending = null
+
+
+func _publish() -> void:
+	if not _pending:
+		return
+	var count := _batches.near_count
+	for row in _pending.rows:
+		_batches.near_count = row
+		var person := _nearby[row]
+		_pose_walker(person, Transform3D.IDENTITY, person.stride_phase, person.gait, null, false)
+	_batches.near_count = count
+	var distant := _batches.distant
+	for person in _pending.far:
+		person.draw_distant(distant, person.transform_at(person.at, person.heading),
+				person.stride_phase, person.gait, person.eye_distance_sq < 65.0 * 65.0)
+	_batches.finish()
+	_pending = null
 
 
 func draw_walker(index: int, at: Vector3, heading: Vector3, metres: float, speed: float,
 		dist_sq: float, reaction: Reaction = null) -> void:
-	_people[index].submit(at, heading, metres, speed, dist_sq, _nearby, _batches.distant, reaction)
+	_people[index].submit(at, heading, metres, speed, dist_sq, _nearby, _batches.distant, reaction, true, _pending)
 
 
 ## Rank only candidates inside the short range. Keep the existing pose
@@ -450,14 +511,21 @@ func finish_walkers(eye: Vector3, step_time: float) -> void:
 		person.last_contact = contact
 		if person.close_up:
 			person.express(_time, person.gait, 1.0 if person.reaction else 0.0)
-		_pose_walker(person, pose, person.stride_phase, person.gait, space,
-				not person.reaction and person.eye_distance_sq < SOLE_EXIT * SOLE_EXIT)
+		# Keep all ray tests, wrist followers, gestures and falls in physics.
+		# Plain mid-distance gaits have no such state between draws.
+		if _pending and person.eye_distance_sq > 18.0 * 18.0 and not person.reaction \
+				and not person.attention and not person.close_up and person != _glancing:
+			_pending.rows.append(_batches.near_count)
+		else:
+			_pose_walker(person, pose, person.stride_phase, person.gait, space,
+					not person.reaction and person.eye_distance_sq < SOLE_EXIT * SOLE_EXIT)
 		if person.reaction:
 			person.reaction.pose(_batches, global_transform * pose, space, pose, person.eye_distance_sq)
 		elif person.attention:
 			person.attention.pose(_batches, person)
 		_batches.draw(person, pose, person.stride_phase, person.gait, true, true)
-	_batches.finish()
+	if not _pending:
+		_batches.finish()
 
 
 func near_count() -> int:
@@ -478,7 +546,7 @@ func _pose_walker(person: Walker, pose: Transform3D, phase: float, gait: float,
 	var crew := person.look == Cast.Look.CREW
 	var step_scale := gait * (WALK_STRIDES[person.look] / STRIDE)
 	var walking := person.arm_drive
-	var clock := _time * (1.0 + .086 * seed) + person.phase
+	var clock := _pose_clock * (1.0 + .086 * seed) + person.phase
 	var breath := sin(clock * 1.62)
 	var settle := sin(clock * .591 + person.phase)
 	settle *= 1.42 - .42 * settle * settle

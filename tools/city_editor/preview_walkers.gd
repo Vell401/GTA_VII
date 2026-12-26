@@ -177,7 +177,7 @@ class Promenade extends Crowd:
 			if actor.finished:
 				heading = heading.rotated(Vector3.UP, PI * (1.0 - smoothstep(0.0, .5, actor.dwell)))
 			_people[actor.number].submit(at, heading, actor.metres, actor.speed * pace,
-					at.distance_squared_to(eye), _nearby, distant, actor.reaction)
+					at.distance_squared_to(eye), _nearby, distant, actor.reaction, true, _pending)
 
 	func _make_room(person: Walker, at: Vector3, right: Vector3, player: Vector3,
 			space: PhysicsDirectSpaceState3D, step_time: float) -> Vector3:

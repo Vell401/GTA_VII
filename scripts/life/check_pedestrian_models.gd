@@ -100,6 +100,7 @@ func _run() -> void:
 	var crossing := _crossing_triangles(stage)
 	_check_wardrobe(stage)
 	await _check_glance(stage)
+	await _check_catchup(stage, player)
 	await _check_foot_support(stage)
 	for problem in problems:
 		push_error(problem)
@@ -339,6 +340,50 @@ func _check_stride() -> void:
 		_expect(((here-before)-(after-here)).length()/EPS < .02 and
 				absf((after.x-before.x)/(2.*EPS)-Crowd.STRIDE) < .01,
 				"Match stance velocity at heel strike and toe-off")
+
+
+func _check_catchup(stage: Node3D, player: CharacterBody3D) -> void:
+	var small := Crowd.new()
+	var large := Crowd.new()
+	for crowd: Crowd in [small, large]:
+		stage.add_child(crowd)
+		crowd.setup_controlled(128 if crowd == large else 3, player)
+	await physics_frame
+	for i in 4:
+		for crowd: Crowd in [small, large]:
+			crowd.begin_walkers(1.0 / 30.0)
+			for j in 3:
+				var at := Vector3(i, 0, [4, 25, 82][j])
+				crowd.draw_walker(j, at, Vector3.FORWARD, .21 * i, 1.4, at.length_squared())
+			crowd.finish_walkers(Vector3.ZERO, 1.0 / 30.0)
+		_expect(_joint_rotation(small, 0, 6) == _joint_rotation(large, 0, 6),
+				"Close hand remains available during every physics tick")
+	if not large.is_physics_interpolated_and_enabled():
+		_expect(large._pending and large._pending.far.size() == 1 and large._pending.rows.size() == 1,
+				"Keep only the final distant draw and ordinary mid-distance pose")
+	large._time += 1.0 / 60.0  # Editor clock can advance before the next submission.
+	await process_frame
+	var far := large._batches.distant.body[large._people[2].look]
+	_expect(not large._pending and far.used == 1 and far.anchors.position == Vector3(3, 0, 82)
+			and _joint_rotation(small, 1, 7) == _joint_rotation(large, 1, 7)
+			and _joint_rotation(small, 1, 1) == _joint_rotation(large, 1, 1),
+			"Draw the latest positions and exact poses at the submitted time")
+	await physics_frame
+	for i in 2:
+		large.begin_walkers(.016)
+		large.draw_walker(2, Vector3(i, 0, 85), Vector3.FORWARD, .3, 1.0, 7300.)
+		large.finish_walkers(Vector3.ZERO, .016)
+	stage.remove_child(large)
+	_expect(not large._pending and not process_frame.is_connected(large._publish)
+			and far.anchors.position == Vector3(1, 0, 85), "No queued upload while detached")
+	stage.add_child(large)
+	large.begin_walkers(.016)
+	large.draw_walker(2, Vector3(5, 0, 85), Vector3.FORWARD, .3, 1.0, 7300.)
+	large.finish_walkers(Vector3.ZERO, .016)
+	await process_frame
+	_expect(far.anchors.position == Vector3(5, 0, 85), "Reattaching cannot replay the previous frame")
+	small.free()
+	large.free()
 
 
 func _check_glance(stage: Node3D) -> void:
