@@ -40,11 +40,20 @@ func _run() -> void:
 	for i in RoadLod.LARGE_PLAN:
 		layout.pieces.append({"id": "avenue_straight_32", "pose": Transform3D(Basis.IDENTITY, Vector3(i * 32, 0, 100))})
 	layout.rebuild_ports()
-	_check(doc._replace(layout, [], "Preview", "", false) == OK, "Replace with a large editable plan")
-	_check(is_instance_valid(app._geometry) and doc.node_for("road", 1).has_node("DistantRoad"),
-			"Install preview in the actual editor")
+	var loaded := doc._replace(layout, [], "Preview", "", false) == OK
+	_check(loaded, "Replace with a large editable plan")
+	var ready := loaded and is_instance_valid(app._geometry) and is_instance_valid(doc.node_for("road", 1)) \
+			and doc.node_for("road", 1).has_node("DistantRoad")
+	_check(ready, "Install preview in the actual editor")
+	if not ready:
+		await _finish(app)
+		return
 	var book := doc.add_object("paper_nautilus", Vector3(-30, 0, -40))
 	var model := doc.node_for("object", book)
+	if not model:
+		_check(false, "Load the bookshop model")
+		await _finish(app)
+		return
 	var far := model.find_child("DistantBuilding", true, false) as MeshInstance3D
 	var walls := model.find_children("*", "OccluderInstance3D", true, false)
 	_check(app.viewport.use_occlusion_culling and not walls.is_empty(), "Activate wall culling after adding a building")
@@ -97,6 +106,10 @@ func _run() -> void:
 	_check(doc.new_empty() == OK and not is_instance_valid(app._geometry) and doc.preview_buildings == null
 			and app.viewport.use_occlusion_culling == previous,
 			"Loading a fresh plan releases all preview resources and restores the viewport")
+	await _finish(app)
+
+
+func _finish(app: Editor) -> void:
 	app.free()
 	await preload("res://tools/game/finish_audio.gd").drain(self)
 	print("PREVIEW_GEOMETRY_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))
