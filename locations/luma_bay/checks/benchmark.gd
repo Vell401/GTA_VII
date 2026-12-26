@@ -3,6 +3,7 @@ extends SceneTree
 ## Compare the same island on the same machine. Headless measures the
 ## editor → play → editor path. With a display, --from-editor measures
 ## that same path and the default measures a standalone session.
+## --devtool-play-island measures the direct launcher, then the restored editor.
 const Document := preload("res://tools/city_editor/document.gd")
 const Session := preload("res://scripts/game/session.gd")
 const TrafficVisibility := preload("res://locations/luma_bay/checks/traffic_visibility.gd")
@@ -96,7 +97,8 @@ func _run() -> void:
 		"vsync": DisplayServer.window_get_vsync_mode(), "max_fps": Engine.max_fps,
 	}))
 	var options := OS.get_cmdline_user_args()
-	var from_editor := headless or "--from-editor" in options or "--editor-motion" in options
+	var from_editor := headless or "--from-editor" in options or "--editor-motion" in options \
+			or "--devtool-play-island" in options
 	var ok: bool = await _editor() if from_editor else await _game()
 	ok = ok and _valid
 	if not headless:
@@ -116,10 +118,15 @@ func _stage(label: String, start: int) -> void:
 			"nodes": get_node_count(), "static_mib": OS.get_static_memory_usage() >> 20}))
 
 
+func _has_rail(motion: Document.CityMotion) -> bool:
+	var services: Variant = motion.get(&"rail_services") if motion else null
+	return services is Array and services.size() == 2
+
+
 func _ready_to_measure(plan: Document, motion: Document.CityMotion) -> bool:
 	# A missing import can leave the plan title intact and the world empty.
 	# Reject a partial build before sampling any of its cameras.
-	if not plan or not plan.layout or plan.layout.pieces.is_empty() or not motion or motion.rail_services.size() != 2:
+	if not plan or not plan.layout or plan.layout.pieces.is_empty() or not _has_rail(motion):
 		push_error("Island roads or rail services missing. Check the Godot import log.")
 		return false
 	var crowd := motion._contacts.promenade if motion._contacts else null
@@ -135,22 +142,70 @@ func _ready_to_measure(plan: Document, motion: Document.CityMotion) -> bool:
 
 
 func _editor() -> bool:
+	var direct := "--devtool-play-island" in OS.get_cmdline_user_args()
+	var start := Time.get_ticks_msec()
 	var app := (load("res://scenes/city_editor.tscn") as PackedScene).instantiate()
 	app.remember_panels = false
 	root.add_child(app)
-	for i in 12:
+	if direct:
+		# The launcher opens the game first and builds the editable plan
+		# only after the session is gone. Never load a second copy here.
+		for i in 4:
+			await process_frame
+		_stage("direct", start)
+	else:
+		for i in 12:
+			await process_frame
+		start = Time.get_ticks_msec()
+		app.command("island_example")
+		_stage("open", start)
+		if not await _editor_views(app):
+			app.free()
+			return false
+		start = Time.get_ticks_msec()
+		app.modes.open("play_plan")
+		_stage("play", start)
+	var game := app.modes.current as Session
+	if not game or not game.district or not _ready_to_measure(game.district.plan, game.district.motion):
+		app.free()
+		return false
+	var title: String = game.district.plan.title
+	var ok: bool = title == app.doc.title
+	if direct:
+		ok = app.doc.objects.is_empty() and not app.visible
+		print("ISLAND_DIRECT ", ok)
+	var completed := true
+	if DisplayServer.get_name() != "headless":
+		completed = await _views(game)
+	if not direct:
+		for i in 12:
+			await process_frame
+	ok = ok and game.district.plan.title == title and _has_rail(game.district.motion)
+	start = Time.get_ticks_msec()
+	game.request_return()
+	for i in 10:
 		await process_frame
-	var start := Time.get_ticks_msec()
-	app.command("island_example")
-	_stage("open", start)
+	ok = ok and app.visible and not app.modes.current
+	if direct:
+		_stage("editor_after", start)
+		ok = ok and not is_instance_valid(game) and app.doc.title == title \
+				and not app.doc.dirty and app.doc.file_path.is_empty()
+		if ok:
+			ok = await _editor_views(app)
+	if ok and _valid and DisplayServer.get_name() != "headless" and "--traffic" in OS.get_cmdline_user_args():
+		ok = await TrafficVisibility.new().verify(app.motion, app.camera, "editor")
+	app.free()
+	print("ISLAND_RETURN ", ok)
+	return ok and completed
+
+
+func _editor_views(app: Node) -> bool:
 	if app.doc.title == Document.Starter.TITLE or not app.doc.load_problem.is_empty():
 		push_error("Cannot open island " + app.doc.load_problem)
-		app.free()
 		return false
 	for i in 20:
 		await process_frame
 	if not _ready_to_measure(app.doc, app.motion):
-		app.free()
 		return false
 	if DisplayServer.get_name() != "headless":
 		await _measure("editor", app.viewport)
@@ -168,29 +223,7 @@ func _editor() -> bool:
 			app.navigation.frame_from(eye, focus)
 			for i in 12:
 				await process_frame
-	start = Time.get_ticks_msec()
-	app.modes.open("play_plan")
-	_stage("play", start)
-	var game := app.modes.current as Session
-	if not game or not game.district or not _ready_to_measure(game.district.plan, game.district.motion):
-		app.free()
-		return false
-	var completed := true
-	if DisplayServer.get_name() != "headless":
-		completed = await _views(game)
-	for i in 12:
-		await process_frame
-	var ok: bool = (game.district.plan.title == app.doc.title and game.district.motion != null
-			and game.district.motion.rail_services.size() == 2)
-	game.request_return()
-	for i in 10:
-		await process_frame
-	ok = ok and app.visible and not app.modes.current
-	if ok and _valid and DisplayServer.get_name() != "headless" and "--traffic" in OS.get_cmdline_user_args():
-		ok = await TrafficVisibility.new().verify(app.motion, app.camera, "editor")
-	app.free()
-	print("ISLAND_RETURN ", ok)
-	return ok and completed
+	return true
 
 
 func _orbit() -> void:
