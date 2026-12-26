@@ -105,6 +105,7 @@ func _building(lod: Lod, scene: PackedScene) -> void:
 		_check(shadow.surface_get_array_index_len(shadow.get_surface_count() - 1) == opaque_indices,
 				"Near shadows use the complete source geometry, including the back of each awning")
 		_shadow_geometry(source, shadow, street.mesh)
+		_skyline_geometry(distant.mesh)
 		_check(_original(editor).mesh == source and _original(editor).visibility_parent.is_empty()
 				and editor.find_children("*", "MeshInstance3D", true, false).size() == 1,
 				"Leave the editable placement unchanged")
@@ -117,6 +118,41 @@ func _building(lod: Lod, scene: PackedScene) -> void:
 		repeated.free()
 	instance.free()
 	editor.free()
+
+
+func _skyline_geometry(mesh: ArrayMesh) -> void:
+	var levels := 0
+	for i in mesh.get_surface_count():
+		var mat := mesh.surface_get_material(i) as ShaderMaterial
+		if not mat or mat.shader != Lod.FACADE:
+			continue
+		var geometry := mesh.surface_get_arrays(i)
+		var indices: PackedInt32Array = geometry[Mesh.ARRAY_INDEX]
+		var points: PackedVector3Array = geometry[Mesh.ARRAY_VERTEX]
+		var stride := RenderingServer.mesh_surface_get_format_index_stride(mesh.surface_get_format(i), points.size())
+		var data: Array = mesh.get("_surfaces")[i].get("lods", [])
+		var previous := indices
+		for j in range(0, data.size(), 2):
+			var coarse := Lod.Batch._lod(geometry, data, stride, data[j])
+			_check(coarse.size() > 0 and coarse.size() % 3 == 0 and coarse.size() < previous.size(),
+					"Each skyline level removes work without losing the whole building")
+			var cursor := 0
+			var missing := 0
+			for k in range(0, previous.size(), 3):
+				if cursor < coarse.size() and coarse[cursor] == previous[k] and coarse[cursor + 1] == previous[k + 1] \
+						and coarse[cursor + 2] == previous[k + 2]:
+					cursor += 3
+					continue
+				var a := points[previous[k]]
+				var b := points[previous[k + 1]]
+				var c := points[previous[k + 2]]
+				var longest := maxf(a.distance_to(b), maxf(b.distance_to(c), c.distance_to(a)))
+				if (b - a).cross(c - a).length() > 1.30 or longest > 9.1:
+					missing += 1
+			_check(cursor == coarse.size() and missing == 0, "Original winding, broad faces and long cornices")
+			previous = coarse
+			levels += 1
+	_check(levels >= 2, "Additional screen-space detail levels for the skyline")
 
 
 func _shadow_geometry(source: ArrayMesh, shadow: ArrayMesh, street: ArrayMesh) -> void:

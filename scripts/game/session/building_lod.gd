@@ -154,6 +154,32 @@ class Batch:
 		mesh.custom_aabb = bounds
 		return mesh
 
+	func _skyline(lods: Dictionary) -> void:
+		# Use metric errors for Godot's screen-space selection. Thin parapets
+		# and cornices can run for metres even when their area is tiny. Keep
+		# these long edges, and keep every original vertex, colour and normal.
+		# Each row is (screen-space error in metres, area in m², edge in m).
+		var source := indices
+		for level: Vector3 in [Vector3(.44, .055, 3.0), Vector3(.88, .23, 5.0), Vector3(1.65, .62, 9.0)]:
+			var min_cross := 4.0 * level.y * level.y
+			var long_edge := level.z * level.z
+			var reduced := PackedInt32Array()
+			for i in range(0, source.size(), 3):
+				var a := points[source[i]]
+				var ab := points[source[i + 1]] - a
+				var ac := points[source[i + 2]] - a
+				if ab.cross(ac).length_squared() < min_cross and ab.length_squared() < long_edge \
+						and ac.length_squared() < long_edge and (ab - ac).length_squared() < long_edge:
+					continue
+				reduced.append(source[i])
+				reduced.append(source[i + 1])
+				reduced.append(source[i + 2])
+			if reduced.size() < 48:
+				break
+			if reduced.size() < source.size() * .90:
+				lods[level.x] = reduced
+				source = reduced
+
 	func commit(mesh: ArrayMesh, finish: Material, error := 0.0) -> void:
 		if indices.is_empty():
 			return
@@ -169,6 +195,8 @@ class Batch:
 		var lods := {}
 		if not coarse.is_empty() and coarse.size() < indices.size():
 			lods[error] = coarse
+		elif error == 0.0 and not uv.is_empty():
+			_skyline(lods)
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], lods, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
 		mesh.surface_set_material(mesh.get_surface_count() - 1, finish)
 
