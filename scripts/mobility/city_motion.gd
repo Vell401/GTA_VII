@@ -270,9 +270,7 @@ func _index(delta := 0.0, prepared: MotionStep = null) -> void:
 			actor.at = to_local(target.global_position)
 			actor.forward = -target.global_basis.z
 	var occupied: Node3D = _player.get("vehicle") if _contacts and is_instance_valid(_player) else null
-	for obstacle in _parked:
-		if not occupied or _drivers.get(obstacle) != occupied:
-			_insert(obstacle)
+	_index_group(_parked, true, occupied)
 	if is_instance_valid(_player) and _player.is_inside_tree():
 		var car := _player.get("vehicle") as Node3D
 		if is_instance_valid(car) and car.is_inside_tree():
@@ -294,11 +292,32 @@ func _index(delta := 0.0, prepared: MotionStep = null) -> void:
 		_contacts.index(self, occupied, delta, prepared)
 		if prepared:
 			prepared.check_obstacles(_grid, actors)
-	for actor in actors:
-		if actor.active:
-			if _contacts:
-				actor.physical = _contacts.near(actor)
-			_insert(actor)
+	_index_group(actors, false)
+
+
+## Insert each group in its existing order. The inner loop matches Grid.cell
+## and Grid.insert, without dispatching both functions per participant.
+func _index_group(group: Array[Actor], parked: bool, occupied: Node3D = null) -> void:
+	const CELL := MotionStep.Grid.CELL
+	const CLOSE_SQ := Contacts.RADIUS * Contacts.RADIUS
+	var cells := _grid.cells
+	var center := _observer.at
+	for actor in group:
+		if parked:
+			if occupied and _drivers.get(actor) == occupied:
+				continue
+		elif not actor.active:
+			continue
+		var point := actor.at
+		# Only new contacts have a fixed entry radius. A recovering actor
+		# can remain physical well outside it, even after a camera cut.
+		if not parked and _contacts and (actor.physical or point.distance_squared_to(center) <= CLOSE_SQ):
+			actor.physical = _contacts.near(actor)
+		var key := Vector2i(floori(point.x / CELL), floori(point.z / CELL))
+		if cells.has(key):
+			cells[key].append(actor)
+		else:
+			cells[key] = [actor]
 
 
 func _insert(actor: Actor) -> void:

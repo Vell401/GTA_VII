@@ -94,6 +94,7 @@ func _run() -> void:
 	await _route_turnover()
 	await _stationary_queue()
 	_catch_up_routes()
+	_index_order()
 	_distance_schedule()
 	await _distant_camera()
 	_reader_cells()
@@ -554,6 +555,40 @@ func _catch_up_routes() -> void:
 	_check(not live._batches, "Release old groups when replacing a plan")
 	serial.free()
 	live.free()
+
+
+func _index_order() -> void:
+	var city := Motion.new()
+	city.enable_contacts()
+	var occupied := RigidBody3D.new()
+	var expected := Motion.MotionStep.Grid.new()
+	var contacts: Array[Actor] = []
+	for x in [-60.001, -60.0, -59.999, -32.0, -.001, 0.0, 29.999, 30.0, 32.0, 32.001, 38.0, 60.0]:
+		var parked := Actor.new()
+		parked.at = Vector3(x, 0, .01)
+		city._parked.append(parked)
+		if x == 0.0:
+			city._drivers[parked] = occupied
+		else:
+			expected.insert(parked)
+		var actor := Actor.new()
+		actor.mode = "rail" if x == 30.0 else "car"
+		actor.active = x != -.001
+		actor.physical = x >= 38.0
+		actor.at = Vector3(x, 0, 0)
+		city.actors.append(actor)
+		if actor.active and city._contacts.near(actor):
+			contacts.append(actor)
+	city._index_group(city._parked, true, occupied)
+	city._index_group(city.actors, false)
+	for actor in city.actors:
+		if actor.active:
+			expected.insert(actor)
+	_check(city._grid.cells == expected.cells, "Bulk grid matches ordered inserts at both sides of cell boundaries")
+	_check(city.actors.filter(func(a): return a.physical) == contacts,
+			"Contact entry, retention and exit still respect the player radius and exclude trains")
+	occupied.free()
+	city.free()
 
 
 func _distance_schedule() -> void:
