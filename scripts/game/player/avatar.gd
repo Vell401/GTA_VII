@@ -7,6 +7,7 @@ const Footsteps := preload("res://scripts/game/player/footsteps.gd")
 const Styles := preload("res://scripts/life/style_book.gd")
 const HandPose := preload("res://scripts/game/player/hand_pose.gd")
 const Reply := preload("res://scripts/game/player/reply.gd")
+const Sip := preload("res://scripts/game/player/sip.gd")
 const RUN_STRIDE := 3.14
 const RUN_STANCE := .285
 const LEG_REACH := .800
@@ -41,6 +42,7 @@ var _foot_ray := PhysicsRayQueryParameters3D.new()
 var street_pose: RefCounted
 var hands := HandPose.new()
 var reply: Reply
+var drink: Sip
 
 
 func _ready() -> void:
@@ -108,11 +110,27 @@ func next_outfit() -> void:
 	_outfit = (_outfit + 1) % _wardrobe.size()
 
 
+func sip(reusable := false) -> void:
+	if hands.box or reply or drink or street_pose or not is_visible_in_tree():
+		return
+	drink = Sip.new(reusable)
+	add_child(drink)
+
+
+func _end_sip() -> void:
+	if drink:
+		drink.hide()
+		drink.queue_free()
+		drink = null
+
+
 func shadows_only(value: bool) -> void:
 	if value == _shadow_only:
 		return
 	_shadow_only = value
 	hands.visibility(value)
+	if drink:
+		drink.visibility(value)
 	for part in _parts:
 		if part.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
 			part.visible = not value
@@ -122,6 +140,7 @@ func shadows_only(value: bool) -> void:
 
 func reset(yaw: float) -> void:
 	reply = null
+	_end_sip()
 	_steps.reset()
 	rotation.y = yaw
 	_clock = 0.0
@@ -142,6 +161,10 @@ func reset(yaw: float) -> void:
 
 func animate(motion: Vector3, grounded: bool, delta: float, reaction: Reaction = null) -> void:
 	_clock += delta
+	if drink:
+		drink.age += delta
+		if drink.age >= Sip.DURATION or hands.box or reply or street_pose or not grounded or (reaction and reaction.active):
+			_end_sip()
 	if hands.box:
 		hands.advance(self, delta, reaction and reaction.active)
 	var speed := Vector2(motion.x, motion.z).length()
@@ -293,6 +316,8 @@ func _pose(stride: float, grounded: bool, reaction: Reaction = null) -> void:
 	wearer.hair_lag = Vector2(.005*support*gait-.012*_turn, .006*cos(2.*_phase-1.6)*gait + .009*load-.006*rise)
 	if reply:
 		reply.pose(wearer, hands.carrying)
+	elif drink:
+		drink.pose(self, wearer)
 	_rig.draw(wearer, Transform3D.IDENTITY, _phase, gait, true, true)
 	_rig.finish()
 

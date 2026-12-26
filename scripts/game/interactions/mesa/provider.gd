@@ -188,6 +188,7 @@ func perform(target: Dictionary, action: Dictionary, amount: int) -> Dictionary:
 			var mug: bool = _hub.get_ref().inventory_provider().has_mug()
 			var bonus := maxf(Goods.MUG_TEA_SECONDS if mug else TEA_SECONDS, _session.player.sprint_bonus_left)
 			_session.player.sprint_bonus_left = bonus
+			_session.player._avatar.sip(mug)
 			var ready := "Чай в кружке Lirio." if mug else "Чай готов."
 			return {"message": "%s Бег на 10%% быстрее ещё %d с." % [ready, ceili(bonus)]}
 	return {"ok": false, "message": "Предмет недоступен."}

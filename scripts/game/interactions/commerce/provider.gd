@@ -222,6 +222,8 @@ func perform(target: Dictionary, action: Dictionary, amount: int) -> Dictionary:
 		_hosts.sold(target)
 		if action.id == "bouquet":
 			_talk.sold(target)
+		elif action.id in ["coffee", "juice", "lemonade", "water", "shake"]:
+			_player._avatar.sip(has_mug())
 	return sale
 
 
