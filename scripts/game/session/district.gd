@@ -172,6 +172,8 @@ func build(source: Document, fleet: Fleet, player: Player) -> Error:
 		var model := fleet.entries[row.id] as Dictionary
 		if _drive_here(i, model, basins):
 			var vehicle := fleet.create(row.id, row.pose)
+			if large and vehicle is Fleet.Car:
+				Catalog.ParkedVehicle.attach_distance(vehicle, row.id)
 			if vehicle is Fleet.Boat:
 				# Juniper's quay deck is higher above the water than the
 				# marina pontoons. Sample the full step up to a raised berth.
