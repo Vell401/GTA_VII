@@ -169,6 +169,8 @@ if ($ValidateJobs) {
 }
 if ($Check -or $CheckInteractions) {
     $checks = [ordered]@{
+        # Check the shipped plan against the same terrain, road kit and routes as the editor.
+        'tools/city_editor/validate_plan.gd' = 'CITY_PLAN_OK'
         'tools/city_editor/check_document.gd' = 'CITY_EDITOR_DOCUMENT_CHECK'
         'tools/city_editor/check_editor.gd' = 'CITY_EDITOR_UI_CHECK'
         'tools/city_editor/check_navigation.gd' = 'CITY_EDITOR_NAVIGATION_CHECK'
@@ -307,7 +309,11 @@ if ($Check -or $CheckInteractions) {
         $testLog = Join-Path $logDir ($entry.Value.ToLowerInvariant() + '.log')
         # Exercise rendered poses between 60 Hz physics ticks in the driver test.
         $frameRate = if ($entry.Value -eq 'DRIVE_PRESENTATION_CHECK') { 165 } else { 60 }
-        & $GodotPath @engineArgs --headless --fixed-fps $frameRate --log-file $testLog --script ('res://' + $entry.Key)
+        $testArgs = @()
+        if ($entry.Value -eq 'CITY_PLAN_OK') {
+            $testArgs = @('--', 'res://locations/luma_bay/island.json')
+        }
+        & $GodotPath @engineArgs --headless --fixed-fps $frameRate --log-file $testLog --script ('res://' + $entry.Key) @testArgs
         $testResult = $LASTEXITCODE
         $log = Get-Content -LiteralPath $testLog -Raw
         if ($testResult -ne 0 -or $log -notmatch ('(?m)^' + $entry.Value) -or $log -match '(?m)^(SCRIPT ERROR|SHADER ERROR|ERROR):') {
