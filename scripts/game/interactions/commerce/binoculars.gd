@@ -28,6 +28,16 @@ func _ready() -> void:
 	resized.connect(queue_redraw)
 
 
+func _input(event: InputEvent) -> void:
+	if not event is InputEventKey or not event.pressed or event.echo or get_tree().paused:
+		return
+	var key: Key = event.physical_keycode if event.physical_keycode else event.keycode
+	if key == KEY_V:
+		# Expire the lens before the player's camera switch can consume V.
+		get_viewport().set_input_as_handled()
+		_remaining = 0.0
+
+
 func _physics_process(delta: float) -> void:
 	_remaining -= delta
 	if _remaining <= 0 or get_tree().paused or not _player.enabled or not _player.first_person or _player.vehicle:

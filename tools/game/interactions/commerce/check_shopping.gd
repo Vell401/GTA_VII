@@ -217,14 +217,28 @@ func _plan() -> void:
 		_check(paused and not game.player.first_person and game.player.camera.fov > 60,
 				"Pause restores view and camera")
 		_tap(KEY_ESCAPE)
-		_tap(KEY_I)
-		_choose("binoculars")
-		_tap(KEY_ENTER)
-		await physics_frame
-		_tap(KEY_V)
-		await physics_frame
-		await physics_frame
-		_check(not game.player.first_person and game.player.camera.fov > 60, "V puts the binoculars away")
+		for first: bool in [false, true]:
+			var fov := game.player.camera.fov
+			_tap(KEY_I)
+			_choose("binoculars")
+			_tap(KEY_ENTER)
+			await physics_frame
+			var key := InputEventKey.new()
+			key.physical_keycode = KEY_V
+			key.keycode = KEY_V
+			key.pressed = true
+			root.push_input(key, true)
+			await physics_frame
+			await physics_frame
+			key.echo = true
+			root.push_input(key, true)
+			key.echo = false
+			key.pressed = false
+			root.push_input(key, true)
+			_check(game.player.first_person == first and is_equal_approx(game.player.camera.fov, fov),
+					"Holding V puts the binoculars away and restores the previous view")
+			_tap(KEY_V)
+			_check(game.player.first_person != first, "A new press changes the camera normally")
 		_tap(KEY_I)
 		_choose("binoculars")
 		_tap(KEY_ENTER)
