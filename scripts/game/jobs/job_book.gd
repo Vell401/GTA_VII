@@ -291,7 +291,10 @@ func _wallet() -> void:
 		var row: Dictionary = recent[i]
 		match row.kind:
 			"reward": label.text = "Дело «%s»" % TITLES.get(row.id, row.id)
-			"shift": label.text = "Подработка"
+			"shift": label.text = Store.Shifts.TITLES.get(row.work, "Подработка")
+			Store.Shifts.OPEN: label.text = "Принят заказ"
+			Store.Shifts.VISIT: label.text = "Заказ готов к сдаче"
+			Store.Shifts.CANCEL: label.text = "Отмена заказа"
 			"deposit": label.text = "В семейный сейф"
 			"withdraw": label.text = "Из семейного сейфа"
 			"bank_in": label.text = "На личный счёт"
@@ -300,7 +303,10 @@ func _wallet() -> void:
 			"gift": label.text = "Подарен букет"
 			"outfit": label.text = "Сохранён комплект"
 		var debit: bool = row.kind in ["deposit", "bank_in", "purchase"]
-		delta.text = "Бесплатно" if row.amount == 0 else ("−" if debit else "+") + "%d $" % row.amount
+		if row.amount == 0:
+			delta.text = "Бесплатно" if row.kind == "purchase" else "—"
+		else:
+			delta.text = ("−" if debit else "+") + "%d $" % row.amount
 		delta.add_theme_color_override("font_color", S.SALT if debit else S.SUN)
 	_deposit.disabled = not _near or _store.balance() == 0
 	_withdraw.disabled = not _near or _store.vault() == 0

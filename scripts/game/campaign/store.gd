@@ -8,6 +8,7 @@ const LIMIT := 1_000_000_000
 const MAX_BYTES := 2 * 1024 * 1024
 const HISTORY_SIZE := 8
 const Goods := preload("res://scripts/game/campaign/goods.gd")
+const Shifts := preload("res://scripts/game/campaign/shifts.gd")
 
 var ready := false
 var recovered := false
@@ -93,6 +94,12 @@ func bag() -> Dictionary:
 	return _book.bags[_member].duplicate(true)
 
 
+func shift_state() -> Dictionary:
+	if not ready or not _book.shifts.has(_member):
+		return Shifts.fresh()
+	return _book.shifts[_member].duplicate(true)
+
+
 func completed(job_id: String) -> bool:
 	return ready and _book.jobs.has(job_id)
 
@@ -170,6 +177,25 @@ func _move_cash(transaction_id: String, amount: Variant, kind: String) -> Error:
 	return _commit(checkpoint(), {"kind": kind, "id": transaction_id, "member": _member, "amount": amount})
 
 
+func start_shift(transaction_id: String, work: String, stops: Array) -> Error:
+	return _shift(Shifts.start(transaction_id, work, stops))
+
+
+func visit_shift(order: String, address_id: String) -> Error:
+	return _shift(Shifts.visit(order, address_id))
+
+
+func cancel_shift(order: String) -> Error:
+	return _shift(Shifts.cancel(order))
+
+
+func _shift(event: Dictionary) -> Error:
+	if not _id(event.id):
+		return _error(ERR_INVALID_PARAMETER, "Неизвестный номер заказа.")
+	event.member = _member
+	return _commit(checkpoint(), event)
+
+
 func pay_shift(transaction_id: String, work_id: String, reward: Variant) -> Error:
 	if not _id(transaction_id) or not _id(work_id) or not reward is int:
 		return _error(ERR_INVALID_PARAMETER, "Проверьте подработку, номер смены и оплату.")
@@ -202,6 +228,8 @@ func give_bouquet(transaction_id: String, recipient: String) -> Error:
 
 
 static func _valid_amount(kind: String, value: Variant) -> bool:
+	if kind in [Shifts.OPEN, Shifts.VISIT, Shifts.CANCEL]:
+		return (value is int or value is float) and value == 0
 	var minimum := 0 if kind in ["purchase", "outfit", "gift"] else 1
 	return (value is int or value is float) and is_finite(value) and value >= minimum \
 			and value <= LIMIT and floorf(value) == value
@@ -213,7 +241,7 @@ static func _replay(events: Array, point: Dictionary) -> Dictionary:
 	# Original version 1 slots contain only rewards and vault transfers.
 	# Replay starts personal accounts at zero without rewriting the old file.
 	var book := {"wallets": {}, "accounts": {}, "vault": 0, "events": events, "jobs": {},
-			"contacts": {}, "operations": {}, "bags": {}, "checkpoint": point}
+			"contacts": {}, "operations": {}, "bags": {}, "shifts": {}, "reserved": {}, "checkpoint": point}
 	for item: Variant in events:
 		if not item is Dictionary or not _id(item.get("id")) or not _id(item.get("member")):
 			return {}
@@ -225,6 +253,8 @@ static func _replay(events: Array, point: Dictionary) -> Dictionary:
 		var known: Dictionary = book.jobs if item.kind == "reward" else book.operations
 		if known.has(item.id):
 			return {}
+		if item.kind != "reward" and book.reserved.has(item.id) and item.kind != book.reserved[item.id]:
+			return {}
 		known[item.id] = item
 		match item.get("kind"):
 			"reward":
@@ -234,8 +264,8 @@ static func _replay(events: Array, point: Dictionary) -> Dictionary:
 				if not contact.is_empty():
 					book.contacts[contact] = true
 				wallet += item.amount
-			"shift":
-				if not _id(item.get("work")):
+			Shifts.OPEN, Shifts.VISIT, Shifts.CANCEL, "shift":
+				if not _replay_shift(book, item):
 					return {}
 				wallet += item.amount
 			"purchase", "outfit", "gift":
@@ -264,6 +294,25 @@ static func _replay(events: Array, point: Dictionary) -> Dictionary:
 	return book
 
 
+static func _replay_shift(book: Dictionary, event: Dictionary) -> bool:
+	if event.kind == "shift":
+		if not _id(event.get("work")):
+			return false
+		if not Shifts.TITLES.has(event.work):
+			# Other kinds of work may have their own acceptance rules.
+			return not book.reserved.has(event.id)
+	if event.kind == Shifts.OPEN:
+		# A cash transfer must never claim a pending order's future receipt.
+		for prefix: String in Shifts.RECEIPTS:
+			var id := prefix + str(event.id)
+			if book.operations.has(id):
+				return false
+			book.reserved[id] = Shifts.RECEIPTS[prefix]
+	if not book.shifts.has(event.member):
+		book.shifts[event.member] = Shifts.fresh()
+	return Shifts.apply(book.shifts[event.member], event)
+
+
 func _commit(point: Dictionary, event := {}) -> Error:
 	last_error = ""
 	if not ready:
@@ -285,6 +334,8 @@ func _commit(point: Dictionary, event := {}) -> Error:
 		return OK
 	var pending := _replay(events, point.duplicate(true))
 	if pending.is_empty():
+		if event.get("kind") in [Shifts.OPEN, Shifts.VISIT, Shifts.CANCEL]:
+			return _error(ERR_INVALID_DATA, "Заказ уже изменился. Проверьте задание в рюкзаке.")
 		if event.get("kind") in ["purchase", "gift", "outfit"]:
 			return _error(ERR_INVALID_DATA, "Проверьте наличные и вещи в рюкзаке.")
 		return _error(ERR_INVALID_DATA, "Недостаточно денег или превышен лимит счёта.")
