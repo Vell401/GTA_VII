@@ -4,6 +4,11 @@ const Lamps := Vehicles.Lamps
 var lamps: Lamps
 
 
+class PassingCar extends RefCounted:
+	func headlight_pose() -> Transform3D:
+		return Transform3D.IDENTITY
+
+
 func _run() -> void:
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
 	root.size = Vector2i(1280, 720)
@@ -60,6 +65,20 @@ func _switches(car: Car, twin: Car) -> void:
 	_check(sources.size() == 2 and sources[0].position.x < 0 and sources[1].position.x > 0
 			and sources[0].position.z < -2 and sources[0].global_basis.z.y > 0,
 			"Headlight mounts straddle the front bumper and face down the road")
+	var first := sources[0]
+	_check(first.light_energy > 2.45 and first.spot_range > 34 and first.spot_attenuation < .92,
+			"Maintain illumination beyond the hood")
+	_check(is_equal_approx(first.spot_angle, 20 if game.lighting._forward_plus else 26) and
+			is_equal_approx(first.spot_angle_attenuation, .85 if game.lighting._forward_plus else 3.4),
+			"Blend the beam edges on the active renderer")
+	game.lighting._headlight_cars = [PassingCar.new()]
+	game.lighting._update_headlights()
+	_check(first == game.lighting._headlights[0] and is_equal_approx(first.light_energy, 2.45)
+			and is_equal_approx(first.spot_range, 34) and is_equal_approx(first.spot_attenuation, .92)
+			and is_equal_approx(first.spot_angle, 20) and is_equal_approx(first.spot_angle_attenuation, .85),
+			"Reuse a pooled slot without changing traffic lighting")
+	_check(_active() == 2 and first.light_energy > 2.45 and sources.size() == 2,
+			"Return to the paired beam profile without extra lights")
 	_tap(KEY_E)
 	_select("hazards")
 	var state: Lamps.Switches = lamps._states[car.get_instance_id()]

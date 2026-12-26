@@ -425,8 +425,22 @@ func _update_headlights() -> void:
 			add_child(source)
 			_headlights.append(source)
 		var light := _headlights[index]
-		light.global_transform = _headlight_cars[index].headlight_pose()
-		light.light_energy = 2.45 * (1.0 - smoothstep(45.0, HEADLIGHT_DISTANCE, eye.distance_to(light.global_position)))
+		var emitter: RefCounted = _headlight_cars[index]
+		light.global_transform = emitter.headlight_pose()
+		# The same slot can alternate between a pair of playable headlamps
+		# and a single distant traffic cone. Restore its profile on handoff.
+		var controlled := emitter.has_method(&"beam_scale")
+		var soften := controlled and not _forward_plus
+		var falloff := (.56 if soften else .62) if controlled else .92
+		if not is_equal_approx(light.spot_attenuation, falloff):
+			light.spot_range = 40.0 if controlled else 34.0
+			light.spot_attenuation = falloff
+			light.spot_angle = 26.0 if soften else 20.0
+			light.spot_angle_attenuation = 3.4 if soften else .85
+		var power := 2.45
+		if controlled:
+			power = (9.2 if _forward_plus else 3.35) * emitter.beam_scale()
+		light.light_energy = power * (1.0 - smoothstep(45.0, HEADLIGHT_DISTANCE, eye.distance_to(light.global_position)))
 		light.show()
 	for index in range(_headlight_cars.size(), _headlights.size()):
 		_headlights[index].hide()

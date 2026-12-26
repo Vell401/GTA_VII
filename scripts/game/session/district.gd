@@ -49,11 +49,18 @@ class PlayPlan extends Document:
 class Beam:
 	var target: Node3D
 	var mount: Transform3D
+	var _scale: float
 
 	func _init(car: Node3D, size: Vector3, side: int) -> void:
 		target = car
-		mount = Transform3D(Basis(Vector3.RIGHT, -0.095),
-			Vector3(side * size.x * 0.32, minf(size.y * 0.47, 1.12), -size.z * 0.5 - 0.02))
+		var height := minf(size.y * .47, 1.12)
+		# High coach lamps hit the road more directly than the low coupé.
+		_scale = sqrt(clampf(.76 / height, .67, 1.4))
+		mount = Transform3D(Basis(Vector3.RIGHT, -.065),
+			Vector3(side * size.x * .32, height, -size.z * .5 - .02))
+
+	func beam_scale() -> float:
+		return _scale
 
 	func headlight_pose() -> Transform3D:
 		if is_instance_valid(target) and target.is_inside_tree():
