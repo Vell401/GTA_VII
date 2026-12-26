@@ -8,6 +8,7 @@ const Avatar := preload("res://scripts/game/player/avatar.gd")
 const Access := preload("res://scripts/game/player/access.gd")
 const Reaction := preload("res://scripts/life/reaction.gd")
 const Sounds := preload("res://scripts/audio/sounds.gd")
+const StreetAction := preload("res://scripts/game/interactions/neighbours/street_action.gd")
 const WALK := 2.0
 const RUN := 6.0
 const STEP := 0.26
@@ -16,6 +17,12 @@ var camera := View.new()
 var vehicle: Node3D
 var first_person := false
 var sprint_bonus_left := 0.0
+var street_action: StreetAction:
+	set(value):
+		if street_action:
+			street_action.finish()
+		street_action = value
+		_avatar.street_pose = value
 var enabled := true:
 	set(value):
 		enabled = value
@@ -126,6 +133,7 @@ func _exit_tree() -> void:
 
 
 func _clear_motion() -> void:
+	street_action = null
 	velocity = Vector3.ZERO
 	_reaction.release_native()
 	_reaction = Reaction.new()
@@ -152,6 +160,9 @@ func set_outfit(index: int) -> void:
 
 
 func try_enter() -> bool:
+	if street_action:
+		street_action.rise()
+		return false
 	if not can_interact():
 		return false
 	var found := _access.nearest()
@@ -196,6 +207,9 @@ func toggle_view() -> void:
 		vehicle.set_first_person(first_person)
 		camera.take_seat(vehicle, first_person)
 	else:
+		if first_person and street_action and street_action.weight > 0.0:
+			camera.heading = _avatar.rotation.y
+			camera._pitch = -.08
 		_follow_on_foot(0.0)
 		_update_visibility()
 
@@ -213,7 +227,7 @@ func _can_operate(target: Node3D, index: int) -> bool:
 
 
 func door_in_reach() -> bool:
-	if not can_interact():
+	if street_action or not can_interact():
 		return false
 	var found := _access.nearest()
 	return not found.is_empty() and _can_operate(found.vehicle, found.door)
@@ -230,7 +244,7 @@ func _use_door() -> void:
 
 
 func hint() -> String:
-	if not enabled or _reaction.locked:
+	if not enabled or _reaction.locked or street_action:
 		return ""
 	if is_instance_valid(vehicle):
 		if not Access.stopped(vehicle):
@@ -251,6 +265,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		camera.turn(event.screen_relative, is_instance_valid(vehicle), first_person)
 	elif event is InputEventKey and event.pressed and not event.echo:
+		if street_action and event.physical_keycode in [KEY_W, KEY_S, KEY_A, KEY_D]:
+			street_action.rise()
 		if _piloting and event.physical_keycode in [KEY_W, KEY_S, KEY_D, KEY_A, KEY_SPACE,
 				KEY_DOWN, KEY_UP, KEY_RIGHT, KEY_LEFT, KEY_KP_5, KEY_KP_8, KEY_KP_6, KEY_KP_4]:
 			_pilot_keys[event.physical_keycode] = true
@@ -339,13 +355,18 @@ func _physics_process(delta: float) -> void:
 		var forward := _axis(KEY_W, KEY_S)
 		var side := _axis(KEY_D, KEY_A)
 		var direction := Basis(Vector3.UP, camera.heading) * Vector3(side, 0, -forward).limit_length()
-		_move(direction, Input.is_physical_key_pressed(KEY_SHIFT), delta)
+		if street_action:
+			direction = street_action.advance(self, direction, delta)
+			_jump = 0.0
+			if street_action.finished:
+				street_action = null
+		_move(direction, not street_action and Input.is_physical_key_pressed(KEY_SHIFT), delta)
 
 
 ## CityMotion participants have no physics body. Their separation step
 ## must sweep the same capsule as walking, including at a blocked corner.
 func push_pedestrian(displacement: Vector3) -> Vector3:
-	if not enabled or _capsule.disabled:
+	if not enabled or _capsule.disabled or (street_action and street_action.weight > 0):
 		return Vector3.ZERO
 	var start := global_position
 	var remaining := displacement.slide(Vector3.UP)
@@ -367,6 +388,8 @@ func receive_traffic_impulse(delta_v: Vector3) -> void:
 		return
 	var kick := delta_v.slide(Vector3.UP)
 	_reaction.hit(kick)
+	if _reaction.active:
+		street_action = null
 	if _reaction.locked:
 		_jump = 0.0
 	var horizontal := (velocity.slide(Vector3.UP) + kick).limit_length(12.0)
@@ -435,7 +458,8 @@ func _move(direction: Vector3, running: bool, delta: float) -> void:
 
 func _follow_on_foot(delta: float) -> void:
 	var dip := _reaction.eye_drop() * (1.0 if first_person else .47)
-	camera.follow(global_position + Vector3.UP * (_step_offset - dip), first_person, delta)
+	var offset := street_action.eye_offset if street_action else Vector3.ZERO
+	camera.follow(global_position + offset + Vector3.UP * (_step_offset - dip), first_person, delta)
 
 
 func _step_up(motion: Vector3) -> void:

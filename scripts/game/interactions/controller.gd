@@ -37,6 +37,7 @@ func setup(session: Node) -> void:
 	register(Signs.new())
 	register(preload("res://scripts/game/interactions/neighbours/provider.gd").new())
 	register(preload("res://scripts/game/interactions/commerce/provider.gd").new())
+	register(preload("res://scripts/game/interactions/neighbours/furniture.gd").new())
 
 
 func register(provider: RefCounted) -> void:

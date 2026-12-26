@@ -30,6 +30,7 @@ var _shadow_only := false
 var _ankles: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _shoes: Array[Quaternion] = [Quaternion.IDENTITY, Quaternion.IDENTITY]
 var _foot_ray := PhysicsRayQueryParameters3D.new()
+var street_pose: RefCounted
 
 
 func _ready() -> void:
@@ -205,6 +206,8 @@ func _pose(stride: float, grounded: bool, reaction: Reaction = null) -> void:
 		_segment(8 + i * 3, knee, ankle, bend, _ankles[i])
 		_rig.joint(0, 9 + i * 3, ankle, _ankles[i], _shoes[i])
 		_arm(i, chest, torso, gait, rest, airborne, tuck, load, settle)
+	if street_pose and street_pose.weight > 0.0:
+		street_pose.pose(self)
 	if reaction and reaction.active:
 		reaction.pose(_rig, global_transform, get_world_3d().direct_space_state)
 	var wearer := _wardrobe[_outfit]
@@ -269,6 +272,8 @@ func _foot(i: int, stride: float, stance: float, gait: float, flight: float, tuc
 	var anchor := Vector3(0, -.100, pivot)
 	var roll_offset := foot_yaw * (anchor - pitch * anchor)
 	var slope := Quaternion.IDENTITY
+	if street_pose and street_pose.weight > 0.0:
+		step = street_pose.foot(step, side)
 	if grounded:
 		var sole := Vector3(step.x, 0, step.z) + foot_yaw * Vector3(0, 0, -.046 + tilt * .11)
 		step += roll_offset
