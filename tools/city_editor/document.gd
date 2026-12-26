@@ -663,7 +663,7 @@ func _apply(edit: Dictionary, forward: bool) -> bool:
 			if not _apply_row(edit, forward):
 				return false
 	if is_instance_valid(_content) and edit.kind not in ["routes", "traffic"]:
-		if edit.kind != "object" or not _planting_node or not _planting_node.can_keep_groves(self, edit):
+		if not _planting_node or not _planting_node.can_keep_groves(self, edit):
 			_refresh_plantings()
 	selection = edit.selection if forward else edit.previous_selection
 	return true

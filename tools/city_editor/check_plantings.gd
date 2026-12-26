@@ -59,6 +59,7 @@ func _run() -> void:
 		_obstacles()
 		_obstacle_index()
 		_reuse()
+		_surface_reuse()
 		_live()
 		await _files()
 		await _editor()
@@ -279,6 +280,41 @@ func _reuse() -> void:
 	probes.record(Vector2i.ZERO, Vector2.ZERO, 0.0)
 	_expect(probes._cells.is_empty() and plan.add_object("palisade_bench", Vector3(75, 0, 5)) >= 0
 			and layer._probes != probes and _matches_replay(plan), "An oversized brush falls back to replay")
+	plan.bind_stage(null)
+	parent.free()
+
+
+func _surface_reuse() -> void:
+	var plan := Document.new()
+	var parent := Node3D.new()
+	stage.add_child(parent)
+	plan.bind_stage(parent, ground)
+	plan.replace_layer("plantings", [_row()])
+	var layer := plan._planting_node
+	var probes := layer._probes
+	var slab := plan.add_surface({"style": "concrete", "rect": [4, 17, 6, 19]})
+	_expect(slab == 0 and layer._probes == probes and _matches_replay(plan),
+			"Keep trees on a paving edit away from every tested point")
+	_expect(plan.set_transform("surface", slab, Vector3(5, .15, 5), 0) and layer.count == 6
+			and layer._probes != probes and _matches_replay(plan), "Moving a slab onto a tree blocks its planting")
+	probes = layer._probes
+	_expect(plan.set_surface_style(slab, "brick") and plan.undo() and plan.redo()
+			and layer._probes == probes and _matches_replay(plan), "Changing a hard finish keeps the exclusion")
+	_expect(plan.set_surface_style(slab, "lawn") and layer.count == 7 and layer._probes != probes
+			and _matches_replay(plan), "A lawn can restore a tree in the same footprint")
+	probes = layer._probes
+	_expect(plan.set_surface_style(slab, "clover") and layer._probes == probes and _matches_replay(plan),
+			"Keep roots on a change between level lawns")
+	_expect(plan.set_transform("surface", slab, Vector3(5, 1.15, 5), 0) and layer._probes != probes
+			and _matches_replay(plan) and plan.undo() and _matches_replay(plan), "Lifting the same lawn changes root heights")
+	plan.remove("surface", slab)
+	probes = layer._probes
+	# The closing edge would hit the first trees if the open trail were treated as a polygon.
+	var trail := plan.add_surface({"style": "worn_path", "strip": [[0, 5], [0, 15], [38, 15], [38, 5]], "width": 1.0})
+	_expect(trail == 0 and layer._probes == probes and _matches_replay(plan), "Do not close a trail over the trees")
+	_expect(plan.put_surface(Document.Paving.decode({"style": "worn_path",
+			"strip": [[3, 5], [15, 5]], "width": 1.0}), trail) and layer._probes != probes
+			and _matches_replay(plan) and plan.undo() and _matches_replay(plan), "Open trail and undo update the grove")
 	plan.bind_stage(null)
 	parent.free()
 

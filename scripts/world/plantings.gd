@@ -154,14 +154,17 @@ class Site:
 		return result
 
 	func _patch(row: Dictionary) -> void:
+		_index(_patch_shape(row))
+
+	static func _patch_shape(row: Dictionary) -> Dictionary:
 		var vertices: PackedVector3Array = row.pose * row.ring
 		var line := Paving._project(vertices)
 		if row.id == Paving.Styles.TRAIL:
-			_area(line, row.width * .5, false)
+			return _shape(line, row.width * .5, false)
 		elif Paving.Styles.is_lawn(row.id):
-			_area(line, 0, true, {"vertices": vertices, "indices": row.indices})
+			return _shape(line, 0, true, {"vertices": vertices, "indices": row.indices})
 		else:
-			_area(line, .2)
+			return _shape(line, .2)
 
 	# Interpolate the actual paving triangles, including tilted polygon lawns.
 	func _lawn_height(p: Vector2, area: Dictionary) -> float:
@@ -381,20 +384,28 @@ class PlacementProbes:
 				var bucket := _cells[key]
 				for i in bucket.points.size():
 					var p := bucket.points[i]
-					if not box.has_point(p) or not Site._touches(p, area.line, area.margin + bucket.clearance[i], true):
+					if not box.has_point(p):
+						continue
+					# Moving a lawn can change the height of a root or a slope sample.
+					if not area.lawn.is_empty():
+						return true
+					if not Site._touches(p, area.line, area.margin + bucket.clearance[i], area.closed):
 						continue
 					if not compare or not other.box.has_point(p) or not Site._touches(
-							p, other.line, other.margin + bucket.clearance[i], true):
+							p, other.line, other.margin + bucket.clearance[i], other.closed):
 						return true
 		return false
 
 	func unchanged(doc: Variant, edit: Dictionary) -> bool:
-		if _count > LIMIT:
+		if _count > LIMIT or edit.kind not in ["object", "surface"]:
 			return false
 		var areas: Array[Dictionary] = []
 		for obj: Dictionary in [edit.before, edit.after]:
 			if obj.is_empty():
 				areas.append({})
+				continue
+			if edit.kind == "surface":
+				areas.append(Site._patch_shape(obj))
 				continue
 			# Water changes grading. A lawn changes the height under the roots.
 			if obj.id in [Catalog.WATER_ID, Catalog.LAWN_ID]:
@@ -404,6 +415,9 @@ class PlacementProbes:
 			if edit.index < doc.objects.size() and is_same(doc.objects[edit.index], obj):
 				node = doc.node_for("object", edit.index)
 			areas.append(Site._obstacle(doc.catalog, obj.id, pose, doc.catalog.bounds(obj.id, node)))
+		# Changing only the finish keeps exactly the same exclusion or height field.
+		if areas[0] == areas[1]:
+			return true
 		return not _differs(areas[0], areas[1]) and not _differs(areas[1], areas[0])
 
 
