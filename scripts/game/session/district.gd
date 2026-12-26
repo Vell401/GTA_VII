@@ -68,6 +68,7 @@ var home: Transform3D
 var fixtures: Array[Dictionary]
 var ground := Ground.new()
 var motion: CityMotion
+var headlight_selector := Callable()
 var _transfers: Array[Dictionary] = []
 var _player: Player
 var _fleet: Fleet
@@ -172,17 +173,24 @@ func build(source: Document, fleet: Fleet, player: Player) -> Error:
 	return OK
 
 
-func headlight_candidates(eye: Vector3, focus: Vector3, distance: float, limit: int) -> Array:
+func headlight_candidates(eye: Vector3, focus: Vector3, distance: float, limit: int, daytime := false) -> Array:
 	if not is_inside_tree() or limit <= 0:
 		return []
 	var lights := []
-	if _player.vehicle is Fleet.Car:
-		var car := _player.vehicle
+	var cars: Array = []
+	if headlight_selector.is_valid():
+		cars = headlight_selector.call(eye, distance, daytime)
+	elif _player.vehicle is Fleet.Car and not daytime:
+		cars.append(_player.vehicle)
+	for car: Fleet.Car in cars:
 		var size: Vector3 = _fleet.entries[car.get_meta(&"model_id")].bounds.size
 		lights.append(Beam.new(car, size, -1))
-		if limit >= 2:
-			lights.append(Beam.new(car, size, 1))
-	if motion and lights.size() < limit:
+		if lights.size() == limit:
+			return lights
+		lights.append(Beam.new(car, size, 1))
+		if lights.size() == limit:
+			return lights
+	if motion and not daytime:
 		lights.append_array(motion.headlight_candidates(eye, focus, distance, limit - lights.size()))
 	return lights
 

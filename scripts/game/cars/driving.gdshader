@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 
 #include "res://scripts/vehicles/vehicle_color.gdshaderinc"
+#include "res://scripts/vehicles/signal_lenses.gdshaderinc"
 
 global uniform float city_twilight;
 uniform vec4 paint;
@@ -11,6 +12,7 @@ uniform bool reversing;
 uniform vec3 hub;
 uniform float turn;
 varying flat int slot;
+varying vec3 panel_position;
 
 vec3 around_column(vec3 point, vec3 axis, float angle) {
 	float c = cos(angle);
@@ -18,6 +20,7 @@ vec3 around_column(vec3 point, vec3 axis, float angle) {
 }
 
 void vertex() {
+	panel_position = VERTEX;
 	slot = int(floor(UV.x * 32.0));
 	vec3 p = VERTEX - hub;
 	// Wheel axis and trim slots follow the existing steering geometry in fittings.py.
@@ -51,12 +54,13 @@ void fragment() {
 	ALBEDO = pigment;
 	METALLIC = slot == 0 ? 0.55 : UV2.x;
 	ROUGHNESS = slot == 0 ? 0.21 : clamp(UV2.y, 0.07, 1.0);
+	float lamps = switched_lamps(city_twilight);
 	if (slot == 7) {
-		EMISSION = pigment * 0.31 + vehicle_output(vec3(0.82, 0.95, 1.0)) * (2.8 * city_twilight);
+		EMISSION = signal_emission(slot, panel_position, pigment * 0.31 + vehicle_output(vec3(0.82, 0.95, 1.0)) * (2.8 * lamps));
 	} else if (slot == 8) {
-		EMISSION = pigment * 0.11 + vec3(1.0, 0.032, 0.009) * ((braking ? 2.1 : 0.0) + 0.58 * city_twilight);
+		EMISSION = signal_emission(slot, panel_position, pigment * 0.11 + vec3(1.0, 0.032, 0.009) * ((braking ? 2.1 : 0.0) + 0.58 * lamps));
 	} else if (slot == 9) {
-		EMISSION = pigment * 0.12;
+		EMISSION = signal_emission(slot, panel_position, pigment * 0.12);
 	} else if (slot == 18 && reversing) {
 		EMISSION = vec3(1.0, 0.96, 0.85) * 1.6;
 	}

@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
 
 #include "res://scripts/vehicles/vehicle_color.gdshaderinc"
+#include "res://scripts/vehicles/signal_lenses.gdshaderinc"
 
 global uniform float city_twilight;
 
@@ -60,12 +61,12 @@ void fragment() {
 		ALBEDO = vehicle_output(COLOR.rgb * (1.0 + 0.21 * weave));
 		ROUGHNESS -= 0.065 * weave;
 	}
-	float lamps = running * city_twilight;
+	float lamps = switched_lamps(running * city_twilight);
 	if (slot == 7) {
-		EMISSION = pigment * 0.31 + vehicle_output(vec3(0.82, 0.95, 1.0)) * (2.8 * lamps);
+		EMISSION = signal_emission(slot, panel_position, pigment * 0.31 + vehicle_output(vec3(0.82, 0.95, 1.0)) * (2.8 * lamps));
 	} else if (slot == 8) {
-		EMISSION = pigment * 0.11 + vec3(1.0, 0.032, 0.009) * (braking * 2.1 + 0.58 * lamps);
+		EMISSION = signal_emission(slot, panel_position, pigment * 0.11 + vec3(1.0, 0.032, 0.009) * (braking * 2.1 + 0.58 * lamps));
 	} else if (slot == 9) {
-		EMISSION = pigment * 0.12;
+		EMISSION = signal_emission(slot, panel_position, pigment * 0.12);
 	}
 }

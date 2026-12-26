@@ -28,6 +28,7 @@ var _lamps: Array[SpotLight3D] = []
 var _headlights: Array[SpotLight3D] = []
 var _shops: ShopfrontLighting
 var _headlight_cars: Array = []
+var _day_headlights := false
 var _forward_plus := false
 var _until_update := 0.0
 var _large_plan := false
@@ -107,8 +108,19 @@ func follow(camera: Camera3D, emitters: Array[Dictionary], traffic: Node3D,
 	_emitters = emitters
 	_traffic = traffic
 	_shops.configure(shop_lights)
-	if evening or get_tree().has_group(&"road_kit_day_lamp"):
+	if evening or _day_headlights or get_tree().has_group(&"road_kit_day_lamp"):
 		_refresh_lamps()
+
+
+## A manually lit car can enter a tunnel at noon. Use the same light pool
+## and per-object budget as at night, without switching on the whole fleet.
+func refresh_headlights(daytime: bool) -> void:
+	_day_headlights = daytime
+	_until_update = 0.0
+	if not evening and not daytime:
+		_headlight_cars.clear()
+		for light in _headlights:
+			light.hide()
 
 
 func toggle_evening() -> void:
@@ -186,7 +198,7 @@ func _process(delta: float) -> void:
 		_camera = get_viewport().get_camera_3d()
 	if not is_instance_valid(_camera):
 		return
-	if not evening and not get_tree().has_group(&"road_kit_day_lamp"):
+	if not evening and not _day_headlights and not get_tree().has_group(&"road_kit_day_lamp"):
 		if not _lamps.is_empty() and _lamps[0].visible:
 			for lamp in _lamps:
 				lamp.hide()
@@ -196,6 +208,7 @@ func _process(delta: float) -> void:
 		_refresh_lamps()
 	if evening and not road_lamps_only:
 		_shops.advance(delta)
+	if (evening or _day_headlights) and not road_lamps_only:
 		_update_headlights()
 
 
@@ -343,7 +356,7 @@ func _refresh_lamps() -> void:
 	if near_kit and not _forward_plus:
 		# Long road decks and tunnels often share one mesh in the compatibility renderer.
 		var object_limit := int(ProjectSettings.get_setting("rendering/limits/opengl/max_lights_per_object", 8))
-		headlight_limit = mini(2, maxi(0, object_limit - 1)) if evening and is_instance_valid(_traffic) else 0
+		headlight_limit = mini(2, maxi(0, object_limit - 1)) if (evening or _day_headlights) and is_instance_valid(_traffic) else 0
 		lamp_limit = mini(6, maxi(1, object_limit - headlight_limit))
 	var count := mini(visible_emitters.size(), lamp_limit)
 	for slot in count:
@@ -372,6 +385,8 @@ func _refresh_lamps() -> void:
 		_lamps[slot].hide()
 	if evening and is_instance_valid(_traffic):
 		_headlight_cars = _traffic.headlight_candidates(eye, focus, HEADLIGHT_DISTANCE, headlight_limit)
+	elif _day_headlights and is_instance_valid(_traffic):
+		_headlight_cars = _traffic.headlight_candidates(eye, focus, HEADLIGHT_DISTANCE, headlight_limit, true)
 
 
 func _lamp_at(index: int) -> SpotLight3D:

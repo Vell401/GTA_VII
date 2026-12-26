@@ -4,6 +4,7 @@ extends RefCounted
 ## player's immediate surroundings, never enumerate the entire fleet.
 const Car := preload("res://scripts/game/cars/car.gd")
 const Horn := preload("res://scripts/game/interactions/vehicles/horn.gd")
+const Lamps := preload("res://scripts/game/interactions/vehicles/lamps.gd")
 const REACH := 2.10
 var _host: Node
 var _near := PhysicsShapeQueryParameters3D.new()
@@ -11,10 +12,12 @@ var _driver: Car
 var _parked: Car
 var _tip := 0.0
 var _cooldown := 0.0
+var _lamps: Lamps
 
 
 func setup(session, _hub) -> void:
 	_host = session
+	_lamps = Lamps.new(session)
 	var box := BoxShape3D.new()
 	# Include the Suntrail's landing and its deployed steps.
 	box.size = Vector3(7.5, 1.82, 7.5)
@@ -31,6 +34,7 @@ func advance(delta: float) -> void:
 		_parked = _driver if _valid(_driver) else null
 		_driver = driving
 		_tip = 3.2 if driving else 0.0
+	_lamps.advance(delta, driving)
 
 
 func _valid(car) -> bool:
@@ -107,6 +111,7 @@ func actions(target: Dictionary) -> Array:
 	var rows := []
 	if target.get("quick") == "door":
 		rows.append({"id": "door", "label": target.hint})
+	rows.append_array(_lamps.actions(car))
 	if target.driving:
 		rows.append({"id": "horn", "label": "Посигналить", "detail": "Короткий сигнал"})
 	var remember := {"id": "remember", "label": "Запомнить парковку",
@@ -137,6 +142,8 @@ func _locate(action: Dictionary) -> Dictionary:
 	var at := _parked.global_position
 	var map = _host.ui.minimap
 	map.set_waypoint(Vector2(at.x, at.z))
+	if _host.player.global_position.distance_squared_to(at) <= 42.0 * 42.0:
+		_lamps.operate(_parked, {"id": "locate"})
 	var text := "Машина отмечена на карте. Нажмите M, чтобы увидеть путь."
 	if map.navigation.mission:
 		text = "Машина отмечена. Путь появится после текущего дела."
@@ -150,6 +157,8 @@ func perform(target: Dictionary, action: Dictionary, _amount: int) -> Dictionary
 	if not _valid(car) or target.driving != (_host.player.vehicle == car):
 		return {"ok": false, "message": "Машина недоступна."}
 	match action.id:
+		"lights", "lights_auto", "hazards":
+			return _lamps.operate(car, action)
 		"door":
 			if car.can_toggle_door() and (target.driving or _host.player.door_in_reach()):
 				car.toggle_door()
