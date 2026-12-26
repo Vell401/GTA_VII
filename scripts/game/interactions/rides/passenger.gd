@@ -13,6 +13,7 @@ var _motion: Stops.Motion
 var _player: Player
 var _window := false
 var _turn := false
+var _sampled := false
 var _look := Basis.IDENTITY
 
 
@@ -35,6 +36,7 @@ func set_driver(active: bool) -> void:
 func set_first_person(value: bool) -> void:
 	_window = value
 	_turn = value
+	_sampled = false
 
 
 func can_exit() -> bool:
@@ -70,12 +72,15 @@ func _physics_process(_delta: float) -> void:
 	if _player.vehicle != self:
 		return
 	_look = global_basis.inverse() * _player.camera.global_basis
+	_sampled = true
 	_sync()
 	_player.global_position = global_position
 
 
 func _process(_delta: float) -> void:
-	if not _window or _player.vehicle != self or not _player.enabled or not bus.presented:
+	# On the boarding frame View has already aimed at the window, but a
+	# newly added seat may not yet have received its first physics tick.
+	if not _window or not _sampled or _player.vehicle != self or not _player.enabled or not bus.presented:
 		return
 	# The window is only 25 cm from the eye. Use the same pair of samples
 	# as the traffic draw batch, without taking ownership of a render slot.
