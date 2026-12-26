@@ -2,7 +2,9 @@ extends Node
 
 ## The editor keeps its document and its own World3D. A temporary sibling takes the window.
 signal quit_requested
+signal editor_restored
 
+const Document := preload("res://tools/city_editor/document.gd")
 const SESSION := "res://scripts/game/session.gd"
 const SCENES := {
 	"catalog_3d": "res://scenes/asset_browser.tscn",
@@ -34,7 +36,7 @@ func _ready() -> void:
 	get_window().close_requested.connect(_close_window)
 
 
-func open(id: String) -> void:
+func open(id: String, play_source: Document = null) -> void:
 	if current or editor.files.visible or editor.confirm.visible:
 		return
 	var game := id in ["play", "play_plan"]
@@ -78,7 +80,8 @@ func open(id: String) -> void:
 			current._evening = editor.evening
 	window.add_child(current)
 	if game:
-		var error: Error = current.start(editor.doc if id == "play_plan" else null, editor.evening,
+		var source: Document = play_source if play_source else editor.doc
+		var error: Error = current.start(source if id == "play_plan" else null, editor.evening,
 				editor.shell.fps_counter, editor.time_minutes)
 		if error != OK:
 			_restore()
@@ -195,3 +198,5 @@ func _restore(quit := false) -> void:
 	_focus = null
 	if quit:
 		quit_requested.emit()
+	else:
+		editor_restored.emit()

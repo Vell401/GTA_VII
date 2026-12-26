@@ -6,6 +6,7 @@ param(
     [switch] $Editor,
     [switch] $DevTool,
     [switch] $Island,
+    [switch] $PlayIsland,
     [switch] $Release,
     [switch] $Compatibility,
     [switch] $Fullscreen,
@@ -29,8 +30,11 @@ if (@($Check, $CheckInteractions, $ValidateJobs, $Editor, $DevTool, $Villa, $Veh
     throw 'Choose one of -DevTool, -Check, -CheckInteractions, -ValidateJobs, -ValidatePlan, -Editor, -Villa, -Vehicles, -Aircraft, -Architecture, -ArchitectureTour, -Streetscape or -RoadKit.'
 }
 
-if (($Island -or $Release) -and @($Check, $CheckInteractions, $ValidateJobs, $Editor, $Villa, $Vehicles, $Aircraft, $Architecture, $ArchitectureTour, $Streetscape, $RoadKit, $ValidatePlan).Where({ $_ }).Count) {
-    throw 'Use -Island and -Release with the city editor.'
+if ($Island -and $PlayIsland) {
+    throw 'Choose either -Island or -PlayIsland.'
+}
+if (($Island -or $PlayIsland -or $Release) -and @($Check, $CheckInteractions, $ValidateJobs, $Editor, $Villa, $Vehicles, $Aircraft, $Architecture, $ArchitectureTour, $Streetscape, $RoadKit, $ValidatePlan).Where({ $_ }).Count) {
+    throw 'Use -Island, -PlayIsland and -Release with the city editor.'
 }
 
 if (-not $GodotPath) {
@@ -326,6 +330,7 @@ if ($Editor) {
 } else {
     if (-not $Release) { $engineArgs += 'res://scenes/city_editor.tscn' }
     if ($Island) { $viewArgs += '--devtool-island' }
+    if ($PlayIsland) { $viewArgs += '--devtool-play-island' }
     if ($Resolution -and -not $Fullscreen) { $viewArgs += "--devtool-resolution=$Resolution" }
 }
 if ($Fullscreen) {

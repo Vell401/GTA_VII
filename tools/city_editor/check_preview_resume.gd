@@ -44,6 +44,32 @@ func _restored(size: Vector2i) -> void:
 	_check(false, "Preview is blank after return")
 
 
+func _direct_launch(original: Vector2i) -> void:
+	const EXAMPLE := "res://tools/city_editor/examples/paving_court.json"
+	_app._play_island(EXAMPLE)
+	_check(not _app.modes.current and _app.doc.dirty, "Never replace an unsaved plan")
+	_app._replace_plan("new")
+	_app._play_island(EXAMPLE)
+	await _settle()
+	var game := _app.modes.current
+	_check(game != null and _app.doc.surfaces.is_empty() and _app.doc.objects.is_empty(),
+			"Keep the editor empty while the detached game owns the plan")
+	if game:
+		var count: int = game.district.plan.surfaces.size()
+		_check(count > 0 and not game.district.plan.preview, "Use a standalone district")
+		game.request_return()
+		await _restored(original)
+		_check(not is_instance_valid(game) and _app.doc.surfaces.size() == count
+				and _app.doc.file_path.is_empty() and not _app.doc.dirty,
+				"Release the game before loading a clean editable copy")
+		_app.doc.add_object("palisade_bench", Vector3(-12, 0, -3))
+		_app.modes.open("play_plan")
+		if _app.modes.current:
+			_app.modes.current.request_return()
+			await _restored(original)
+		_check(_app.doc.dirty, "Returning again preserves subsequent edits")
+
+
 func _run() -> void:
 	_app = (load("res://scenes/city_editor.tscn") as PackedScene).instantiate()
 	_app.remember_panels = false
@@ -79,6 +105,7 @@ func _run() -> void:
 	_app.modes.open("play_plan")
 	_app.doc.objects.pop_back()
 	await _restored(original)
+	await _direct_launch(original)
 	_preview = null
 	_app.free()
 	await preload("res://tools/game/finish_audio.gd").drain(self)

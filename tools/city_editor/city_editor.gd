@@ -107,13 +107,34 @@ func _ready() -> void:
 	_make_dialogs()
 	add_child(modes)
 	_connect_editor()
-	if "--devtool-island" in OS.get_cmdline_user_args():
+	if "--devtool-play-island" in OS.get_cmdline_user_args():
+		_replace_plan("new")
+		_play_island.call_deferred(ISLAND_EXAMPLE)
+	elif "--devtool-island" in OS.get_cmdline_user_args():
 		_file_result("island_example", ISLAND_EXAMPLE)
 	else:
 		_replace_plan("starter")
 	shell.set_tool("select")
 	_update_history()
 	_show_hint()
+
+
+## Start with one copy of the island. Only construct its editable nodes
+## once the play world has been released, if the user returns to the editor.
+func _play_island(path: String) -> void:
+	if doc.dirty or modes.current:
+		return
+	var source := Document.new()
+	var error := source.load_json(path, true)
+	if error != OK:
+		notice("Ошибка файла · %s · %s" % [path.get_file(), source.load_problem if not source.load_problem.is_empty() else error_string(error)])
+		return
+	var view: Dictionary = source.presentation.get("camera", {})
+	if view.has("minutes") and time_minutes == Lighting.Clock.DAY_MINUTES:
+		set_time_minutes(int(view.minutes))
+	modes.open("play_plan", source)
+	if modes.current:
+		modes.editor_restored.connect(_file_result.bind("island_example", path), CONNECT_ONE_SHOT)
 
 
 func _resize_preview() -> void:
