@@ -137,6 +137,8 @@ func update_job(state: Dictionary, can_interact: bool, driving: bool, near_base:
 		var title: String = state.caption if stage == "task" else state.title
 		if driving and near:
 			prompt = "Выйди из машины"
+		elif stage == "offer" and state.id == "side_b" and near_base and not can_interact:
+			prompt = "Подойди к двери снаружи"
 		elif stage == "offer" and not can_interact:
 			prompt = "Подойди к автодому" if state.id == "side_b" else "Подойди к Side B Records"
 		_job.present(title, prompt, S.SUN, can_interact and not driving, true)

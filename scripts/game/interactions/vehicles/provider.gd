@@ -16,7 +16,8 @@ var _cooldown := 0.0
 func setup(session, _hub) -> void:
 	_host = session
 	var box := BoxShape3D.new()
-	box.size = Vector3(2 * REACH + .48, 1.82, 2 * REACH + .48)
+	# Include the Suntrail's landing and its deployed steps.
+	box.size = Vector3(7.5, 1.82, 7.5)
 	_near.shape = box
 	_near.collision_mask = 2
 	Horn.clip()
@@ -65,7 +66,16 @@ func nearby(feet: Vector3) -> Array:
 		panel.y = minf(1.11, size.y * .67)
 		var door: bool = car.has_door() and _host.player._can_operate(car, 0) and \
 				local.distance_to(car.access_points()[0]) <= 1.8
-		options.append(_target(car, car.to_global(panel), false, door))
+		if door:
+			# The landing can be over two metres from the parked hull. Follow
+			# the opening instead of the panel nearest the player's feet.
+			var entry: Vector3 = car.access_points()[0]
+			panel = Vector3(half.x + .08 + .70 * car._rig.door.amount, 1.22, entry.z)
+		var target := _target(car, car.to_global(panel), false, door)
+		if door:
+			target.reach = 3.6
+			target.preferred = true
+		options.append(target)
 	return options
 
 

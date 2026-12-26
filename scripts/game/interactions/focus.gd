@@ -85,6 +85,10 @@ func _consider(result: Array[Dictionary], provider: RefCounted, target: Dictiona
 		return
 	var center := aim.dot(camera.global_position.direction_to(at))
 	var score := direction * .48 + center * 1.65 - offset.length() / reach * .28
+	# Keep the advertised door shortcut when a pedestrian crosses the
+	# landing. The pedestrian remains selectable in the held-E menu.
+	if target.get("preferred", false):
+		score += 1.5
 	if target.id == keep:
 		score += RETAIN
 	result.append({"provider": provider, "target": target, "score": score})
