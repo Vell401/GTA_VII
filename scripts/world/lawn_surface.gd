@@ -82,7 +82,9 @@ func _grow() -> void:
 	# A live edit takes ownership immediately, invalidating any old job.
 	streamed = false
 	release_cover()
-	set_surface_override_material(0, null)
+	# A game batch may already own the ground when this plot enters the tree.
+	if mesh:
+		set_surface_override_material(0, null)
 	if planting.is_empty(): return
 	var row := planting.duplicate()
 	var pose: Transform3D = row.pose

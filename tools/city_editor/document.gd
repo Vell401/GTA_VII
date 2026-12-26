@@ -170,13 +170,18 @@ func _build_content(roads: Layout, props: Array[Dictionary], paving: Array[Dicti
 		content.add_child(instance)
 		object_nodes.append(instance)
 	scenes.clear()
+	_build_paving(content, paving, paths, surface_nodes)
+	roads.rebuild_fixtures(content)
+	_refresh_shore(roads, props, object_nodes)
+	return content
+
+
+func _build_paving(content: Node3D, paving: Array[Dictionary], paths: Array[Dictionary],
+		surface_nodes: Array[Node3D]) -> void:
 	for i in paving.size():
 		var instance := _instantiate("surface", i, paving[i], paths)
 		content.add_child(instance)
 		surface_nodes.append(instance)
-	roads.rebuild_fixtures(content)
-	_refresh_shore(roads, props, object_nodes)
-	return content
 
 
 static func _refresh_shore(roads: Layout, props: Array[Dictionary], nodes: Array[Node3D]) -> void:

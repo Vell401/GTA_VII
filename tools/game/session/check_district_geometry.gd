@@ -19,6 +19,8 @@ func _check(ok: bool, label: String) -> void:
 func _run() -> void:
 	_occlusion_faces()
 	_paving_regions()
+	_direct_paving()
+	_detached_plots()
 	_play_paving()
 	var doc := Document.new()
 	var stage := Node3D.new()
@@ -145,6 +147,70 @@ func _paving_regions() -> void:
 	game.free()
 	local.free()
 	stage.free()
+
+
+func _direct_paving() -> void:
+	var doc := Document.new()
+	var stage := Node3D.new()
+	var shore := "sand" if Document.Paving.Styles.STYLES.has("sand") else "gravel"
+	for x: float in [-187.12, -84.77, 11.61, 110.49]:
+		for i in 2:
+			var a := x + i * 6.0
+			doc.add_surface({"style": "brick", "points": [[a, .12, 4], [a + 3, .19, 4],
+					[a + 2.85, .27, 6], [a, .18, 7]]})
+			doc.add_surface({"style": shore, "rect": [a, 11, a + 3, 14]})
+	_check(doc.bind_stage(stage) == OK, "Bind editable paving reference")
+	var cells := {}
+	for i in doc.surfaces.size():
+		var patch := doc.node_for("surface", i)
+		var floor := patch.get_node("WalkableSurface/Shape") as CollisionShape3D
+		var cell := [doc.surfaces[i].id, Geometry._paving_cell(patch.position)]
+		var faces: PackedVector3Array = cells.get(cell, PackedVector3Array())
+		faces.append_array(patch.transform * floor.shape.get_faces())
+		cells[cell] = faces
+	for span: int in [1, Geometry.REGION_CELLS]:
+		var expected := LocalPaving.new()
+		expected._paving(doc, span > 1)
+		var game := Node3D.new()
+		var nodes: Array[Node3D] = []
+		Geometry.PavingBatch.build(doc, game, doc.surfaces, [], nodes, Geometry.CELL, span)
+		_check(nodes.size() == doc.surfaces.size() and nodes.count(null) == nodes.size(),
+				"Keep row indices without allocating a node per slab")
+		_check(_triangles(expected) == _triangles(game), "Direct batch matches world geometry and finish")
+		var pending := cells.duplicate()
+		for body: StaticBody3D in game.find_children("*", "StaticBody3D", true, false):
+			var owner: int = body.get_shape_owners()[0]
+			var shape := body.shape_owner_get_shape(owner, 0) as ConcavePolygonShape3D
+			var pose: Transform3D = body.get_parent().transform * body.transform * body.shape_owner_get_transform(owner)
+			var world := pose * shape.get_faces()
+			var cell: Variant = pending.find_key(world)
+			_check(cell != null and body.get_meta(&"footing") == cell[0] and body.collision_layer == 1
+					and body.collision_mask == 0, "One exact walking mesh per cell and footing")
+			pending.erase(cell)
+		_check(pending.is_empty(), "Keep every sloped top and side wall")
+		expected.free()
+		game.free()
+	stage.free()
+
+
+func _detached_plots() -> void:
+	var doc := Document.new()
+	for x in [2, 8, 14]:
+		doc.add_surface({"style": "lawn", "rect": [x, 1, x + 3, 4]})
+		doc.add_surface({"style": "stone", "rect": [x, 8, x + 3, 10], "yaw": .25 if x == 8 else 0})
+	doc.add_surface({"style": "worn_path", "strip": [[14, 2], [17, 3]], "width": 1.0})
+	var plots: Array[Node3D] = []
+	var game := Node3D.new()
+	Geometry.build_paving(doc, game, doc.surfaces, Document._paths_in(doc.surfaces), plots)
+	# A play copy prepared outside the tree gets its first cover in _ready.
+	root.add_child(game)
+	_check(not plots[0].mesh and plots[0].has_node("ParkGrassTufts") and not plots[2].mesh,
+			"Draw grass above the combined base without individual meshes")
+	_check(plots[4].mesh and not plots[4].footpaths.is_empty() and plots[6].has_meta(&"trail_axis"),
+			"Preserve wear atlas and the editable trail axis")
+	_check(plots[1].mesh and plots[3].mesh and plots[5].mesh,
+			"Leave the complete rotated group on the regular batching path")
+	game.free()
 
 
 func _triangles(geometry: Node3D) -> Dictionary:

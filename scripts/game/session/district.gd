@@ -29,6 +29,13 @@ class PlayPlan extends Document:
 		else:
 			super()
 
+	func _build_paving(content: Node3D, paving: Array[Dictionary], paths: Array[Dictionary],
+			surface_nodes: Array[Node3D]) -> void:
+		if layout.pieces.size() >= RoadLod.LARGE_PLAN and paving.size() >= 512:
+			DistrictGeometry.build_paving(self, content, paving, paths, surface_nodes)
+		else:
+			super(content, paving, paths, surface_nodes)
+
 	func _paving_source(index: int, record: Dictionary) -> Paving.LawnSurface:
 		# The editor owns the original slab. Only its immutable resources
 		# can be shared while the new stage creates its own physics bodies.

@@ -1,8 +1,9 @@
 extends Node3D
 
-## Static geometry for large plans. Group pavement by material within
-## a block. Each source keeps its own walking collider and vegetation children.
+## Static geometry for large plans. Game-only batches keep walking
+## surfaces and vegetation separate from the editor's editable plots.
 const Document := preload("res://tools/city_editor/document.gd")
+const PavingBatch := preload("res://scripts/game/session/paving_batch.gd")
 const CELL := 96.0
 const REGION_CELLS := 3
 const MIN_AREA := 2.0
@@ -10,6 +11,12 @@ const WALL_TRIANGLES := 36
 const TOWER_TRIANGLES := 144
 var _occluders: Dictionary[ArrayMesh, ArrayOccluder3D] = {}
 var _restore_culling := false
+
+
+static func build_paving(plan: Document, content: Node3D, paving: Array[Dictionary],
+		paths: Array[Dictionary], surface_nodes: Array[Node3D]) -> void:
+	var span := REGION_CELLS if RenderingServer.get_current_rendering_method() == "forward_plus" else 1
+	PavingBatch.build(plan, content, paving, paths, surface_nodes, CELL, span)
 
 
 func prepare(plan: Document) -> void:
