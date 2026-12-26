@@ -4,6 +4,8 @@ extends SceneTree
 ## editor → play → editor path. With a display, --from-editor measures
 ## that same path and the default measures a standalone session.
 ## --devtool-play-island measures the direct launcher, then the restored editor.
+## Add --only-play to stop before the editor rebuild. --trace includes
+## counts of close details after each view settles.
 const Document := preload("res://tools/city_editor/document.gd")
 const Session := preload("res://scripts/game/session.gd")
 const TrafficVisibility := preload("res://locations/luma_bay/checks/traffic_visibility.gd")
@@ -29,6 +31,7 @@ var _post_draw := 0
 var _physics_start := 0
 var _sweep_start := 0
 var _sweep: Node
+var _district: Session.District
 
 
 ## High FPS can still repeat a camera pose if it only advances at 60 Hz.
@@ -172,6 +175,7 @@ func _editor() -> bool:
 		app.free()
 		return false
 	var title: String = game.district.plan.title
+	_district = game.district
 	var ok: bool = title == app.doc.title
 	if direct:
 		ok = app.doc.objects.is_empty() and not app.visible
@@ -179,10 +183,16 @@ func _editor() -> bool:
 	var completed := true
 	if DisplayServer.get_name() != "headless":
 		completed = await _views(game)
+	elif _trace:
+		_resident("initial")
 	if not direct:
 		for i in 12:
 			await process_frame
 	ok = ok and game.district.plan.title == title and _has_rail(game.district.motion)
+	if direct and "--only-play" in OS.get_cmdline_user_args():
+		app.free()
+		print("ISLAND_PLAY ", ok and completed)
+		return ok and completed
 	start = Time.get_ticks_msec()
 	game.request_return()
 	for i in 10:
@@ -258,6 +268,7 @@ func _game() -> bool:
 
 
 func _views(game: Session) -> bool:
+	_district = game.district
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	root.focus_exited.disconnect(game._focus_lost)
 	game.set_process_input(false)
@@ -383,16 +394,43 @@ func _travel(game: Session, driving: bool, braking := false) -> bool:
 	return distance > 1.0 and not game.player.vehicle
 
 
+## Read the live sets outside the timing window. The resident meshes
+## include prefetch and hysteresis, so their count differs from draws.
+func _resident(label: String) -> void:
+	if not is_instance_valid(_district):
+		return
+	var blocks := _district.plan.details
+	var cars := _district.get_node_or_null(^"ParkedDetails") as Session.District.ParkedDetails
+	var plants := _district.plan._planting_node
+	var trees := 0
+	var grass := 0
+	if plants:
+		for tile in plants._groves:
+			trees += int(tile.detail != null)
+			grass += int(tile.low != null)
+	print("ISLAND_RESIDENT ", JSON.stringify({
+		"view": label, "nodes": get_node_count(),
+		"objects": blocks.streamed if blocks else 0, "close": blocks.resident if blocks else 0,
+		"loading_cells": blocks._load.size() if blocks else 0, "retiring_cells": blocks._drop.size() if blocks else 0,
+		"parked_close": cars._near.size() if cars else 0, "trees": trees, "grass": grass,
+	}))
+
+
 func _measure(label: String, target: Viewport = root, launch_at := 0, poses: DriveFrames = null) -> void:
 	var viewport := target.get_viewport_rid()
 	RenderingServer.viewport_set_measure_render_time(viewport, true)
 	var warm_ms := 0
+	var warm_peak := 0
 	if not launch_at:
 		var warmup := Time.get_ticks_usec()
+		var previous := warmup
 		var frames := 0
 		while Time.get_ticks_usec() - warmup < WARMUP_US or frames < 20:
 			await process_frame
 			frames += 1
+			var now := Time.get_ticks_usec()
+			warm_peak = maxi(warm_peak, now - previous)
+			previous = now
 		warm_ms = (Time.get_ticks_usec() - warmup) / 1000
 		await process_frame
 	var times := PackedFloat64Array()
@@ -482,8 +520,11 @@ func _measure(label: String, target: Viewport = root, launch_at := 0, poses: Dri
 	if not valid:
 		_valid = false
 		push_error("Incomplete rendering in %s (%d draws for %d frames)" % [label, rendered, times.size()])
+	if _trace:
+		_resident(label)
 	print("ISLAND_VIEW ", JSON.stringify({
 		"view": label, "warm_ms": warm_ms, "frames": times.size(),
+		"warm_peak_ms": warm_peak * .001 if not launch_at else null,
 		"launch_frames": launch_frames, "launch_max_ms": launch_max_ms,
 		"rendered": rendered, "valid": valid,
 		"target_fps": TARGET_FPS, "over_budget": late, "over_60hz": over_16,
