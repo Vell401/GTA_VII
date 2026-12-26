@@ -9,6 +9,36 @@ uniform sampler2D face_fibres : filter_linear_mipmap, repeat_enable;
 uniform bool stow_basket = false;
 varying flat int grooming;
 
+// Only the two close-up forearms of a seated player use these values.
+// Radius zero leaves every street material and the walking hero alone.
+uniform vec4 driver_wheel = vec4(0.);
+uniform vec3 driver_scale = vec3(1.);
+uniform vec4 driver_grips = vec4(0.);
+
+void wheel_hand(inout vec3 p, inout vec3 n, vec3 local, vec3 rest_normal, float side) {
+	// Boardwalk has no separate finger joints. Bend the existing rows
+	// of phalanges around the 15 mm rim, with the thumb on the near side.
+	vec2 grip = side < 0. ? driver_grips.xy : driver_grips.zw;
+	vec3 axis = vec3(0., .30, .9539392);
+	vec3 radial = vec3(grip.x, grip.y * .9539392, -.30 * grip.y);
+	radial = normalize(radial - side * cross(axis, radial) * (local.z + .025) / driver_wheel.w);
+	vec3 tangent = side * cross(axis, radial);
+	bool short_cut = design >= 3 && design <= 5;
+	float shift = design == 3 ? .011 : design == 5 ? .004 : design == 16 ? .024 : 0.;
+	float palm = .286 + shift - .018 * (1. - smoothstep(.743, .800, local.y));
+	float thickness = clamp(.033 + .78 * (abs(local.x) - palm), .0168, .052);
+	float fold = short_cut ? (local.y - .826) * 42. : (local.y - .810) * 34.;
+	float thumb = smoothstep(.058, .076, -local.z) * smoothstep(.775, .800, local.y);
+	float angle = mix(clamp(fold, -2.63, 1.26), 2.43, thumb);
+	vec3 outwards = radial * cos(angle) + axis * sin(angle);
+	vec3 along = axis * cos(angle) - radial * sin(angle);
+	vec3 at = driver_wheel.xyz + radial * driver_wheel.w + outwards * thickness;
+	float bend = 1. - smoothstep(.838, .878, local.y);
+	p = mix(p, at / driver_scale, bend);
+	vec3 normal = outwards * (rest_normal.x * side) + along * rest_normal.y - tangent * rest_normal.z;
+	n = normalize(mix(n, normal * driver_scale, bend));
+}
+
 void vertex() {
 	rest_point = VERTEX;
 	surface = int(floor(UV.x*32.0));
@@ -29,11 +59,20 @@ void vertex() {
 		rest_point.z = VERTEX.y > 1.578 ? 2. : 3.;
 	}
 	vec3 local = VERTEX;
+	vec3 rest_normal = NORMAL;
 	pose_walker(VERTEX,NORMAL,UV2,INSTANCE_CUSTOM,options & 7);
 	// Look5 has a woven basket sewn into the same draw as the hand.
 	// Collapse only its triangles when this wearer needs both hands.
 	if (stow_basket && int(floor(UV2.x*16.)) == 4 && local.y < .84 && surface != 0) {
 		VERTEX = vec3(0.);
+	} else if (driver_wheel.w > 0.) {
+		int bone = int(floor(UV2.x*16.));
+		if ((bone == 4 || bone == 6) && local.y < .878) {
+			wheel_hand(VERTEX, NORMAL, local, rest_normal, bone == 4 ? -1. : 1.);
+		} else if ((design == 4 || design == 12) && bone == 1 && int(floor(UV2.y*16.)) == 1 && local.z > .089) {
+			// Rigid messenger bag, canvas pack and board. Keep the straps.
+			VERTEX = vec3(0.);
+		}
 	}
 	if (portrait && (surface == 3 || (design == 7 && local.y > 1.465 &&
 			(surface == 0 || surface == 28 || surface == 2 || surface == 5)))) {

@@ -5,6 +5,7 @@ signal piloting_changed(active: bool)
 const CarPresentation := preload("res://scripts/game/cars/car_presentation.gd")
 const View := preload("res://scripts/game/player/view.gd")
 const Avatar := preload("res://scripts/game/player/avatar.gd")
+const Driver := preload("res://scripts/game/player/driver.gd")
 const Access := preload("res://scripts/game/player/access.gd")
 const Reaction := preload("res://scripts/life/reaction.gd")
 const Sounds := preload("res://scripts/audio/sounds.gd")
@@ -35,6 +36,7 @@ var enabled := true:
 var _presentation := CarPresentation.new()
 var _capsule := CollisionShape3D.new()
 var _avatar := Avatar.new()
+var _driver: Driver
 var _reaction := Reaction.new()
 var _pushing_body := 0
 var _access: Access
@@ -110,6 +112,9 @@ func board(target: Node3D) -> bool:
 	_rotorcraft = _piloting and vehicle.flight_info().rotorcraft
 	vehicle.set_driver(true)
 	vehicle.set_first_person(first_person)
+	if target is View.Car and target.get_meta(&"model_id", "") == "sunline_taxi":
+		_driver = Driver.new()
+		_driver.mount(_avatar, target, first_person)
 	global_position = vehicle.global_position
 	camera.take_seat(vehicle, first_person)
 	camera.make_current()
@@ -122,6 +127,7 @@ func board(target: Node3D) -> bool:
 func _leave_seat() -> void:
 	_piloting = false
 	_pilot_keys.clear()
+	_release_driver()
 	if is_instance_valid(vehicle):
 		vehicle.set_first_person(false)
 		vehicle.set_driver(false)
@@ -129,7 +135,14 @@ func _leave_seat() -> void:
 
 
 func _exit_tree() -> void:
+	_release_driver()
 	_reaction.release_native()
+
+
+func _release_driver() -> void:
+	if is_instance_valid(_driver):
+		_driver.release()
+	_driver = null
 
 
 func _clear_motion() -> void:
@@ -205,6 +218,8 @@ func toggle_view() -> void:
 	first_person = not first_person
 	if is_instance_valid(vehicle):
 		vehicle.set_first_person(first_person)
+		if is_instance_valid(_driver):
+			_driver.advance(0., first_person)
 		camera.take_seat(vehicle, first_person)
 	else:
 		if first_person and street_action and street_action.weight > 0.0:
@@ -347,6 +362,8 @@ func _physics_process(delta: float) -> void:
 			"brake": Input.is_physical_key_pressed(KEY_SPACE),
 		}
 		vehicle.drive(controls, delta)
+		if is_instance_valid(_driver) and not first_person:
+			_driver.advance(delta, false)
 		global_position = vehicle.global_position
 		camera.ride(vehicle, first_person, delta)
 	else:

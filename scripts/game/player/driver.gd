@@ -1,0 +1,152 @@
+extends Node3D
+
+## The player keeps the only wardrobe, face and joint texture. These two
+## views of the live batches follow the sprung cabin while the walking
+## avatar, its footsteps and the carried objects remain under the player.
+const Car := preload("res://scripts/game/cars/car.gd")
+const Avatar := preload("res://scripts/game/player/avatar.gd")
+const Crowd := Avatar.Crowd
+const Cast := Avatar.Cast
+# Sunline, measured on the stock trim. The column matches fittings.py.
+const SEAT_Z := -.488
+const CUSHION := .772
+const FLOOR := .415
+const RADIUS := .164
+const ANGLE := .56
+const UP := Vector3(0, .9539392, -.30)
+var _avatar: Avatar
+var _moving: ShaderMaterial
+var _body := MultiMeshInstance3D.new()
+var _hair := MultiMeshInstance3D.new()
+var _cloth: ShaderMaterial
+var _person: Cast.Appearance
+var _rig: Cast
+var _hub: Vector3
+var _clock := 0.
+var _tall := 0.
+var _grips := Vector4.ZERO
+
+
+func mount(avatar: Avatar, car: Car, first_person: bool) -> void:
+	name = "CabDriver"
+	_avatar = avatar
+	_hub = car._rig.hub
+	_moving = car._rig._moving
+	_moving.set_shader_parameter(&"avatar_driver", true)
+	add_child(_body)
+	add_child(_hair)
+	car._rig._sprung.add_child(self)
+	advance(0., first_person)
+	reset_physics_interpolation()
+
+
+func release() -> void:
+	_moving.set_shader_parameter(&"avatar_driver", false)
+	hide()
+	queue_free()
+
+
+func _dress(person: Cast.Appearance) -> void:
+	_person = person
+	_rig = _avatar._rig
+	# Allow the higher knots, visors and brims under the front headliner.
+	_tall = 1. if person.haircut in [7, 10, 13] else .46 if person.haircut in [11, 14, 15] else 0.
+	scale = (.923 - .024 * _tall) * _avatar.scale
+	position = Vector3(_hub.x, CUSHION - .354 * scale.y, SEAT_Z)
+	var clothes := _rig._close_body[person.look]
+	var hair := _rig._close_hair[person.haircut]
+	_hair.multimesh = hair.mesh
+	_hair.material_override = hair.original
+	_body.multimesh = clothes.mesh
+	_cloth = clothes.original.duplicate(false)
+	_body.material_override = _cloth
+	var center := _hub - position
+	_cloth.set_shader_parameter(&"driver_wheel", Vector4(center.x, center.y, center.z, RADIUS))
+	_cloth.set_shader_parameter(&"driver_scale", scale)
+	if person.look == Cast.Look.MARKET:
+		_cloth.set_shader_parameter(&"stow_basket", true)
+	_grips = Vector4.ZERO
+
+
+func advance(delta: float, first_person: bool) -> void:
+	visible = not first_person
+	if first_person:
+		return
+	var wearer := _avatar._wardrobe[_avatar._outfit]
+	if wearer != _person or _avatar._rig != _rig:
+		_dress(wearer)
+	_clock += delta
+	var steering = _moving.get_shader_parameter(&"turn")
+	var turn := float(steering) if steering != null else 0.
+	var grips := Vector4(-cos(turn - ANGLE), -sin(turn - ANGLE), cos(turn + ANGLE), sin(turn + ANGLE))
+	if _grips != grips:
+		_grips = grips
+		_cloth.set_shader_parameter(&"driver_grips", grips)
+	var inhale := sin(_clock * 1.78)
+	var pelvis := Vector3(0, .478, 0)
+	var hips := Quaternion(Vector3.RIGHT, .105)
+	var chest := pelvis + hips * (Cast.CHEST_REST - Cast.HIP_REST)
+	chest += Vector3(.009 * turn, .003 * inhale - .015 * _tall, .0035 * inhale)
+	var torso := Quaternion.from_euler(Vector3(.083 + .008 * inhale, .080 * turn, -.031 * turn))
+	var neck := chest + torso * (Cast.HEAD_REST - Cast.CHEST_REST)
+	neck.y -= .012 * _tall
+	var gaze := Quaternion.from_euler(Vector3(-.084 + .012 * inhale, .225 * turn + .022 * sin(.89*_clock), -.024 * turn))
+	_rig.begin()
+	_rig.joint(0, 0, Cast.HIP_REST, pelvis, hips)
+	_rig.joint(0, 1, Cast.CHEST_REST, chest, torso)
+	_rig.joint(0, 2, Cast.HEAD_REST, neck, gaze)
+	for i in 2:
+		var mirror := Vector3(2*i-1, 1, 1)
+		_leg(mirror, 7 + 3*i, pelvis)
+		var radial := Vector3.RIGHT * grips[2*i] + UP * grips[2*i+1]
+		_arm(mirror, 3 + 2*i, chest, torso, radial)
+	wearer.express(_clock, .4)
+	wearer.eyes.x -= turn * .09
+	wearer.hair_lag = Vector2(.0012 * inhale, .001 * turn)
+	_rig.draw(wearer, Transform3D.IDENTITY, 0., 0., true, false)
+	_rig.finish()
+
+
+func _leg(mirror: Vector3, leg: int, pelvis: Vector3) -> void:
+	# Spread the knees around the lower rim, then put the soles on the
+	# floor without stretching the shins. The apron folds to the outside.
+	var side := mirror.x
+	var width := _avatar.scale.x/1.02 - 1.
+	var root := pelvis + Vector3((.123 - .10*width)*side, 0., .015)
+	var dx := .145 * (1.-width)
+	var knee := root + Vector3(dx * side, -.094, -sqrt(.407*.407 - dx*dx - .094*.094))
+	var shoe := Vector3(.140 * side, .100 + (FLOOR - position.y) / scale.y, knee.z)
+	shoe.z -= sqrt(maxf(0., .397 * .397 - shoe.distance_squared_to(knee)))
+	var twist := .74 if _person.look == Cast.Look.BARISTA else -.27
+	_avatar._segment(leg, Crowd.HIP * mirror, Crowd.KNEE * mirror, root, knee, twist * side)
+	_avatar._segment(leg+1, Crowd.KNEE * mirror, Crowd.ANKLE * mirror, knee, shoe)
+	_rig.joint(0, leg+2, Crowd.ANKLE * mirror, shoe, Quaternion(Vector3.UP, -.055 * side))
+
+
+func _arm(mirror: Vector3, arm: int, chest: Vector3, torso: Quaternion, radial: Vector3) -> void:
+	var side := mirror.x
+	var shoulder := Crowd.SHOULDER * mirror
+	var elbow := Crowd.ELBOW * mirror
+	var palm := _pad(side)
+	var start := chest + torso * (shoulder - Cast.CHEST_REST)
+	var end := (_hub + radial * RADIUS - position) / scale
+	# Close the longer segment first. Near full lock the upper arm
+	# folds back to keep even the inside palm in contact with the rim.
+	var hint := Vector3(.294 * side, -.87, .60)
+	var joint := Cast.bend(end, start, hint, elbow.distance_to(palm), shoulder.distance_to(elbow))
+	_avatar._segment(arm, shoulder, elbow, start, joint)
+	var axis := joint.direction_to(end)
+	var pose_rotation := Quaternion(elbow.direction_to(palm), axis)
+	var normal := (pose_rotation * (Vector3.LEFT * side)).slide(axis).normalized()
+	var inside := (-radial / scale).slide(axis).normalized()
+	_avatar._segment(arm+1, elbow, palm, joint, end, normal.signed_angle_to(inside, axis))
+
+
+func _pad(side: float) -> Vector3:
+	var x := .256
+	match _person.look:
+		Cast.Look.CREW: x = .270
+		Cast.Look.COURIER: x = .259
+		Cast.Look.MARKET: x = .254 if side < 0. else .260
+		Cast.Look.VISITOR: x = .280
+	return Vector3(x * side, .805 if _person.look == Cast.Look.MARKET and side < 0. else .792, -.036)

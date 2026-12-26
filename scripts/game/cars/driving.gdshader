@@ -11,6 +11,7 @@ uniform bool braking;
 uniform bool reversing;
 uniform vec3 hub;
 uniform float turn;
+uniform bool avatar_driver = false;
 varying flat int slot;
 varying vec3 panel_position;
 
@@ -39,7 +40,7 @@ void vertex() {
 		VERTEX = hub + around_column(p, axis, angle);
 		NORMAL = around_column(NORMAL, axis, angle);
 	}
-	if (cockpit && slot >= 14 && slot <= 16) {
+	if ((cockpit || avatar_driver) && slot >= 14 && slot <= 16) {
 		// The low-detail traffic driver has a solid head around the camera.
 		VERTEX = hub;
 	}
