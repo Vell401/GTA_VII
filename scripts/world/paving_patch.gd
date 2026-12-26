@@ -217,6 +217,39 @@ static func encode(row: Dictionary) -> Dictionary:
 	return spec
 
 
+## During import the document grows one patch at a time. Only look up earlier
+## patches sharing a cell. Keep their original order for the error message.
+class ImportGrid:
+	const CELL := 32.0
+	const MAX_CELLS := 128
+	var _cells := {}
+	var _wide: Array[int] = []
+
+	func insert(patch: Dictionary, index: int) -> Array:
+		if patch.id == Styles.TRAIL:
+			return []
+		var bounds: AABB = patch.pose * (patch.bounds as AABB)
+		# Include seams at cell boundaries even after rotation and rounding.
+		bounds = bounds.grow(.01)
+		var low := Vector2i(floori(bounds.position.x / CELL), floori(bounds.position.z / CELL))
+		var high := Vector2i(floori(bounds.end.x / CELL), floori(bounds.end.z / CELL))
+		if (high.x - low.x + 1) * (high.y - low.y + 1) > MAX_CELLS:
+			# Don't allocate every cell of a long diagonal or an island-sized slab.
+			_wide.append(index)
+			return range(index)
+		var seen := {}
+		for z in range(low.y, high.y + 1):
+			for x in range(low.x, high.x + 1):
+				var cell: Array = _cells.get_or_add(Vector2i(x, z), [])
+				for previous: int in cell:
+					seen[previous] = true
+				cell.append(index)
+		var nearby := seen.keys()
+		nearby.append_array(_wide)
+		nearby.sort()
+		return nearby
+
+
 ## Shared edges and different levels are valid. Overlapping coplanar tops flicker.
 static func overlaps(a: Dictionary, b: Dictionary) -> bool:
 	if a.id == Styles.TRAIL or b.id == Styles.TRAIL: return false

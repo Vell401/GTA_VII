@@ -72,6 +72,7 @@ func _run() -> void:
 	await _lawn_paths()
 	_compare_cover()
 	_snap_index()
+	_import_grid()
 	app._replace_plan("new")
 	app.command("paving_example")
 	await _settle()
@@ -133,6 +134,31 @@ func _snap_index() -> void:
 	grid.insert({"index": 2}, AABB(-Vector3.ONE * 1.0e6, Vector3.ONE * 2.0e6))
 	_check(grid.near(Vector3(-64, 0, 0)) == [{"index": 1}, {"index": 2}],
 			"Keep document order when a large surface falls back to a scan")
+
+
+func _import_grid() -> void:
+	var grid := Patch.ImportGrid.new()
+	var rows: Array[Dictionary] = []
+	for spec in [
+			{"style":"brick", "rect":[-50,-50,-15,-15]},
+			{"style":"stone", "rect":[-41,-40,-32,-32], "y":3},
+			{"style":"worn_path", "strip":[[-24,-39],[-65,-20]], "width":1.0},
+			{"style":"lawn", "rect":[-32,-32,0,-12]},
+			{"style":"concrete", "rect":[-39,-47,-38,31], "yaw":.76},
+			{"style":"gravel", "rect":[-9000,-9000,9000,9000]},
+			{"style":"brick", "points":[[-48,-49],[-26,-39],[-41,-25]]}]:
+		var patch := Patch.decode(spec)
+		var candidates := grid.insert(patch, rows.size())
+		var expected := []
+		var actual := []
+		for i in rows.size():
+			if Patch.overlaps(rows[i], patch):
+				expected.append(i)
+		for i: int in candidates:
+			if Patch.overlaps(rows[i], patch):
+				actual.append(i)
+		_check(actual == expected, "Import preserves coplanar conflicts in document order")
+		rows.append(patch)
 
 
 func _walk_seams() -> void:

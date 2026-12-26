@@ -797,12 +797,13 @@ func load_json(path: String, as_template := false) -> Error:
 		if not data.get("surfaces", []) is Array:
 			load_problem = "Поле surfaces должно содержать массив участков."
 			return ERR_INVALID_DATA
+		var grid := Paving.ImportGrid.new()
 		for spec: Variant in data.get("surfaces", []):
 			var patch := Paving.decode(spec)
 			if patch.is_empty():
 				load_problem = "surfaces[%d] · Проверь style, форму, размеры и точки контура." % paving.size()
 				return ERR_INVALID_DATA
-			for j in paving.size():
+			for j: int in grid.insert(patch, paving.size()):
 				if Paving.overlaps(paving[j], patch):
 					load_problem = "surfaces[%d] перекрывает surfaces[%d] на той же отметке." % [paving.size(), j]
 					return ERR_INVALID_DATA
