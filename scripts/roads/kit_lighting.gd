@@ -6,6 +6,7 @@ const Marina := preload("res://assets/streetscape/marina_streetlamp.glb")
 const TunnelStrip := preload("res://assets/roads/lighting/tunnel_strip.tscn")
 const CoastalLighting := preload("res://scripts/world/coastal_lighting.gd")
 const Lightmap := preload("res://scripts/roads/kit_lightmap.gd")
+const FixtureCache := preload("res://scripts/roads/fixture_cache.gd")
 const NETWORKS := &"road_kit_network"
 const CELL := 24.0
 const MARINA_MAST_Z := .47
@@ -133,6 +134,12 @@ func _populate(fixtures: Node3D, pieces: Array, routes_for: Callable, scene_owne
 ## Spacing is continuous across joints and a blocked mast can switch sides.
 ## Routing needs the actual feet of the poles without creating scene nodes.
 static func placements(pieces: Array, routes_for: Callable) -> Array[Dictionary]:
+	if FixtureCache.enabled(pieces.size()):
+		return FixtureCache.new().resolve(pieces, routes_for, _placements)
+	return _placements(pieces, routes_for)
+
+
+static func _placements(pieces: Array, routes_for: Callable) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var routes: Array[Dictionary] = []
 	var sockets := {}
