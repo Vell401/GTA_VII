@@ -90,6 +90,11 @@ class Walks:
 				if actor.physical or close:
 					_local.append(actor)
 				if seen or actor.physical or close:
+					# A live camera can arrive on a contact-only tick. Finish
+					# missed free movement before entering the local solver.
+					if crowd._controlled and _clock > _last[index]:
+						crowd._step.move(actor, _clock - _last[index])
+						_last[index] = _clock
 					for slot in _slots:
 						slot.append(actor)
 				else:

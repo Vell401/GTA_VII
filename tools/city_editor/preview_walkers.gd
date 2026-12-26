@@ -12,19 +12,74 @@ class Promenade extends Crowd:
 	const NO_NEIGHBOURS := []
 	const GROUP_SIZE := 64
 
-	# A missed editor prediction leaves the full crowd to update on this
-	# tick. Each worker owns a disjoint range, with read-only path data.
+	# Both the editor and live free walks use the same job. The worker
+	# reads only phase and pause on each person, never any scene nodes.
 	class Advance:
-		var walkers: Array[Actor] = []
-		var pace := PackedFloat64Array()
+		var actors: Array[Actor] = []
 		var intervals := PackedFloat64Array()
+		var _people: Array[Walker] = []
+		var _clock := 0.0
+		var _step := 0.0
+		var _variation := 0.0
+		var _history := PackedFloat64Array()
+		var _times := PackedFloat64Array()
+		var pace := PackedFloat64Array()
 
-		func run(batch: int) -> void:
-			var first := batch * GROUP_SIZE
-			for i in range(first, mini(walkers.size(), first + GROUP_SIZE)):
-				var id := walkers[i].number
-				if pace[id] > 0.0:
-					walkers[i].advance(intervals[id] * pace[id], 0, NO_NEIGHBOURS)
+		func prepare(crowd, step: float) -> void:
+			_people = crowd._people
+			_clock = crowd._time
+			_step = step
+			_variation = crowd.variation
+			intervals.resize(_people.size())
+			if not crowd.distance_steps:
+				return
+			# The live clock advances on every tick. If tick lengths vary,
+			# doubling the even ticks does not recover the times of pauses.
+			if _history.size() >= DistanceSteps.PERIOD:
+				_history.remove_at(0)
+				_times.remove_at(0)
+			_history.append(step)
+			_times.append(_clock)
+
+		func run(batch := -1) -> void:
+			var first := 0 if batch < 0 else batch * GROUP_SIZE
+			var end := actors.size() if batch < 0 else mini(actors.size(), first + GROUP_SIZE)
+			for i in range(first, end):
+				var actor := actors[i]
+				move(actor, intervals[actor.number])
+
+		func move(actor: Actor, elapsed: float) -> void:
+			var person := _people[actor.number]
+			if elapsed <= _step + 1e-8:
+				var speed_factor := pace[actor.number] if not pace.is_empty() else \
+						Promenade.rate(actor, person, _variation, _clock)
+				if speed_factor > 0.0:
+					actor.advance(elapsed * speed_factor, 0, NO_NEIGHBOURS)
+				return
+			# Preserve normal acceleration, stopping and the exact tick of a turn.
+			var end := actor.last - actor.along if actor.direction > 0 else actor.along - actor.first
+			# The fastest step covers .4 m with another .72 m for braking.
+			if actor.finished or end < 1.12 or actor.speed + actor._power * _step < actor._pace() or elapsed > .2 + 1e-8:
+				var first := _history.size() - 1
+				var left := elapsed - _step
+				while first > 0 and left > 1e-8:
+					first -= 1
+					left -= _history[first]
+				for i in range(first, _history.size()):
+					var speed_factor := Promenade.rate(actor, person, _variation, _times[i])
+					if speed_factor > 0.0:
+						actor.advance(_history[i] * speed_factor, 0, NO_NEIGHBOURS)
+				return
+			# Sample the centre of the skipped ticks in both time and
+			# distance. Only the actual displacement enters the odometer.
+			var half := .5 * (elapsed - _step)
+			var speed_factor := Promenade.rate(actor, person, _variation, _clock - half)
+			if speed_factor > 0.0:
+				var lead := actor.speed * half * speed_factor
+				actor.metres += lead
+				actor.advance(elapsed * speed_factor, 0, NO_NEIGHBOURS)
+				actor.metres -= lead
+
 
 	var walkers: Array[Actor] = []
 	var variation: float
@@ -40,15 +95,14 @@ class Promenade extends Crowd:
 	var _workers := 0 if OS.has_feature("web") or OS.get_processor_count() < 4 else mini(4, OS.get_processor_count() - 1)
 
 	func _advance_group(eye: Vector3, radius: float, step_time: float) -> void:
-		_step.walkers = distance_steps.roster(self, eye, eye, radius, step_time) if distance_steps else walkers
-		# Store by actor ID. The visible list can differ from this step's roster.
+		_step.actors = distance_steps.roster(self, eye, eye, radius, step_time) if distance_steps else walkers
+		_step.prepare(self, step_time)
 		_step.pace.resize(walkers.size())
-		_step.intervals.resize(walkers.size())
-		for actor in _step.walkers:
+		for actor in _step.actors:
 			var id := actor.number
 			_step.pace[id] = pace_at(actor, _time)
 			_step.intervals[id] = distance_steps.interval(id, step_time) if distance_steps else step_time
-		var count := ceili(float(_step.walkers.size()) / GROUP_SIZE)
+		var count := ceili(float(_step.actors.size()) / GROUP_SIZE)
 		if _workers > 0 and count > 1:
 			var task := WorkerThreadPool.add_group_task(_step.run, count, mini(_workers, count))
 			WorkerThreadPool.wait_for_group_task_completion(task)
@@ -60,7 +114,9 @@ class Promenade extends Crowd:
 		return pace_at(actor, _time)
 
 	func pace_at(actor: Actor, clock: float) -> float:
-		var person := _people[actor.number]
+		return rate(actor, _people[actor.number], variation, clock)
+
+	static func rate(actor: Actor, person: Walker, variation: float, clock: float) -> float:
 		if actor.finished:
 			return 1.0 - variation * .28 * person.pause / 25.0
 		if person.pause < 6.0 * variation:

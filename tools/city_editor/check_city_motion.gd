@@ -642,7 +642,7 @@ func _distance_walks() -> void:
 		crowd._physics_process(step * .5)
 		crowd._physics_process(step * .5)
 		time += step
-		for actor in crowd._step.walkers:
+		for actor in crowd._step.actors:
 			visits[actor.number] += 1
 			elapsed[actor.number] += crowd._step.intervals[actor.number]
 		if tick == PERIOD:
@@ -652,11 +652,42 @@ func _distance_walks() -> void:
 	for seconds in elapsed:
 		correct = correct and absf(seconds - time) < 1e-8
 	_expect(correct, "No lost or repeated time on a full update")
-	preview.refresh(rows, player, camera, 518, 0.0)
+	preview.refresh(rows, player, camera, 518, 1.0)
 	_expect(not is_instance_valid(crowd) and preview._crowd.distance_steps != schedule
 			and preview._crowd.distance_steps._clock == 0.0, "A replacement crowd starts with no pending time")
+	_check_catchup(preview._crowd)
 	preview.free()
 	camera.position = saved
+
+
+func _check_catchup(crowd: Preview.Promenade) -> void:
+	const DT := 1. / 30.
+	crowd._controlled = true
+	var turn := crowd.walkers[2]
+	turn.direction = 1
+	turn.place(turn.last)
+	turn.finished = true
+	turn.speed = 0.0
+	turn.dwell = .038
+	var pause := crowd.walkers[3]
+	pause.speed = pause._pace()
+	crowd._people[3].pause = 1.0
+	crowd._people[3].phase = 2.3
+	var expected := [Motion.MotionStep._clone(turn), Motion.MotionStep._clone(pause)]
+	for tick in 26:
+		var dt: float = [DT, .021, .039, .017, .032][tick % 5]
+		crowd._time += dt
+		crowd._advance_group(Vector3.ZERO, 218.0, dt)
+		for actor: Actor in expected:
+			var pace := crowd.pace_for(actor)
+			if pace > 0.0:
+				actor.advance(dt * pace, 0, [])
+	# The camera and player cut to this walk on the contact-only tick.
+	var roster := crowd.distance_steps.roster(crowd, turn.at, turn.at, 218.0, 0.0)
+	_expect(roster.has(turn) and turn.direction == -1 and turn.at.distance_to(expected[0].at) < .001,
+			"A newly local walker has already turned and accelerated")
+	_expect(roster.has(pause) and pause.at.distance_to(expected[1].at) < .01,
+			"Entering a pause between visits preserves sub-centimetre position")
 
 
 func _editor_preview() -> void:

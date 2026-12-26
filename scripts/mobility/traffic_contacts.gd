@@ -10,25 +10,8 @@ const Promenade := preload("res://tools/city_editor/preview_walkers.gd").Promena
 const UP := Vector3.UP
 const RADIUS := 32.0
 const PERSON_MASS := 78.0
-const NO_NEIGHBOURS := []
-const MIN_BACKGROUND_WALKERS := 64
+const MIN_BACKGROUND_WALKERS := Promenade.GROUP_SIZE
 const MIN_GROUP_WALKERS := 3 * MIN_BACKGROUND_WALKERS
-
-
-## Only independent pedestrians outside the spatial grid enter this list.
-## The worker sees route data and step lengths, never a scene or physics node.
-class FreeWalk:
-	var actors: Array[Actor] = []
-	var steps := PackedFloat64Array()
-
-	func run(batch := -1) -> void:
-		var first := 0
-		var end := actors.size()
-		if batch >= 0:
-			first = batch * MIN_BACKGROUND_WALKERS
-			end = mini(end, first + MIN_BACKGROUND_WALKERS)
-		for i in range(first, end):
-			actors[i].advance(steps[i], 0, NO_NEIGHBOURS)
 
 
 class Body:
@@ -90,7 +73,7 @@ var _shapes: Dictionary[String, Shape3D] = {}
 var _loan: Actor
 var _loan_car: RigidBody3D
 var _local_walkers: Array[Actor] = []
-var _free_walk := FreeWalk.new()
+var _free_walk: Promenade.Advance
 var _walk_task := -1
 var _parallel := OS.get_processor_count() >= 4
 var _walk_workers := clampi(OS.get_processor_count() - 1, 2, 4)
@@ -105,6 +88,9 @@ func _init(crowd: Promenade = null) -> void:
 	if promenade:
 		promenade.set_physics_process(false)
 		promenade._controlled = true
+		_free_walk = promenade._step
+		_free_walk.actors = []
+		_free_walk.pace.clear()
 		for actor in promenade.walkers:
 			actor.active = true
 
@@ -167,13 +153,15 @@ func index(city, occupied: Node3D, delta := 0.0, prepared: MotionStep = null) ->
 		promenade._time += delta
 		_local_walkers.clear()
 		var background := delta > 0.0 and _frame % 2 == 0
-		if background:
-			_free_walk.actors.clear()
-			_free_walk.steps.resize(promenade.walkers.size())
 		var roster := promenade.walkers
 		var schedule := promenade.distance_steps
 		if schedule:
+			# Flush the old intervals on a camera cut before prepare()
+			# replaces the last recorded step with this tick.
 			roster = schedule.roster(promenade, city._eye, _center, city._radius, delta * 2.0 if background else 0.0)
+		if background:
+			_free_walk.actors.clear()
+			_free_walk.prepare(promenade, delta * 2.0)
 		for actor in roster:
 			var step := delta * 2.0
 			if schedule and background:
@@ -183,10 +171,8 @@ func index(city, occupied: Node3D, delta := 0.0, prepared: MotionStep = null) ->
 				city._insert(actor)
 				_local_walkers.append(actor)
 			elif background and (not prepared or not prepared.publish_walker(actor)):
-				var pace := promenade.pace_for(actor)
-				if pace > 0.0:
-					_free_walk.steps[_free_walk.actors.size()] = step * pace
-					_free_walk.actors.append(actor)
+				_free_walk.intervals[actor.number] = step
+				_free_walk.actors.append(actor)
 		if background and not _free_walk.actors.is_empty():
 			var pending := _free_walk.actors.size()
 			if _parallel and pending >= MIN_GROUP_WALKERS:
