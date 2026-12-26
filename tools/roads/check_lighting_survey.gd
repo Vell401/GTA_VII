@@ -85,6 +85,50 @@ func _sample() -> Array[PackedByteArray]:
 	return result
 
 
+func _live_span() -> void:
+	# A rail span can lose the avenue below the beams when the live
+	# geometry replaces its template. Give the deck a narrower footprint.
+	var path := RoadCurve.new({"profile": "rail", "a": [24, 0], "b": [48, 0],
+			"end": [72, 0, 0], "piers": [], "ground": -8.0})
+	var template := LightingSurvey.MeshPair.new()
+	template.solid = _strip(5.5, 0.0)
+	var early := LightingSurvey.new()
+	var delayed := LightingSurvey.new()
+	var cold := LightingSurvey.MeshPair.new()
+	var pending := LightingSurvey.MeshPair.new()
+	early.queue(path, template, cold)
+	delayed.queue(path, template, pending)
+	early.finish()
+	var tree: WeakRef = weakref(cold.solid)
+	_check(early.lookup(path) == cold, "Cache a template before the drawn span exists")
+	var mesh := ArrayMesh.new()
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = _strip(1.45, .05).get_faces()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	path.set_meta(&"drawn_geometry", {"mesh": mesh})
+	var faces := mesh.generate_triangle_mesh().get_faces()
+	var lane := path.vertex_at(path.tile_frame(0, 10.0), Vector3(10, 0, -3))
+	var above := lane + Vector3.UP * 4.0
+	var below := lane - Vector3.UP * 4.0
+	_check(not cold.solid.intersect_segment(above, below).is_empty()
+			and mesh.generate_triangle_mesh().intersect_segment(above, below).is_empty(),
+			"The deck no longer covers the side lane")
+	var scene_pass := LightingSurvey.new()
+	_check(scene_pass.lookup(path) == null, "Rebuild once on the final road deck")
+	var ready := LightingSurvey.MeshPair.new()
+	scene_pass.queue(path, template, ready)
+	_check(scene_pass.lookup(path) == ready and path.get_meta(LightingSurvey.CACHE) == cold,
+			"Share pending work without invalidating the earlier reader")
+	scene_pass.finish()
+	delayed.finish()
+	_check(scene_pass.lookup(path) == ready and ready.solid.get_faces().to_byte_array() == faces.to_byte_array(),
+			"A late template cannot replace the exact live span")
+	_check(cold.solid == tree.get_ref() and pending.solid != null, "Old readers keep their own completed result")
+	cold = null
+	_check(tree.get_ref() == null, "Release the old shell with its last reader")
+
+
 func _deck_cache() -> void:
 	var deck := ArrayMesh.new()
 	deck.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, BoxMesh.new().surface_get_arrays(0))
@@ -127,6 +171,7 @@ func _deck_cache() -> void:
 
 
 func _run() -> void:
+	_live_span()
 	_deck_cache()
 	var actual := _sample()
 	var limit: Variant = ProjectSettings.get_setting(POOL, -1)

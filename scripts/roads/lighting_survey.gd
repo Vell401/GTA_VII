@@ -75,6 +75,7 @@ class MeshPair:
 	const MAX_BOXES_PER_FRAME := 8
 	const MISS := {}
 	var _deck: Mesh
+	var _awaiting_deck := false
 	var _batch: WeakRef
 	var _answers: Dictionary[AABB, Dictionary] = {}
 	var _checks: Dictionary[Transform3D, Dictionary] = {}
@@ -190,6 +191,9 @@ class Bend:
 			else:
 				result.solid = deck.generate_triangle_mesh()
 		else:
+			# Route planning may run before the actual deck is generated.
+			# Retaining walls always require the bent shell, even in a live scene.
+			result._awaiting_deck = walls.is_empty()
 			if not source._shell:
 				source._shell = SectionFaces.new(source.solid)
 			shell = source._shell
@@ -215,11 +219,16 @@ var _jobs: Array[Bend] = []
 
 
 func lookup(curve: RoadCurve) -> MeshPair:
+	if _pending.has(curve):
+		return _pending[curve]
 	if curve.has_meta(CACHE):
 		var data: MeshPair = curve.get_meta(CACHE)
+		# Keep the old result intact for readers until its replacement is ready.
+		if data._awaiting_deck and curve.has_meta(&"drawn_geometry"):
+			return null
 		data._batch = _batch
 		return data
-	return _pending.get(curve)
+	return null
 
 
 func queue(curve: RoadCurve, source: MeshPair, output: MeshPair, walls := PackedVector3Array()) -> void:
@@ -262,6 +271,8 @@ func finish() -> void:
 	for job in _jobs:
 		if job.built:
 			_active.large[job.result._deck] = job.built
-		job.curve.set_meta(CACHE, job.result)
+		# A delayed template job must not replace a completed live survey.
+		if not job.result._awaiting_deck or not job.curve.has_meta(&"drawn_geometry"):
+			job.curve.set_meta(CACHE, job.result)
 	_jobs.clear()
 	_pending.clear()
