@@ -82,27 +82,27 @@ if (-not $Editor) {
                 return $false
             }
             $importSettings = $source.FullName + '.import'
-            if (-not (Test-Path -LiteralPath $importSettings -PathType Leaf)) {
+            if (-not [IO.File]::Exists($importSettings)) {
                 return $true
             }
-            $settings = Get-Content -LiteralPath $importSettings -Raw
+            $settings = [IO.File]::ReadAllText($importSettings)
             $outputs = [regex]::Matches($settings, '(?m)^path(?:\.[\w.]+)?="res://([^"]+)"\r?$')
             if ($outputs.Count -eq 0) {
                 return $true
             }
             foreach ($output in $outputs) {
-                $cachedPath = Join-Path $project $output.Groups[1].Value
-                $cached = Get-Item -LiteralPath $cachedPath -ErrorAction SilentlyContinue
-                if (-not $cached) {
+                $cachedPath = [IO.Path]::Combine($project, $output.Groups[1].Value)
+                $cached = [IO.FileInfo]::new($cachedPath)
+                if (-not $cached.Exists) {
                     return $true
                 }
                 if ($cached.LastWriteTimeUtc -lt $source.LastWriteTimeUtc) {
                     # Godot keeps the previous cache file when a generator rewrites identical bytes.
                     $digestPath = $cached.FullName -replace '(-[0-9a-f]{32})\..+$', '$1.md5'
-                    if ($digestPath -eq $cached.FullName -or -not (Test-Path -LiteralPath $digestPath -PathType Leaf)) {
+                    if ($digestPath -eq $cached.FullName -or -not [IO.File]::Exists($digestPath)) {
                         return $true
                     }
-                    $digest = [regex]::Match((Get-Content -LiteralPath $digestPath -Raw), 'source_md5="([0-9a-fA-F]{32})"')
+                    $digest = [regex]::Match([IO.File]::ReadAllText($digestPath), 'source_md5="([0-9a-fA-F]{32})"')
                     if (-not $digest.Success -or $digest.Groups[1].Value -ne (Get-FileHash -LiteralPath $source.FullName -Algorithm MD5).Hash) {
                         return $true
                     }
