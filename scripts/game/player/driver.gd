@@ -11,6 +11,8 @@ const Cast := Avatar.Cast
 # the hips on the front insert and keep the soles on the 357 mm drop.
 # Each validated cabin has a scale, a seated tuck and a knee drop.
 const TALL := Vector3(.923, 0., .094)
+const LOW := Vector3(.840, .102, 0.)
+const SALOON := Vector3(.840, .114, 0.)
 const CABINS := {
 	"sunline_taxi": TALL, "cannery": TALL, "tideline": TALL, "tidepool": TALL, "wickline": TALL,
 	"headland_crossover": Vector3(.850, .053, .119),
@@ -18,6 +20,11 @@ const CABINS := {
 	"belltower": Vector3(.850, .065, .119),
 	"breakwater_pickup": Vector3(.850, .045, .119),
 	"mesa_suntrail": Vector3(.926, 0., 0.),
+	"agave_lx": Vector3(.883, .018, 0.),
+	"clifftop_4x4": Vector3(.888, .015, 0.),
+	"glider": Vector3(.850, .047, 0.),
+	"mistral": LOW, "lowtide": LOW, "kestrel": LOW, "tamarack": LOW,
+	"pacifica_wagon": SALOON, "solena": SALOON, "juniper": SALOON,
 }
 const UP := Vector3(0, .9539392, -.30)
 var _avatar: Avatar
@@ -34,6 +41,10 @@ var _pedals := false
 var _radius := .164
 var _angle := .56
 var _recline := 0.
+var _elbow := .294
+var _drop := .357
+var _footwell := Vector2(.508, .642)
+var _spread := Vector2(.63, .61)
 var _coach: MeshInstance3D
 var _original: Material
 var _cabin: ShaderMaterial
@@ -53,6 +64,8 @@ func mount(avatar: Avatar, car: Car, first_person: bool) -> void:
 	_pedals = model == "sunline_taxi"
 	if model == "mesa_suntrail":
 		_suntrail(car)
+	elif _fit == LOW or _fit == SALOON:
+		_low_cabin(model)
 	_moving = car._rig._moving
 	_moving.set_shader_parameter(&"avatar_driver", true)
 	add_child(_body)
@@ -77,11 +90,33 @@ func _suntrail(car: Car) -> void:
 	_radius = .201
 	_angle = .832
 	_recline = -.037
+	_elbow = .352
+	_drop = .470
 	_coach = car.find_child("Interior", true, false)
 	_original = _coach.get_surface_override_material(0)
 	_cabin = _coach.get_active_material(0).duplicate(false)
 	_cabin.set_shader_parameter(&"wheel_turn", Vector2.RIGHT)
 	_coach.set_surface_override_material(0, _cabin)
+
+
+func _low_cabin(model: String) -> void:
+	# Sit a little further forward on the reclined back. The two
+	# sport seats sit lower over a shallower footwell and smaller rim.
+	_seat.z -= .022
+	_elbow = .194
+	if model == "kestrel" or model == "tamarack":
+		_seat.y -= .030
+		_radius = .150
+		if model == "tamarack":
+			_drop = .261
+			_footwell = Vector2(.516, .702)
+			_spread = Vector2(.647, .490)
+		else:
+			_drop = .327
+			_footwell.y = .653
+			_spread.y = .59
+	elif model == "solena":
+		_drop = .370
 
 
 func _dress(person: Cast.Appearance) -> void:
@@ -91,6 +126,9 @@ func _dress(person: Cast.Appearance) -> void:
 	_tall = 1. if person.haircut in [7, 10, 13] else .46 if person.haircut in [11, 14, 15] else 0.
 	if _cabin:
 		_tall = 0.
+	elif _fit == LOW or _fit == SALOON:
+		# Sit upright with the runner's projecting ponytail.
+		_recline = .020 if person.haircut == 13 else .138
 	scale = (_fit.x - .024 * _tall) * _avatar.scale
 	position = _seat - Vector3.UP * (.354 * scale.y + .23 * _fit.y)
 	var clothes := _rig._close_body[person.look]
@@ -135,6 +173,8 @@ func advance(delta: float, first_person: bool) -> void:
 	var torso := Quaternion.from_euler(Vector3(.083 + _recline + .008 * inhale, .080 * turn, -.031 * turn))
 	var neck := chest + torso * (Cast.HEAD_REST - Cast.CHEST_REST)
 	neck.y -= .012 * _tall + .405 * _fit.y
+	if _fit == LOW or _fit == SALOON:
+		neck.z -= .032
 	var gaze := Quaternion.from_euler(Vector3(-.084 + .012 * inhale, .225 * turn + .022 * sin(.89*_clock), -.024 * turn))
 	_rig.begin()
 	_rig.joint(0, 0, Cast.HIP_REST, pelvis, hips)
@@ -159,13 +199,13 @@ func _leg(mirror: Vector3, leg: int, pelvis: Vector3) -> void:
 	var width := _avatar.scale.x/1.02 - 1.
 	var root := pelvis + Vector3((.123 - .10*width)*side, 0., .015)
 	var knee: Vector3
-	var shoe := Vector3(.140 * side, .100 + (_seat.y - .357 - position.y) / scale.y, 0.)
+	var shoe := Vector3(.140 * side, .100 + (_seat.y - _drop - position.y) / scale.y, 0.)
 	var toe := -.055 * side
 	if _cabin:
 		# Both feet fit below the pedals, between the seat and dash.
 		root.x *= .83
-		shoe = Vector3(.085 * side, .100 + (_seat.y - .470 - position.y) / scale.y,
-				(-.360 if side < 0 else -.367) / scale.z)
+		shoe.x = .085 * side
+		shoe.z = (-.360 if side < 0 else -.367) / scale.z
 		var hint := Vector3((.375 - .38 * width) * side, 0., -1.)
 		knee = Cast.bend(root, shoe, hint, .407, .397)
 	elif _pedals:
@@ -175,6 +215,14 @@ func _leg(mirror: Vector3, leg: int, pelvis: Vector3) -> void:
 		shoe.z = (-.437 if side < 0 else -.611) / scale.z
 		toe = -.16 if side < 0 else toe
 		var hint := Vector3((.675 - .8 * width) * side, 0, -1.)
+		knee = Cast.bend(root, shoe, hint, .407, .397)
+	elif _fit.z == 0.:
+		# Keep both boots between the front wheel well and console.
+		var index := 0 if side < 0 else 1
+		shoe.x = -.045 if side < 0 else .118
+		shoe.z = -_footwell[index]
+		toe = .03
+		var hint := Vector3((_spread[index] - .8 * width) * side, 0., -1.)
 		knee = Cast.bend(root, shoe, hint, .407, .397)
 	else:
 		var dx := .145 * (1.-width)
@@ -196,7 +244,7 @@ func _arm(mirror: Vector3, arm: int, chest: Vector3, torso: Quaternion, radial: 
 	var end := (_hub + radial * _radius - position) / scale
 	# Close the longer segment first. Near full lock the upper arm
 	# folds back to keep even the inside palm in contact with the rim.
-	var hint := Vector3((.352 if _cabin else .294) * side, -.87, .60)
+	var hint := Vector3(_elbow * side, -.87, .60)
 	var joint := Cast.bend(end, start, hint, elbow.distance_to(palm), shoulder.distance_to(elbow))
 	_avatar._segment(arm, shoulder, elbow, start, joint)
 	var axis := joint.direction_to(end)
