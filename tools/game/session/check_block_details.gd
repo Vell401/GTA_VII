@@ -62,8 +62,44 @@ func _prop_ranges() -> void:
 	layer.free()
 
 
+func _overloaded_queue() -> void:
+	var doc := Doc.new()
+	var layer := Details.new(doc.catalog, doc._facades, Lod.new(true))
+	root.add_child(layer)
+	var scenes: Dictionary[String, PackedScene] = {}
+	var first := Vector3(48, 0, 48)
+	var next := Vector3(2016, 0, 48)
+	var old: Array[Details.Anchor] = []
+	var near: Details.Anchor
+	for x: float in [first.x, next.x - 48, next.x + 144]:
+		for i in (12 if x > next.x else 8):
+			var pose := Transform3D(Basis.IDENTITY, Vector3(x, 0, 36 + i * 2))
+			var item := layer.place({"id": "palisade_bench"}, pose, scenes)
+			layer.add_child(item)
+			if x == first.x:
+				old.append(item)
+			elif x < next.x:
+				near = item
+	layer.stream_at(first, true)
+	layer._refresh(next)
+	_check(layer._load.size() == 2 and layer._drop.size() == 1, "Queue the next street and retire the first")
+	# An expired deadline models an overloaded frame without measuring CPU time.
+	for i in old.size():
+		layer._process_queues(0)
+		if i == 0:
+			_check(near.close and old.any(func(item: Details.Anchor) -> bool: return not item.close),
+					"Mount the urgent cell and start releasing the old one immediately")
+	_check(not layer._load.is_empty() and layer._drop.is_empty()
+			and old.all(func(item: Details.Anchor) -> bool: return not item.close),
+			"Evict the previous street even while the prefetch queue stays busy")
+	layer.stream_at(first, true)
+	_check(layer.resident == old.size() and not near.close, "Restore the first street after changing direction")
+	layer.free()
+
+
 func _run() -> void:
 	_prop_ranges()
+	_overloaded_queue()
 	var district := District.new()
 	root.add_child(district)
 	district.add_child(district.ground)

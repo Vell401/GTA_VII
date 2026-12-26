@@ -10,6 +10,7 @@ const LEAD := 72.0
 const HOLD := 96.0
 const STEP := 16.0
 const FRAME_US := 1400
+const MIN_RELEASE := 4
 const MIN_OBJECTS := 2048
 # Marina's light pool reaches 195 m. Keep the fixture beyond this range,
 # including the approach side of its visibility hysteresis.
@@ -338,6 +339,9 @@ func _refresh(pos: Vector3) -> void:
 			_load.append(tile)
 		elif not tile.wanted:
 			_drop.append(tile)
+	# _active keeps insertion order. Finish evicting older cells before
+	# a new camera jump can put more recent ones ahead of them.
+	_drop.reverse()
 	_load.sort_custom(func(a: Tile, b: Tile) -> bool: return a.priority > b.priority)
 
 
@@ -348,7 +352,27 @@ func stream_at(world_position: Vector3, immediate := false) -> void:
 		_refresh(pos)
 	if _load.is_empty() and _drop.is_empty():
 		return
-	var deadline := Time.get_ticks_usec() + FRAME_US
+	_process_queues(Time.get_ticks_usec() + FRAME_US, immediate)
+
+
+func _process_queues(deadline: int, immediate := false) -> void:
+	_load_until(deadline, immediate)
+	# A continuous stream of prefetches must not starve eviction.
+	var released := 0
+	while not _drop.is_empty():
+		var tile: Tile = _drop.back()
+		while tile.count > 0:
+			if not immediate and released >= MIN_RELEASE and Time.get_ticks_usec() >= deadline:
+				return
+			tile.count -= 1
+			if is_instance_valid(tile.objects[tile.count]):
+				_unmount(tile.objects[tile.count])
+				released += 1
+		_active.erase(tile)
+		_drop.pop_back()
+
+
+func _load_until(deadline: int, immediate: bool) -> void:
 	while not _load.is_empty():
 		var tile: Tile = _load.back()
 		# Never postpone a cell if the next 16 m can expose its near band.
@@ -360,13 +384,3 @@ func stream_at(world_position: Vector3, immediate := false) -> void:
 			if not urgent and Time.get_ticks_usec() >= deadline:
 				return
 		_load.pop_back()
-	while not _drop.is_empty():
-		var tile: Tile = _drop.back()
-		while tile.count > 0:
-			tile.count -= 1
-			if is_instance_valid(tile.objects[tile.count]):
-				_unmount(tile.objects[tile.count])
-			if not immediate and Time.get_ticks_usec() >= deadline:
-				return
-		_active.erase(tile)
-		_drop.pop_back()
