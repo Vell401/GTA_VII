@@ -46,8 +46,7 @@ var scale_row: Control
 var controls := {}
 var time_slider := TimeSlider.new(UI.GOLD, UI.QUIET)
 var _sync := false
-var _groups := {}
-var _rows := {}
+var _scene := preload("res://tools/city_editor/scene_list.gd").new()
 var _catalog_states := {}
 var _catalog_filter := ""
 
@@ -66,6 +65,8 @@ func setup(chrome: Shell, document: Variant) -> void:
 	find_scene = _search(body, "Найти на сцене")
 	hierarchy = _tree(body)
 	find_scene.text_changed.connect(func(_value: String) -> void: refresh_scene())
+	hierarchy.visibility_changed.connect(refresh_scene)
+	hierarchy.item_collapsed.connect(_scene.expanded)
 	hierarchy.item_selected.connect(_scene_selected)
 	hierarchy.item_activated.connect(func() -> void: action.emit("frame"))
 	_action_button(body, "Свойства выделенного", "inspector")
@@ -199,30 +200,18 @@ func _asset_selected() -> void:
 
 
 func refresh_scene() -> void:
+	if not hierarchy.is_visible_in_tree():
+		return
 	_sync = true
-	var states := _expanded(hierarchy)
-	hierarchy.clear()
-	_groups.clear()
-	_rows.clear()
-	var counts := {}
-	var root := hierarchy.create_item()
 	var query := find_scene.text.strip_edges().to_lower()
-	for item: Dictionary in doc.entries():
-		var category: String = item.category
-		if not query.is_empty() and not (str(item.name) + " " + item.id).to_lower().contains(query):
-			continue
-		if not _groups.has(category):
-			_groups[category] = _group(hierarchy, root, category, category, not query.is_empty() or states.get(category, category == "Архитектура"))
-			counts[category] = 0
-		counts[category] += 1
-		var row := hierarchy.create_item(_groups[category])
-		row.set_text(0, item.name)
-		row.set_metadata(0, {"kind": item.kind, "index": item.index})
-		row.set_selectable(1, false)
-		row.set_tooltip_text(0, "%s   ·   %d" % [item.id, item.index + 1])
-		_rows["%s/%d" % [item.kind, item.index]] = row
-	for key: String in _groups:
-		_groups[key].set_text(1, str(counts[key]))
+	if _scene.update(doc, query):
+		var states := _expanded(hierarchy)
+		hierarchy.clear()
+		var root := hierarchy.create_item()
+		for category: String in _scene.groups:
+			var expand: bool = not query.is_empty() or states.get(category, category == "Архитектура")
+			_scene.attach(_group(hierarchy, root, category, category, expand), category)
+	_scene.select(hierarchy, doc.selection)
 	_sync = false
 
 
@@ -285,7 +274,6 @@ func show_selection() -> void:
 	item_id.visible = not got.is_empty()
 	if got.is_empty():
 		item_title.text = "На сцене ничего не выделено."
-		hierarchy.deselect_all()
 	else:
 		item_title.text = got.name
 		item_id.text = got.id
@@ -303,12 +291,8 @@ func show_selection() -> void:
 			for i in selected_style.item_count:
 				if selected_style.get_item_metadata(i) == Paving.Styles.TRAIL:
 					selected_style.set_item_disabled(i, not selected_style.disabled)
-		var row := _rows.get("%s/%d" % [s.kind,s.index]) as TreeItem
-		if row:
-			row.select(0)
-			if shell.active[0] == "scene":
-				row.get_parent().collapsed = false
-				hierarchy.scroll_to_item(row)
+	if hierarchy.is_visible_in_tree():
+		_scene.select(hierarchy, s)
 	_sync = false
 
 

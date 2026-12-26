@@ -115,10 +115,12 @@ func _menu(key: String, id: String) -> void:
 
 
 func _panels() -> void:
+	_check(not app.panels.hierarchy.get_root(), "The closed scene tab builds no rows")
 	_menu("panels", "toggle_scene")
 	_menu("panels", "toggle_inspector")
 	await process_frame
 	_check(app.shell.active == ["scene", "inspector"], "Scene and explicit inspector in separate docks")
+	_scene_rows()
 	var right: HBoxContainer = app.shell.strips[1]
 	_click((right.get_child(-1) as Control).get_global_rect().get_center())
 	_check(not app.shell.opened.inspector and app.shell.opened.scene, "Close inspector with its cross")
@@ -131,6 +133,41 @@ func _panels() -> void:
 	await _planning_panels()
 	_menu("file", "new")
 	_check(app.doc.entries().is_empty(), "File menu creates an empty plan")
+	_menu("panels", "toggle_scene")
+	_check(app.panels.hierarchy.get_root().get_child_count() == 0, "Replace a document while its scene tab is hidden")
+	_menu("panels", "toggle_scene")
+
+
+func _scene_rows() -> void:
+	var tree := app.panels.hierarchy
+	var count := 0
+	var closed := 0
+	for group in tree.get_root().get_children():
+		var expected := int(group.get_text(1))
+		if group.collapsed and expected > 1:
+			closed += 1
+			_check(group.get_child_count() == 1, "Closed group reserves only its expansion arrow")
+		group.collapsed = false
+		_check(group.get_child_count() == expected, "Expanding creates the exact number of rows")
+		for row in group.get_children():
+			var data: Dictionary = row.get_metadata(0)
+			var item := app.doc.entry(data.kind, data.index)
+			_check(row.get_text(0) == item.name and group.get_text(0) == item.category, "Match row title and index")
+			count += 1
+	_check(count == app.doc.entries().size() and closed > 0, "Every placement belongs to one group")
+	app.doc.select("object", 0)
+	var selected := tree.get_selected()
+	_check(selected and selected.get_metadata(0) == app.doc.selection, "Highlight a scene selection")
+	app.panels.refresh_scene()
+	_check(is_instance_valid(selected) and tree.get_selected() == selected, "Reuse rows on a refresh")
+	var search := app.panels.find_scene
+	search.text = "impossible_id_0"
+	search.text_changed.emit(search.text)
+	_check(not tree.get_selected() and not tree.get_root().get_child_count(), "Filtering hides a selected entry")
+	search.text = ""
+	search.text_changed.emit(search.text)
+	_check(tree.get_selected().get_metadata(0) == app.doc.selection, "Clearing search restores the selection")
+	app.doc.clear_selection()
 
 
 func _planning_panels() -> void:
