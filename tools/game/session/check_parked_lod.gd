@@ -1,5 +1,6 @@
 extends SceneTree
 
+const Details := preload("res://scripts/game/cars/parked_details.gd")
 const Lamps := preload("res://scripts/game/interactions/vehicles/lamps.gd")
 const Fleet := preload("res://scripts/game/session/fleet.gd")
 const Parked := preload("res://tools/city_editor/parked_vehicle.gd")
@@ -30,6 +31,7 @@ func _run() -> void:
 				spec.id + " has all four visible wheels before the suspension is needed")
 		_check(shapes.size() > 0 and live.find_children("*", "CollisionShape3D", true, false) == shapes
 				and live._rig._hull.shape is ConvexPolygonShape3D, spec.id + " keeps the driving rig")
+		_parked(fleet, live, model)
 		_verify(editor, model)
 		_verify(live, model)
 		_check(live.get_node("Distant").mesh == editor.find_child("Distant", true, false).mesh,
@@ -40,6 +42,8 @@ func _run() -> void:
 				and live.get_rid() in live._sweep.exclude, spec.id + " provides the full wheel and hull queries on demand")
 		live.free()
 		editor.free()
+	_streaming(fleet)
+	await preload("res://tools/game/finish_audio.gd").drain(self)
 	print("PARKED_LOD_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))
 	quit(0 if errors.is_empty() else 1)
 
@@ -126,6 +130,91 @@ func _switches(car: Fleet.Car, fleet: Fleet) -> void:
 				and twin.get_rid() in twin._sweep.exclude and car.get_rid() not in twin._sweep.exclude,
 				id + " a displaced car wakes with its own suspension and query")
 	twin.free()
+
+
+func _parked(fleet: Fleet, live: Fleet.Car, model: Dictionary) -> void:
+	var car := fleet.create(model.id, live.transform, true) as Fleet.Car
+	Parked.attach_distance(car, model.id)
+	root.add_child(car)
+	var hull := car._rig._hull
+	var body := car.get_rid()
+	var proxy := car.get_node(^"Distant") as MeshInstance3D
+	_check(hull.shape == live._rig._hull.shape and hull.disabled == live._rig._hull.disabled
+			and car.access_points() == live.access_points() and car.camera_info() == live.camera_info()
+			and proxy.mesh == model.distant, model.id + " keeps the exact hull, doors, seat and distant mesh")
+	if model.has("parts"):
+		_check(car.has_door() and not car.release_parked_details(), model.id + " keeps the walkable cabin")
+		_verify(car, model)
+	else:
+		car.reset_at(car.global_transform)
+		_check(not car._rig.visuals and car._rig.wheels.is_empty() and car._wheels.is_empty()
+				and proxy.visibility_range_begin == 0., model.id + " parked with the distance mesh alone")
+		car._rig.restore()
+		_verify(car, model)
+		var old: WeakRef = weakref(car._rig.visuals)
+		_check(car.release_parked_details() and not old.get_ref() and proxy.visibility_range_begin == 0.
+				and car.get_rid() == body and car._rig._hull == hull, model.id + " unloads only the near meshes")
+	car.free()
+
+
+func _streaming(fleet: Fleet) -> void:
+	var stage := Node3D.new()
+	root.add_child(stage)
+	var camera := Camera3D.new()
+	stage.add_child(camera)
+	var far := Vector3(900, 0, 0)
+	var car := fleet.create("juniper", Transform3D(Basis.IDENTITY, far), true) as Fleet.Car
+	stage.add_child(car)
+	var details := Details.new([car], camera)
+	stage.add_child(details)
+	details.set_process(false)
+	details.update_at(Vector3.ZERO, Vector3.ZERO, true)
+	_check(not car._rig.visuals, "the initial home position leaves distant cars light")
+	details.update_at(far, Vector3.ZERO, false)
+	_check(car._rig.visuals != null, "a camera cut loads the near body immediately")
+	details.update_at(Vector3.ZERO, far, false)
+	_check(car._rig.visuals != null, "a remote camera keeps the player's local cars")
+	details.update_at(Vector3.ZERO, Vector3.ZERO, false)
+	_check(not car._rig.visuals, "leaving both views releases the body")
+	paused = true
+	car.global_position = Vector3.RIGHT * 18
+	paused = false
+	details.update_at(Vector3.ZERO, Vector3.ZERO, false)
+	_check(car._rig.visuals != null, "a relocated car loads even with a stationary observer")
+	stage.position = far
+	details.update_at(Vector3.ZERO, Vector3.ZERO, false)
+	_check(not car._rig.visuals, "moving the parent updates the parked cells")
+	var switches := Lamps.Switches.new(car)
+	switches.mode = Lamps.ON
+	switches.tick(0., true)
+	details.update_at(Vector3.ZERO, Vector3.ZERO, true)
+	_check(car._rig.visuals and car._rig.proxy.get_surface_override_material(0), "manual lamps stay visible")
+	switches.mode = Lamps.AUTO
+	switches.tick(0., true)
+	details.update_at(Vector3.ZERO, Vector3.ZERO, true)
+	_check(not car._rig.visuals and not car._rig.proxy.get_surface_override_material(0), "AUTO permits unloading")
+	var cargo := Node3D.new()
+	car._rig._sprung.add_child(cargo)
+	details.update_at(Vector3.ZERO, Vector3.ZERO, true)
+	_check(is_instance_valid(cargo) and cargo.is_inside_tree(), "a delivery remains attached")
+	cargo.free()
+	details.update_at(Vector3.ZERO, Vector3.ZERO, true)
+	car.receive_traffic_impulse(Vector3.RIGHT * car.mass, car.global_position)
+	_check(not car.freeze and car._wheels.size() == 4 and not car._rig.visuals and not car._wheels[0].wheel,
+			"a distant impact wakes the suspension without creating meshes in the solver")
+	car.set_driver(true)
+	car.set_first_person(true)
+	var voice: WeakRef = weakref(car._audio._motor)
+	details.update_at(Vector3.ZERO, Vector3.ZERO, true)
+	_check(car._rig.visuals and car._audio and car._wheels[0].wheel == car._rig.wheels[0],
+			"boarding restores the occupied rig, wheel poses and audio")
+	car.set_driver(false)
+	details.update_at(Vector3.ZERO, Vector3.ZERO, true)
+	_check(not car._rig.visuals and not car._audio and not voice.get_ref(), "distant parking releases the voices")
+	car.set_driver(true)
+	_check(car._audio and car._rig.visuals and car.wheels[0].wheel == car._rig.wheels[0], "reboarding after release")
+	car.set_driver(false)
+	stage.free()
 
 
 func _check(ok: bool, label: String) -> void:

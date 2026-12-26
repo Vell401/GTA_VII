@@ -25,13 +25,16 @@ const RPM_RANGES := {
 }
 
 var handling: Handling
-# The four visible wheels and the collision hull exist from placement.
-# Only moving vehicles need suspension queries and wheel integrators.
+# Visible wheels can leave the scene while the suspension keeps running.
+# Only moving vehicles need tyre queries and wheel integrators.
 var _wheels: Array[Wheel] = []
 var wheels: Array[Wheel]:
 	get:
-		if _wheels.is_empty() and _rig:
-			_prepare_axles()
+		if _rig:
+			if _rig.proxy and not _rig.visuals:
+				_rig.restore()
+			if _wheels.is_empty():
+				_prepare_axles()
 		return _wheels
 var contacts := 0
 var steering := 0.0
@@ -83,7 +86,7 @@ func _notification(what: int) -> void:
 		parking_pose_changed.emit(true)
 
 
-func configure(model_id: String) -> void:
+func configure(model_id: String, parked := false) -> void:
 	var model := Catalogue.model(model_id)
 	if model.is_empty():
 		push_error("Unknown vehicle " + model_id)
@@ -109,7 +112,28 @@ func configure(model_id: String) -> void:
 	# patches below, and a hard stop must not spring the car back into traffic.
 	physics_material_override.friction = .040
 	physics_material_override.bounce = 0.
-	_rig = Rig.new(self, model)
+	_rig = Rig.new(self, model, parked)
+	if _rig.proxy:
+		_rig.assembled.connect(_bind_wheels)
+
+
+func _bind_wheels() -> void:
+	for i in _wheels.size():
+		var wheel := _wheels[i]
+		wheel.wheel = _rig.wheels[i]
+		wheel.show_pose()
+
+
+func release_parked_details() -> bool:
+	if not freeze or _occupied or not _rig.can_release():
+		return false
+	if _audio:
+		_audio.dispose()
+		_audio = null
+	for wheel in _wheels:
+		wheel.wheel = null
+	_rig.release()
+	return true
 
 
 func _prepare_axles() -> void:
@@ -118,11 +142,15 @@ func _prepare_axles() -> void:
 	_sweep.shape = _rig._hull.shape
 	_sweep.collision_mask = 2
 	_sweep.exclude = [get_rid()]
-	for node in _rig.wheels:
-		var front := node.position.z < 0
+	# A remote impact can wake the chassis during the physics solver.
+	# Use the authored mounts without editing the scene tree in that callback.
+	for i in model.wheel_positions.size():
+		var mount: Vector3 = model.wheel_positions[i]
+		var node := _rig.wheels[i] if not _rig.wheels.is_empty() else null
+		var front := mount.z < 0
 		var weight := handling.front_weight if front else 1.0 - handling.front_weight
 		var drive_weight := handling.front_drive if front else 1.0 - handling.front_drive
-		_wheels.append(Wheel.new(node, get_rid(), .5 * weight, .5 * drive_weight, model.tire))
+		_wheels.append(Wheel.new(node, get_rid(), .5 * weight, .5 * drive_weight, model.tire, mount))
 
 
 func _ready() -> void:

@@ -9,6 +9,7 @@ const IDLE := .16
 const LOW_RATE := .875
 const FULL_PEDAL := .96
 const LIMITER_DWELL := .36
+var _voices: Array[AudioStreamPlayer] = []
 var _profile: String
 var _motor: AudioStreamPlayer
 var _mid: AudioStreamPlayer
@@ -62,6 +63,7 @@ var cabin := false
 
 
 func _init(car: RigidBody3D, model_id: String) -> void:
+	var start := car.get_child_count()
 	_profile = Sounds.Profiles.for_model(model_id)
 	var tune: Vector3 = Sounds.Profiles.TUNES[model_id]
 	_pitch = tune.x
@@ -103,6 +105,17 @@ func _init(car: RigidBody3D, model_id: String) -> void:
 	var radius: float = car.wheels[0].mount.y
 	var tread := clampf(1.0 + .68 * (.325 - radius) - (car.mass - 1650.0) * .000017, .90, 1.08)
 	_tyres = Tyres.new(car, tread, model_id)
+	for i in range(start, car.get_child_count()):
+		var voice := car.get_child(i) as AudioStreamPlayer
+		if voice:
+			_voices.append(voice)
+
+
+func dispose() -> void:
+	for voice in _voices:
+		if is_instance_valid(voice):
+			voice.free()
+	_voices.clear()
 
 
 func reset() -> void:

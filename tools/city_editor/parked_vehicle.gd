@@ -31,16 +31,25 @@ func _ready() -> void:
 			part.mesh = model.parts[part.name]
 
 
-## The playable rig has separate wheel and suspension nodes, without the
-## GLB's distance mesh. Keep those nodes and the colliders live at all ranges.
+## The playable hull stays live regardless of which meshes are resident.
 static func attach_distance(car: Node3D, id: String) -> void:
+	if car.has_node(^"Distant"):
+		return
 	var model := VehicleCatalog.model(id)
+	bind_near(car, add_distance(car, model), model)
+
+
+static func add_distance(car: Node3D, model: Dictionary) -> MeshInstance3D:
 	var proxy := MeshInstance3D.new()
 	proxy.name = "Distant"
 	proxy.mesh = model.distant
-	_configure(proxy, model)
 	car.add_child(proxy)
-	for part: MeshInstance3D in car.find_children("*", "MeshInstance3D", true, false):
+	return proxy
+
+
+static func bind_near(parts: Node3D, proxy: MeshInstance3D, model: Dictionary) -> void:
+	_configure(proxy, model)
+	for part: MeshInstance3D in parts.find_children("*", "MeshInstance3D", true, false):
 		if part != proxy:
 			part.visibility_parent = part.get_path_to(proxy)
 

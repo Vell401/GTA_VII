@@ -1,5 +1,8 @@
 extends RefCounted
 
+signal assembled
+
+const Parked := preload("res://tools/city_editor/parked_vehicle.gd")
 const Catalogue := preload("res://scripts/vehicles/vehicle_catalog.gd")
 const Trim := preload("res://scripts/vehicles/coachwork.gdshader")
 const Driving := preload("res://scripts/game/cars/driving.gdshader")
@@ -17,15 +20,32 @@ var _parked: Array[CollisionShape3D] = []
 var door: Motion
 var _ramp: CollisionShape3D
 var _leaf: CollisionShape3D
-var _body: MeshInstance3D
-var _sprung: Node3D
+var _owner: RigidBody3D
+var _model: Dictionary
+var proxy: MeshInstance3D
+# Direct consumers (lamps, cargo and the seated driver) may access a car
+# between camera updates. The same assembly path handles those requests.
+var _body: MeshInstance3D:
+	get:
+		if not _body:
+			restore()
+		return _body
+var _sprung: Node3D:
+	get:
+		if not _sprung:
+			restore()
+		return _sprung
 var _bump_stop: Vector3
 var _seat: Vector3
 var _driven := false
 var _trim := -1
 var _glass := -1
 var _paint := -1
-var _moving := ShaderMaterial.new()
+var _moving: ShaderMaterial:
+	get:
+		if not _moving:
+			restore()
+		return _moving
 var _lining := ShaderMaterial.new()
 # Collision nodes retain their own transforms and disabled flags.
 # The convex points depend only on an immutable catalogue specification.
@@ -34,27 +54,9 @@ static var _hubs: Dictionary[String, Vector3] = {}
 static var _clear: StandardMaterial3D
 
 
-func _init(car: RigidBody3D, model: Dictionary) -> void:
-	# Only the body and wheels can be sampled between physics ticks. The
-	# hull and the coach's walkable cabin stay in the physics hierarchy.
-	var parent: Node3D = car
-	if not model.has("parts"):
-		visuals = Node3D.new()
-		visuals.name = "BodyAndWheels"
-		car.add_child(visuals)
-		parent = visuals
-	Catalogue.instantiate_model(parent, model)
-	for mesh: MeshInstance3D in car.find_children("*", "MeshInstance3D", true, false):
-		if mesh.mesh == model.body:
-			_body = mesh
-		elif mesh.mesh == model.wheel:
-			if mesh.get_parent() != parent:
-				mesh.owner = null
-				mesh.reparent(parent, false)
-			mesh.position = model.wheel_positions[wheels.size()]
-			wheels.append(mesh)
-	for i in _body.mesh.get_surface_count():
-		var material := _body.mesh.surface_get_material(i) as ShaderMaterial
+func _init(car: RigidBody3D, model: Dictionary, parked := false) -> void:
+	for i in model.body.get_surface_count():
+		var material := model.body.surface_get_material(i) as ShaderMaterial
 		if material.shader == Trim:
 			_trim = i
 		if material.shader == preload("res://scripts/vehicles/enamel.gdshader"):
@@ -63,11 +65,12 @@ func _init(car: RigidBody3D, model: Dictionary) -> void:
 				material.shader == preload("res://scripts/vehicles/open_windscreen.gdshader"):
 			_glass = i
 	hub = _wheel_hub(model)
-	_moving.shader = Driving
-	_moving.set_shader_parameter("hub", hub)
-	_moving.set_shader_parameter("paint", model.paint.srgb_to_linear())
-	_lining.shader = preload("res://scripts/game/cars/lining.gdshader")
-	_lining.set_shader_parameter("paint", model.paint.srgb_to_linear())
+	if parked and not model.has("parts"):
+		_owner = car
+		_model = model
+		proxy = Parked.add_distance(car, model)
+	else:
+		_assemble(car, model)
 	var height: float = model.height
 	var length: float = model.length
 	var side := .5 * float(model.width) + .76
@@ -89,7 +92,8 @@ func _init(car: RigidBody3D, model: Dictionary) -> void:
 			entries.append(Vector3(side, 0, eye.z))
 	# All parts of the furnished vehicle share a parent. Its wheels were
 	# reparented to the car above and the parked colliders stay with the hull.
-	_sprung = _body.get_parent_node_3d() if door else _body
+	if not proxy:
+		_sprung = _body.get_parent_node_3d() if door else _body
 	_bump_stop = model.get("wheel_travel", Vector3.ONE * (model.radius * .27))
 	_bump_stop += Vector3.ONE * model.radius
 	_seat = eye
@@ -104,6 +108,64 @@ func _init(car: RigidBody3D, model: Dictionary) -> void:
 		camera.distance += 1.7
 		camera.target.z = 0.0
 	_add_hull(car, model)
+
+
+func _assemble(car: RigidBody3D, model: Dictionary) -> void:
+	# Only the body and wheels can be sampled between physics ticks. The
+	# hull and the coach's walkable cabin stay in the physics hierarchy.
+	var parent: Node3D = car
+	if not model.has("parts"):
+		visuals = Node3D.new()
+		visuals.name = "BodyAndWheels"
+		car.add_child(visuals)
+		parent = visuals
+	Catalogue.instantiate_model(parent, model)
+	for mesh: MeshInstance3D in parent.find_children("*", "MeshInstance3D", true, false):
+		if mesh.mesh == model.body:
+			_body = mesh
+		elif mesh.mesh == model.wheel:
+			if mesh.get_parent() != parent:
+				mesh.owner = null
+				mesh.reparent(parent, false)
+			mesh.position = model.wheel_positions[wheels.size()]
+			wheels.append(mesh)
+	_moving = ShaderMaterial.new()
+	_moving.shader = Driving
+	_moving.set_shader_parameter("hub", hub)
+	_moving.set_shader_parameter("paint", model.paint.srgb_to_linear())
+	_lining.shader = preload("res://scripts/game/cars/lining.gdshader")
+	_lining.set_shader_parameter("paint", model.paint.srgb_to_linear())
+
+
+func restore() -> void:
+	if not proxy or visuals:
+		return
+	_assemble(_owner, _model)
+	_sprung = _body
+	Parked.bind_near(visuals, proxy, _model)
+	if visuals.is_inside_tree():
+		visuals.reset_physics_interpolation()
+	assembled.emit()
+
+
+func can_release() -> bool:
+	if not proxy or not visuals or _driven:
+		return false
+	# A live cargo box or a driver owns children of this exact body.
+	# Custom lamp surfaces must survive every flash until AUTO returns.
+	return _body.get_child_count() == 0 and not _body.get_surface_override_material(_trim) \
+			and not proxy.get_surface_override_material(0)
+
+
+func release() -> void:
+	proxy.visibility_range_begin = 0.0
+	proxy.visibility_range_begin_margin = 0.0
+	wheels.clear()
+	visuals.free()
+	visuals = null
+	_body = null
+	_sprung = null
+	_moving = null
 
 
 func _bind_coach(car: RigidBody3D) -> void:
@@ -198,6 +260,8 @@ func _bump_lift() -> float:
 
 
 func instruments(steering: float, braking: bool, reverse: bool) -> void:
+	if proxy and not visuals:
+		return
 	# A fresh tick, dismount or teleport supersedes the last visible pose.
 	if visuals:
 		visuals.transform = Transform3D.IDENTITY
@@ -218,7 +282,7 @@ func _wheel_hub(spec: Dictionary) -> Vector3:
 		return Vector3(-.76, 1.535, -3.166)
 	if _hubs.has(spec.id):
 		return _hubs[spec.id]
-	var arrays := _body.mesh.surface_get_arrays(_trim)
+	var arrays: Array = spec.body.surface_get_arrays(_trim)
 	var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
 	var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var skin := PackedVector3Array()

@@ -7,6 +7,7 @@ const TREAD := [0, -1, 1, -2, 2]
 const LOOSE := {"gravel": .79, "lawn": .63, "clover": .63, "worn_path": .73}
 
 var wheel: MeshInstance3D
+var _visual_position: Vector3
 var front: bool
 var mount: Vector3
 var static_share: float
@@ -34,9 +35,11 @@ var _continuous := false
 var _grip := 1.0
 
 
-func _init(node: MeshInstance3D, body: RID, share: float, driven: float, width: float) -> void:
+func _init(node: MeshInstance3D, body: RID, share: float, driven: float, width: float,
+		anchor := Vector3.ZERO) -> void:
 	wheel = node
-	mount = wheel.position
+	mount = wheel.position if wheel else anchor
+	_visual_position = mount
 	front = mount.z < 0.0
 	static_share = share
 	drive_share = driven
@@ -59,7 +62,9 @@ func reset() -> void:
 	loose_surface = false
 	spin = 0.0
 	stroke = 0.0
-	wheel.transform = Transform3D(Basis.IDENTITY, mount)
+	_visual_position = mount
+	if wheel:
+		wheel.transform = Transform3D(Basis.IDENTITY, mount)
 
 
 func sample(space: PhysicsDirectSpaceState3D, pose: Transform3D, steering: float, base: float) -> void:
@@ -129,6 +134,12 @@ func prepare(setup: Handling, opposite, speed: Vector3, dt: float) -> void:
 
 func animate(dt: float, lock: float) -> void:
 	var extension := clampf(stroke, -_reach, _radius * .27)
-	wheel.position.y = move_toward(wheel.position.y, _radius + extension, 2.8 * dt)
+	_visual_position.y = move_toward(_visual_position.y, _radius + extension, 2.8 * dt)
 	spin = fposmod(spin - dt * rolling_speed * (1.0 - lock) / _radius, TAU)
+	if wheel:
+		show_pose()
+
+
+func show_pose() -> void:
+	wheel.position = _visual_position
 	wheel.basis = Basis(Vector3.UP, -angle) * Basis(Vector3.RIGHT, spin)

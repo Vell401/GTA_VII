@@ -9,6 +9,7 @@ const DistrictGeometry := preload("res://scripts/game/session/district_geometry.
 const Walkers := preload("res://tools/city_editor/preview_walkers.gd")
 const Shops := preload("res://tools/city_editor/storefront_preview.gd")
 const Fleet := preload("res://scripts/game/session/fleet.gd")
+const ParkedDetails := preload("res://scripts/game/cars/parked_details.gd")
 const Player := preload("res://scripts/game/player/player.gd")
 const Spawns := preload("res://scripts/game/session/spawns.gd")
 const Catalog := preload("res://tools/city_editor/catalog.gd")
@@ -210,6 +211,7 @@ func build(source: Document, fleet: Fleet, player: Player) -> Error:
 		buildings = source.preview_buildings.play_copy()
 	else:
 		buildings = BuildingLod.new(large)
+	var stream_cars := large and plan.objects.size() >= 2048
 	for i in plan.objects.size():
 		var row := plan.objects[i]
 		var instance := plan.node_for("object", i)
@@ -224,7 +226,7 @@ func build(source: Document, fleet: Fleet, player: Player) -> Error:
 			continue
 		var model := fleet.entries[row.id] as Dictionary
 		if _drive_here(i, model, basins):
-			var vehicle := fleet.create(row.id, row.pose)
+			var vehicle := fleet.create(row.id, row.pose, stream_cars)
 			if large and vehicle is Fleet.Car:
 				Catalog.ParkedVehicle.attach_distance(vehicle, row.id)
 			if vehicle is Fleet.Boat:
@@ -243,6 +245,10 @@ func build(source: Document, fleet: Fleet, player: Player) -> Error:
 	home = spawns.pedestrian(parked, _transfers, source == null)
 	if not home.origin.is_finite():
 		return ERR_CANT_CREATE
+	if stream_cars and not parked.is_empty():
+		var details := ParkedDetails.new(parked, player.camera)
+		add_child(details)
+		details.update_at(home.origin, home.origin, true)
 	var walkers := Walkers.new()
 	add_child(walkers)
 	walkers.refresh(plan.presentation.get("walkers", []), player, player.camera,

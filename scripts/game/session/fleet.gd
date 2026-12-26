@@ -42,7 +42,7 @@ func _add(id: String, group: String, title: String, kind: String, path: String, 
 	entries[id] = {"id": id, "group": group, "title": title, "kind": kind, "path": path, "bounds": bounds}
 
 
-func create(id: String, pose: Transform3D) -> Node3D:
+func create(id: String, pose: Transform3D, parked := false) -> Node3D:
 	var record := entries[id]
 	var vehicle: Node3D
 	match record.group:
@@ -51,7 +51,10 @@ func create(id: String, pose: Transform3D) -> Node3D:
 		"aircraft": vehicle = Aircraft.new()
 		"rail": vehicle = Train.new()
 	vehicle.name = id
-	vehicle.configure(id)
+	if parked and vehicle is Car:
+		vehicle.configure(id, true)
+	else:
+		vehicle.configure(id)
 	vehicle.add_to_group(&"game_transport")
 	vehicle.set_meta(&"model_id", id)
 	vehicle.set_meta(&"title", record.title)
