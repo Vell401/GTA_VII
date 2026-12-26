@@ -158,6 +158,62 @@ class Batch:
 		mesh.custom_aabb = bounds
 		return mesh
 
+	# Only pairs of triangles that tile a complete rectangle can back
+	# smaller details. A corner is bit 0, 1, 2 or 3 in the projection.
+	func _panels(fixed: PackedInt32Array) -> Array:
+		var result := [[], [], [], [], [], []]
+		for i in range(0, fixed.size() - 3, 3):
+			var a := points[fixed[i]]
+			var b := points[fixed[i + 1]]
+			var c := points[fixed[i + 2]]
+			var normal := (b - a).cross(c - a)
+			if normal.length_squared() < .1:
+				continue
+			var axis := normal.abs().max_axis_index()
+			var u := (axis + 1) % 3
+			var v := (axis + 2) % 3
+			var low := a.min(b).min(c)
+			var high := a.max(b).max(c)
+			var masks := Vector2i.ZERO
+			for j in 6:
+				var p := points[fixed[i + j]]
+				if p[axis] != a[axis] or (p[u] != low[u] and p[u] != high[u]) \
+						or (p[v] != low[v] and p[v] != high[v]):
+					masks = Vector2i.ZERO
+					break
+				var bit := int(p[u] == high[u]) + 2 * int(p[v] == high[v])
+				masks[0 if j < 3 else 1] |= 1 << bit
+			# Four distinct corners, with only opposite corners shared.
+			if (masks.x | masks.y) == 15 and (masks.x & masks.y) in [6, 9]:
+				var d := points[fixed[i + 3]]
+				var other := (points[fixed[i + 4]] - d).cross(points[fixed[i + 5]] - d)
+				if normal[axis] * other[axis] > 0.0:
+					result[axis if normal[axis] > 0 else axis + 3].append(AABB(low, high - low))
+		return result
+
+	static func _covered(panels: Array, box: AABB, area: Vector3, direction: Vector3, error: float) -> bool:
+		# Half the sum/difference of unsigned and signed area is the
+		# coverage for each winding. Two-sided details need both faces.
+		for side in 6:
+			var axis := side % 3
+			if (direction[axis] if side < 3 else -direction[axis]) <= -area[axis]:
+				continue
+			var u := (axis + 1) % 3
+			var v := (axis + 2) % 3
+			var covered := false
+			for panel: AABB in panels[side]:
+				# A wall across the room could leave a gap on a diagonal view.
+				var at := panel.position[axis]
+				if box.position[axis] < at - error or box.end[axis] > at + error:
+					continue
+				if panel.position[u] <= box.position[u] and panel.position[v] <= box.position[v] \
+						and panel.end[u] >= box.end[u] and panel.end[v] >= box.end[v]:
+					covered = true
+					break
+			if not covered:
+				return false
+		return true
+
 	func _skyline(lods: Dictionary) -> void:
 		# A silo or a curved roof can be tiled entirely with tiny triangles.
 		# Stop a run only after the last reference to every vertex in it.
@@ -169,11 +225,15 @@ class Batch:
 		const ERRORS := [.44, .9, 1.50, 2.45]
 		# Maximum fraction of projected surface area removed per axis.
 		const MAX_LOSS := [.105, .17, .245, .32]
-		var levels: Array[PackedInt32Array] = []
-		var discarded := PackedVector3Array()
-		for _error in ERRORS:
-			levels.append(PackedInt32Array())
-		discarded.resize(ERRORS.size())
+		var budget := PackedVector3Array()
+		budget.resize(ERRORS.size())
+		var fixed := PackedInt32Array()
+		# Half-open index interval and the first level eligible to omit it.
+		var spans: Array[Vector3i] = []
+		var boxes: Array[AABB] = []
+		var areas := PackedVector3Array()
+		var facing := PackedVector3Array()
+		var direction := Vector3.ZERO
 		var total := Vector3.ZERO
 		var area := Vector3.ZERO
 		var start := 0
@@ -186,7 +246,9 @@ class Batch:
 			if i % 3 != 2:
 				continue
 			var a := points[indices[i - 2]]
-			area += (points[indices[i - 1]] - a).cross(points[index] - a).abs()
+			var normal := (points[indices[i - 1]] - a).cross(points[index] - a)
+			area += normal.abs()
+			direction += normal
 			if i < end:
 				continue
 			# Use projected area to distinguish a thin rail from a wall of
@@ -196,23 +258,53 @@ class Batch:
 			var size := bounds.size.length()
 			var extent := sqrt(.5 * area.length())
 			var structural := luminous or area.length_squared() >= 1.6 or size >= 8.9
-			var part := indices.slice(start, i + 1)
-			for k in levels.size():
-				if structural or size >= ERRORS[k] * 3.8 or extent >= ERRORS[k] * .46:
-					levels[k].append_array(part)
-				else:
-					discarded[k] += area
+			var level := 0
+			while level < ERRORS.size() and (size >= ERRORS[level] * 3.8 or extent >= ERRORS[level] * .46):
+				level += 1
+			if structural or level == ERRORS.size():
+				fixed.append_array(indices.slice(start, i + 1))
+			else:
+				spans.append(Vector3i(start, i + 1, level))
+				boxes.append(bounds)
+				areas.append(area)
+				facing.append(direction)
+				for k in range(level, ERRORS.size()):
+					budget[k] += area
 			total += area
 			area = Vector3.ZERO
+			direction = Vector3.ZERO
 			start = i + 1
-		# UV seams can split a continuous wall into disconnected pieces.
-		# Bound the cumulative projected area lost along each axis.
+		# A facade with many small panels may exceed the area budget.
+		# Try only fully backed details from that level on. Keep the
+		# original thresholds and every earlier removal in the same order.
+		var panels := []
+		var discarded := Vector3.ZERO
 		var previous := indices.size()
-		for k in levels.size():
-			var reduced := levels[k]
-			var lost := discarded[k]
+		for k in ERRORS.size():
 			var limit: Vector3 = total * MAX_LOSS[k]
-			if reduced.size() < 48 or lost.x > limit.x or lost.y > limit.y or lost.z > limit.z:
+			if panels.is_empty() and budget[k].min(limit) != budget[k]:
+				panels = _panels(fixed)
+			var first := 0
+			var reduced := PackedInt32Array()
+			for j in spans.size():
+				var span := spans[j]
+				if span.z > k:
+					continue
+				if span.z == k:
+					if not panels.is_empty() and not _covered(panels, boxes[j], areas[j], facing[j], ERRORS[k] * .5):
+						spans[j].z = ERRORS.size()
+						continue
+					var loss := discarded + areas[j]
+					if loss.min(limit) != loss:
+						spans[j].z += 1
+						continue
+					discarded = loss
+				if first < span.x:
+					reduced.append_array(indices.slice(first, span.x))
+				first = span.y
+			if first < indices.size():
+				reduced.append_array(indices.slice(first))
+			if reduced.size() < 48:
 				break
 			if reduced.size() < previous * .95:
 				lods[ERRORS[k]] = reduced

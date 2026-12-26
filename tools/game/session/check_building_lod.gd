@@ -27,6 +27,7 @@ func _run() -> void:
 	_building(lod, Courtyard)
 	_building(lod, Cinema)
 	_grain_silos(lod)
+	_backed_details()
 	_late_lighting(lod)
 	if ResourceLoader.exists(WINDOWS):
 		_windows(lod)
@@ -204,6 +205,43 @@ func _grain_silos(lod: Lod) -> void:
 							break
 					_check(hit, "Solid grain silo %d at skyline error %.2f" % [k, error])
 		_check(opaque, "Grain terminal keeps its opaque walls")
+	model.free()
+
+
+# A repeated wall panel and two thin accents per bay. The smaller parts
+# together exceed the loss budget. Only the inset accent has a backing.
+func _backed_details() -> void:
+	var batch := Lod.Batch.new()
+	var expected := PackedInt32Array()
+	for i in 10:
+		for j in 3:
+			var start := batch.points.size()
+			var origin := Vector3(i * 2.0, 0, 0)
+			var side := 1.0 if j == 0 else .5
+			if j:
+				origin += Vector3(.25 if j == 1 else 1.25, .25, .1)
+			# Similar projections can be separated by a room or face away
+			# from each other. Neither is safe backing on a diagonal view.
+			if i == 1 and j == 1:
+				origin.z = 3.0
+			for offset: Vector3 in [Vector3.ZERO, Vector3.RIGHT, Vector3.UP, Vector3(1, 1, 0)]:
+				batch.points.append(origin + offset * side)
+				batch.uv.append(Vector2.ONE if i == 0 and j == 1 else Vector2.ZERO)
+				batch.uv2.append(Vector2.ZERO)
+			var reversed := i == 2 and j == 1
+			for corner in [2, 1, 0, 2, 3, 1] if reversed else [0, 1, 2, 1, 3, 2]:
+				batch.indices.append(start + corner)
+				if j != 1 or i < 3:
+					expected.append(start + corner)
+	var levels := {}
+	batch._skyline(levels)
+	_check(levels.get(1.50) == expected, "Only omit unlit details backed by a nearby panel facing the same way")
+	var model := preload("res://assets/architecture/loma_block_house.glb").instantiate()
+	Lod.new(true).attach(model)
+	var distant := model.find_child("DistantBuilding", true, false) as MeshInstance3D
+	_check(distant != null, "Build the Loma skyline")
+	if distant:
+		_skyline_geometry(distant.mesh)
 	model.free()
 
 
