@@ -193,7 +193,10 @@ func _tools() -> void:
 	var hit := _hit(1, 0)
 	_check(app.doc.identify_node(hit.get("collider")) == app.doc.selection and absf(hit.position.y - .15) < .002, "Visible top and physical floor coincide")
 	app.doc.set_surface_style(0, "brick")
-	_check(app.doc.surfaces[0].id == "brick" and app.doc.undo() and app.doc.surfaces[0].id == "concrete" and app.doc.redo(), "Change a finish and undo/redo")
+	var floor_body := hit.get("collider") as StaticBody3D
+	_check(app.doc.surfaces[0].id == "brick" and floor_body.get_meta(&"footing") == "brick"
+			and app.doc.undo() and app.doc.surfaces[0].id == "concrete" and floor_body.get_meta(&"footing") == "concrete"
+			and app.doc.redo() and floor_body.get_meta(&"footing") == "brick", "Change a finish and undo/redo on the same floor")
 	app.command("edit_paving")
 	_mouse(Vector3(3, .15, 2), true)
 	_mouse(Vector3(4, .15, 3), false)

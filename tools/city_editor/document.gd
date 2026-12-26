@@ -49,6 +49,7 @@ var object_model_revisions: Dictionary[String, int] = {}
 # Only the immediately preceding edit can be replayed by an attached preview.
 var object_change := {}
 var surface_revision := 0
+var surface_change := {}
 var terrain_revision := 0
 var planting_revision := 0
 var route_revision := 0
@@ -187,6 +188,7 @@ func _swap_content(stage: Node3D, content: Node3D, roads: Array[Node3D], props: 
 	_content = content
 	preview_buildings = null
 	object_change = {}
+	surface_change = {}
 	_road_nodes = roads
 	_object_nodes = props
 	_surface_nodes = patches
@@ -643,6 +645,10 @@ func _apply_row(edit: Dictionary, forward: bool) -> bool:
 			if (before.is_empty() or i != index) and Paving.overlaps(after, surfaces[i]):
 				return false
 	var live := is_instance_valid(_content)
+	var previous_id := 0
+	if live and kind == "surface" and not before.is_empty():
+		# A replacement can free this node before the preview refreshes.
+		previous_id = nodes[index].get_instance_id()
 	# A drawn trench embeds its grade in the mesh. Moving a regular section or
 	# changing an object's pose keeps its existing mesh instance and physics body.
 	var rebuild: bool = not after.is_empty() and (before.is_empty() or switches_trail or
@@ -684,6 +690,7 @@ func _apply_row(edit: Dictionary, forward: bool) -> bool:
 					nodes[index].get_node("Surface").configure(Catalog.lawn_row(_render_pose(after)), _paths_in(surfaces))
 				if kind == "surface" and before.id != after.id:
 					(nodes[index] as MeshInstance3D).set_surface_override_material(0, Paving.Styles.material_for(after.id))
+					nodes[index].get_node(^"WalkableSurface").set_meta(&"footing", after.id)
 					nodes[index].name = _node_name(kind, after.id, index)
 				if kind == "road" and Layout.Foundations.BASE.has(after.id) and before.pose.origin.y != after.pose.origin.y:
 					Layout.Foundations.apply(nodes[index], after.id, after.pose.origin.y)
@@ -706,6 +713,8 @@ func _apply_row(edit: Dictionary, forward: bool) -> bool:
 				object_model_revisions[item.id] = object_revision
 	else:
 		surface_revision += 1
+		surface_change = {"index": index, "before": before, "previous_id": previous_id,
+				"removed": after.is_empty()} if live else {}
 	if live and (kind == "road" or after.get("id") == Catalog.WATER_ID):
 		_refresh_shore(layout, objects, _object_nodes)
 	return true

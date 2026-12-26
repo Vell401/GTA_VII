@@ -9,6 +9,9 @@ var _objects := -1
 var _placements: Dictionary[ArrayMesh, Array] = {}
 var _surfaces := -1
 var _groups := {}
+# Include singleton slabs. The next edit can bring a neighbour into the cell.
+var _cells: Dictionary[Vector2i, Array] = {}
+var _batches: Dictionary[Vector2i, Array] = {}
 var _active: MeshInstance3D
 var _selected_prop: MeshInstance3D
 var _prop_distance := 0.0
@@ -51,15 +54,86 @@ func refresh(plan: Document) -> void:
 		if is_inside_tree():
 			_sync_culling()
 	if _surfaces != plan.surface_revision:
+		var edit := plan.surface_change if _surfaces >= 0 and _surfaces + 1 == plan.surface_revision \
+				and get_parent() == plan._content else {}
 		_surfaces = plan.surface_revision
-		_active = null
-		for group: MeshInstance3D in get_children():
-			for patch in group.get_meta(&"pieces"):
-				if is_instance_valid(patch):
-					patch.show()
-			group.free()
-		_groups.clear()
-		_paving(plan)
+		if edit.is_empty():
+			_active = null
+			for key in _batches.keys():
+				_drop_cell(key)
+			_groups.clear()
+			_cells.clear()
+			_paving(plan)
+		else:
+			_update_paving(plan, edit)
+
+
+func _pave_cell(key: Vector2i, pieces: Array) -> void:
+	_cells[key] = pieces
+	super._pave_cell(key, pieces)
+
+
+func _drop_cell(key: Vector2i) -> void:
+	for batch: MeshInstance3D in _batches.get(key, []):
+		for patch in batch.get_meta(&"pieces"):
+			if is_instance_valid(patch):
+				_groups.erase(patch.get_instance_id())
+				patch.show()
+		batch.free()
+	_batches.erase(key)
+
+
+func _update_paving(plan: Document, edit: Dictionary) -> void:
+	var dirty := {}
+	if not edit.before.is_empty() and not Document.Paving.Styles.is_lawn(edit.before.id) \
+			and edit.before.id != Document.Paving.Styles.TRAIL:
+		dirty[_paving_cell(edit.before.pose.origin)] = true
+	var current: Document.Paving.LawnSurface
+	if not edit.removed:
+		current = plan.node_for("surface", edit.index) as Document.Paving.LawnSurface
+	var eligible: bool = current and current.mesh and current.planting.is_empty() and current.footpaths.is_empty()
+	if eligible:
+		dirty[_paving_cell(current.position)] = true
+	if _active and not dirty.has(_paving_cell(_active.position)):
+		_show_batch(_active, true)
+	_active = null
+	if dirty.is_empty():
+		return
+	# Retire both old batches before inserting a slab that crossed a boundary.
+	_groups.erase(edit.previous_id)
+	for key in dirty:
+		_drop_cell(key)
+	for key: Vector2i in dirty:
+		var members: Array = _cells.get(key, [])
+		for i in range(members.size() - 1, -1, -1):
+			if not is_instance_valid(members[i]) or members[i] == current:
+				members.remove_at(i)
+		if eligible and _paving_cell(current.position) == key and _batchable(current):
+			var at := 0
+			while at < members.size() and int(members[at].get_meta(&"editor_index")) < edit.index:
+				at += 1
+			members.insert(at, current)
+		if members.is_empty():
+			_cells.erase(key)
+		else:
+			_pave_cell(key, members)
+	_restore_order()
+
+
+func _restore_order() -> void:
+	# A full scan emits cells in the order of their first eligible slab,
+	# even when that first material has only one instance in the cell.
+	var order := {}
+	for key in _batches:
+		order[_cells[key][0].get_meta(&"editor_index")] = key
+	var indices := order.keys()
+	indices.sort()
+	var position := 0
+	for index in indices:
+		for batch: MeshInstance3D in _batches[order[index]]:
+			if batch.get_index() != position:
+				move_child(batch, position)
+			position += 1
 
 
 ## Deletion frees the authored nodes. A temporary detach, such as a
@@ -102,6 +176,7 @@ func _batchable(patch: Document.Paving.LawnSurface) -> bool:
 
 
 func _replace_patches(batch: MeshInstance3D, patches: Array) -> void:
+	_batches.get_or_add(_paving_cell(batch.position), []).append(batch)
 	batch.set_meta(&"pieces", patches)
 	for patch: MeshInstance3D in patches:
 		_groups[patch.get_instance_id()] = batch

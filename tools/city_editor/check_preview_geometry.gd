@@ -29,6 +29,7 @@ func _check(ok: bool, label: String) -> void:
 
 func _run() -> void:
 	_object_edits()
+	_surface_edits()
 	var app := (load("res://scenes/city_editor.tscn") as PackedScene).instantiate() as Editor
 	app.remember_panels = false
 	root.add_child(app)
@@ -100,6 +101,58 @@ func _run() -> void:
 	await preload("res://tools/game/finish_audio.gd").drain(self)
 	print("PREVIEW_GEOMETRY_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))
 	quit(0 if errors.is_empty() else 1)
+
+
+func _surface_edits() -> void:
+	var doc := Document.new()
+	var stage := Node3D.new()
+	root.add_child(stage)
+	# The first cell starts with a singleton of another finish. That
+	# singleton still determines the order of the two resulting batches.
+	for x: int in [-94, 8, 16, -80, -70, 105, 113]:
+		doc.add_surface({"style": "brick" if x == -94 else "stone", "rect": [x, 0, x + 3, 4]})
+	_check(doc.bind_stage(stage) == OK, "Bind editable paving")
+	var preview := Preview.new()
+	preview.refresh(doc)
+	doc._content.add_child(preview)
+	var middle := preview.get_child(1)
+	var far := preview.get_child(2)
+	var slab := doc.node_for("surface", 1)
+	doc.select("surface", 1)
+	preview.select(slab)
+	doc.remove("surface", 0)
+	preview.refresh(doc)
+	preview.select(slab)
+	_check(preview._active == middle and preview.get_child(0) == middle and not middle.visible
+			and preview.get_child(2) == far, "Deleting an earlier row preserves selection and reorders intact cells")
+	doc.undo()
+	preview.refresh(doc)
+	_check(preview.get_child(1) == middle and preview.get_child(2) == far, "Reinsert the first slab in document order")
+	var west := preview.get_child(0)
+	doc.set_transform("surface", 1, Vector3(99, .15, 2), 0)
+	preview.refresh(doc)
+	_check(preview.get_child(0) == west and preview.get_child(1).get_meta(&"pieces") ==
+			[slab, doc.node_for("surface", 5), doc.node_for("surface", 6)] and doc.node_for("surface", 2).visible,
+			"A move restores a singleton and inserts the slab before later neighbours")
+	var id := slab.get_instance_id()
+	doc.set_surface_style(1, "lawn")
+	preview.refresh(doc)
+	_check(not is_instance_valid(slab) and not preview._groups.has(id) and doc.node_for("surface", 1).visible,
+			"Replacing a batched slab with a planted lawn releases the previous mapping")
+	doc.undo()
+	doc.undo()
+	preview.refresh(doc)
+	_check(preview.get_child_count() == 3 and preview._groups.size() == 6, "Recover all paving after two missed edits")
+	var refresh := preview.refresh.bind(doc)
+	doc.changed.connect(func() -> void: doc.set_surface_style(3, "gravel"), CONNECT_ONE_SHOT)
+	doc.changed.connect(refresh)
+	doc.set_surface_style(1, "gravel")
+	doc.changed.disconnect(refresh)
+	_check(preview.get_child_count() == 1 and preview._groups.size() == 2 and doc.node_for("surface", 4).visible,
+			"A nested edit invalidates both affected cells")
+	_check(doc.new_empty() == OK and not is_instance_valid(preview) and doc.surface_change.is_empty(),
+			"Changing the plan discards the paving index")
+	stage.free()
 
 
 func _object_edits() -> void:

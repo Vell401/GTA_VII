@@ -43,6 +43,10 @@ func _release_culling() -> void:
 		_restore_culling = false
 
 
+static func _paving_cell(point: Vector3) -> Vector2i:
+	return Vector2i(floori(point.x / CELL), floori(point.z / CELL))
+
+
 func _paving(plan: Document) -> void:
 	var blocks := {}
 	for i in plan.surfaces.size():
@@ -50,25 +54,29 @@ func _paving(plan: Document) -> void:
 		# Worn patches have a local wear atlas. Trail axes have no surface.
 		if not patch or not patch.mesh or not _batchable(patch):
 			continue
-		var point := patch.position
-		var key := Vector2i(floori(point.x / CELL), floori(point.z / CELL))
-		var materials: Dictionary = blocks.get_or_add(key, {})
-		materials.get_or_add(patch.get_active_material(0), []).append(patch)
+		blocks.get_or_add(_paving_cell(patch.position), []).append(patch)
 	for key: Vector2i in blocks:
-		var origin := Vector3(key.x * CELL, 0.0, key.y * CELL)
-		for material: Material in blocks[key]:
-			var patches: Array = blocks[key][material]
-			if patches.size() < 2:
-				continue
-			var surface := SurfaceTool.new()
-			for patch: MeshInstance3D in patches:
-				surface.append_from(patch.mesh, 0, patch.transform.translated(-origin))
-			var batch := MeshInstance3D.new()
-			batch.mesh = surface.commit()
-			batch.material_override = material
-			batch.position = origin
-			add_child(batch)
-			_replace_patches(batch, patches)
+		_pave_cell(key, blocks[key])
+
+
+func _pave_cell(key: Vector2i, pieces: Array) -> void:
+	var origin := Vector3(key.x * CELL, 0.0, key.y * CELL)
+	var materials := {}
+	for patch: MeshInstance3D in pieces:
+		materials.get_or_add(patch.get_active_material(0), []).append(patch)
+	for material: Material in materials:
+		var patches: Array = materials[material]
+		if patches.size() < 2:
+			continue
+		var surface := SurfaceTool.new()
+		for patch: MeshInstance3D in patches:
+			surface.append_from(patch.mesh, 0, patch.transform.translated(-origin))
+		var batch := MeshInstance3D.new()
+		batch.mesh = surface.commit()
+		batch.material_override = material
+		batch.position = origin
+		add_child(batch)
+		_replace_patches(batch, patches)
 
 
 func _batchable(patch: Document.Paving.LawnSurface) -> bool:
