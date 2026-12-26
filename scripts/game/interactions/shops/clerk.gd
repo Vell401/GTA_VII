@@ -25,6 +25,8 @@ static func costume(model: String, first: int, variation: int) -> Crowd.Walker:
 	walker.wear(mark[1])
 	if model == "sienna_tailor":
 		walker.haircut = 3 # Ponytail clear of the collar.
+	elif model == "seafoam_cycles":
+		walker.skin_detail = 2
 	walker.index = first + variation
 	walker.idle = true
 	walker.activity = 1

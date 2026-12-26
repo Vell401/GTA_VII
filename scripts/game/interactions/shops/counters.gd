@@ -14,6 +14,12 @@ const MARKS := {
 	"bayglass_florist": [Vector3(2.50, .17, -1.92), Look.BRETON, "49786d", 1.01],
 	"sunset_laundrette": [Vector3(2.85, .155, -2.08), Look.CLUB, "d89238", 1.025],
 	CART: [Vector3(.10, 0, .94), Look.BARISTA, "28695f", 1.02],
+	"redwood_corner": [Vector3(1.94, .16, -1.05), Look.BARISTA, "99623b", 1.],
+	"seafoam_cycles": [Vector3(.20, .136, -.44), Look.CLUB, "32616c", 1.025],
+	"poppy_surf": [Vector3(-1.25, .12, 1.58), Look.RUNNER, "d85c53", 1.01],
+	"dawn_petrol": [Vector3(-6.57, .161, 7.63), Look.CREW, "d66733", 1.01],
+	"tidal_fishmarket": [Vector3(4.71, .11, -2.18), Look.MARINER, "ce872d", 1.045],
+	"side_b_records": [Vector3(3.75, .185, -3.11), Look.VARSITY, "613f72", 1.025],
 }
 const LIMIT := 4
 const ENTER := 23.0

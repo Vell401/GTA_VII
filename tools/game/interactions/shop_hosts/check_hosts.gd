@@ -6,7 +6,8 @@ const Hosts := Provider.Hosts
 const Clerk := Hosts.Clerk
 const Counters := Hosts.Counters
 const STORES := ["sienna_tailor", "paper_nautilus", "citrus_market", "manta_diner",
-		"bayglass_florist", "sunset_laundrette"]
+		"bayglass_florist", "sunset_laundrette", "redwood_corner", "seafoam_cycles",
+		"poppy_surf", "dawn_petrol", "tidal_fishmarket", "side_b_records"]
 
 
 func _initialize() -> void:
@@ -67,6 +68,10 @@ func _counter_views(shop: Dictionary) -> void:
 	_tap(KEY_ESCAPE)
 	_tap(KEY_V)
 	await _ticks(10)
+	for tick in 125:
+		if game.interactions.current.get("id") == shop.id:
+			break
+		await physics_frame
 	_tap(KEY_E)
 	for step in game.interactions._near.size():
 		if not menu.visible or menu._title.text == shop.title:
