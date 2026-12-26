@@ -100,6 +100,7 @@ func _run() -> void:
 	_index_order()
 	_distance_schedule()
 	_distant_signals()
+	_island_schedule()
 	await _distant_camera()
 	_reader_cells()
 	await _single_local_step()
@@ -910,8 +911,65 @@ func _distance_schedule() -> void:
 			"Rebuild a complete schedule after restoring the route numbers")
 
 
-func _distant_signals() -> void:
+func _island_schedule() -> void:
+	var schedule := Motion.DistanceSteps.new()
+	var routes: Array[Actor] = []
+	var observer := Vector3.LEFT * 1200.0
+	for i in Motion.DistanceSteps.DENSE_ROUTES:
+		var actor := Actor.new()
+		actor.number = i
+		actor.mode = "car"
+		actor.active = true
+		actor.at = Vector3.RIGHT * 1200.0
+		routes.append(actor)
+	routes[1].mode = "walk"
+	routes[2].mode = "rail"
+	routes[3].physical = true
+	routes[4].dwell = 1.0
+	routes[5].finished = true
+	routes[6].presented = true
+	routes[7].mode = "walk"
+	routes[7].at = Vector3.RIGHT * 30.0
+	routes[10].at = Vector3.RIGHT * 500.0
+	routes[20].at = observer + Vector3.RIGHT * 280.0
+	var visits := Vector3i.ZERO
+	var ordered := true
+	var hot := true
+	for tick in Motion.DistanceSteps.FAR_PERIOD:
+		schedule.prepare(routes, Vector3.ZERO, 245.0, observer, DT)
+		visits += Vector3i(int(schedule.steps[0] > 0), int(schedule.steps[10] > 0), int(schedule.steps[20] > 0))
+		var expected := PackedInt32Array()
+		for i in routes.size():
+			if schedule.steps[i] > 0.0:
+				expected.append(i)
+		ordered = ordered and schedule.due == expected
+		for i in range(2, 8):
+			hot = hot and schedule.steps[i] == DT
+	_check(visits == Vector3i(1, 2, 2), "Use both camera and player for the outer traffic band")
+	_check(ordered and hot, "Keep local, visible, train and terminal steps in original route order")
+	_check(schedule.walkers[7] == 1 and not schedule.due.has(1), "A hidden walker keeps its batch slot")
+	_check(schedule.can_filter_view(Vector3.RIGHT * 70.0, 300.0, routes.size())
+			and not schedule.can_filter_view(Vector3.RIGHT * 70.0, 340.0, routes.size())
+			and not schedule.can_filter_view(Vector3.ZERO, 245.0, routes.size()),
+			"Zooming past the margin invalidates a filtered view until the next tick")
+	for tick in 8:
+		schedule.prepare(routes, Vector3.ZERO, 245.0, observer, DT)
+	routes[30].physical = true
+	routes[40].presented = true
+	routes[50].active = false
+	schedule.prepare(routes, Vector3.ZERO, 245.0, observer, DT)
+	_check(schedule.steps[30] == DT and schedule.steps[40] == DT and schedule.steps[50] == DT,
+			"Do not replay distant travel on a new contact, visible car or vacant slot")
+	schedule.prepare(routes, Vector3.ZERO, 245.0, observer, DT * 2.0)
+	_check(absf(schedule.steps[0] - DT * 11.0) < 1e-8 and schedule._carry[0] == 0.0,
+			"A slower clock consumes the outstanding interval exactly once")
+	_distant_signals(routes)
+
+
+func _distant_signals(routes: Array[Actor] = []) -> void:
 	const Lamps := Motion.Course.Lamps
+	if routes.is_empty():
+		routes.resize(1)
 	for phase in 2:
 		var line := _line("car", Vector3.RIGHT, Vector3.RIGHT * 900.0)
 		var direction := 1 if phase == 0 else -1
@@ -929,14 +987,45 @@ func _distant_signals() -> void:
 			car.direction = direction
 			car.place(95.0 - direction * (car.half_length + gap))
 			car.speed = 9.0
+			routes[0] = car
 			for i in 60:
 				var now := amber + roundi((i - 3) * DT * 1000.0)
-				schedule.prepare([car], Vector3.ZERO, 245.0, Vector3.ZERO, DT, now)
+				schedule.prepare(routes, Vector3.ZERO, 245.0, Vector3.ZERO, DT, now)
 				if schedule.steps[0] > 0.0:
 					car.advance(schedule.steps[0], now, [])
 			var front := (car.along - 95.0) * direction + car.half_length
 			_check(front > 0.0 if gap < 1.0 else front < 0.0 and car.speed == 0.0,
 					"Respect the final green and the stop line on signal phase %d" % phase)
+		# Slot zero is due exactly on green. Its red interval cannot count
+		# toward acceleration, even if it was stationary the entire time.
+		var waiting := routes[0]
+		waiting.place(95.0 - direction * (waiting.half_length + .25))
+		waiting.speed = 0.0
+		var release := Motion.DistanceSteps.new()
+		var green := (2 - phase) * Lamps.HALF_CYCLE_MS
+		for i in range(1 - Motion.DistanceSteps.FAR_PERIOD, 1):
+			var now := green + roundi(i * DT * 1000.0)
+			release.prepare(routes, Vector3.ZERO, 245.0, Vector3.ZERO, DT, now)
+			if release.steps[0] > 0.0:
+				waiting.advance(release.steps[0], now, [])
+		_check(release.steps[0] == DT and is_equal_approx(waiting.speed, waiting._power * DT),
+				"Accelerate for only one tick on green for phase %d" % phase)
+		line.mode = "walk"
+		line.crossings = [{"first": 95.0, "last": 110.0} if direction > 0 else {"first": 80.0, "last": 95.0}]
+		var pedestrian := Actor.new()
+		pedestrian.configure(Motion.Course.new(line), RandomNumberGenerator.new(), 0, 1, false, 0.0)
+		pedestrian.active = true
+		pedestrian.direction = direction
+		pedestrian.place(95.0 - direction * (pedestrian.half_length + .09))
+		pedestrian.speed = pedestrian.cruise
+		routes[0] = pedestrian
+		var crossing := Motion.DistanceSteps.new()
+		for i in range(-9, 51):
+			var now := amber + roundi(i * DT * 1000.0)
+			crossing.prepare(routes, Vector3.ZERO, 245.0, Vector3.ZERO, DT, now)
+			if crossing.steps[0] > 0.0:
+				pedestrian.advance(crossing.steps[0], now, [])
+		_check((pedestrian.along - 95.0) * direction > .9, "Enter the crossing on the last green for phase %d" % phase)
 
 
 func _distant_camera() -> void:
@@ -979,6 +1068,11 @@ func _distant_camera() -> void:
 	camera.position = start + Vector3(0, 2, 8)
 	city.submit()
 	_check(car.presented and car.at == start, "A camera cut reveals the last pose without advancing")
+	camera.position = Vector3.ZERO
+	city.submit()
+	_check(not car.presented, "A cut back before the next tick also retires the remote car")
+	camera.position = start + Vector3(0, 2, 8)
+	city.submit()
 	var saved := player.global_position
 	var local := city.actors[16]
 	player.global_position = local.at + Vector3.BACK * 15.0

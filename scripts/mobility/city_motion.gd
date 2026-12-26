@@ -535,7 +535,9 @@ func _process(_delta: float) -> void:
 	var changed := false
 	if _eye.distance_squared_to(to_local(_camera.global_position)) >= .25:
 		_view()
-		for actor in actors:
+		var subset := _distance and _distance.can_filter_view(_eye, _radius, actors.size())
+		for slot in _distance.due.size() if subset else actors.size():
+			var actor := actors[_distance.due[slot] if subset else slot]
 			if actor.mode in Actor.ROAD_VEHICLES:
 				if _present_vehicle(actor, _eye.distance_squared_to(actor.at), 0.0):
 					changed = true
@@ -568,6 +570,10 @@ func _advance(delta: float, msec: int, prepared: MotionStep = null) -> void:
 	if _distance and not prepared and delta > 0.0 and is_instance_valid(_camera):
 		_distance.prepare(actors, _eye, _radius, _observer.at if _contacts else _eye, delta, msec)
 		steps = _distance.steps
+	elif _distance:
+		_distance.invalidate_view()
+	var scheduled := not steps.is_empty()
+	var due := _distance.due if scheduled else PackedInt32Array()
 	var batched := false
 	if prepared:
 		prepared.check_contacts(actors)
@@ -575,15 +581,14 @@ func _advance(delta: float, msec: int, prepared: MotionStep = null) -> void:
 			and (not _contacts or _contacts._parallel):
 		if not _batches:
 			_batches = RouteBatches.new()
-		var scheduled := not steps.is_empty()
-		var due := _distance.due if scheduled else PackedInt32Array()
 		batched = _batches.run(_grid, actors, delta, msec, steps, _contacts != null and scheduled, due)
-	for slot in _batches.main_routes.size() if batched else actors.size():
-		var i := _batches.main_routes[slot] if batched else slot
+		if batched:
+			due = _batches.main_routes
+	var subset := batched or scheduled
+	for slot in due.size() if subset else actors.size():
+		var i := due[slot] if subset else slot
 		var actor := actors[i]
 		var step := delta if steps.is_empty() else steps[i]
-		if step <= 0.0 and not steps.is_empty():
-			continue
 		if not actor.active:
 			if not _in_view(actor):
 				var admitted := _admit(actor)
@@ -623,9 +628,12 @@ func _draw(delta: float, frame := -1) -> void:
 	if _crowd:
 		_crowd.begin_walkers(delta)
 	var index := -1
-	for actor in actors:
+	var subset := _distance and _distance.can_filter_view(_eye, _radius, actors.size())
+	for slot in _distance.due.size() if subset else actors.size():
+		var i := _distance.due[slot] if subset else slot
+		var actor := actors[i]
 		if actor.mode == "walk":
-			index += 1
+			index = _distance.walkers[i] if subset else index + 1
 		var dist_sq := _eye.distance_squared_to(actor.at)
 		# Most vehicles on the island were already out of range. Avoid a
 		# fleet update until the nearest part can enter the view again.
