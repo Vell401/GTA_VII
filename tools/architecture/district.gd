@@ -46,6 +46,7 @@ const WEST_HOUSES := ["mesa_starter", "loma_block_house", "silt_creek_house", "d
 # Clear the bridge approach at x = -283 and keep the three open workshops together.
 const HARBOR_WORKSHOPS := [
 	"alondra_airworks", "rivet_truck_works", "redwood_joinery", "toro_salvage", "pelago_boatyard",
+	"intermodal_stack",
 ]
 const HARBOR_PLANTS := [
 	"cinder_steam_plant", "costa_bottling", "frostline_cold_store", "arroyo_batch_plant", "gaviota_grain",
@@ -248,6 +249,9 @@ func _add_west_district() -> void:
 	_frontage_row("Магазин", 0, -46, -1, 2.8)
 	_frontage_row("Общественное здание", 0, -259, 0, 5.0)
 	_frontage_row("Высотка", -96, -45, 0, 8.0)
+	# Reserve the incline beside Cabrillo, clear of West Cross. Its entrance
+	# landing sits 16 cm above the origin and must meet the sidewalk.
+	_place_row(["vista_funicular"], 116, 40, -1, 5.0, .16)
 	_frontage_row("Инфраструктура", 116, -10, 0, 5.0)
 
 
@@ -259,7 +263,7 @@ func _frontage_row(category: String, street_z: float, east_edge: float, side: in
 	_place_row(ids, street_z, east_edge, side, gap)
 
 
-func _place_row(ids: Array, street_z: float, east_edge: float, side: int, gap: float) -> void:
+func _place_row(ids: Array, street_z: float, east_edge: float, side: int, gap: float, landing := 0.) -> void:
 	var south := east_edge
 	var north := east_edge
 	for id: String in ids:
@@ -275,7 +279,7 @@ func _place_row(ids: Array, street_z: float, east_edge: float, side: int, gap: f
 		var x := (south if faces_north else north) - bounds.end.x
 		var curb := street_z + (12.6 if faces_north else -12.6)
 		var z := curb - (bounds.position.z if faces_north else bounds.end.z)
-		instance.position = Vector3(x, Roads.Profile.WALK_LEVEL, z)
+		instance.position = Vector3(x, Roads.Profile.WALK_LEVEL - landing, z)
 		_pave_frontage(instance, street_z, 1 if faces_north else -1)
 		if faces_north:
 			south = x + bounds.position.x - gap
