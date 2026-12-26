@@ -25,6 +25,7 @@ var _margins := PackedFloat32Array()
 var _bends := PackedVector3Array()
 var _reach := PackedFloat32Array()
 var _forecast_bounds: Array[AABB] = []
+var _long_walk := false
 
 
 func _init(route: Dictionary) -> void:
@@ -59,6 +60,7 @@ func _init(route: Dictionary) -> void:
 
 
 func _prepare(widths: PackedFloat32Array) -> void:
+	_long_walk = mode == "walk" and not loop and length > 4.0 * (points.size() - 1)
 	# Pre-corridor exports still have the original points and event distances.
 	if widths.size() == points.size():
 		_margins = widths.duplicate()
@@ -187,6 +189,20 @@ func margin(s: float) -> float:
 
 
 func heading(s: float, half_span: float) -> Vector3:
+	# Both samples of a long, straight pavement are often on the same
+	# segment. Keep the two lerps to preserve precision far from the origin.
+	if _long_walk and half_span > 0.0:
+		var i := _metres.bsearch(s)
+		if i > 0 and i < points.size():
+			var start := _metres[i - 1]
+			var end := _metres[i]
+			if s - half_span > start + _reach[i - 1] and s + half_span < end - _reach[i]:
+				var a := points[i - 1]
+				var b := points[i]
+				var before := a.lerp(b, (s - half_span - start) / (end - start))
+				var delta := a.lerp(b, (s + half_span - start) / (end - start)) - before
+				if delta.length_squared() >= .0001:
+					return delta.normalized()
 	var d := sample(s + half_span) - sample(s - half_span)
 	if d.length_squared() < .0001:
 		# A closed walk can double back over the same pavement.

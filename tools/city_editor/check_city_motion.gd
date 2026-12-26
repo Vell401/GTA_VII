@@ -74,6 +74,7 @@ func _run() -> void:
 	_controlled_pose()
 	_promenade()
 	_dense_promenade()
+	_long_walk_heading()
 	_paints()
 	_fleet_visibility()
 	_diverging_slots()
@@ -504,6 +505,27 @@ func _diverging_slots() -> void:
 	_expect(box.encloses(left * shape.get_aabb()) and box.encloses(right * shape.get_aabb()),
 			"Extending the batch for one interpolated car must retain its neighbour")
 	holder.free()
+
+
+func _long_walk_heading() -> void:
+	# Include a ramp far from the origin, a sharp bend and a reversal.
+	var line := PackedVector3Array([Vector3(3118, .15, -2321), Vector3(3197, 1.65, -2340),
+			Vector3(3197, 1.65, -2398), Vector3(3197, 1.65, -2340)])
+	var route := {"mode": "walk", "loop": false, "points": line,
+			"signals": [], "stops": PackedFloat32Array()}
+	var path := Motion.Course.new(route)
+	var reference := Motion.Course.new(route)
+	reference._long_walk = false
+	var matched := path._long_walk
+	for i in 401:
+		var s := path.length * i / 400.0
+		matched = matched and path.heading(s, 1.08) == reference.heading(s, 1.08)
+	for s in path._metres:
+		for offset: float in [-1.83, -1.08, 0, 1.08, 1.83]:
+			matched = matched and path.heading(s + offset, 1.08) == reference.heading(s + offset, 1.08)
+	_expect(matched, "Heading agrees with separate samples on long walks, bends, endpoints and U-turns")
+	route.points = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.BACK])
+	_expect(not Motion.Course.new(route)._long_walk, "Short path segments keep the bend sampler")
 
 
 func _dense_promenade() -> void:
