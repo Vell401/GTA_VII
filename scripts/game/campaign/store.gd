@@ -196,11 +196,20 @@ func _shift(event: Dictionary) -> Error:
 	return _commit(checkpoint(), event)
 
 
-func pay_shift(transaction_id: String, work_id: String, reward: Variant) -> Error:
+func move_cargo(transaction_id: String, kind: String, order: Dictionary, vehicle: String,
+		at := "", metres := 0) -> Error:
+	if kind not in Shifts.CARGO or not _id(order.get("id")) or not order.get("load") is String or not _id(vehicle):
+		return _error(ERR_INVALID_PARAMETER, "Проверьте номер заказа и автомобиль.")
+	return _shift(Shifts.cargo(kind, transaction_id, order, vehicle, at, metres))
+
+
+func pay_shift(transaction_id: String, work_id: String, reward: Variant, tip := 0) -> Error:
 	if not _id(transaction_id) or not _id(work_id) or not reward is int:
 		return _error(ERR_INVALID_PARAMETER, "Проверьте подработку, номер смены и оплату.")
-	return _commit(checkpoint(), {"kind": "shift", "id": transaction_id, "work": work_id,
-			"member": _member, "amount": reward})
+	var event := {"kind": "shift", "id": transaction_id, "work": work_id, "member": _member, "amount": reward}
+	if work_id == Shifts.FLOWERS:
+		event.tip = tip
+	return _commit(checkpoint(), event)
 
 
 func purchase(transaction_id: String, shop: String, product: String) -> Error:
@@ -228,7 +237,7 @@ func give_bouquet(transaction_id: String, recipient: String) -> Error:
 
 
 static func _valid_amount(kind: String, value: Variant) -> bool:
-	if kind in [Shifts.OPEN, Shifts.VISIT, Shifts.CANCEL]:
+	if kind in [Shifts.OPEN, Shifts.VISIT, Shifts.CANCEL] or kind in Shifts.CARGO:
 		return (value is int or value is float) and value == 0
 	var minimum := 0 if kind in ["purchase", "outfit", "gift"] else 1
 	return (value is int or value is float) and is_finite(value) and value >= minimum \
@@ -264,7 +273,7 @@ static func _replay(events: Array, point: Dictionary) -> Dictionary:
 				if not contact.is_empty():
 					book.contacts[contact] = true
 				wallet += item.amount
-			Shifts.OPEN, Shifts.VISIT, Shifts.CANCEL, "shift":
+			Shifts.OPEN, Shifts.VISIT, Shifts.CANCEL, Shifts.LOAD, Shifts.IMPACT, Shifts.RETURN, Shifts.UNLOAD, "shift":
 				if not _replay_shift(book, item):
 					return {}
 				wallet += item.amount
@@ -295,6 +304,8 @@ static func _replay(events: Array, point: Dictionary) -> Dictionary:
 
 
 static func _replay_shift(book: Dictionary, event: Dictionary) -> bool:
+	if event.kind in Shifts.CARGO and not _id(event.get("vehicle")):
+		return false
 	if event.kind == "shift":
 		if not _id(event.get("work")):
 			return false
@@ -334,7 +345,7 @@ func _commit(point: Dictionary, event := {}) -> Error:
 		return OK
 	var pending := _replay(events, point.duplicate(true))
 	if pending.is_empty():
-		if event.get("kind") in [Shifts.OPEN, Shifts.VISIT, Shifts.CANCEL]:
+		if event.get("kind") in [Shifts.OPEN, Shifts.VISIT, Shifts.CANCEL] or event.get("kind") in Shifts.CARGO:
 			return _error(ERR_INVALID_DATA, "Заказ уже изменился. Проверьте задание в рюкзаке.")
 		if event.get("kind") in ["purchase", "gift", "outfit"]:
 			return _error(ERR_INVALID_DATA, "Проверьте наличные и вещи в рюкзаке.")
