@@ -110,7 +110,7 @@ func _fill() -> void:
 	surface = SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for origin: Vector3 in cells:
-		var floor_faces := PackedVector3Array()
+		var floor_faces: Array[PackedVector3Array] = []
 		for row: Dictionary in cells[origin]:
 			var ring: PackedVector3Array = row.ring
 			var offset: Vector3 = row.pose.origin - origin
@@ -129,11 +129,11 @@ func _fill() -> void:
 					surface.set_uv(Vector2(p.x, p.z))
 					var local := p + offset
 					surface.add_vertex(local + origin if combined else local)
-			# Round corners in the original slab's coordinates before applying
-			# the cell translation, exactly as Paving.mesh_for does.
+			# Match Paving.mesh_for in each slab's own coordinates. Baking
+			# a whole cell into one shape can lose ray hits on shared edges.
 			var shape := TriangleMesh.new()
 			shape.create_from_faces(corners)
-			floor_faces.append_array(row.pose * shape.get_faces())
+			floor_faces.append(shape.get_faces())
 		faces[origin] = floor_faces
 	surface.index()
 
@@ -152,14 +152,19 @@ func _attach(content: Node3D) -> void:
 	for origin: Vector3 in faces:
 		var body := StaticBody3D.new()
 		body.name = "WalkableSurface"
-		# Store faces in plan coordinates. Subtracting and adding the cell
-		# origin again would round corners on opposite sides of a seam.
+		# Cancel the render origin once. Each shape then uses its original
+		# pose without subtracting and adding the cell position again.
 		body.position = -batch.position
 		body.set_meta(&"footing", style)
 		body.collision_mask = 0
-		var shape := ConcavePolygonShape3D.new()
-		shape.set_faces(faces[origin])
-		body.shape_owner_add_shape(body.create_shape_owner(body), shape)
+		var slabs: Array[PackedVector3Array] = faces[origin]
+		var rows: Array = cells[origin]
+		for i in slabs.size():
+			var shape := ConcavePolygonShape3D.new()
+			shape.set_faces(slabs[i])
+			var owner := body.create_shape_owner(body)
+			body.shape_owner_set_transform(owner, rows[i].pose)
+			body.shape_owner_add_shape(owner, shape)
 		batch.add_child(body)
 	faces.clear()
 	content.add_child(batch)

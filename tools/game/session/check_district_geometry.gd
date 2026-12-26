@@ -21,6 +21,7 @@ func _run() -> void:
 	_occlusion_faces()
 	_paving_regions()
 	_direct_paving()
+	await _paving_seams()
 	_detached_plots()
 	_play_paving()
 	var doc := Document.new()
@@ -162,11 +163,13 @@ func _direct_paving() -> void:
 			doc.add_surface({"style": shore, "rect": [a, 11, a + 3, 14]})
 	_check(doc.bind_stage(stage) == OK, "Bind editable paving reference")
 	var cells := {}
+	var local_faces := {}
 	for i in doc.surfaces.size():
 		var patch := doc.node_for("surface", i)
 		var floor := patch.get_node("WalkableSurface/Shape") as CollisionShape3D
 		var cell := [doc.surfaces[i].id, Geometry._paving_cell(patch.position)]
 		var faces: PackedVector3Array = cells.get(cell, PackedVector3Array())
+		local_faces[patch.transform] = floor.shape.get_faces()
 		faces.append_array(patch.transform * floor.shape.get_faces())
 		cells[cell] = faces
 	for span: int in [1, Geometry.REGION_CELLS]:
@@ -180,17 +183,67 @@ func _direct_paving() -> void:
 		_check(_triangles(expected) == _triangles(game), "Direct batch matches world geometry and finish")
 		var pending := cells.duplicate()
 		for body: StaticBody3D in game.find_children("*", "StaticBody3D", true, false):
-			var owner: int = body.get_shape_owners()[0]
-			var shape := body.shape_owner_get_shape(owner, 0) as ConcavePolygonShape3D
-			var pose: Transform3D = body.get_parent().transform * body.transform * body.shape_owner_get_transform(owner)
-			var world := pose * shape.get_faces()
+			var world := PackedVector3Array()
+			for owner: int in body.get_shape_owners():
+				var shape := body.shape_owner_get_shape(owner, 0) as ConcavePolygonShape3D
+				var pose: Transform3D = body.get_parent().transform * body.transform * body.shape_owner_get_transform(owner)
+				_check(body.shape_owner_get_shape_count(owner) == 1 and shape and local_faces.get(pose) == shape.get_faces(),
+						"Each local collision mesh and pose match the editable slab")
+				world.append_array(pose * shape.get_faces())
 			var cell: Variant = pending.find_key(world)
 			_check(cell != null and body.get_meta(&"footing") == cell[0] and body.collision_layer == 1
-					and body.collision_mask == 0, "One exact walking mesh per cell and footing")
+					and body.collision_mask == 0, "One exact walking body per cell and footing")
 			pending.erase(cell)
 		_check(pending.is_empty(), "Keep every sloped top and side wall")
 		expected.free()
 		game.free()
+	stage.free()
+
+
+func _paving_seams() -> void:
+	# The centre of brick 48 and the three oblique joins crossed by the
+	# island's pedestrian corridors. Load just the surrounding floor cells.
+	var left := Vector3(-1485.72074, .135, 506.308)
+	var right := Vector3(-1470.41987, .135, 501.63006)
+	var samples := [Vector3(214, .135, -138), Vector3(-320.278432, .135, 32.247361),
+			Vector3(-1492.56654, .135, 141.88602), left.lerp(right, 38.0 / 58.0)]
+	var nearby := {}
+	for p: Vector3 in samples:
+		var cell := Geometry._paving_cell(p)
+		for x in range(-1, 2):
+			for z in range(-1, 2):
+				nearby[cell + Vector2i(x, z)] = true
+	var doc := Document.new()
+	var island: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://locations/luma_bay/island.json"))
+	for spec: Dictionary in island.surfaces:
+		if spec.style not in ["brick", "stone", "concrete"] or spec.has("strip"):
+			continue
+		var point: Array = spec.rect if spec.has("rect") else spec.points[0]
+		var at := Vector3(point[0], 0, point[1] if spec.has("rect") else point[-1])
+		if nearby.has(Geometry._paving_cell(at)):
+			doc.surfaces.append(Document.Paving.decode(spec))
+	island.clear()
+	var stage := Node3D.new()
+	var nodes: Array[Node3D] = []
+	Geometry.PavingBatch.build(doc, stage, doc.surfaces, [], nodes, Geometry.CELL, Geometry.REGION_CELLS)
+	root.add_child(stage)
+	await physics_frame
+	var space := root.world_3d.direct_space_state
+	var query := PhysicsShapeQueryParameters3D.new()
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = .36
+	capsule.height = 1.8
+	query.shape = capsule
+	query.collision_mask = 3
+	for p: Vector3 in samples:
+		for shift: Vector3 in [Vector3.ZERO, Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD, Vector3.BACK]:
+			var feet := p + shift * .002
+			var ray := PhysicsRayQueryParameters3D.create(feet + Vector3.UP * .43, feet - Vector3.UP * 1.1, 1)
+			var floor := space.intersect_ray(ray)
+			query.transform.origin = feet + Vector3.UP * .941
+			_check(not floor.is_empty() and absf(floor.position.y - feet.y) <= .045
+					and floor.collider.get_shape_owners().size() > 1
+					and space.intersect_shape(query, 1).is_empty(), "Keep the pedestrian corridor at " + str(feet))
 	stage.free()
 
 
