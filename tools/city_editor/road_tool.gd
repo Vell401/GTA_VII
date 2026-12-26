@@ -66,7 +66,6 @@ func setup(stage: Node3D, camera: Camera3D, canvas: Control, doc: Variant, groun
 	preview.setup(stage, camera, canvas, _accepts)
 	preview.hide()
 	_doc.changed.connect(_document_changed)
-	_ports = Frontage.open_ports(_doc)
 	set_process(false)
 
 
@@ -90,6 +89,12 @@ func set_curve(profile_id: String) -> void:
 
 
 func set_tool(enabled: bool) -> void:
+	# While another tool is active, even an unrelated edit can renumber
+	# garages. Resolve the current document on entry to either road mode.
+	if enabled and not active:
+		_ports = Frontage.open_ports(_doc)
+	elif not enabled:
+		_ports.clear()
 	active = enabled
 	_reset_steps()
 	_after_drop = false
@@ -222,8 +227,10 @@ func _view_changed() -> bool:
 
 func _document_changed() -> void:
 	_checked_id = ""
+	if not active:
+		return
 	_ports = Frontage.open_ports(_doc)
-	if active and not _origin_socket.is_empty():
+	if not _origin_socket.is_empty():
 		# Undo, deletion or a newly occupied socket invalidates the first click.
 		if not _ports.has(_origin_socket) or not Layout.mates(
 				_origin_socket, Parts.PARTS[RoadCurve.TEMPLATES[profile][1]].ports[1 if _reverse else 0]):

@@ -24,8 +24,12 @@ static func _garage_socket(object: Dictionary, index: int) -> Dictionary:
 
 static func open_ports(doc) -> Array[Dictionary]:
 	var ports: Array[Dictionary] = doc.layout.open_ports.duplicate()
-	for i in doc.objects.size():
-		var object: Dictionary = doc.objects[i]
+	# Garages never connect to each other. Keep road order, then append
+	# unmatched entrances in document order without searching them again.
+	var garages: Array[Dictionary] = []
+	var objects: Array = doc.objects
+	for i in objects.size():
+		var object: Dictionary = objects[i]
 		if not APRONS.has(object.id):
 			continue
 		var garage := _garage_socket(object, i)
@@ -40,7 +44,8 @@ static func open_ports(doc) -> Array[Dictionary]:
 				connected = true
 				break
 		if not connected:
-			ports.append(garage)
+			garages.append(garage)
+	ports.append_array(garages)
 	return ports
 
 

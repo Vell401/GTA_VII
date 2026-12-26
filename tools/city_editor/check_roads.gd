@@ -44,6 +44,7 @@ func _run() -> void:
 	_sections()
 	_end_profiles()
 	_curve_join()
+	_inactive_ports()
 	_profiles()
 	_grid_and_foundations()
 	_driveways()
@@ -190,6 +191,32 @@ func _curve_join() -> void:
 	_click(open_end, false)
 	doc.new_empty()
 	_check(tool.step == 0 and tool.preview.ports.is_empty(), "Replacing the document discards stale construction sockets")
+
+
+func _inactive_ports() -> void:
+	tool.set_tool(false)
+	doc.new_empty()
+	doc.add_road("street_straight_32", Vector3.ZERO)
+	doc.add_object("palisade_bench", Vector3(-12, 0, 20))
+	doc.add_object("point_relay_garage", Vector3(12, 0, 40))
+	doc.add_object("mesa_starter", Vector3(90, 0, 42))
+	_check(tool._ports.is_empty() and tool.preview.ports.is_empty(), "No socket work outside road tools")
+	tool.select_part("street_driveway_32")
+	_check(tool.preview.ports.size() == 4 and tool.preview.ports[2].piece == -2 and tool.preview.ports[3].piece == -3
+			and tool.preview.ports.slice(0, 2) == doc.layout.open_ports, "Road ends precede the garage on activation")
+	tool.set_tool(false)
+	_check(doc.remove("object", 0) and doc.set_object_scale(0, 1.1)
+			and doc.set_transform("object", 0, Vector3(44, 0, 50), 24) and doc.undo() and doc.redo(),
+			"Move and renumber a garage while editing objects")
+	_check(tool._ports.is_empty(), "Undo and redo keep the inactive tool idle")
+	tool.set_curve("alley")
+	_check(tool.preview.ports.size() == 4 and tool.preview.ports == Frontage.open_ports(doc)
+			and tool.preview.ports[2].piece == -1 and tool.preview.ports[3].piece == -2,
+			"Curve mode picks up the new garage index and transform")
+	tool.set_tool(false)
+	doc.new_empty()
+	tool.select_part("street_straight_32")
+	_check(tool.preview.ports.is_empty(), "A replacement plan cannot reuse old sockets")
 
 
 func _profiles() -> void:
