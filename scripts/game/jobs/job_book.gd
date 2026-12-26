@@ -296,8 +296,11 @@ func _wallet() -> void:
 			"withdraw": label.text = "Из семейного сейфа"
 			"bank_in": label.text = "На личный счёт"
 			"bank_out": label.text = "С личного счёта"
-		var debit: bool = row.kind in ["deposit", "bank_in"]
-		delta.text = ("−" if debit else "+") + "%d $" % row.amount
+			"purchase": label.text = Store.Goods.PRODUCTS[row.product].title
+			"gift": label.text = "Подарен букет"
+			"outfit": label.text = "Сохранён комплект"
+		var debit: bool = row.kind in ["deposit", "bank_in", "purchase"]
+		delta.text = "Бесплатно" if row.amount == 0 else ("−" if debit else "+") + "%d $" % row.amount
 		delta.add_theme_color_override("font_color", S.SALT if debit else S.SUN)
 	_deposit.disabled = not _near or _store.balance() == 0
 	_withdraw.disabled = not _near or _store.vault() == 0

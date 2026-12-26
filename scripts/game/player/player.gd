@@ -15,6 +15,7 @@ const STEP := 0.26
 var camera := View.new()
 var vehicle: Node3D
 var first_person := false
+var sprint_bonus_left := 0.0
 var enabled := true:
 	set(value):
 		enabled = value
@@ -139,6 +140,15 @@ func _clear_motion() -> void:
 
 func can_interact() -> bool:
 	return not is_instance_valid(vehicle) and _grounded and not _reaction.locked
+
+
+func get_outfit() -> int:
+	return _avatar._outfit
+
+
+func set_outfit(index: int) -> void:
+	if index >= 0 and index < _avatar._wardrobe.size():
+		_avatar._outfit = index
 
 
 func try_enter() -> bool:
@@ -399,7 +409,9 @@ func _move(direction: Vector3, running: bool, delta: float) -> void:
 		acceleration = 6.0 + 1.65 * flat.length() if _grounded else 1.5
 	elif _reaction.active:
 		acceleration = lerpf(5.5, acceleration, smoothstep(.1, .32, _reaction.age))
-	flat = flat.move_toward(direction * (RUN if running else WALK), acceleration * delta)
+	var sprint := RUN * 1.10 if sprint_bonus_left > 0 else RUN
+	sprint_bonus_left = maxf(0, sprint_bonus_left - delta)
+	flat = flat.move_toward(direction * (sprint if running else WALK), acceleration * delta)
 	velocity = flat + Vector3.UP * maxf(-48.0, velocity.y - 21.0 * delta)
 	if _jump > 0.0 and _grace > 0.0:
 		velocity.y = 6.1

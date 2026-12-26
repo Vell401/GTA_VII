@@ -7,6 +7,7 @@ const FORMAT := "luma-bay-campaign"
 const LIMIT := 1_000_000_000
 const MAX_BYTES := 2 * 1024 * 1024
 const HISTORY_SIZE := 8
+const Goods := preload("res://scripts/game/campaign/goods.gd")
 
 var ready := false
 var recovered := false
@@ -84,6 +85,12 @@ func bank_balance() -> int:
 
 func vault() -> int:
 	return _book.vault if ready else 0
+
+
+func bag() -> Dictionary:
+	if not ready or not _book.bags.has(_member):
+		return Goods.empty_bag()
+	return _book.bags[_member].duplicate(true)
 
 
 func completed(job_id: String) -> bool:
@@ -170,23 +177,48 @@ func pay_shift(transaction_id: String, work_id: String, reward: Variant) -> Erro
 			"member": _member, "amount": reward})
 
 
+func purchase(transaction_id: String, shop: String, product: String) -> Error:
+	if not _id(transaction_id) or not Goods.sold_by(shop, product):
+		return _error(ERR_INVALID_PARAMETER, "Товара нет в этом магазине.")
+	var price: int = Goods.PRODUCTS[product].price
+	return _commit(checkpoint(), {"kind": "purchase", "id": transaction_id, "member": _member,
+			"amount": price, "shop": shop, "product": product})
+
+
+func remember_outfit(transaction_id: String, index: int) -> Error:
+	if not _id(transaction_id) or index < 0 or index > 2:
+		return _error(ERR_INVALID_PARAMETER, "Неизвестный комплект одежды.")
+	return _commit(checkpoint(), {"kind": "outfit", "id": transaction_id, "member": _member,
+			"amount": 0, "outfit": index})
+
+
+func give_bouquet(transaction_id: String, recipient: String) -> Error:
+	if not _id(transaction_id) or not _id(recipient):
+		return _error(ERR_INVALID_PARAMETER, "Не удалось вручить букет.")
+	return _commit(checkpoint(), {"kind": "gift", "id": transaction_id, "member": _member,
+			"amount": 0, "recipient": recipient})
+
+
+static func _valid_amount(kind: String, value: Variant) -> bool:
+	var minimum := 0 if kind in ["purchase", "outfit", "gift"] else 1
+	return (value is int or value is float) and is_finite(value) and value >= minimum \
+			and value <= LIMIT and floorf(value) == value
+
+
 ## Validate the full ledger including intermediate balances, rejecting
 ## duplicated receipts and withdrawals from an empty account.
 static func _replay(events: Array, point: Dictionary) -> Dictionary:
 	# Original version 1 slots contain only rewards and vault transfers.
 	# Replay starts personal accounts at zero without rewriting the old file.
 	var book := {"wallets": {}, "accounts": {}, "vault": 0, "events": events, "jobs": {},
-			"contacts": {}, "operations": {}, "checkpoint": point}
+			"contacts": {}, "operations": {}, "bags": {}, "checkpoint": point}
 	for item: Variant in events:
 		if not item is Dictionary or not _id(item.get("id")) or not _id(item.get("member")):
 			return {}
-		var n: Variant = item.get("amount")
-		if not (n is int or n is float) or not is_finite(n) or n < 1 or n > LIMIT or floorf(n) != n:
+		if not item.get("kind") is String or not _valid_amount(item.kind, item.get("amount")):
 			return {}
-		item.amount = int(n)
+		item.amount = int(item.amount)
 		var wallet: int = book.wallets.get(item.member, 0)
-		if not item.get("kind") is String:
-			return {}
 		# Story receipts use a job ID. All other operations share one ID space.
 		var known: Dictionary = book.jobs if item.kind == "reward" else book.operations
 		if known.has(item.id):
@@ -204,6 +236,14 @@ static func _replay(events: Array, point: Dictionary) -> Dictionary:
 				if not _id(item.get("work")):
 					return {}
 				wallet += item.amount
+			"purchase", "outfit", "gift":
+				if item.kind == "gift" and not _id(item.get("recipient")):
+					return {}
+				if not book.bags.has(item.member):
+					book.bags[item.member] = Goods.empty_bag()
+				if not Goods.apply(item, book.bags[item.member]):
+					return {}
+				wallet -= item.amount
 			"deposit", "withdraw", "bank_in", "bank_out":
 				var delta: int = item.amount if item.kind in ["deposit", "bank_in"] else -item.amount
 				wallet -= delta
@@ -236,13 +276,15 @@ func _commit(point: Dictionary, event := {}) -> Error:
 			if known[event.id] == event:
 				return OK
 			return _error(ERR_ALREADY_EXISTS, "Этот номер уже занят другой операцией.")
-		if event.amount <= 0 or event.amount > LIMIT:
+		if not _valid_amount(event.kind, event.amount):
 			return _error(ERR_INVALID_PARAMETER, "Сумма вне допустимого диапазона.")
 		events.append(event)
 	elif _book.checkpoint == point:
 		return OK
 	var pending := _replay(events, point.duplicate(true))
 	if pending.is_empty():
+		if event.get("kind") in ["purchase", "gift", "outfit"]:
+			return _error(ERR_INVALID_DATA, "Проверьте наличные и вещи в рюкзаке.")
 		return _error(ERR_INVALID_DATA, "Недостаточно денег или превышен лимит счёта.")
 	var payload := {"format": FORMAT, "version": VERSION, "campaign": _campaign,
 			"events": events, "checkpoint": point}
