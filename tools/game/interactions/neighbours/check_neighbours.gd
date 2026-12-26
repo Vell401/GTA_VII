@@ -102,6 +102,7 @@ func _exchange(actor: Actor) -> void:
 func _mixed() -> void:
 	var doc := Document.new()
 	doc.add_road("street_straight_32", Vector3.ZERO)
+	doc.add_road("street_straight_32", Vector3(0, 0, 1000))
 	doc.routes.append({"mode": "walk", "points": [[2, .15, 5.4], [30, .15, 5.4]]})
 	doc.presentation.walkers = [{"points": [[2, 8.15, 5.4], [30, 8.15, 5.4]], "lane": .05, "count": 1}]
 	doc.add_object("juniper_stop_post", Vector3(22, .15, 4.55))
@@ -128,6 +129,16 @@ func _mixed() -> void:
 	actor.crossing = crossing
 	await _directions(actor)
 	await _interrupt(actor)
+	if not (await _approach(actor)).is_empty():
+		_key(KEY_E)
+		_key(KEY_E, false)
+		await _ticks(30)
+		var speaker := neighbours._people[actor]
+		_check(neighbours._speaker == actor and speaker.attention != null, "Speaking before returning home")
+		game.district.home.origin = Vector3(10, .16, 1005.4)
+		game.return_home()
+		await _ticks(4)
+		_check(not neighbours._speaker and not speaker.attention, "Never resume a distant reply on a later close-up")
 	_check(not paused and not FileAccess.file_exists(game.campaign_directory.path_join("slot-marea.json")),
 			"Free-play exchanges never open a campaign")
 	game.free()

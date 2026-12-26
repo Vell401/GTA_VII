@@ -186,7 +186,13 @@ func _release() -> void:
 		return
 	var person := _people[_speaker]
 	if person.attention:
-		person.attention.remaining = 0.0
+		# A distant walker no longer receives the close pose that unwinds
+		# the reply. Do not resume a stale turn on returning to the street.
+		if not is_instance_valid(_motion) or not _motion.is_inside_tree() \
+				or _motion.to_global(_speaker.at).distance_to(_session.player.camera.global_position) >= Crowd.CLOSE_EXIT:
+			person.attention = null
+		else:
+			person.attention.remaining = 0.0
 	if is_instance_valid(_motion):
 		_motion._contacts.listen(null, 0.0)
 	_speaker = null
