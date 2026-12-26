@@ -1,6 +1,10 @@
 shader_type spatial;
 render_mode cull_back;
 
+uniform sampler2D shore_distance : repeat_disable, filter_linear;
+uniform vec4 shore_region;
+uniform float shore_metres = 0.;
+
 uniform bool show_grid = true;
 uniform float grid_step = 1.0;
 uniform bool coastal_ground = false;
@@ -17,6 +21,8 @@ void vertex() {
 	elevation = world.y;
 	slope = 1.0 - clamp((MODEL_NORMAL_MATRIX * NORMAL).y, 0.0, 1.0);
 }
+
+#include "res://shaders/shore_color.gdshaderinc"
 
 float line_at(vec2 p) {
 	vec2 width = max(fwidth(p), vec2(.0001));
@@ -43,6 +49,13 @@ void fragment() {
 		earth = mix(mix(soil, grass, growth), stone, rock) + grit * .045;
 		earth *= .95 + site_noise(face * 1.5) * .1;
 		ink *= .54;
+		if (shore_metres > 0. && elevation < .57) {
+			vec2 uv = (world_xz - shore_region.xy) / shore_region.zw;
+			float d = texture(shore_distance, uv).r * shore_metres;
+			if (d < 7.5) {
+				earth = mix(dune_colour(earth, world_xz, elevation), earth, smoothstep(1.8, 7.5, d));
+			}
+		}
 	} else if (coastal_ground) {
 		vec2 p = world_xz;
 		float variation = site_noise(p * .025) * .72 + site_noise(p * .12) * .28;

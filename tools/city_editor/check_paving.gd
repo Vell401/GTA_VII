@@ -77,10 +77,16 @@ func _run() -> void:
 	app._replace_plan("new")
 	app.command("paving_example")
 	await _settle()
-	_check(app.doc.surfaces.size() == 9 and app.doc.file_path.is_empty() and not app.doc.dirty, "Open the paving and trail example as an editable plan")
+	_check(app.doc.surfaces.size() == 10 and app.doc.file_path.is_empty() and not app.doc.dirty, "Open the paving and trail example as an editable plan")
 	var styles := {}
 	for row in app.doc.surfaces: styles[row.id] = true
 	_check(styles.size() == Patch.Styles.STYLES.size(), "Every paving style and the worn-path brush load through the example panel")
+	var beach := _hit(-30.8, 24.7)
+	_check(not beach.is_empty() and beach.collider.get_meta(&"footing", "") == "sand"
+			and preload("res://scripts/game/player/footsteps.gd").surface(app.stage, beach.position) == "path",
+			"Use the loose sand grip and a soft footstep at the edge of the court")
+	_check(Patch.Styles.material_for("sand").shader != Patch.Styles.material_for("gravel").shader,
+			"Wind ripples only on beach sand")
 	var lot := app.doc.catalog.instantiate_object(Editor.Document.Catalog.LAWN_ID)
 	var lawn := lot.get_node("Surface") as MeshInstance3D
 	var lawn_index := app.doc.surfaces.find_custom(func(row: Dictionary) -> bool: return row.id == "lawn")

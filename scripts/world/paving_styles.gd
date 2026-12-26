@@ -55,6 +55,14 @@ const STYLES := {
 			"aggregate_metres": 2.6, "aggregate_amount": 1.8,
 		},
 	},
+	"sand": {
+		"name": "Пляжный песок", "color": Color("#d9c198"),
+		"shader": preload("res://shaders/shore_sand.gdshader"),
+		"finish": {
+			"albedo_map": preload("res://assets/surfaces/sand_albedo.jpg"),
+			"normal_map": preload("res://assets/surfaces/sand_normal.jpg"),
+		},
+	},
 	"lawn": {
 		"name": "Городской сквер", "color": Color("#82976c"),
 	},

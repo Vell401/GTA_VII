@@ -84,6 +84,7 @@ func refresh(layout: Variant, basins: Array[Transform3D] = [], terrain: Array = 
 	if not rebuild:
 		return
 	_holes = openings
+	preload("res://scripts/terrain/shore_water.gd").apply(self, material, field.island)
 	_banks = banks
 	var holes := TerrainMesh.footprints(_tiles)
 	holes.append_array(openings)

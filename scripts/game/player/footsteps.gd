@@ -41,6 +41,8 @@ static func surface(body: Node3D, feet: Vector3) -> String:
 	if ground.has_node("WoodDeck") or ground.scene_file_path.ends_with("/berth.tscn"):
 		return "wood"
 	var style := String(ground.get_meta(&"footing", "concrete"))
+	if style == "sand":
+		return "path"
 	if style in ["lawn", "clover"]:
 		for path: Dictionary in ground.get_parent().footpaths:
 			if Paving.hits_trail(path, hit.position):

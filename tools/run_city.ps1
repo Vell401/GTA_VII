@@ -176,6 +176,7 @@ if ($Check -or $CheckInteractions) {
         'tools/city_editor/check_navigation.gd' = 'CITY_EDITOR_NAVIGATION_CHECK'
         'tools/city_editor/check_roads.gd' = 'CITY_EDITOR_ROAD_CHECK'
         'tools/city_editor/check_ground.gd' = 'CITY_EDITOR_GROUND_CHECK'
+        'tools/city_editor/check_shore_water.gd' = 'SHORE_WATER_CHECK'
         'locations/luma_bay/checks/check_airfield.gd' = 'JUNIPER_AIRFIELD_CHECK'
         'tools/city_editor/check_paving.gd' = 'CITY_EDITOR_PAVING_CHECK'
         'tools/city_editor/check_terrain.gd' = 'CITY_TERRAIN_CHECK'

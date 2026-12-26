@@ -4,7 +4,7 @@ extends RefCounted
 ## A kerb under the edge of a tyre must be felt before the hub crosses it.
 const Handling := preload("res://scripts/game/cars/handling.gd")
 const TREAD := [0, -1, 1, -2, 2]
-const LOOSE := {"gravel": .79, "lawn": .63, "clover": .63, "worn_path": .73}
+const LOOSE := {"gravel": .79, "sand": .67, "lawn": .63, "clover": .63, "worn_path": .73}
 
 var wheel: MeshInstance3D
 var _visual_position: Vector3

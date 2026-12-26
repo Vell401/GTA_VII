@@ -5,7 +5,7 @@ extends RefCounted
 const Sounds := preload("res://scripts/audio/sounds.gd")
 const District := preload("res://scripts/game/session/district.gd")
 const PAVING := {"brick": "brick", "stone": "stone", "gravel": "gravel", "lawn": "lawn",
-	"clover": "lawn", "worn_path": "path"}
+	"clover": "lawn", "worn_path": "path", "sand": "path"}
 var _pending: Dictionary[String, String] = {}
 var _clips: Array[AudioStream] = []
 var _nearest: District.Fleet.Car
