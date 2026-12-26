@@ -54,9 +54,33 @@ static func validate(row: Dictionary) -> bool:
 	return (PI * radius * radius + 2 * radius * length) / (spacing * spacing) <= MAX_SAMPLES
 
 
+# One site has a fixed grade. Adjacent slope probes commonly read the
+# same one-metre lattice vertices. Keep a small window at full precision.
+class GroundSamples extends Terrain:
+	var _recent := PackedVector2Array()
+	var _heights := PackedFloat64Array()
+
+	func _init(layout, rows: Array, basins: Array) -> void:
+		super(layout, rows, basins)
+		_recent.resize(256)
+		_recent.fill(Vector2.INF)
+		_heights.resize(256)
+
+	func sample(point: Vector2, before := -1, grade: RoadGrade = roads) -> float:
+		if before >= 0 or grade != roads:
+			return super.sample(point, before, grade)
+		var slot := (int(point.x) & 15) | ((int(point.y) & 15) << 4)
+		if _recent[slot] != point:
+			_recent[slot] = point
+			_heights[slot] = super.sample(point, before, grade)
+		return _heights[slot]
+
+
 class Site:
 	# Trunk neighbours and terrain profiles have different useful cell sizes.
 	const CELL := 8.0
+	const EMPTY := []
+	const SLOPE_AXES := [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]
 	const REGION := Terrain.TILE * 2
 	const MAX_REGIONS := 64
 	const SPACE := {"italian_cypress": .62, "shrub": .4, "agave": .35, "dune_grass": .16}
@@ -67,6 +91,7 @@ class Site:
 	var _wide: Array[int] = []
 	var _nearby := {}
 	var _planted := {}
+	var _widest := 0.0
 	var _shared := false
 	var _probes: PlacementProbes
 	var _rng := RandomNumberGenerator.new()
@@ -76,7 +101,7 @@ class Site:
 
 	func _init(doc: Variant, probes: PlacementProbes = null, neighbors: Dictionary = {}) -> void:
 		_probes = probes
-		_terrain = Terrain.new(doc.layout, doc.terrain, doc.harbor_poses())
+		_terrain = GroundSamples.new(doc.layout, doc.terrain, doc.harbor_poses())
 		# Even when terrain grading is switched off, keep all streets, paths,
 		# flared junctions, canals and their sidewalks free of planting.
 		_roads.build(doc.layout, [], true, 1)
@@ -108,10 +133,13 @@ class Site:
 		# but its initial tree positions already belong to the live layer.
 		if not neighbors.is_empty():
 			_planted = neighbors
+			# Largest validated radius for an existing tree (1.25 * 2 * 1.5).
+			_widest = 1.25 * 2.0 * 1.5
 			_shared = true
 		else:
+			# Replay has no caller waiting for the list of erased trees.
 			for row: Dictionary in doc.plantings:
-				paint(row)
+				_paint(row, true, false, false)
 
 	static func _obstacle(catalog: Catalog, id: String, pose: Transform3D, box: AABB) -> Dictionary:
 		var a := box.position
@@ -203,7 +231,7 @@ class Site:
 		var key := Vector2i((p / Terrain.TILE).floor())
 		# RoadGrade stores the local endpoints followed by the elevation pair
 		# and the two pairs of left/right half-widths at those endpoints.
-		for seg: Array in _roads.by_tile.get(key, []):
+		for seg: Array in _roads.by_tile.get(key, EMPTY):
 			var offset: Vector2 = p - seg[0]
 			var axis: Vector2 = seg[1] - seg[0]
 			var t := clampf(offset.dot(axis) / maxf(.000001, axis.length_squared()), 0, 1)
@@ -214,14 +242,14 @@ class Site:
 			_probes.record(key, p, clearance)
 		if not _nearby.has(key):
 			_nearby[key] = _tile_areas(key)
-		var y := _terrain.height_at(p.x, p.y) + Ground.LEVEL
+		var lawn := -INF
 		for area: Dictionary in _nearby[key]:
 			if not area.box.has_point(p): continue
 			if not area.lawn.is_empty():
-				y = maxf(y, _lawn_height(p, area))
+				lawn = maxf(lawn, _lawn_height(p, area))
 			elif _touches(p, area.line, area.margin + clearance, area.closed):
 				return -INF
-		return y
+		return maxf(_terrain.height_at(p.x, p.y) + Ground.LEVEL, lawn)
 
 	func paint(row: Dictionary, commit := true) -> Array[Dictionary]:
 		# Normal previews only read the live layer. Detach before an edit.
@@ -236,13 +264,13 @@ class Site:
 		_planted = _planted.duplicate()
 		_shared = false
 		_probes = probes
-		_paint(row, true, true)
+		_paint(row, true, true, false)
 		_probes = null
 		var groups := tiles()
 		_shared = true
 		return groups
 
-	func _paint(row: Dictionary, commit: bool, copy_cells: bool) -> Array[Dictionary]:
+	func _paint(row: Dictionary, commit: bool, copy_cells: bool, ordered_erase := true) -> Array[Dictionary]:
 		var result: Array[Dictionary] = []
 		if row.get("erase", false):
 			var line := PackedVector2Array()
@@ -257,9 +285,20 @@ class Site:
 			bounds = bounds.grow(row.radius)
 			var low := Vector2i((bounds.position / CELL).floor()) - Vector2i.ONE
 			var high := Vector2i((bounds.end / CELL).floor()) + Vector2i.ONE
-			for key: Vector2i in _planted.keys():
-				if key.x < low.x or key.x > high.x or key.y < low.y or key.y > high.y:
-					continue
+			# Public previews return erasures in the original insertion order.
+			# Replaying history only needs the surviving cells, in order.
+			var cells := []
+			if ordered_erase or (high.x - low.x + 1) * (high.y - low.y + 1) >= _planted.size():
+				for key: Vector2i in _planted:
+					if key.x >= low.x and key.x <= high.x and key.y >= low.y and key.y <= high.y:
+						cells.append(key)
+			else:
+				for x in range(low.x, high.x + 1):
+					for z in range(low.y, high.y + 1):
+						var key := Vector2i(x, z)
+						if _planted.has(key):
+							cells.append(key)
+			for key: Vector2i in cells:
 				var cell: Array = _planted[key]
 				var detach := copy_cells
 				for i in range(cell.size() - 1, -1, -1):
@@ -273,50 +312,64 @@ class Site:
 							cell.remove_at(i)
 				if commit and cell.is_empty(): _planted.erase(key)
 			return result
-		var staged := {}
+		# A replay can insert directly in sample order. Preview and live
+		# copy-on-write edits still need a separate list of new neighbours.
+		var direct := commit and not copy_cells
+		var staged := _planted if direct else {}
+		var neighbors := [_planted] if direct else [staged, _planted]
+		var seed_value := int(row.get("seed", 1))
+		var species: Array = row.species
+		var variation: float = row.get("variation", .18)
+		var size := float(row.get("scale", 1))
 		for p in _samples(row):
 			# Hash a location independently of its neighbours. Blocking a tree
 			# with a new building never rerolls the rest of the grove.
-			_rng.seed = hash([int(row.get("seed", 1)), p])
-			var id: String = row.species[_rng.randi_range(0, row.species.size() - 1)]
+			_rng.seed = hash([seed_value, p])
+			var id: String = species[_rng.randi_range(0, species.size() - 1)]
 			var kind := kind_for(id)
 			var variant := _rng.randi_range(0, Street.PLANT_VARIANT_COUNT - 1)
 			if RESTRICT_VARIANTS.has(id):
 				var choices: Array = RESTRICT_VARIANTS[id]
 				variant = choices[variant % choices.size()]
-			var variation: float = row.get("variation", .18)
-			var scale := float(row.get("scale", 1)) * (1 + _rng.randf_range(-variation, variation))
+			var scale := size * (1 + _rng.randf_range(-variation, variation))
 			var space := float(SPACE.get(kind, 1.25)) * scale
 			var key := Vector2i((p / CELL).floor())
-			if _crowded(key, p, space, staged): continue
+			if _crowded(p, space, neighbors): continue
 			var y := height(p, clampf(space * .67, .22, 1.5))
 			if not is_finite(y): continue
 			# Sink the foot into the slope without tilting trunks with the hill.
 			var reach := minf(.32, space * .4)
 			var low := y
-			for axis: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+			for axis: Vector2 in SLOPE_AXES:
 				low = minf(low, height(p + axis * reach))
 			if y - low > reach: continue
 			if kind in ["agave", "shrub"]: low -= .04 * scale
 			var plant := {"kind": kind, "variant": variant, "rotation": _rng.randf_range(0, TAU),
 					"position": Vector3(p.x, low, p.y), "scale": scale, "space": space}
+			_widest = maxf(_widest, space)
 			if not staged.has(key): staged[key] = []
 			staged[key].append(plant)
 			result.append(plant)
-		if commit:
+		if copy_cells:
 			for key: Vector2i in staged:
 				if not _planted.has(key): _planted[key] = []
-				elif copy_cells: _planted[key] = _planted[key].duplicate()
+				else: _planted[key] = _planted[key].duplicate()
 				_planted[key].append_array(staged[key])
 		return result
 
-	func _crowded(key: Vector2i, p: Vector2, space: float, staged: Dictionary) -> bool:
-		for z in range(key.y - 1, key.y + 2):
-			for x in range(key.x - 1, key.x + 2):
+	func _crowded(p: Vector2, space: float, neighbors: Array) -> bool:
+		# Shrink the search only. The original distance still decides
+		# acceptance. A millimetre guard covers float rounding on a cell edge.
+		var limit := _widest + space + .001
+		var x0 := floori((p.x - limit) / CELL)
+		var x1 := floori((p.x + limit) / CELL)
+		for z in range(floori((p.y - limit) / CELL), floori((p.y + limit) / CELL) + 1):
+			for x in range(x0, x1 + 1):
 				var cell := Vector2i(x, z)
-				for index: Dictionary in [staged, _planted]:
-					for tree: Dictionary in index.get(cell, []):
-						if p.distance_to(Paving.xz(tree.position)) < space + tree.space: return true
+				for index: Dictionary in neighbors:
+					for tree: Dictionary in index.get(cell, EMPTY):
+						var at: Vector3 = tree.position
+						if p.distance_to(Vector2(at.x, at.z)) < space + tree.space: return true
 		return false
 
 	# Sample a jittered lattice in the swept disk, or march at equal intervals
@@ -368,10 +421,16 @@ class Site:
 	func tiles() -> Dictionary:
 		var grouped := {}
 		for cell: Array in _planted.values():
-			for tree: Dictionary in cell:
-				var key := Vector2i((Paving.xz(tree.position) / TILE).floor())
-				if not grouped.has(key): grouped[key] = []
-				grouped[key].append(tree.duplicate() if _shared else tree)
+			# The eight-metre cells align exactly with the 160-metre tiles.
+			if cell.is_empty(): continue
+			var key := Vector2i((Paving.xz(cell[0].position) / TILE).floor())
+			if not grouped.has(key): grouped[key] = []
+			var rows: Array = grouped[key]
+			if _shared:
+				for tree: Dictionary in cell:
+					rows.append(tree.duplicate())
+			else:
+				rows.append_array(cell)
 		return grouped
 
 
@@ -382,11 +441,12 @@ class PlacementProbes:
 	# The complete island uses about 940k slope and obstacle samples.
 	const LIMIT := 1 << 20
 
-	class Bucket:
-		var points := PackedVector2Array()
-		var clearance := PackedFloat64Array()
-
-	var _cells: Dictionary[Vector2i, Bucket] = {}
+	# One chain per cell, stored as first/last offsets. Preserve the
+	# original order without a script instance and two arrays per cell.
+	var _cells: Dictionary[Vector2i, Vector2i] = {}
+	var _points := PackedVector2Array()
+	var _clearance := PackedFloat64Array()
+	var _next := PackedInt32Array()
 	var _count := 0
 
 	func record(key: Vector2i, p: Vector2, clearance: float) -> void:
@@ -395,12 +455,18 @@ class PlacementProbes:
 		_count += 1
 		if _count > LIMIT:
 			_cells.clear()
+			_points.clear()
+			_clearance.clear()
+			_next.clear()
 			return
-		if not _cells.has(key):
-			_cells[key] = Bucket.new()
-		var bucket := _cells[key]
-		bucket.points.append(p)
-		bucket.clearance.append(clearance)
+		var slot := _points.size()
+		var span: Vector2i = _cells.get(key, Vector2i(slot, -1))
+		if span.y >= 0:
+			_next[span.y] = slot
+		_cells[key] = Vector2i(span.x, slot)
+		_points.append(p)
+		_clearance.append(clearance)
+		_next.append(-1)
 
 	func _differs(area: Dictionary, other: Dictionary) -> bool:
 		if area.is_empty():
@@ -419,18 +485,20 @@ class PlacementProbes:
 				if not tile.intersects(box):
 					continue
 				var compare := not other.is_empty() and tile.intersects(other.box)
-				var bucket := _cells[key]
-				for i in bucket.points.size():
-					var p := bucket.points[i]
+				var slot := _cells[key].x
+				while slot >= 0:
+					var i := slot
+					slot = _next[i]
+					var p := _points[i]
 					if not box.has_point(p):
 						continue
 					# Moving a lawn can change the height of a root or a slope sample.
 					if not area.lawn.is_empty():
 						return true
-					if not Site._touches(p, area.line, area.margin + bucket.clearance[i], area.closed):
+					if not Site._touches(p, area.line, area.margin + _clearance[i], area.closed):
 						continue
 					if not compare or not other.box.has_point(p) or not Site._touches(
-							p, other.line, other.margin + bucket.clearance[i], other.closed):
+							p, other.line, other.margin + _clearance[i], other.closed):
 						return true
 		return false
 

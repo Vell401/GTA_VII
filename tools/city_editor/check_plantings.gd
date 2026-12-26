@@ -58,6 +58,7 @@ func _run() -> void:
 		_samples()
 		_obstacles()
 		_obstacle_index()
+		_large_neighbors()
 		_reuse()
 		_surface_reuse()
 		_append_strokes()
@@ -285,6 +286,29 @@ func _reuse() -> void:
 			and layer._probes != probes and _matches_replay(plan), "An oversized brush falls back to replay")
 	plan.bind_stage(null)
 	parent.free()
+
+
+func _large_neighbors() -> void:
+	var plan := Document.new()
+	# Across zero, the largest existing trunk can still block a candidate
+	# more than six metres away. Tangency itself remains legal.
+	var trunk := {"position": Vector3(-.25, 0, -.25), "space": 3.75}
+	var previous := {Vector2i(-1, -1): [trunk]}
+	var site := Plantings.Site.new(plan, null, previous)
+	var row := {"species": ["live_oak"], "points": [[5.99, -.25]], "pattern": "row",
+			"radius": 1, "spacing": 2.5, "scale": 2.0, "variation": 0.0}
+	_expect(site.paint(row, false).is_empty(), "Keep the maximum exclusion across the cell edge")
+	row.points = [[6, -.25], [11, -.25]]
+	var preview := site.paint(row, false)
+	_expect(preview.size() == 2 and preview[0].position.x == 6 and preview[1].position.x == 11
+			and site.paint(row) == preview and previous.size() == 1, "Match preview and commit at exact trunk spacing")
+	# Separated lattice vertices can occupy the same cache slot.
+	plan.replace_layer("terrain", [{"op": "raise", "points": [[.5, .5]], "radius": 4, "strength": 2}])
+	site = Plantings.Site.new(plan)
+	var original := Plantings.Terrain.new(plan.layout, plan.terrain)
+	for x: float in [.5, 16.5, -.5, -16.5, .5]:
+		_expect(site.height(Vector2(x, .5)) == original.height_at(x, .5) + Document.Ground.LEVEL,
+				"Recheck the lattice position before reusing its exact height")
 
 
 func _append_strokes() -> void:
