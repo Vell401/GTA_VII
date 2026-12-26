@@ -4,6 +4,8 @@ enum Layout { COURT, CANOPY }
 
 @export var layout: Layout
 
+static var _canopy: ArrayMesh
+
 
 func _ready() -> void:
 	match layout:
@@ -58,15 +60,47 @@ func _build_court() -> void:
 
 
 func _build_canopy() -> void:
-	var steel := _material(Color("#334c48"), .75)
-	var cedar := _material(Color("#ac8154"), .85)
+	# All courtyards share the two finishes. Each post still blocks the
+	# same space, including after a plan move or rotation.
+	var steel := SurfaceTool.new() if not _canopy else null
+	var size := Vector3(.14, 3.04, .14)
 	for x in [-4.18, 4.18]:
 		for z in [-1.72, 1.72]:
-			_box(Vector3(x, 1.52, z), Vector3(.14, 3.04, .14), steel, true)
-	for z in [-1.72, 1.72]:
-		_box(Vector3(0, 2.94, z), Vector3(9.14, .22, .18), steel)
-	for i in 21:
-		_box(Vector3(-4.52 + i * .452, 3.075, 0), Vector3(.15, .12, 4.16), cedar)
+			var center := Vector3(x, 1.52, z)
+			_solid(self, size, center)
+			if steel:
+				_append_box(steel, center, size)
+	if steel:
+		for z in [-1.72, 1.72]:
+			_append_box(steel, Vector3(0, 2.94, z), Vector3(9.14, .22, .18))
+		var cedar := SurfaceTool.new()
+		for i in 21:
+			_append_box(cedar, Vector3(-4.52 + i * .452, 3.075, 0), Vector3(.15, .12, 4.16))
+		steel.set_material(_material(Color("#334c48"), .75))
+		cedar.set_material(_material(Color("#ac8154"), .85))
+		_canopy = steel.commit()
+		cedar.commit(_canopy)
+	var shelter := MeshInstance3D.new()
+	shelter.mesh = _canopy
+	add_child(shelter)
+
+
+static func _append_box(surface: SurfaceTool, center: Vector3, size: Vector3) -> void:
+	var box := BoxMesh.new()
+	box.size = size
+	surface.append_from(box, 0, Transform3D(Basis.IDENTITY, center))
+
+
+static func _solid(parent: Node3D, size: Vector3, center := Vector3.ZERO) -> void:
+	var body := StaticBody3D.new()
+	body.position = center
+	body.collision_mask = 0
+	var collider := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = size
+	collider.shape = box
+	body.add_child(collider)
+	parent.add_child(body)
 
 
 func _box(center: Vector3, size: Vector3, surface: Material, solid := false) -> MeshInstance3D:
@@ -78,14 +112,7 @@ func _box(center: Vector3, size: Vector3, surface: Material, solid := false) -> 
 	instance.position = center
 	add_child(instance)
 	if solid:
-		var body := StaticBody3D.new()
-		body.collision_mask = 0
-		var collider := CollisionShape3D.new()
-		var box := BoxShape3D.new()
-		box.size = size
-		collider.shape = box
-		body.add_child(collider)
-		instance.add_child(body)
+		_solid(instance, size)
 	return instance
 
 

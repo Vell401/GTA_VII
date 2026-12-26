@@ -8,6 +8,11 @@ var errors: Array[String] = []
 
 
 func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	_canopies()
 	var ground := Ground.new()
 	_check(_exercise(ground), "Complete the terrace edit sequence")
 	ground.free()
@@ -19,6 +24,30 @@ func _check(ok: bool, message: String) -> void:
 	if not ok:
 		errors.append(message)
 		push_error(message)
+
+
+func _canopies() -> void:
+	var shared: Mesh
+	for i in 2:
+		var canopy := preload("res://locations/juniper_quay/courtyard_canopy.tscn").instantiate()
+		root.add_child(canopy)
+		var parts := canopy.find_children("*", "MeshInstance3D", true, false)
+		_check(parts.size() == 1, "One courtyard canopy mesh")
+		if parts.size() == 1:
+			var mesh := (parts[0] as MeshInstance3D).mesh
+			_check(mesh and mesh.get_surface_count() == 2 and mesh.get_faces().size() == 27 * 12 * 3,
+					"Steel and cedar retain the triangles of all 27 pieces")
+			_check(i == 0 or mesh == shared, "Reuse the mesh after the first canopy is freed")
+			shared = mesh
+		var posts: Array[Vector3] = []
+		for shape: CollisionShape3D in canopy.find_children("*", "CollisionShape3D", true, false):
+			if shape.shape is BoxShape3D and shape.shape.size == Vector3(.14, 3.04, .14):
+				posts.append(shape.global_position)
+		_check(posts.size() == 4, "Four solid columns")
+		for x in [-4.18, 4.18]:
+			for z in [-1.72, 1.72]:
+				_check(posts.has(Vector3(x, 1.52, z)), "Keep a collider under each beam end")
+		canopy.free()
 
 
 func _exercise(ground: Ground) -> bool:
