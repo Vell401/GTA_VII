@@ -8,6 +8,7 @@ const Crowd := preload("res://scripts/life/pedestrians.gd")
 const Cast := Crowd.Cast
 const StreetObjects := preload("res://scripts/game/interactions/street_objects.gd")
 const Clock := preload("res://scripts/world/time_of_day.gd")
+const Bouquet := preload("res://scripts/game/interactions/neighbours/bouquet.gd")
 const REACH := 2.45
 const SAME_LEVEL := .72
 const QUESTIONS := {
@@ -30,6 +31,7 @@ var _answered := false
 var _next_sight := 0.0
 var _time := 0.0
 var _last_greeting: Dictionary[Actor, float] = {}
+var _thanked: Dictionary[Actor, bool] = {}
 
 
 func setup(session, hub) -> void:
@@ -49,6 +51,8 @@ func setup(session, hub) -> void:
 	if promenade:
 		for actor in promenade.walkers:
 			_people[actor] = promenade._people[actor.number]
+	if not _people.is_empty():
+		Bouquet.prepare()
 
 
 func nearby(feet: Vector3) -> Array:
@@ -150,9 +154,13 @@ func advance(delta: float) -> void:
 		_next_sight = .1
 
 
-func actions(_target: Dictionary) -> Array:
+func actions(target: Dictionary) -> Array:
 	var list := [{"id": "greet", "label": "Поздороваться"},
 			{"id": "time", "label": "Который сейчас час?"}]
+	var inventory = _hub.get_ref().inventory_provider()
+	if inventory and inventory.has_bouquet() and not _thanked.has(target.actor):
+		list.append({"id": "gift", "label": "Подарить букет", "detail": "Цветы из Bayglass",
+				"confirm": "Передать букет этому человеку?", "receipt": inventory.gift_receipt()})
 	var pin: Vector2 = _session.ui.minimap.navigation.manual()
 	var origin: Vector3 = _session.player.global_position
 	for kind: String in QUESTIONS:
@@ -172,6 +180,8 @@ func actions(_target: Dictionary) -> Array:
 func _greeting(actor: Actor) -> String:
 	var again: bool = _time - _last_greeting.get(actor, -INF) < 14.0
 	_last_greeting[actor] = _time
+	if _thanked.has(actor):
+		return "Ещё раз спасибо за цветы! Замечательного вам дня."
 	if again:
 		return "Ещё раз привет! Что-то подсказать?"
 	var hour := floori(_session.time_minutes / 60.0)
@@ -188,6 +198,22 @@ func _greeting(actor: Actor) -> String:
 		Cast.Look.CREW: return hello + " У меня как раз перерыв."
 	var reply := [" Хорошей прогулки!", " Как дела?", " Вам подсказать дорогу?", " Вы здесь впервые?"]
 	return hello + reply[posmod(actor.variant_key, reply.size())]
+
+
+func _give_bouquet(actor: Actor, receipt: String) -> Dictionary:
+	var inventory = _hub.get_ref().inventory_provider()
+	if not inventory or _thanked.has(actor):
+		return {"ok": false, "message": "Букет уже вручён."}
+	var result: Dictionary = inventory.give_bouquet(receipt, "walker_%08x" % actor.variant_key)
+	if not result.ok:
+		return result
+	_thanked[actor] = true
+	var crowd := _motion._crowd
+	var group := _motion._contacts.promenade
+	if group and actor.number < group.walkers.size() and group.walkers[actor.number] == actor:
+		crowd = group
+	Bouquet.new().give_to(crowd, _people[actor], actor)
+	return result
 
 
 static func _directions(title: String, offset: Vector3) -> String:
@@ -215,6 +241,11 @@ func perform(target: Dictionary, action: Dictionary, _amount: int) -> Dictionary
 			message = _greeting(actor)
 		"time":
 			message = "Сейчас %s." % Clock.format_time(_session.time_minutes)
+		"gift":
+			var result := _give_bouquet(actor, action.receipt)
+			if not result.ok:
+				return result
+			message = "Мне? Спасибо! Очень люблю пионы. Поставлю их у окна."
 		_:
 			var place: Dictionary = action.place
 			var at: Vector3 = place.get("approach", place.point)
@@ -225,5 +256,5 @@ func perform(target: Dictionary, action: Dictionary, _amount: int) -> Dictionary
 	var duration := clampf(.85 + message.length() * .044, 2.0, 3.65)
 	_listen(actor, duration)
 	_answered = true
-	_people[actor].attention.answer(duration - .28, direction)
+	_people[actor].attention.answer(duration - .28, direction, action.id == "gift")
 	return {"title": target.title, "speaker": true, "message": message}

@@ -12,15 +12,17 @@ var _weight := 0.0
 var _reply := -1.0
 var _point := Vector3.ZERO
 var _distance := 0.0
+var _receiving := false
 
 
 func _init(heading: Vector3) -> void:
 	_yaw = atan2(-heading.x, -heading.z)
 
 
-func answer(seconds: float, point := Vector3.ZERO) -> void:
+func answer(seconds: float, point := Vector3.ZERO, receiving := false) -> void:
 	remaining = seconds
 	_reply = 0.0
+	_receiving = receiving
 	_point = point.slide(Vector3.UP).normalized()
 
 
@@ -52,6 +54,9 @@ func pose(rig: Cast, person: Cast.Appearance) -> void:
 	var point := _point.rotated(Vector3.UP, -_yaw)
 	var point_yaw := atan2(-point.x, -point.z) if not point.is_zero_approx() else 0.0
 	var head := _focus * .77 + Vector2(0, -.125 * nod)
+	if _receiving:
+		head.y -= .27 * gesture
+		gesture = smoothstep(.14, .51, _reply) * _weight
 	if not point.is_zero_approx():
 		head.x = lerpf(head.x, clampf(point_yaw, -.95, .95), .75 * gesture)
 	var look := Quaternion(Vector3.UP, head.x) * Quaternion(Vector3.RIGHT, head.y)
@@ -60,7 +65,7 @@ func pose(rig: Cast, person: Cast.Appearance) -> void:
 		var eyes := Vector2(head.x - _focus.x, _focus.y - head.y)
 		person.eyes = person.eyes.lerp(eyes.limit_length(.25), _weight)
 		person.brow += .13 * nod * _weight
-		person.smile += .27 * _weight
+		person.smile += (.53 if _receiving else .27) * _weight
 		if _reply >= .10:
 			var beat := .35 + .16 * sin(21.3 * _reply) + .09 * cos(13.5 * _reply)
 			person.jaw += beat * _weight * smoothstep(0., .3, remaining)
@@ -82,7 +87,10 @@ func _hand(rig: Cast, left: bool, point: Vector3, weight: float) -> void:
 	var wrist := Vector3(side * .286, .880, -.025)
 	var start := rig.posed_point(id, shoulder)
 	var target := start + point * .47 + Vector3.DOWN * .08
-	if point.is_zero_approx():
+	if _receiving:
+		var take := Vector3(side * .18, 1.24, -.47)
+		target = take.lerp(Vector3(side * .23, 1.14, -.31), smoothstep(.60, 1.35, _reply))
+	elif point.is_zero_approx():
 		target = Vector3(side * (.39 + .038 * sin(13. * _reply)), 1.50, -.20)
 	var hand := rig.posed_point(id + 1, wrist).lerp(target, weight)
 	hand.z -= .24 * weight * (1.0 - weight)
