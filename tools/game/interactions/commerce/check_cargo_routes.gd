@@ -25,7 +25,7 @@ func _campaign() -> void:
 	var source := routes._routes.resolve(first.stops[0])
 	var pickup := Shifts.point(first.stops[1])
 	_check(source.approach.distance_to(pickup) <= 17, "Near the florist")
-	_check(routes._graph.snap(pickup, 2, false).get("distance", INF) < 1.0, "Start on a lane")
+	_check(routes._kerbs.graph.snap(pickup, 2, false).get("distance", INF) < 1.0, "Start on a lane")
 	var nearby := 0
 	for vehicle in game.district.parked:
 		if vehicle is Session.Fleet.Car and vehicle.global_position.distance_to(pickup) <= Shifts.LOAD_RADIUS:
@@ -38,7 +38,7 @@ func _campaign() -> void:
 			return
 		var stop := Shifts.point(offer.stops[2])
 		var recipient := routes._routes.resolve(offer.stops[3])
-		var path := routes._graph.resolve({"mode": "car", "points": [
+		var path := routes._kerbs.graph.resolve({"mode": "car", "points": [
 				[pickup.x, pickup.y, pickup.z], [stop.x, stop.y, stop.z]]})
 		print("BAYGLASS_DROP ", recipient.title, " bay=", stop, " door=", recipient.approach, " metres=", path.length)
 		_check(path.ok and stop.distance_to(recipient.approach) < 18 and path.length >= 60,
@@ -80,12 +80,12 @@ func _plans() -> void:
 
 
 func _cold() -> void:
-	var layout := Routes.Network.Layout.new()
+	var layout := Routes.Kerbs.Network.Layout.new()
 	for i in 130:
 		var x := 32 * i + (1000 if i > 5 else 0)
 		layout.pieces.append({"id": "avenue_straight_32", "pose": Transform3D(Basis.IDENTITY, Vector3.RIGHT * x)})
 	layout.rebuild_ports()
-	var graph := Routes._local_graph(layout, Vector3.ZERO)
+	var graph := Routes.Kerbs._local_graph(layout, Vector3.ZERO)
 	var a := graph.snap(Vector3(18, 0, 5), 3, false)
 	var b := graph.snap(Vector3(154, 0, 5), 3, false)
 	_check(not a.is_empty() and not b.is_empty() and graph.resolve({"mode": "car", "points": [a.at, b.at]}).ok,
