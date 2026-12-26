@@ -8,7 +8,7 @@ const WORK := Color("#74edb5")
 
 static func tint(kind: Kind) -> Color:
 	match kind:
-		Kind.BREAKFAST, Kind.PRESS: return WORK
+		Kind.BREAKFAST, Kind.PRESS, Kind.FLOWERS: return WORK
 		Kind.BANK, Kind.WATER: return Color("#8ae2ff")
 		Kind.SHOP, Kind.SERVICE: return Color("#ffb8a0")
 		Kind.HOME, Kind.BENCH: return Color("#ffd48b")
@@ -31,6 +31,13 @@ static func draw(canvas: CanvasItem, at: Vector2, kind: Kind, selected := false)
 			canvas.draw_polyline([Vector2(-7, -4), Vector2(-4, -4), Vector2(-2, -6), Vector2(2, -6),
 					Vector2(4, -4), Vector2(7, -4), Vector2(7, 6), Vector2(-7, 6), Vector2(-7, -4)], pen, 1.6, true)
 			canvas.draw_circle(Vector2(0, 1), 3, pen, false, 1.6, true)
+		Kind.FLOWERS:
+			canvas.draw_polyline([Vector2(-7, -1), Vector2(-5, 7), Vector2(5, 7), Vector2(7, -1),
+					Vector2(-7, -1)], pen, 1.6, true)
+			for x in [-5, 0, 5]:
+				var bud := Vector2(x, -6 if x == 0 else -4)
+				canvas.draw_line(Vector2(x * .5, -1), bud, pen, 1.3, true)
+				canvas.draw_circle(bud, 2, pen, true, -1, true)
 		Kind.BANK:
 			canvas.draw_colored_polygon([Vector2(-8, -3), Vector2(0, -8), Vector2(8, -3)], pen)
 			for x in [-5, 0, 5]:

@@ -87,6 +87,13 @@ func _record(car: Car) -> Dictionary:
 	return _host.fleet.entries[car.get_meta(&"model_id")]
 
 
+func _cargo() -> RefCounted:
+	var source: RefCounted = _host.interactions.inventory_provider()
+	if source and source.has_method(&"cargo_action") and source.has_method(&"cargo_perform"):
+		return source
+	return null
+
+
 func _target(car: Car, point: Vector3, driving: bool, door: bool) -> Dictionary:
 	var target := {"id": ("cab." if driving else "car.") + str(car.get_instance_id()),
 			"kind": "За рулём" if driving else "На стоянке", "title": _record(car).title,
@@ -97,6 +104,13 @@ func _target(car: Car, point: Vector3, driving: bool, door: bool) -> Dictionary:
 	elif driving:
 		target.hint = "Посигналить"
 		target.quick = "horn"
+	else:
+		var cargo := _cargo()
+		if cargo and cargo.has_method(&"cargo_hint") and cargo.has_method(&"cargo_quick"):
+			var hint: String = cargo.cargo_hint(car)
+			if not hint.is_empty():
+				target.hint = hint
+				target.quick = cargo.cargo_quick(car)
 	return target
 
 
@@ -111,6 +125,11 @@ func actions(target: Dictionary) -> Array:
 	var rows := []
 	if target.get("quick") == "door":
 		rows.append({"id": "door", "label": target.hint})
+	var cargo := _cargo() if not target.driving else null
+	if cargo:
+		var pickup: Dictionary = cargo.cargo_action(target)
+		if not pickup.is_empty():
+			rows.append(pickup)
 	rows.append_array(_lamps.actions(car))
 	if target.driving:
 		rows.append({"id": "horn", "label": "Посигналить", "detail": "Короткий сигнал"})
@@ -154,9 +173,14 @@ func _locate(action: Dictionary) -> Dictionary:
 func perform(target: Dictionary, action: Dictionary, _amount: int) -> Dictionary:
 	if action.id == "vehicle.find":
 		return _locate(action)
-	var car: Car = target.owner
-	if not _valid(car) or target.driving != (_host.player.vehicle == car):
+	if not _valid(target.get("owner")) or target.driving != (_host.player.vehicle == target.owner):
 		return {"ok": false, "message": "Машина недоступна."}
+	var car: Car = target.owner
+	if action.id.begins_with("cargo."):
+		var cargo := _cargo() if not target.driving else null
+		if cargo and not car._occupied and car.speed_kmh() <= .5 and car.can_exit():
+			return cargo.cargo_perform(target, action)
+		return {"ok": false, "message": "Погрузка доступна у припаркованной машины."}
 	match action.id:
 		"lights", "lights_auto", "hazards":
 			return _lamps.operate(car, action)

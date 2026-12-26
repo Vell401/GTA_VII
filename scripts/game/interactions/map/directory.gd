@@ -12,7 +12,7 @@ const Navigation := preload("res://scripts/game/session/map_navigation.gd")
 const S := preload("res://scripts/game/session/style.gd")
 const WIDTH := 342
 const TOP := 50
-const STEP := 47
+const STEP := 42
 const DIM := Color("#b3c5c6")
 const FIELD := Color("#1b272c")
 const RULE := Color("#a3c2c32e")
@@ -155,19 +155,21 @@ func _row(i: int) -> void:
 		draw_rect(Rect2(1, top, 3, STEP), accent)
 	if i > 0 and rows[i - 1].reward >= 0 and place.reward < 0:
 		draw_line(Vector2(15, top), Vector2(WIDTH - 15, top), RULE)
-	Icons.draw(self, Vector2(29, top + 23), place.kind, focus)
+	Icons.draw(self, Vector2(29, top + 21), place.kind, focus)
 	var font := get_theme_default_font()
 	var main := accent if focus or place.active else S.PAPER
-	draw_string(font, Vector2(54, top + 19), place.label, HORIZONTAL_ALIGNMENT_LEFT, 192, 16, main)
-	draw_string(font, Vector2(54, top + 37), place.title, HORIZONTAL_ALIGNMENT_LEFT, 192, 14, DIM)
+	draw_string(font, Vector2(54, top + 18), place.label, HORIZONTAL_ALIGNMENT_LEFT, 192, 16, main)
+	draw_string(font, Vector2(54, top + 35), place.title, HORIZONTAL_ALIGNMENT_LEFT, 192, 14, DIM)
 	var gap := place.distance
 	var metres := "%d м" % roundi(gap) if gap < 999.5 else ("%.1f км" % (gap * .001)).replace(".", ",")
-	_right(top + 19, metres, 15, S.PAPER)
+	_right(top + 18, metres, 15, S.PAPER)
 	if place.reward >= 0:
 		var reward := "+%d $" % place.reward if place.reward > 0 else "Репетиция"
-		_right(top + 37, reward, 13, accent)
+		if place.tip > 0:
+			reward = "%d $ + %d $" % [place.reward, place.tip]
+		_right(top + 35, reward, 13, accent)
 	elif absf(place.rise) > 2.5:
-		_right(top + 37, "%s%d м" % ["↑ " if place.rise > 0 else "↓ ", roundi(absf(place.rise))], 13, accent)
+		_right(top + 35, "%s%d м" % ["↑ " if place.rise > 0 else "↓ ", roundi(absf(place.rise))], 13, accent)
 
 
 func _footer() -> void:
@@ -176,6 +178,8 @@ func _footer() -> void:
 	var note: String
 	if _navigation.mission:
 		note = "Сейчас маршрут ведёт по делу"
+	elif place.tip > 0:
+		note = "Без сильных ударов · %d $ чаевых" % place.tip
 	elif _navigation.on_shift:
 		note = "Сейчас маршрут ведёт по заказу"
 	elif place.reward >= 0:

@@ -56,6 +56,8 @@ func _controls(map: Map) -> void:
 			"The entire key fits beside the map and above its action")
 	_check(panel.rows[0].kind == Kind.BREAKFAST and panel.rows[1].kind == Kind.PRESS
 			and panel.rows[0].reward > 0 and panel.rows[1].reward > 0, "Both paid offers lead at zero cash")
+	_check(panel.rows[2].kind == Kind.FLOWERS and panel.rows[2].reward >= 24 and panel.rows[2].tip == 5,
+			"Delivery has its own symbol, base payment and optional gratuity")
 	_check(_row(panel, Kind.SERVICE) >= 0 and _row(panel, Kind.SHOP) >= 0
 			and _row(panel, Kind.WATER) >= 0 and _row(panel, Kind.BENCH) >= 0,
 			"Useful local services have distinct rows")

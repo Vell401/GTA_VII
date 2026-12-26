@@ -15,12 +15,14 @@ var _store: Store
 var _bank: Banking
 var _equipment: Equipment
 var _work: Board
+var _hub: WeakRef
 var _player: CharacterBody3D
 var _demo := Goods.empty_bag()
 var _demo_serial := 1
 
 
 func setup(session, hub) -> void:
+	_hub = weakref(hub)
 	_player = session.player
 	_store = session.outing.store if session.outing else null
 	_bank = Banking.new(_store)
@@ -37,6 +39,37 @@ func setup(session, hub) -> void:
 
 func work_places() -> Array[Dictionary]:
 	return _work.places()
+
+
+func advance(delta: float) -> void:
+	var update := _work.advance(delta)
+	if update.is_empty():
+		return
+	if update.get("work_changed", false):
+		work_changed.emit()
+	_hub.get_ref().prompt.answer(update, {"id": "delivery", "title": "Доставка"})
+
+
+func cargo_hint(car: Board.Van.Car) -> String:
+	match cargo_quick(car):
+		"cargo.load": return "Погрузить коробку"
+		"cargo.unload": return "Выгрузить коробку"
+	return ""
+
+
+func cargo_quick(car: Board.Van.Car) -> String:
+	return _work.cargo_quick(car)
+
+
+func cargo_action(target: Dictionary) -> Dictionary:
+	return _work.cargo_action(target)
+
+
+func cargo_perform(target: Dictionary, action: Dictionary) -> Dictionary:
+	var result := _work.cargo_perform(target, action)
+	if result.get("work_changed", false):
+		work_changed.emit()
+	return result
 
 
 func nearby(feet: Vector3) -> Array:

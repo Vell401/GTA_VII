@@ -3,7 +3,8 @@ extends RefCounted
 ## A short list for the paused map. The backpack guide still offers the
 ## full directory by shop name. Distances here include changes of floor.
 const Street := preload("res://scripts/game/interactions/street_objects.gd")
-enum Kind { BREAKFAST, PRESS, BANK, SHOP, SERVICE, HOME, WATER, BENCH, STOP, SIGN }
+enum Kind { BREAKFAST, PRESS, FLOWERS, BANK, SHOP, SERVICE, HOME, WATER, BENCH, STOP, SIGN }
+const WORK := {"breakfast": Kind.BREAKFAST, "press": Kind.PRESS, "bayglass_delivery": Kind.FLOWERS}
 const CATEGORIES := {
 	"Банкомат": Kind.BANK, "Магазин": Kind.SHOP, "Питьевой фонтанчик": Kind.WATER,
 	"Скамья": Kind.BENCH, "Остановка": Kind.STOP, "Указатель": Kind.SIGN,
@@ -23,6 +24,7 @@ class Place:
 	var distance: float
 	var rise: float
 	var reward := -1
+	var tip := 0
 	var active := false
 
 	func _init(type: Kind, target: Dictionary, origin: Vector3) -> void:
@@ -33,13 +35,14 @@ class Place:
 		distance = origin.distance_to(at)
 		rise = at.y - origin.y
 		reward = target.get("reward", -1)
+		tip = target.get("tip", 0)
 		active = target.get("active", false)
 
 
 static func collect(session: Node, origin: Vector3, work: Array[Dictionary]) -> Array[Place]:
 	var result: Array[Place] = []
 	for offer in work:
-		result.append(Place.new(Kind.PRESS if offer.work == "press" else Kind.BREAKFAST, offer, origin))
+		result.append(Place.new(WORK[offer.work], offer, origin))
 	var groups := {}
 	for target: Dictionary in session.interactions.targets():
 		if not CATEGORIES.has(target.kind) or not target.has("approach"):
