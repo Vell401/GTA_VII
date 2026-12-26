@@ -11,6 +11,9 @@ const HOLD := 96.0
 const STEP := 16.0
 const FRAME_US := 1400
 const MIN_OBJECTS := 2048
+# Marina's light pool reaches 195 m. Keep the fixture beyond this range,
+# including the approach side of its visibility hysteresis.
+const LIT_DISTANCE := 264.0
 
 class Model:
 	var id: String
@@ -146,7 +149,16 @@ var _finishes: Lod.Finishes
 var _lod: Lod
 var _eye := Vector3.INF
 var streamed := 0
-var resident := 0
+# Count on request only. An interaction can free an active placement
+# between two camera updates, while detaching a district keeps it resident.
+var resident: int:
+	get:
+		var count := 0
+		for tile in _active:
+			for i in tile.count:
+				if is_instance_valid(tile.objects[i]):
+					count += 1
+		return count
 
 
 func _init(catalog: Catalog, finishes: Lod.Finishes, lod: Lod) -> void:
@@ -174,6 +186,25 @@ func _read(id: String, coat: String, prop: bool, scenes: Dictionary[String, Pack
 		var path: String = _catalog.entry(id).path
 		_scenes[path] = scenes[path]
 	return model
+
+
+## Use the same cutoff for the permanent proxy and the loaded hierarchy.
+## Tall items need more reach than a flat object with the same diagonal.
+## Linked railings get extra distance so a long run stays continuous.
+static func _prop_range(model: Model, factor: float) -> Vector2:
+	var size := model.extent.length() * factor
+	var lit := Catalog.Streetscape.Furniture.LOCAL_LIGHTS.has(model.id)
+	if model.radius > 4.0 and (size > 4.0 or lit):
+		return Vector2.ZERO
+	if size >= 7.0:
+		return Vector2(480.0, 32.0) * factor
+	var linked: bool = Catalog.Furniture.MODELS[model.id].has("snap_x")
+	var distance := maxf((44.0 if linked else 36.0) * size, 60.0 * model.extent.y * factor)
+	if lit:
+		distance = maxf(LIT_DISTANCE, distance)
+	else:
+		distance = clampf(distance, 80.0, maxf(85.0, size * 52.0))
+	return Vector2(distance, clampf(distance * .09, 10.0, 24.0))
 
 
 func place(row: Dictionary, pose: Transform3D, scenes: Dictionary[String, PackedScene]) -> Anchor:
@@ -210,11 +241,12 @@ func place(row: Dictionary, pose: Transform3D, scenes: Dictionary[String, Packed
 		var lights := minf(850.0, 510.0 + 6.0 * model.mesh.get_aabb().end.y)
 		reach = maxf(lights, (Lod.DISTANT_DISTANCE + model.radius + 18.0) * factor)
 		anchor.far = model.far_mesh(0.0)
-	elif size <= 4.0 and not Catalog.Streetscape.Furniture.LOCAL_LIGHTS.has(id):
-		# Match configure_game_object: a small item needs no permanent proxy.
-		reach = maxf(reach, maxf(85.0, size * 52.0) + 12.0)
 	else:
-		anchor.far = model.far_mesh(480.0 * factor if model.radius <= 4.0 else 0.0, 32.0 * factor)
+		var limit := _prop_range(model, factor)
+		if size <= 4.0 and not Catalog.Streetscape.Furniture.LOCAL_LIGHTS.has(id):
+			reach = maxf(reach, limit.x + limit.y)
+		else:
+			anchor.far = model.far_mesh(limit.x, limit.y)
 	if anchor.far:
 		anchor.add_child(anchor.far)
 	var at := Vector2(pose.origin.x, pose.origin.z)
@@ -248,6 +280,9 @@ func _mount(anchor: Anchor) -> void:
 		part.layers = model.layers
 		part.cast_shadow = model.shadow
 		part.gi_mode = model.gi
+		var limit := _prop_range(model, anchor.basis.x.length())
+		part.visibility_range_end = limit.x
+		part.visibility_range_end_margin = limit.y
 		visual.add_child(part)
 	else:
 		# The catalog registers the original shop glass and evening windows.
@@ -260,14 +295,12 @@ func _mount(anchor: Anchor) -> void:
 	visual.transform = Transform3D.IDENTITY
 	anchor.add_child(visual)
 	if model.prop:
-		Catalog.Streetscape.configure_game_object(visual, model.id, Catalog.PLANTS)
 		_lod.attach_prop(visual, anchor.basis.x.length())
 	else:
 		_lod.attach(visual, anchor.basis.x.length())
 	if anchor.far:
 		anchor.far.hide()
 	anchor.close = visual
-	resident += 1
 
 
 func _unmount(anchor: Anchor) -> void:
@@ -275,7 +308,6 @@ func _unmount(anchor: Anchor) -> void:
 		anchor.far.show()
 	anchor.close.free()
 	anchor.close = null
-	resident -= 1
 
 
 func _refresh(pos: Vector3) -> void:

@@ -20,7 +20,50 @@ func _check(passed: bool, message: String) -> void:
 		push_error(message)
 
 
+func _prop_ranges() -> void:
+	var doc := Doc.new()
+	var layer := Details.new(doc.catalog, doc._facades, Lod.new(true))
+	root.add_child(layer)
+	var scenes: Dictionary[String, PackedScene] = {}
+	var anchors := {}
+	for id: String in ["marina_streetlamp", "bayline_chainlink_fence", "palisade_bench", "egret_guard_tower"]:
+		var size := .82 if id == "marina_streetlamp" else 1.0
+		var anchor := layer.place({"id": id}, Transform3D.IDENTITY.scaled(Vector3.ONE * size), scenes)
+		_check(anchor != null, "Use a catalog placement for " + id)
+		if not anchor:
+			layer.free()
+			return
+		layer.add_child(anchor)
+		anchors[id] = anchor
+	var lamp: Details.Anchor = anchors.marina_streetlamp
+	var lens := lamp.get_node("MarinaLens")
+	var body := lamp.find_children("*", "StaticBody3D", true, false)[0] as StaticBody3D
+	var tower: Details.Anchor = anchors.egret_guard_tower
+	_check(tower.far and not tower.far.visibility_range_end, "Keep the guard tower on the horizon")
+	var limit := lamp.far.visibility_range_end
+	var margin := lamp.far.visibility_range_end_margin
+	var reach := preload("res://scripts/world/coastal_lighting.gd").LAMP_DISTANCE
+	_check(margin > 0 and limit < 350.0 and limit - margin > reach + lamp.model.extent.y,
+			"The smallest Marina stays visible throughout its lighting radius")
+	for visit in 2:
+		layer.stream_at(Vector3.ZERO, true)
+		var loaded := lamp.close.get_node("DistantProp") as MeshInstance3D
+		_check(loaded.visibility_range_end == limit and loaded.visibility_range_end_margin == margin
+				and loaded.visibility_range_fade_mode == GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED,
+				"Switch between loaded and remote lamp meshes with the same hysteresis")
+		var fence := anchors.bayline_chainlink_fence.close.get_node("DistantProp") as MeshInstance3D
+		var bench := anchors.palisade_bench.close.get_node("DistantProp") as MeshInstance3D
+		_check(bench.visibility_range_end >= 75 and bench.visibility_range_end < 110
+				and fence.visibility_range_end > bench.visibility_range_end and fence.visibility_range_end < 180,
+				"Linked fences reach farther than low seats")
+		layer.stream_at(Vector3(1200, 0, 1200), true)
+		_check(layer.resident == 0 and lamp.far.visible and lamp.far.visibility_range_end == limit
+				and lens.is_inside_tree() and body.is_inside_tree(), "Retain the light marker and body across unload")
+	layer.free()
+
+
 func _run() -> void:
+	_prop_ranges()
 	var district := District.new()
 	root.add_child(district)
 	district.add_child(district.ground)
@@ -108,9 +151,11 @@ func _run() -> void:
 	first.hide()
 	_check(not last.is_visible_in_tree(), "The interaction owner also controls the close visual")
 	first.free()
+	_check(layer.resident == 2, "A removed placement stops counting before the next camera move")
 	layer.stream_at(other, true)
 	layer.stream_at(block, true)
-	_check(not is_instance_valid(last) and lamp.close and shop.close, "A removed prop never returns")
+	_check(layer.resident == 2 and not is_instance_valid(last) and lamp.close and shop.close,
+			"A removed prop never returns")
 	camera.free()
 	geometry.free()
 	district.free()
