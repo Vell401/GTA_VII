@@ -379,7 +379,8 @@ class Site:
 ## probes. If their answers don't change, no first seed can change, so the
 ## sequence of neighbour checks and erasures is identical as well.
 class PlacementProbes:
-	const LIMIT := 262144
+	# The complete island uses about 940k slope and obstacle samples.
+	const LIMIT := 1 << 20
 
 	class Bucket:
 		var points := PackedVector2Array()
