@@ -3,8 +3,9 @@ extends RefCounted
 ## A short list for the paused map. The backpack guide still offers the
 ## full directory by shop name. Distances here include changes of floor.
 const Street := preload("res://scripts/game/interactions/street_objects.gd")
-enum Kind { BREAKFAST, PRESS, FLOWERS, BANK, SHOP, SERVICE, HOME, WATER, BENCH, STOP, SIGN }
-const WORK := {"breakfast": Kind.BREAKFAST, "press": Kind.PRESS, "bayglass_delivery": Kind.FLOWERS}
+enum Kind { BREAKFAST, PRESS, FLOWERS, BANK, SHOP, SERVICE, HOME, WATER, BENCH, STOP, SIGN, TAXI }
+const WORK := {"breakfast": Kind.BREAKFAST, "press": Kind.PRESS, "bayglass_delivery": Kind.FLOWERS,
+		"sunline_ride": Kind.TAXI}
 const CATEGORIES := {
 	"Банкомат": Kind.BANK, "Магазин": Kind.SHOP, "Питьевой фонтанчик": Kind.WATER,
 	"Скамья": Kind.BENCH, "Остановка": Kind.STOP, "Указатель": Kind.SIGN,

@@ -1,6 +1,6 @@
 extends RefCounted
 
-## Orders are taken at a real counter, never from the map or the backpack.
+## Orders are taken at a real counter or a taxi's wheel.
 ## Only the campaign store records progress. A plan uses the same steps in
 ## memory and awards no cash. Navigation belongs to the city map.
 const Store := preload("res://scripts/game/campaign/store.gd")
@@ -9,6 +9,7 @@ const Addresses := preload("res://scripts/game/interactions/commerce/work/addres
 const Photo := Addresses.Photo
 const FlowerRoutes := preload("res://scripts/game/interactions/commerce/work/flower_routes.gd")
 const Van := preload("res://scripts/game/interactions/commerce/work/flower_van.gd")
+const Taxi := preload("res://scripts/game/interactions/taxi/service.gd")
 const COMPASS := ["к северу", "к северо-востоку", "к востоку", "к юго-востоку",
 		"к югу", "к юго-западу", "к западу", "к северо-западу"]
 
@@ -21,7 +22,9 @@ var _camera: Photo
 var _photo_target := {}
 var _roads: FlowerRoutes
 var _van: Van
-var _cargo_serial := 0
+var _taxi: Taxi
+var _dispatch := false
+var _transfer_serial := 0
 var _impact_retry := 0.0
 
 
@@ -31,6 +34,7 @@ func _init(session: Node, shops: Array[Dictionary], campaign: Store) -> void:
 	_routes = Addresses.new(shops)
 	_roads = FlowerRoutes.new(session, _routes, shops)
 	_van = Van.new(session)
+	_dispatch = shops.size() > 1 and not session.district.plan.layout.pieces.is_empty()
 	_refresh()
 
 
@@ -43,6 +47,8 @@ func places() -> Array[Dictionary]:
 func keepsakes() -> Dictionary:
 	var result := {}
 	for work: String in _state.last:
+		if work == Shifts.TAXI:
+			continue
 		var stops: Array = _state.last[work]
 		var recipient := _routes.resolve(stops[-1])
 		var subject := _routes.resolve(stops[1]) if work == Shifts.PRESS else recipient
@@ -81,6 +87,12 @@ func _refresh() -> void:
 		return
 	if order.work == Shifts.FLOWERS:
 		_flower_marker(order)
+		return
+	if order.work == Shifts.TAXI:
+		var stop := _sunline().destination(order)
+		if not stop.is_empty():
+			stop.point = stop.approach + Vector3.UP
+			_places.append(_place(stop, order, true))
 		return
 	var next := _routes.resolve(order.stops[order.step])
 	if next.is_empty():
@@ -136,7 +148,7 @@ func _flower_marker(order: Dictionary) -> void:
 func _place(shop: Dictionary, order: Dictionary, active: bool) -> Dictionary:
 	var title: String = Shifts.TITLES[order.work]
 	return {"id": "work." + order.work, "work": order.work, "title": shop.title,
-			"caption": _step(order) if active else title, "point": shop.point, "approach": shop.approach,
+			"caption": shop.get("caption", _step(order)) if active else title, "point": shop.point, "approach": shop.approach,
 			"active": active, "number": order.number, "reward": order.reward if _store else 0,
 			"tip": order.get("tip", 0) if _store else 0}
 
@@ -202,6 +214,8 @@ func inventory_actions() -> Array:
 
 
 func _description(offer: Dictionary) -> String:
+	if offer.work == Shifts.TAXI:
+		return _taxi.description(offer.stops)
 	if offer.work == Shifts.FLOWERS:
 		return _flower_description(offer)
 	var middle := _routes.resolve(offer.stops[1])
@@ -242,6 +256,8 @@ func _offer_at(target: Dictionary) -> Dictionary:
 
 func counter_action(target: Dictionary) -> Dictionary:
 	var order: Dictionary = _state.active
+	if order.get("work") == Shifts.TAXI:
+		return {}
 	if order.is_empty():
 		if target.get("model") != "citrus_market" and target.get("model") not in Shifts.PUBLISHERS \
 				and target.get("model") not in Shifts.FLORISTS:
@@ -298,7 +314,7 @@ func perform(target: Dictionary, action: Dictionary) -> Dictionary:
 	if action.id == "work.reissue":
 		if order.load != action.get("load") or _van.impact_pending:
 			return _error("Состояние заказа изменилось. Проверьте его в рюкзаке.")
-		return _commit(Shifts.cargo(Shifts.RETURN, _cargo_id(), order, order.vehicle))
+		return _commit(Shifts.cargo(Shifts.RETURN, _transfer_id("box"), order, order.vehicle))
 	if action.id == "work.photo" and not _camera.advice().is_empty():
 		# The live viewfinder is already showing this advice. Never leave a
 		# second, stale instruction on screen when the player corrects aim.
@@ -316,12 +332,19 @@ func _commit(event: Dictionary, vehicle: Van.Car = null) -> Dictionary:
 			Shifts.OPEN: result = _store.start_shift(event.id, event.work, event.stops)
 			Shifts.VISIT: result = _store.visit_shift(before.id, event.at)
 			Shifts.CANCEL: result = _store.cancel_shift(before.id)
-			"shift": result = _store.pay_shift(event.id, event.work, event.amount, event.get("tip", 0))
+			Shifts.BOARD: result = _store.board_taxi(event.id, before, event.vehicle, event.at)
+			"shift":
+				if event.work == Shifts.TAXI:
+					result = _store.pay_taxi(before, event.vehicle, event.at, event.metres)
+				else:
+					result = _store.pay_shift(event.id, event.work, event.amount, event.get("tip", 0))
 			_: result = _store.move_cargo(event.id, event.kind, before, event.vehicle, event.at, event.metres)
 		if result != OK:
 			return _error(_store.last_error)
 	elif not Shifts.apply(_state, event):
 		return _error("Не удалось продолжить заказ.")
+	if before.get("work") == Shifts.TAXI or event.get("work") == Shifts.TAXI:
+		_taxi.accepted(event, vehicle)
 	if event.kind == Shifts.LOAD:
 		_van.load_vehicle(vehicle, before)
 	elif event.kind in [Shifts.UNLOAD, Shifts.RETURN, Shifts.CANCEL]:
@@ -337,6 +360,11 @@ func _commit(event: Dictionary, vehicle: Van.Car = null) -> Dictionary:
 			text = ("Сок у вас. " if event.work == Shifts.BREAKFAST else "") + _destination()
 			if event.work == Shifts.FLOWERS:
 				text += " Подойдите к машине сзади и нажмите E."
+			elif event.work == Shifts.TAXI:
+				text += " Нажмите E у тротуара."
+		Shifts.BOARD:
+			title = "Пассажир в такси"
+			text = _destination() + " Остановитесь у правого края."
 		Shifts.LOAD:
 			title = "Коробка №%d погружена" % before.number
 			text = _destination()
@@ -358,6 +386,8 @@ func _commit(event: Dictionary, vehicle: Van.Car = null) -> Dictionary:
 		_:
 			title = "Заказ №%d выполнен" % before.number
 			text = "Получено %d $. При себе %d $." % [event.amount, _store.balance()] if _store else "Репетиция завершена."
+			if before.work == Shifts.TAXI:
+				text = "«Спасибо за поездку!» " + text
 			if _store and event.get("tip", 0) > 0:
 				text = "Оплата %d $ и %d $ чаевых. При себе %d $." % [before.reward, event.tip, _store.balance()]
 	if _store and not _store.last_error.is_empty():
@@ -365,11 +395,11 @@ func _commit(event: Dictionary, vehicle: Van.Car = null) -> Dictionary:
 	return {"ok": true, "title": title, "message": text, "work_changed": true}
 
 
-func _cargo_id() -> String:
+func _transfer_id(prefix: String) -> String:
 	if _store:
-		return _store.next_transaction_id("box")
-	_cargo_serial += 1
-	return "box_%d" % _cargo_serial
+		return _store.next_transaction_id(prefix)
+	_transfer_serial += 1
+	return "%s_%d" % [prefix, _transfer_serial]
 
 
 func cargo_quick(car: Van.Car) -> String:
@@ -397,13 +427,55 @@ func cargo_inspection(car: Van.Car) -> Dictionary:
 func cargo_perform(target: Dictionary, action: Dictionary) -> Dictionary:
 	if _state.active.get("work") != Shifts.FLOWERS or _van.impact_pending:
 		return _error("Проверьте состояние заказа в рюкзаке.")
-	var event := _van.receipt(target, action, _state.active, _cargo_id())
+	var event := _van.receipt(target, action, _state.active, _transfer_id("box"))
 	if event.is_empty():
 		return _error("Остановите машину у метки и подойдите к ней сзади.")
 	return _commit(event, target.owner)
 
 
+func _sunline() -> Taxi:
+	if not _taxi:
+		_taxi = Taxi.new(_host, _routes)
+	return _taxi
+
+
+func taxi_prompt(target: Dictionary) -> void:
+	var car: Van.Car = target.owner
+	if _dispatch and _state.active.is_empty() and car.can_exit() and car.speed_kmh() <= .5:
+		target.driver_help = "Удерживайте E · Меню Sunline"
+	if _taxi:
+		_taxi.prompt(target, _state.active)
+
+
+func taxi_action(car: Van.Car) -> Dictionary:
+	if not _dispatch or (_store and not _store.ready):
+		return {}
+	return _sunline().action(car, _state, _order_id() if _state.active.is_empty() else "", _store != null)
+
+
+func taxi_perform(car: Van.Car, action: Dictionary) -> Dictionary:
+	if not _taxi or (_store and not _store.ready):
+		return _error("Смена недоступна.")
+	var id := _transfer_id("ride") if action.id == Taxi.BOARD else _order_id()
+	var event := _taxi.receipt(car, action, _state.active, id)
+	if event.is_empty():
+		return _error("Проверьте заказ. Остановитесь у метки правым бортом к тротуару.")
+	return _commit(event, car)
+
+
 func advance(delta: float) -> Dictionary:
+	if _taxi and not _taxi.rider.finished:
+		var ride := _taxi.advance(delta, _state.active)
+		if ride.get("lost", false):
+			_refresh()
+			return {"title": "Смена в Sunline", "message": "Такси перемещено. Заберите пассажира повторно у первой метки.",
+					"work_changed": true}
+		if not ride.is_empty():
+			var payment := _commit(ride)
+			if not payment.ok:
+				payment.title = "Смена в Sunline"
+				payment.message += " Повторите высадку по E."
+			return payment
 	if _state.active.get("work") != Shifts.FLOWERS or _state.active.step != 2:
 		return {}
 	var event := _van.advance(delta, _state.active)
@@ -415,7 +487,7 @@ func advance(delta: float) -> Dictionary:
 		if not _store:
 			_state.active.tip = 0
 			return {"title": "Сильный удар", "message": "Можно продолжить пробную доставку."}
-		_van.impact_receipt = Shifts.cargo(event, _cargo_id(), _state.active, _state.active.vehicle)
+		_van.impact_receipt = Shifts.cargo(event, _transfer_id("box"), _state.active, _state.active.vehicle)
 	elif _van.impact_pending:
 		_impact_retry -= delta
 		if _impact_retry > 0.0:

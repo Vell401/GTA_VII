@@ -5,6 +5,7 @@ extends RefCounted
 const Car := preload("res://scripts/game/cars/car.gd")
 const Horn := preload("res://scripts/game/interactions/vehicles/horn.gd")
 const Lamps := preload("res://scripts/game/interactions/vehicles/lamps.gd")
+const TAXI_MODEL := preload("res://scripts/game/campaign/shifts.gd").TAXI_MODEL
 const REACH := 2.10
 var _host: Node
 var _near := PhysicsShapeQueryParameters3D.new()
@@ -46,6 +47,10 @@ func driver_target(car: Car) -> Dictionary:
 	var target := _target(car, car.global_position, true, car.can_toggle_door())
 	target.screen_pin = true
 	target.brief = _tip > 0
+	if car.get_meta(&"model_id") == TAXI_MODEL:
+		var service: RefCounted = _host.interactions.inventory_provider()
+		if service and service.has_method(&"taxi_prompt"):
+			service.taxi_prompt(target)
 	return target
 
 
@@ -130,6 +135,15 @@ func actions(target: Dictionary) -> Array:
 		var pickup: Dictionary = cargo.cargo_action(target)
 		if not pickup.is_empty():
 			rows.append(pickup)
+	# A short press on the horn also queries actions. Survey the city
+	# only for a held-E menu or resolve the current passenger's shortcut.
+	elif target.driving and car.get_meta(&"model_id") == TAXI_MODEL and \
+			(_host.get_tree().paused or target.get("quick", "").begins_with("taxi.")):
+		var service: RefCounted = _host.interactions.inventory_provider()
+		if service and service.has_method(&"taxi_action"):
+			var ride: Dictionary = service.taxi_action(car)
+			if not ride.is_empty():
+				rows.append(ride)
 	rows.append_array(_lamps.actions(car))
 	if target.driving:
 		rows.append({"id": "horn", "label": "Посигналить", "detail": "Короткий сигнал"})
@@ -176,6 +190,11 @@ func perform(target: Dictionary, action: Dictionary, _amount: int) -> Dictionary
 	if not _valid(target.get("owner")) or target.driving != (_host.player.vehicle == target.owner):
 		return {"ok": false, "message": "Машина недоступна."}
 	var car: Car = target.owner
+	if action.id.begins_with("taxi."):
+		var service: RefCounted = _host.interactions.inventory_provider()
+		if target.driving and service and service.has_method(&"taxi_perform"):
+			return service.taxi_perform(car, action)
+		return {"ok": false, "message": "Смена доступна за рулём Sunline."}
 	if action.id.begins_with("cargo."):
 		var cargo := _cargo() if not target.driving else null
 		if cargo and not car._occupied and car.speed_kmh() <= .5 and car.can_exit():

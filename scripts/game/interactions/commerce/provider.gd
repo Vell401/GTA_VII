@@ -88,6 +88,21 @@ func cargo_perform(target: Dictionary, action: Dictionary) -> Dictionary:
 	return result
 
 
+func taxi_prompt(target: Dictionary) -> void:
+	_work.taxi_prompt(target)
+
+
+func taxi_action(car: Board.Van.Car) -> Dictionary:
+	return _work.taxi_action(car)
+
+
+func taxi_perform(car: Board.Van.Car, action: Dictionary) -> Dictionary:
+	var result := _work.taxi_perform(car, action)
+	if result.get("work_changed", false):
+		work_changed.emit()
+	return result
+
+
 func nearby(feet: Vector3) -> Array:
 	return _work.nearby(feet)
 
