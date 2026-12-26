@@ -3,6 +3,7 @@ extends RefCounted
 ## Text transcribed from the actual plates in the three street designs.
 ## Map pins use entrances from the current play copy, never baked coordinates.
 const StreetObjects := preload("res://scripts/game/interactions/street_objects.gd")
+const Stops := preload("res://scripts/game/interactions/rides/stops.gd")
 const REFERENCES := {
 	"aster_wayfinder": ["Aster", Vector3(0, 1.59, 0),
 			"Отметка «Вы здесь» на Астер-авеню. На схеме отмечены сад Астер, эспланада и пирс Палома."],
@@ -12,6 +13,7 @@ const REFERENCES := {
 			"№ 27   Паромный причал    06:10 · 06:30 · 06:50\n№ 64   Хилл-Парк    06:05 · 06:35 · 07:05"],
 }
 
+var stops := Stops.new()
 var _session: Node
 var _hub: WeakRef
 
@@ -29,8 +31,10 @@ func setup(session, hub) -> void:
 				"kind": "Указатель" if sign else "Остановка", "text": info[2],
 				"hint": "Изучить схему" if sign else "Прочитать расписание", "quick": "read"}
 		if not sign:
-			target.front = -pose.basis.z
+			target.front = -pose.basis.z.normalized()
+			target.plate = info[0]
 		hub.add_target(self, target)
+	stops.build(session.district.motion, hub.targets("Остановка"), session.district.plan)
 
 
 func actions(target: Dictionary) -> Array:
@@ -55,6 +59,6 @@ func actions(target: Dictionary) -> Array:
 
 func perform(target: Dictionary, action: Dictionary, _amount: int) -> Dictionary:
 	if action.id == "read":
-		return {"message": target.text}
+		return {"title": target.get("plate", target.title), "message": target.text}
 	_session.ui.minimap.set_place(action.at, action.label)
 	return {"title": action.label, "message": _session.ui.minimap.waypoint_hint()}

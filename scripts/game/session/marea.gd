@@ -65,6 +65,9 @@ static func build(plan: Document) -> void:
 		_frontages(plan, side, frame, yaw)
 	plan.layout.rebuild_ports()
 	_harbor(plan)
+	# The back of the school pavement leaves the walking line at Z 74.9
+	# clear. The existing clockwise Baylink loop serves the new post.
+	_object(plan, "juniper_stop_post", Vector3(-40, .15, 74), PI)
 
 
 static func _side(plan: Document, side: int, frame: Basis, yaw: float) -> void:
