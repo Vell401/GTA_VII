@@ -22,11 +22,39 @@ const Marea := preload("res://scripts/game/session/marea.gd")
 class PlayPlan extends Document:
 	var preview: Document
 	var details: Details
+	var _parking_boxes: Dictionary[String, Dictionary] = {}
+
+	class ParkingSlot extends Node3D:
+		pass
+
+	# The road survey runs before the fleet has replaced the static cars.
+	# Keep the original box and cache the bounds from one full GLB per model.
+	func _parking_slot(id: String, scenes: Dictionary[String, PackedScene]) -> ParkingSlot:
+		if not _parking_boxes.has(id):
+			var sample := catalog.instantiate_object(id, true, scenes)
+			if not sample:
+				return null
+			var box := Catalog.ParkedVehicle.staging_box(sample, id)
+			if not box.is_empty():
+				catalog.bounds(id, sample)
+			_parking_boxes[id] = box
+			sample.free()
+		var box := _parking_boxes[id]
+		if box.is_empty():
+			return null
+		var slot := ParkingSlot.new()
+		Catalog._add_box(slot, "ParkedBody", box.size, box.center)
+		return slot
 
 	func _build_object(index: int, row: Dictionary, paths: Array[Dictionary],
 			scenes: Dictionary[String, PackedScene], large: bool) -> Node3D:
 		if details:
-			var anchor := details.place(row, _render_pose(row), scenes)
+			var anchor: Node3D = details.place(row, _render_pose(row), scenes)
+			if not anchor and catalog.entry(row.id).get("group") == "vehicle" \
+					and not row.has("facade") and is_equal_approx(row.get("scale", 1.0), 1.0):
+				anchor = _parking_slot(row.id, scenes)
+				if anchor:
+					anchor.transform = _render_pose(row)
 			if anchor:
 				anchor.name = _node_name("object", row.id, index)
 				anchor.set_meta(&"editor_kind", "object")
@@ -261,8 +289,8 @@ func build(source: Document, fleet: Fleet, player: Player) -> Error:
 					doors[d].y = 0.86
 			plan.fit_vehicle(i, vehicle)
 			parked.append(vehicle)
-		else:
-			_add_transfer(i, model)
+		elif not _add_transfer(i, model):
+			return ERR_CANT_CREATE
 	fixtures = Shops.fixtures(plan.objects)
 	fixtures.append_array(Shops.fixtures(plan.layout.roadside_objects()))
 	spawns = Spawns.new(get_world_3d(), plan, source == null, ground)
@@ -353,9 +381,21 @@ func _drive_here(index: int, model: Dictionary, basins: Array[Transform3D]) -> b
 	return not hit.is_empty() and hit.normal.y > 0.8
 
 
-func _add_transfer(index: int, model: Dictionary) -> void:
+func _add_transfer(index: int, model: Dictionary) -> bool:
 	var row := plan.objects[index]
 	var original := plan.node_for("object", index)
+	if original is PlayPlan.ParkingSlot:
+		# Restore the complete catalog car for a floating display.
+		var placement := plan._instantiate("object", index, row)
+		if not placement:
+			return false
+		var order := original.get_index()
+		plan.fit_vehicle(index, placement)
+		plan._content.move_child(placement, order)
+		# A later placement can query support before the first physics tick.
+		var body := placement.get_node(^"ParkedBody") as StaticBody3D
+		body.force_update_transform()
+		original = placement
 	var box: AABB = model.bounds
 	var has_body := false
 	for shape: CollisionShape3D in original.find_children("*", "CollisionShape3D", true, false):
@@ -368,6 +408,7 @@ func _add_transfer(index: int, model: Dictionary) -> void:
 	var scale_factor := float(row.get("scale", 1.0))
 	_transfers.append({"model": row.id, "pose": row.pose, "node": original,
 		"box": AABB(box.position * scale_factor, box.size * scale_factor)})
+	return true
 
 
 func transfer_at(feet: Vector3) -> String:

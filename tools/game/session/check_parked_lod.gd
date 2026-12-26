@@ -1,5 +1,6 @@
 extends SceneTree
 
+const District := preload("res://scripts/game/session/district.gd")
 const Details := preload("res://scripts/game/cars/parked_details.gd")
 const Lamps := preload("res://scripts/game/interactions/vehicles/lamps.gd")
 const Fleet := preload("res://scripts/game/session/fleet.gd")
@@ -42,6 +43,7 @@ func _run() -> void:
 				and live.get_rid() in live._sweep.exclude, spec.id + " provides the full wheel and hull queries on demand")
 		live.free()
 		editor.free()
+	await _staging(fleet)
 	_streaming(fleet)
 	await preload("res://tools/game/finish_audio.gd").drain(self)
 	print("PARKED_LOD_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))
@@ -215,6 +217,75 @@ func _streaming(fleet: Fleet) -> void:
 	_check(car._audio and car._rig.visuals and car.wheels[0].wheel == car._rig.wheels[0], "reboarding after release")
 	car.set_driver(false)
 	stage.free()
+
+
+func _staging(fleet: Fleet) -> void:
+	var district := District.new()
+	root.add_child(district)
+	district.add_child(district.ground)
+	district.set_process(false)
+	var plan := district.plan
+	plan.details = District.Details.new(plan.catalog, plan._facades, District.BuildingLod.new(true))
+	district.add_child(plan.details)
+	# Exercise the large-plan path without loading an island. A raised deck
+	# supports all models. Two displays must retain the catalog car instead.
+	var deck := StaticBody3D.new()
+	var pad := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	var length := (Parked.VehicleCatalog.Library.MODELS.size() + 6) * 20.
+	box.size = Vector3(length, 2, 24)
+	pad.shape = box
+	deck.add_child(pad)
+	deck.position = Vector3(length * .5 - 10, 1.5, 0)
+	district.add_child(deck)
+	for spec: Dictionary in Parked.VehicleCatalog.Library.MODELS:
+		var at := Vector3(plan.objects.size() * 20, 2.52, 0)
+		plan.objects.append({"id": spec.id, "pose": Transform3D(Basis(Vector3.UP, .4), at)})
+	var displays := plan.objects.size()
+	plan.objects.append({"id": "juniper", "pose": Transform3D(Basis.IDENTITY, Vector3(length - 80., 9, 0))})
+	plan.objects.append({"id": "harbor_van", "pose": Transform3D(Basis.IDENTITY, Vector3(length - 40., 2.52, 0)), "scale": 1.3})
+	_check(plan.bind_stage(district) == OK, "stage the physical parking survey")
+	await physics_frame
+	var catalog := Catalog.new()
+	for i in plan.objects.size():
+		var row := plan.objects[i]
+		var car := plan.node_for("object", i)
+		var model := fleet.entries[row.id]
+		var supported := district._drive_here(i, model, [])
+		_check(supported == (i < displays) and car.get_meta(&"editor_index") == i
+				and car.transform == District.Document._render_pose(row), row.id + " keeps its position and support")
+		if i >= displays:
+			var order := car.get_index()
+			_check(district._add_transfer(i, model), row.id + " registers a transfer")
+			car = plan.node_for("object", i)
+			_check(car is Parked and car.model_id == row.id and car.get_index() == order
+					and car.get_meta(&"editor_index") == i and car.transform == District.Document._render_pose(row)
+					and district.transfer_at(row.pose.origin) == row.id, row.id + " display restores the original placement")
+			var top: Vector3 = row.pose.origin + 4.0 * Vector3.UP
+			var ray := PhysicsRayQueryParameters3D.create(top, row.pose.origin, 1)
+			var hit := district.get_world_3d().direct_space_state.intersect_ray(ray)
+			_check(hit.get("collider") == car.get_node(^"ParkedBody"), row.id + " live display hull before the next tick")
+			_verify(car, Parked.VehicleCatalog.model(row.id))
+		elif Parked.VehicleCatalog.model(row.id).has("parts"):
+			_check(car is Parked and car.find_child("Interior", true, false) != null, "keep authored coach collision")
+		else:
+			var sample := catalog.instantiate_object(row.id)
+			sample.position.y = -100.
+			root.add_child(sample)
+			var original := sample.get_node(^"ParkedBody/Shape") as CollisionShape3D
+			var shape := car.get_node(^"ParkedBody/Shape") as CollisionShape3D
+			var body := shape.get_parent() as StaticBody3D
+			_check(car is District.PlayPlan.ParkingSlot and car.find_children("*", "VisualInstance3D", true, false).is_empty()
+					and shape.shape.size == original.shape.size and shape.transform == original.transform
+					and body.collision_layer == 1 and body.collision_mask == 0, row.id + " only the original survey box")
+			_check(plan.local_bounds("object", i) == catalog.bounds(row.id, sample), row.id + " exact planting obstacle")
+			sample.free()
+			var live := fleet.create(row.id, row.pose, true) as Fleet.Car
+			plan.fit_vehicle(i, live)
+			_check(not is_instance_valid(car) and plan.node_for("object", i) == live
+					and live._rig._hull.shape is ConvexPolygonShape3D and live.get_meta(&"model_id") == row.id
+					and live.global_transform == row.pose, row.id + " replaces the survey box with the live hull")
+	district.free()
 
 
 func _check(ok: bool, label: String) -> void:

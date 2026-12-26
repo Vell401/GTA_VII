@@ -7,17 +7,37 @@ const VehicleCatalog := preload("res://scripts/vehicles/vehicle_catalog.gd")
 
 
 func _ready() -> void:
-	if model_id.is_empty():
+	_prepare(self, model_id)
+
+
+## Only substitute the plain box added by the catalog. Walkable cabins
+## and authored colliders need the full imported scene during placement.
+static func staging_box(car: Node3D, id: String) -> Dictionary:
+	var body := car.get_node_or_null(^"ParkedBody") as StaticBody3D
+	if not body or body.owner or body.transform != Transform3D.IDENTITY or body.get_child_count() != 1 \
+			or body.collision_layer != 1 or body.collision_mask != 0 \
+			or car.find_children("*", "CollisionObject3D", true, false).size() != 1:
+		return {}
+	var shape := body.get_node_or_null(^"Shape") as CollisionShape3D
+	if not shape or shape.disabled or shape.basis != Basis.IDENTITY or not shape.shape is BoxShape3D:
+		return {}
+	# Plantings measure the real GLB, including the expanded distance mesh.
+	_prepare(car, id)
+	return {"size": shape.shape.size, "center": shape.position}
+
+
+static func _prepare(car: Node3D, id: String) -> void:
+	if id.is_empty():
 		return
-	var model := VehicleCatalog.model(model_id)
+	var model := VehicleCatalog.model(id)
 	if model.is_empty():
 		return
-	var proxy := find_child("Distant", true, false) as MeshInstance3D
+	var proxy := car.find_child("Distant", true, false) as MeshInstance3D
 	if proxy:
 		# The GLB stores the complete car at tiny scale inside a wheel mount.
 		proxy.get_parent_node_3d().transform = Transform3D.IDENTITY
 		_configure(proxy, model)
-	for part: MeshInstance3D in find_children("*", "MeshInstance3D", true, false):
+	for part: MeshInstance3D in car.find_children("*", "MeshInstance3D", true, false):
 		if proxy and part != proxy:
 			part.visibility_parent = part.get_path_to(proxy)
 		var title := String(part.name)
