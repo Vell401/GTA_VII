@@ -1,7 +1,8 @@
 extends SceneTree
 
 ## godot --path . --script res://tools/game/player/capture_cast.gd
-## Render the actual batched, posed meshes under a single studio light rig.
+## Default: studio line-up. -- --neighbors photographs the six new faces
+## and Lea on location. -- --reel [--proof] records the Marea street passes.
 const Crowd := preload("res://scripts/life/pedestrians.gd")
 const Look := Crowd.Cast.Look
 const ROLES := [Look.BAY, Look.LEA, Look.NIKO, Look.CREW, Look.COURIER, Look.MARKET]
@@ -44,7 +45,8 @@ func _run() -> void:
 	screen.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	root.add_child(screen)
 	var options := OS.get_cmdline_user_args()
-	if "--street" in options or "--reel" in options or "--portraits" in options or "--acting" in options:
+	if "--street" in options or "--reel" in options or "--portraits" in options \
+			or "--acting" in options or "--neighbors" in options:
 		await _street()
 		return
 	stage = Node3D.new()
@@ -156,8 +158,15 @@ func _street() -> void:
 	if "--acting" in OS.get_cmdline_user_args():
 		await _acting(player, lighting, contacts, jobs)
 		return
-	if "--portraits" in OS.get_cmdline_user_args():
-		await _quay_portraits(player, lighting)
+	var neighbors := "--neighbors" in OS.get_cmdline_user_args()
+	if neighbors or "--portraits" in OS.get_cmdline_user_args():
+		player.set_physics_process(false)
+		player._avatar.hide()
+		if neighbors and await _lea_sunset(player, lighting, contacts, jobs) != OK:
+			quit(1)
+			return
+		var error := await _quay_portraits(player, lighting, neighbors)
+		quit(0 if error == OK else 1)
 		return
 	if reel:
 		await _reel(player, lighting, contacts, jobs)
@@ -212,28 +221,59 @@ func _street() -> void:
 	quit()
 
 
-## Same mesh, camera height, lens and scale for a side-by-side comparison.
+## Catch the end of the greeting when the shop visitor steps across to
+## the lens. The eyes follow first, with the shoulders still turned away.
+func _lea_sunset(player, lighting, contacts, jobs) -> Error:
+	screen.size = Vector2i(1040,1440)
+	lighting.set_time_minutes(17*60+17)
+	var lea: Node3D = contacts._lea
+	var mark: Vector3 = jobs.place("records")
+	var axis := lea.basis.x
+	var eye := mark + axis*.75 + Vector3.UP*1.463
+	var target := lea.global_position + Vector3.UP*1.422 + axis*.034
+	camera.look_at_from_position(eye,target)
+	camera.fov = 21.1
+	_portrait_lens(eye.distance_to(target)-.09,.34)
+	player.global_position = mark
+	contacts.show_contacts(true,false)
+	for tick in range(-42,86):
+		if tick == 0:
+			contacts.greet()
+		player.global_position = mark+axis*(-.08+.83*smoothstep(77.,83.,tick))
+		await physics_frame
+		await RenderingServer.frame_post_draw
+	# Hold the sampled pose briefly while the temporal history settles.
+	lea.set_physics_process(false)
+	for i in WARM:
+		await RenderingServer.frame_post_draw
+	var result := screen.get_texture().get_image().save_jpg(directory+"lea-sunset.jpg",.97)
+	print("LEA_SUNSET ",screen.size," ",error_string(result))
+	contacts.show_contacts(false,false)
+	lea.set_physics_process(true)
+	return result
+
+
+## Same camera height, lens and scale for a side-by-side comparison.
 ## Use the district sky and sun alone. No extra light or colour pass.
-func _quay_portraits(player, lighting) -> void:
-	player.set_physics_process(false)
-	player._avatar.hide()
+func _quay_portraits(player, lighting, neighbors: bool) -> Error:
 	stage = Node3D.new()
 	screen.add_child(stage)
 	screen.size = Vector2i(800,960)
 	var sheet := Image.create_empty(2400,1920,false,Image.FORMAT_RGB8)
-	lighting.set_time_minutes(16*60+32)
+	var cast := NEIGHBORS if neighbors else ROLES
+	var marks := [8.7,-7.,17.8,-9.6,5.6,-4.5] if neighbors else [17.,12.2,15.7,2.6,-2.2,-7.]
+	var bearings := [.88,.49,.83,1.22,-2.78,.42] if neighbors else [-2.57,.71,3.10,.42,-2.95,.26]
+	var turns := [.32,-.28,.24,-.22,.32,-.14] if neighbors else [-.48,.38,-.27,.28,-.46,.35]
+	lighting.set_time_minutes(16*60+33 if neighbors else 16*60+32)
 	camera.fov = 30.
 	_portrait_lens(1.28)
-	for i in ROLES.size():
+	for i in cast.size():
 		# Keep the six marks clear of the moving crown shadows.
-		var x: float = [17.,12.2,15.7,2.6,-2.2,-7.0][i]
-		var mark := Vector3(x,.14,228.44)
-		var bearing: float = [-2.57,.71,3.10,.42,-2.95,.26][i]
-		var turn: float = [-.48,.38,-.27,.28,-.46,.35][i]
+		var mark := Vector3(marks[i],.14,228.44)
 		player.global_position = mark+Vector3.BACK*3.
 		stage.position = mark
-		_actor(ROLES[i],0.,1.,bearing+turn)
-		var eye := mark+Vector3.FORWARD.rotated(Vector3.UP,bearing)*1.28+Vector3.UP*1.55
+		_actor(cast[i],0.,1.,bearings[i]+turns[i])
+		var eye := mark+Vector3.FORWARD.rotated(Vector3.UP,bearings[i])*1.28+Vector3.UP*1.55
 		camera.look_at_from_position(eye,mark+Vector3.UP*1.493)
 		for j in WARM*2:
 			await RenderingServer.frame_post_draw
@@ -241,9 +281,10 @@ func _quay_portraits(player, lighting) -> void:
 		picture.convert(Image.FORMAT_RGB8)
 		sheet.blit_rect(picture,Rect2i(Vector2i.ZERO,screen.size),Vector2i(i%3,i/3)*screen.size)
 		_clear()
-	var result := sheet.save_jpg(directory+"quay-portraits.jpg",.97)
-	print("QUAY_CAPTURE ",sheet.get_size()," ",error_string(result))
-	quit(0 if result == OK else 1)
+	var file := "newcomers.jpg" if neighbors else "quay-portraits.jpg"
+	var result := sheet.save_jpg(directory+file,.97)
+	print("QUAY_CAPTURE ",sheet.get_size()," ",error_string(result)," ",file)
+	return result
 
 
 ## Sample a greeting at the actual quest doors. No pose overrides. Keep the
@@ -282,30 +323,31 @@ func _acting(player, lighting, contacts, jobs) -> void:
 	quit(0 if result == OK else 1)
 
 
-func _portrait_lens(distance: float) -> void:
+func _portrait_lens(distance: float, amount := .22) -> void:
 	if RenderingServer.get_current_rendering_method() == "forward_plus":
 		var lens := CameraAttributesPractical.new()
 		lens.dof_blur_far_enabled = true
 		lens.dof_blur_far_distance = distance+.21
 		lens.dof_blur_far_transition = 2.
-		lens.dof_blur_amount = .22
+		lens.dof_blur_amount = amount
 		camera.attributes = lens
 
 
 ## Stage a street pass using the same controller, poses, ground rays and
 ## LOD selection as the route simulation. Only the three paths are scripted.
-func _passers(player: CharacterBody3D) -> Crowd:
+func _passers(player: CharacterBody3D, shot: int) -> Crowd:
 	var group := Crowd.new()
 	screen.add_child(group)
 	group.set_physics_process(false)
 	group.explorer = player
 	group._controlled = true
 	for i in 3:
+		var slot := i+3 if shot == 3 else i+3*(shot-4)
 		var person := Crowd.Walker.new()
-		person.wear(ROLES[i+3])
+		person.wear(ROLES[slot] if shot == 3 else NEIGHBORS[slot])
 		person.index = i
 		person.width = 1.
-		person.scale = HEIGHTS[i+3]
+		person.scale = HEIGHTS[slot] if shot == 3 else SCALES[slot]
 		person.phase = [.88, 3.6, 1.65][i]
 		group._people.append(person)
 	group._batches.setup(group,group._people)
@@ -328,26 +370,63 @@ func _track_passers(group: Crowd, t: float) -> void:
 	group.finish_walkers(eye,1./60.)
 
 
+## Keep to the quiet inner promenade, south of the workshops and clear
+## of the palms at z=230.5 and the through walkers at z=233 and z=235.
+func _track_neighbors(group: Crowd, t: float, side_view: bool) -> void:
+	var sweep := smoothstep(.05,3.98,t)
+	var origin: Vector3
+	var eye: Vector3
+	var target: Vector3
+	if side_view:
+		# Ease away from the head-on view towards the bay, spacing the
+		# three silhouettes along the diagonal as the runner draws ahead.
+		origin = Vector3(14.1,.14,228.04)
+		target = origin + Vector3(-1.35*t,.945,0)
+		var yaw := lerpf(.928,.74,sweep)
+		eye = target+Vector3(-4.18*sin(yaw),.36-.21*sweep,-4.18*cos(yaw))
+		camera.fov = 33.6
+	else:
+		# The board travels away from us through a clear centre lane.
+		# Hold the lens on the two walkers approaching on either side.
+		origin = Vector3(-6.6,.14,228.1)
+		target = origin + Vector3(-1.17*t,.946,0)
+		eye = target + Vector3(-5.96+1.79*sweep,.23+.24*sweep,.05-.25*sweep)
+		camera.fov = 34.8
+	camera.look_at_from_position(eye,target)
+	group.begin_walkers(1./60.)
+	for i in 3:
+		var speed: float = [1.46,1.31,1.18][i] if side_view else [1.23,1.37,1.14][i]
+		var heading := Vector3.RIGHT if not side_view and i == 1 else Vector3.LEFT
+		var start := Vector3((i-1)*.56,0,(1-i)*.94) if side_view else \
+				Vector3(-1.94 if i == 1 else 0.,0,(i-1)*1.17)
+		var metres := t*speed
+		var at := origin + start + heading*metres
+		group.draw_walker(i,at,heading,metres,speed,at.distance_squared_to(eye))
+	group.finish_walkers(eye,1./60.)
+
+
 ## Run at --fixed-fps 60. Save alternate frames for a 30 fps sequence.
 ## With --proof, sample only the critical phases of the same gestures.
 func _reel(player, lighting, contacts, jobs) -> void:
+	const TICKS := [216,216,336,240,240,240]
 	var proof := "--proof" in OS.get_cmdline_user_args()
 	directory += "proof/" if proof else "motion/"
 	DirAccess.make_dir_recursive_absolute(directory)
 	player.set_physics_process(false)
 	player._avatar.hide()
 	var frame := 0
-	for shot in 4:
+	for shot in TICKS.size():
 		var lead := shot == 0
 		var walking := shot == 2
 		var passers: Crowd
 		var mark: Vector3 = jobs.place("records" if lead else "clock")
 		lighting.set_evening(shot == 1)
-		if shot == 3:
-			lighting.set_time_minutes(15*60+38)
+		if shot >= 3:
+			lighting.set_time_minutes([15*60+38,15*60+16,16*60+20][shot-3])
 			player._avatar.hide()
-			player.global_position = Vector3(14.55,.14,226.28)
-			passers = _passers(player)
+			player.global_position = [Vector3(14.55,.14,226.28),Vector3(-13.1,.14,228.2),
+					Vector3(8.7,.14,226.71)][shot-3]
+			passers = _passers(player,shot)
 		elif walking:
 			camera.attributes = null
 			mark = Vector3(-50.7,.15,12.98)
@@ -359,11 +438,12 @@ func _reel(player, lighting, contacts, jobs) -> void:
 		if not walking and not passers:
 			_portrait_lens(subject.global_position.distance_to(mark)+.15)
 		# Let dynamic lighting and the temporal antialiasing history settle.
-		var duration: int = [216,216,336,240][shot]
-		for i in range(-18, duration):
+		for i in range(-18,TICKS[shot]):
 			var t := maxf(i,0)/60.
 			await physics_frame
-			if passers:
+			if shot >= 4:
+				_track_neighbors(passers,t,shot == 5)
+			elif passers:
 				_track_passers(passers,t)
 			elif walking:
 				if i == 206:
@@ -394,13 +474,15 @@ func _reel(player, lighting, contacts, jobs) -> void:
 			await RenderingServer.frame_post_draw
 			if i < 0 or i%2:
 				continue
-			if not proof or i in [0,48,72,82,88,96,108,136,172,212,226,240,254,296]:
+			if not proof or i in [0,48,72,82,88,96,108,136,172,212,226,240,254,296] or (shot >= 4 and i == 238):
 				var file := directory + "%04d.jpg" % frame
 				if screen.get_texture().get_image().save_jpg(file,.96) != OK:
 					push_error("Cannot save " + file)
 					quit(1)
 					return
 			frame += 1
+		if passers:
+			passers.free()
 	print("PEOPLE_MOTION ", frame, " ", screen.size, " ", RenderingServer.get_video_adapter_name())
 	quit()
 
