@@ -4,6 +4,7 @@ extends RefCounted
 ## under the player's feet, including after parking or changing vehicles.
 const Car := preload("res://scripts/game/cars/car.gd")
 const Cabin := preload("res://scripts/game/interactions/mesa/cabin.gd")
+const Fridge := preload("res://scripts/game/interactions/mesa/fridge.gd")
 const Vault := preload("res://scripts/game/interactions/mesa/vault.gd")
 const Clock := preload("res://scripts/world/time_of_day.gd")
 const Goods := preload("res://scripts/game/campaign/goods.gd")
@@ -13,6 +14,7 @@ const TEA_SECONDS := 20.
 var _session: Node
 var _hub: WeakRef
 var _cabin: Cabin
+var _fridge: Fridge
 var _open_box: Cabin
 var _vault: Vault
 var _hours := false
@@ -22,6 +24,7 @@ func setup(session, hub) -> void:
 	_session = session
 	_hub = weakref(hub)
 	_vault = Vault.new(session.outing.store if session.outing else null)
+	_fridge = Fridge.new(session, hub)
 
 
 static func _floor_vehicle(player: CharacterBody3D) -> Car:
@@ -60,14 +63,20 @@ func nearby(_feet: Vector3) -> Array:
 	var car := _floor_vehicle(_session.player)
 	if not car:
 		return targets
+	var family := _family_home(car)
 	if not _cabin or not is_instance_valid(_cabin.car) or _cabin.car != car:
 		_cabin = Cabin.new(car)
+		if family:
+			_fridge.mount(car)
 	for mark in _cabin.marks:
 		# A second coach from the transport menu is not the family's home.
-		if mark.feature == "vault" and not _family_home(car):
+		if not family and mark.feature in ["vault", "magnets"]:
 			continue
 		var target := mark.duplicate()
 		target.point = car.to_global(mark.local)
+		if mark.feature == "magnets":
+			# Keep aim and line of sight on the cards, put E below their lettering.
+			target.screen_pin = true
 		if mark.feature == "bed":
 			# The box rests on the bunk. Keep the existing bed mark intact
 			# for the first frame after unloading, replacement or cancellation.
@@ -91,7 +100,7 @@ func _available(target: Dictionary) -> bool:
 	if not _cabin or not is_instance_valid(target.owner) or _cabin.car != target.owner \
 			or not inside(_session.player, target.owner):
 		return false
-	if target.feature == "vault" and not _family_home(_cabin.car):
+	if target.feature in ["vault", "magnets"] and not _family_home(_cabin.car):
 		return false
 	if target.feature in ["bed", "parcel"] and target.get("load", "") != _parcel(_cabin.car).get("load", ""):
 		return false
@@ -123,6 +132,7 @@ func back(_target: Dictionary) -> bool:
 func subtitle(target: Dictionary) -> String:
 	match target.feature:
 		"vault": return _vault.subtitle()
+		"magnets": return _fridge.subtitle()
 		"parcel": return _parcel(target.owner).get("recipient", "")
 		"bed": return "Сейчас %s. Выберите время подъёма." % Clock.format_time(_session.time_minutes)
 		_: return "Mesa Suntrail 27"
@@ -131,6 +141,7 @@ func subtitle(target: Dictionary) -> String:
 func actions(target: Dictionary) -> Array:
 	match target.feature:
 		"vault": return _vault.actions()
+		"magnets": return _fridge.actions()
 		"parcel": return [{"id": "inspect", "label": target.hint, "detail": "Цветы для доставки"}]
 		"bed": return _wake_times()
 		"light":
@@ -158,6 +169,7 @@ func perform(target: Dictionary, action: Dictionary, amount: int) -> Dictionary:
 		return {"ok": false, "message": "Вернитесь в салон припаркованного автодома."}
 	match target.feature:
 		"vault": return _vault.transfer(action, amount)
+		"magnets": return _fridge.choose(action)
 		"parcel": return {"message": _parcel(target.owner).message, "speaker": true}
 		"bed":
 			if action.id == "hours":

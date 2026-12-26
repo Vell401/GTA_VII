@@ -38,6 +38,19 @@ func places() -> Array[Dictionary]:
 	return _places.duplicate(true)
 
 
+## A paid breakfast or bouquet belongs to its recipient. For the paper
+## keep the photographed storefront and the editor who ran the picture.
+func keepsakes() -> Dictionary:
+	var result := {}
+	for work: String in _state.last:
+		var stops: Array = _state.last[work]
+		var recipient := _routes.resolve(stops[-1])
+		var subject := _routes.resolve(stops[1]) if work == Shifts.PRESS else recipient
+		result[work] = {"count": _state.completed[work], "title": subject.get("title", ""),
+				"from": recipient.get("title", "")}
+	return result
+
+
 func nearby(feet: Vector3) -> Array:
 	if not _photo_target.is_empty() and feet.distance_squared_to(_photo_target.point) < 64:
 		return [_photo_target]

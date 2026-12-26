@@ -49,6 +49,10 @@ func work_places() -> Array[Dictionary]:
 	return _work.places()
 
 
+func keepsakes() -> Dictionary:
+	return _work.keepsakes()
+
+
 func advance(delta: float) -> void:
 	var update := _work.advance(delta)
 	if update.is_empty():

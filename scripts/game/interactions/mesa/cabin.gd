@@ -26,6 +26,8 @@ func _init(vehicle: Car) -> void:
 		var counter := car.to_local(kitchen.global_position)
 		_spout = counter + Vector3(-.018, .247, .475)
 		_mark("kettle", "Чайник", "Заварить чай", counter + Vector3(-.018, .26, .646), 1.44, "tea")
+		# Above the two postcards on the freezer, facing the narrow aisle.
+		_mark("magnets", "Магниты на память", "Посмотреть заказы", Vector3(.441, 2.26, 1.98), 1.02)
 	# Handle on the full-height cupboard facing the fridge.
 	_mark("closet", "Шкаф", "Сменить одежду", Vector3(-.506, 1.61, 2.03), 1.22, "outfit")
 	var room := car.find_child("Interior", true, false)
