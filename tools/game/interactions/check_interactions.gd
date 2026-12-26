@@ -14,6 +14,7 @@ class Counter extends RefCounted:
 	var opened_count := 0
 	var closed_count := 0
 	var receipt := 0
+	var reading := false
 
 	func setup(_session, hub) -> void:
 		hub.add_target(self, target)
@@ -30,8 +31,16 @@ class Counter extends RefCounted:
 
 	func closed(_target: Dictionary) -> void:
 		closed_count += 1
+		reading = false
+
+	func back(_target: Dictionary) -> bool:
+		var nested := reading
+		reading = false
+		return nested
 
 	func actions(_target: Dictionary) -> Array:
+		if reading:
+			return [{"id": "size", "label": "Выбрать размер"}]
 		receipt += 1
 		return [{"id": "paid", "label": "Книга", "price": 12, "receipt": receipt},
 				{"id": "amount", "label": "Внести на счёт", "amount": true, "confirm": "Внести эту сумму?"},
@@ -41,6 +50,8 @@ class Counter extends RefCounted:
 
 	func perform(_target: Dictionary, action: Dictionary, amount: int) -> Dictionary:
 		choices.append({"id": action.id, "amount": amount, "receipt": action.get("receipt", 0)})
+		if action.id == "item7":
+			reading = true
 		return {"stay": true, "message": "Готово"}
 
 
@@ -71,6 +82,8 @@ func _key(code: Key, pressed: bool) -> void:
 	var event := InputEventKey.new()
 	event.physical_keycode = code
 	event.keycode = code
+	if pressed and code >= KEY_0 and code <= KEY_9:
+		event.unicode = code
 	event.pressed = pressed
 	root.push_input(event, true)
 
@@ -239,10 +252,12 @@ func _choices() -> void:
 		_check(counter.choices.size() == 1 and menu.page == Menu.Page.AMOUNT, "Reject amount " + invalid)
 	menu.amount.text_changed.emit("1000000000")
 	_check(not menu.accept.disabled, "Allow the full supported balance")
-	menu.amount.text = "37"
-	menu.amount.text_changed.emit("37")
+	menu.amount.clear()
+	for key: Key in [KEY_3, KEY_7, KEY_5, KEY_BACKSPACE]:
+		_tap(key)
+	_check(menu.amount.text == "37" and not menu.accept.disabled, "Type and edit the amount")
 	_tap(KEY_ENTER)
-	_check(menu.page == Menu.Page.CONFIRM and menu._details.text.contains("$37"), "Confirm exact amount")
+	_check(menu.page == Menu.Page.CONFIRM and menu._details.text.contains("37 $"), "Confirm exact amount")
 	_tap(KEY_ESCAPE)
 	_check(menu.page == Menu.Page.AMOUNT and menu.amount.text == "37", "Keep amount for corrections")
 	_tap(KEY_ENTER)
@@ -256,9 +271,15 @@ func _choices() -> void:
 	_check(menu.cursor == 6 and menu._first == 2, "Scroll through a longer product list")
 	root.size = Vector2i(2560, 1440)
 	await _settle()
-	_check(Rect2(Vector2.ZERO, menu.size).encloses(menu._panel.get_rect()), "Card within 1440p canvas")
+	_check(menu.get_global_rect().encloses(menu._panel.get_global_rect()), "Card within 1440p canvas")
+	var full_height := menu._panel.size.y
 	_click(menu.rows[4])
 	_check(counter.choices.size() == 3 and counter.choices[2].id == "item7", "Pick visible row with mouse")
+	_check(counter.reading and menu.cursor == 0, "Start a nested list at its first row")
+	await _settle()
+	_check(menu._panel.size.y < full_height - 150, "Shorter lists shrink the card after reflow")
+	_tap(KEY_ESCAPE)
+	_check(paused and menu.visible and not counter.reading, "Escape steps out of the nested list")
 	_tap(KEY_ESCAPE)
 	_check(not paused and not hub.menu.visible and game.player.enabled, "Escape resumes game")
 

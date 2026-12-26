@@ -30,7 +30,7 @@ func setup(session: Node) -> void:
 	for view: Control in [prompt, menu]:
 		session.ui._root.add_child(view)
 		view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	menu.back.connect(_close)
+	menu.back.connect(_back)
 	menu.shift.connect(_shift)
 	menu.choose.connect(_perform)
 	menu.browse.connect(session.ui.sounds.cue.bind("browse"))
@@ -42,6 +42,8 @@ func register(provider: RefCounted) -> void:
 	_providers.append(provider)
 	if provider.has_method(&"nearby"):
 		_focus.moving.append(provider)
+	if provider.has_method(&"seated_target"):
+		_focus.seat = provider
 	if provider.has_method(&"advance"):
 		_active.append(provider)
 	if provider.has_method(&"inventory_target"):
@@ -88,9 +90,17 @@ func cancel() -> void:
 
 
 func _close() -> void:
-	cancel()
 	_host.ui.sounds.cue("close")
 	_host.resume()
+
+
+func _back() -> void:
+	var provider: RefCounted = _locked.provider
+	if provider.has_method(&"back") and _reachable(_locked) and provider.back(_locked.target):
+		_host.ui.sounds.cue("browse")
+		_present()
+		return
+	_close()
 
 
 func _scan() -> void:
@@ -168,8 +178,12 @@ func handle(event: InputEvent) -> bool:
 		if key in [KEY_M, KEY_TAB] or (key == KEY_J and _host.outing):
 			_close()
 			return false # Let the normal session shortcut open its own page.
-		if key == KEY_I:
-			_close()
+		if key == KEY_I and _inventory:
+			# The inventory is the last tab and can be reached directly from a shop.
+			if _locked.target.has("point"):
+				_shift(_near.size() - 1 - _index)
+			else:
+				_close()
 			return true
 		return menu.navigate(key)
 	if not _host.player.enabled or _host.ports:
@@ -188,7 +202,7 @@ func handle(event: InputEvent) -> bool:
 	_scan()
 	# Leave the transport's original E shortcut alone, even with no other
 	# targets nearby when holding E would normally open the backpack.
-	if key == KEY_E and _host.player.door_in_reach():
+	if key == KEY_E and not current.get("screen_pin", false) and _host.player.door_in_reach():
 		return false
 	if key == KEY_I or _near.is_empty():
 		if not _inventory:
@@ -196,6 +210,7 @@ func handle(event: InputEvent) -> bool:
 		_locked = {"provider": _inventory, "target": _inventory.inventory_target()}
 	else:
 		_locked = _near[0]
+	prompt.clear()
 	_held = 0
 	_notify(&"pressed")
 	if key == KEY_I:
@@ -271,8 +286,9 @@ func _perform(action: Dictionary, amount: int) -> void:
 	if choosing and result.get("stay", false):
 		_present(result)
 		return
-	cancel()
 	if choosing:
 		_host.resume()
+	else:
+		cancel()
 	_scan()
 	prompt.answer(result, target)

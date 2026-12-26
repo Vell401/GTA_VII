@@ -9,6 +9,7 @@ const RETAIN := .13
 var player: Player
 var places: Array[Dictionary] = []
 var moving: Array[RefCounted] = []
+var seat: RefCounted
 var _cells: Dictionary[Vector2i, Array] = {}
 var _ray := PhysicsRayQueryParameters3D.new()
 
@@ -90,6 +91,15 @@ func _consider(result: Array[Dictionary], provider: RefCounted, target: Dictiona
 
 func find(keep: String = "") -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
+	# Standing up must be possible even when looking away from the bench.
+	# Only an occupied seat takes precedence over the normal sight tests.
+	if seat:
+		var active: Dictionary = seat.seated_target()
+		if not active.is_empty():
+			var choice := active.duplicate()
+			choice.screen_pin = true
+			result.append({"provider": seat, "target": choice})
+			return result
 	var feet := player.global_position
 	for entry: Dictionary in _cells.get(_cell(feet), []):
 		_consider(result, entry.provider, entry.target, keep)

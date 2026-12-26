@@ -41,10 +41,15 @@ func _init() -> void:
 	shade.color = Color("#120b052f")
 	add_child(shade)
 	shade.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	_panel = S.panel(self, Color("#18130ff7"), 18, 15, 7, Color("#ffe4bf61"))
+	# A container follows the actual wrapped text height. A manually sized
+	# panel can keep the height measured before the labels knew their width.
+	var dock := CenterContainer.new()
+	add_child(dock)
+	dock.set_anchors_and_offsets_preset(PRESET_RIGHT_WIDE)
+	dock.offset_left = -WIDTH - 42
+	dock.offset_right = -42
+	_panel = S.panel(dock, Color("#18130ff7"), 18, 15, 7, Color("#ffe4bf61"))
 	_panel.custom_minimum_size.x = WIDTH
-	_panel.resized.connect(_position_panel)
-	resized.connect(_position_panel)
 	var stack := S.column(_panel, 9)
 	var top := S.row(stack, 7)
 	_kind = S.label(top, "", 13, S.SUN, true)
@@ -124,11 +129,10 @@ static func _button(parent: Control, title: String, callback: Callable, strong :
 	return button
 
 
-func _position_panel() -> void:
-	_panel.position = Vector2(size.x - _panel.size.x - 42, .5 * (size.y - _panel.size.y)).round()
-
-
 func present(target: Dictionary, index: int, count: int, actions: Array, subtitle: String, reply := {}) -> void:
+	var keep := ""
+	if not reply.is_empty() and cursor < _actions.size():
+		keep = _actions[cursor].id
 	_actions = actions
 	_title.text = target.title
 	if has_theme_font("display", "Pacific"):
@@ -138,8 +142,11 @@ func present(target: Dictionary, index: int, count: int, actions: Array, subtitl
 	_subtitle.text = subtitle
 	_subtitle.visible = not subtitle.is_empty()
 	_first = 0
-	if reply.is_empty():
-		cursor = 0
+	cursor = 0
+	for index_in_list in actions.size():
+		if actions[index_in_list].id == keep:
+			cursor = index_in_list
+			break
 	amount.clear()
 	page = Page.LIST
 	show()
@@ -157,7 +164,7 @@ func _refresh() -> void:
 	previous.visible = _list.visible and not _selection.text.is_empty()
 	following.visible = previous.visible
 	_selection.visible = previous.visible
-	_cancel.text = "Esc   Закрыть" if _list.visible else "Esc   Назад"
+	_cancel.text = "Esc   Назад"
 	if _list.visible:
 		_move(0)
 	else:
@@ -172,18 +179,25 @@ func _refresh() -> void:
 		else:
 			var value := int(amount.text) if action.get("amount", false) else int(action.get("price", 0))
 			if value > 0:
-				_details.text += "    $%d" % value
+				_details.text += "    %d $" % value
 			var prompt: String = action.get("confirm", "")
 			if not prompt.is_empty():
 				_details.text += "\n" + prompt
 			accept.text = "Enter   Подтвердить"
 			accept.disabled = false
-	_panel.reset_size()
 
 
 func _check_amount(value: String) -> void:
+	# A deferred text_changed from the LineEdit must not disable the next
+	# product after the amount form has already closed.
+	if page != Page.AMOUNT:
+		return
 	accept.disabled = value.is_empty() or value.length() > 10 or not value.is_valid_int() or \
 			value.begins_with("+") or int(value) <= 0 or int(value) > Store.LIMIT
+	_feedback.visible = accept.disabled and not value.is_empty()
+	if _feedback.visible:
+		_feedback.text = "Введите целое число от 1 до 1 000 000 000."
+		_feedback.add_theme_color_override("font_color", ALERT)
 
 
 func _move(step: int) -> void:
@@ -193,6 +207,7 @@ func _move(step: int) -> void:
 	cursor = wrapi(cursor + step, 0, n) if step and n else clampi(cursor, 0, maxi(0, n - 1))
 	_first = clampi(_first, maxi(0, cursor + 1 - ROWS), mini(cursor, maxi(n - ROWS, 0)))
 	_counter.text = "↑ ↓    %d / %d" % [cursor + 1, n] if n > 1 else ""
+	accept.visible = n > 0
 	accept.text = "Enter   Выбрать"
 	accept.disabled = not n or not str(_actions[cursor].get("disabled", "")).is_empty()
 	for slot in ROWS:
@@ -213,7 +228,7 @@ func _move(step: int) -> void:
 		detail_label.text = data.get("detail", "") if disabled.is_empty() else disabled
 		detail_label.visible = not detail_label.text.is_empty()
 		detail_label.add_theme_color_override("font_color", MUTED if disabled.is_empty() else ALERT)
-		price.text = "$%d" % data.price if data.get("price", 0) > 0 else ""
+		price.text = "%d $" % data.price if data.get("price", 0) > 0 else ""
 		price.visible = not price.text.is_empty()
 		var background := S.box(Color("#ffb65326") if selected else Color("#ffffff0b"),
 				4, S.SUN if selected else S.CLEAR)

@@ -37,7 +37,6 @@ func _init() -> void:
 	var body := S.column(reply, 2)
 	_name = S.label(body, "", 15, S.SUN, true)
 	_message = S.label(body, "", 17)
-	_message.custom_minimum_size.x = 428
 	_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	for control: Control in find_children("*", "Control", true, false):
 		control.mouse_filter = MOUSE_FILTER_IGNORE
@@ -62,6 +61,11 @@ func answer(result: Dictionary, target: Dictionary) -> void:
 	_name.text = result.get("title", target.title)
 	_name.add_theme_color_override("font_color", S.SUN if result.get("ok", true) else ALARM)
 	_message.text = message
+	var face := _message.get_theme_font("font")
+	var width := 176.0
+	for line in message.split("\n"):
+		width = maxf(width, face.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x + 4)
+	_message.custom_minimum_size.x = minf(428, ceilf(width))
 	_time = clampf(message.length() * .052, 3.2, 8.0)
 	reply.modulate.a = 1.0
 	reply.show()
@@ -96,13 +100,13 @@ func track(camera: Camera3D, target: Dictionary, progress: float, help: bool, de
 		marker.hide()
 		_bar.hide()
 		return
-	var at := project * camera.unproject_position(target.point)
+	var at := size * Vector2(.5, .90) if target.get("screen_pin", false) else project * camera.unproject_position(target.point)
 	if not Rect2(Vector2.ZERO, size).has_point(at):
 		marker.hide()
 		_bar.hide()
 		return
 	var hint: String = target.hint
-	var more := "%s    ·    Удерживайте для выбора" % target.title
+	var more := "%s    ·    Удерживайте E для выбора" % target.title
 	if hint != _hint.text or _more.text != more or _more.visible != help:
 		_hint.text = hint
 		_more.text = more
