@@ -7,6 +7,16 @@ const Actor := preload("res://scripts/mobility/motion_actor.gd")
 var _errors: Array[String] = []
 
 
+class Requests extends Warmup:
+	var models: Array[String] = []
+
+	func _request(_id: String) -> void:
+		pass
+
+	func _vehicle(model: String, driver: bool) -> void:
+		models.append(("driver/" if driver else "traffic/") + model)
+
+
 func _initialize() -> void:
 	_run.call_deferred()
 
@@ -68,6 +78,15 @@ func _run() -> void:
 	prepared.finish()
 	_check(prepared._pending.is_empty(), "Finish vehicle requests")
 	prepared = null
+	var factory := Session.Fleet.new()
+	for distance in [18.0, 7.0, 12.0]:
+		var car := factory.create(Actor.BUS, Transform3D(Basis.IDENTITY, Vector3.RIGHT * distance))
+		district.parked.append(car)
+		district.add_child(car)
+	var probe := Requests.new(district)
+	_check(probe.models == ["traffic/" + Actor.BUS, "traffic/" + Actor.TRAIN, "driver/" + Actor.BUS],
+			"One request per model and role, including models shared with the traffic fleet")
+	_check(probe._nearest == district.parked[1], "All copies take part in the nearest-car selection")
 	district.free()
 	_check(not ResourceLoader.has_cached(Sounds.clip_path("step_wood0")), "Release unused clips")
 

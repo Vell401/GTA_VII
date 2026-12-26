@@ -26,10 +26,12 @@ func _init(district: District) -> void:
 				_request(id)
 	var walkers: bool = not district.plan.presentation.get("walkers", []).is_empty()
 	if district.motion:
+		var passing := {}
 		for actor in district.motion.actors:
 			if actor.mode == "walk":
 				walkers = true
-			else:
+			elif not passing.has(actor.id):
+				passing[actor.id] = true
 				_vehicle(actor.id, false)
 	if walkers:
 		steps.business = true
@@ -37,10 +39,16 @@ func _init(district: District) -> void:
 	for style in steps:
 		for i in 4:
 			_request("step_" + style + str(i))
+	# Repeated models share clips. Keep the two roles separate: a driver
+	# also needs ignition, gear changes and cockpit sounds.
+	var playable := {}
 	var nearest := INF
 	for parked in district.parked:
 		if parked is District.Fleet.Car:
-			_vehicle(parked.get_meta(&"model_id"), true)
+			var model: String = parked.get_meta(&"model_id")
+			if not playable.has(model):
+				playable[model] = true
+				_vehicle(model, true)
 			var distance := parked.position.distance_squared_to(district.home.origin)
 			if distance < nearest:
 				nearest = distance
