@@ -157,7 +157,9 @@ func _editor() -> bool:
 		for i in 12:
 			await process_frame
 		start = Time.get_ticks_msec()
-		app.command("island_example")
+		# Use the same template loader as the island launcher. The benchmark
+		# starts with a fresh document and has no modal changes to confirm.
+		app._file_result("island_example", PLAN)
 		_stage("open", start)
 		if not await _editor_views(app):
 			app.free()
