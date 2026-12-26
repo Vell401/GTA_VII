@@ -41,6 +41,7 @@ const BERTH_ID := "juniper_berth"
 const WOODEN_PIERS := [BERTH_ID, "pelican_quay_pier", "pelican_yard_pier"]
 const BATHHOUSE_BASE_ID := "juniper_bathhouse_base"
 const MOORING_ID := "juniper_mooring_line"
+const AIRFIELD_ID := "juniper_airfield"
 
 var _by_id: Dictionary[String, Dictionary] = {}
 var _ordered: Array[Dictionary] = []
@@ -78,6 +79,9 @@ func _init() -> void:
 		_register_transport(id, Aircraft.MODELS[id], "aircraft")
 	_register(TRAIN_ID, "Поезд Ocean Line · Монорельс", "rail", "Транспорт", "Рельсовый транспорт", TRAIN_PATH)
 	_bounds[TRAIN_ID] = TRAIN_BOUNDS
+	_register(AIRFIELD_ID, "Аэродром Джунипер · ВПП 09/27", "streetscape", "Благоустройство", "Аэродром",
+			"res://locations/luma_bay/airfield/juniper_airfield.tscn")
+	_bounds[AIRFIELD_ID] = AABB(Vector3(-656, -.06, -106), Vector3(1312, 5.26, 212))
 	_register(WATER_ID, "Акватория причала Juniper", "streetscape", "Благоустройство", "Берег",
 			"res://locations/juniper_quay/harbor_water.tscn")
 	_bounds[WATER_ID] = HarborProfile.BOUNDS

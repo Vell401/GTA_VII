@@ -100,8 +100,28 @@ func _run() -> void:
 	_track(map)
 	screen.free()
 	_sections()
+	_airfield()
 	print("MINIMAP_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))
 	quit(0 if errors.is_empty() else 1)
+
+
+func _airfield() -> void:
+	var plan := Document.new()
+	var field := plan.add_object(Data.Catalog.AIRFIELD_ID, Vector3(-1180, 0, 1740))
+	var data := Data.new("Juniper", Vector3.ZERO)
+	data.collect_plan(plan)
+	_check(data.layers[Layer.RUNWAY].size() == 1, "One runway on the city map")
+	if data.layers[Layer.RUNWAY].is_empty():
+		return
+	var strip: Data.Feature = data.layers[Layer.RUNWAY][0]
+	_check(strip.bounds == Rect2(-1790, 1765, 1220, 30) and
+			is_equal_approx(strip.points[0].distance_to(strip.points[1]), 30), "Both thresholds face the runway")
+	plan.set_transform("object", field, START, 90)
+	plan.set_object_scale(field, .5)
+	var moved := Data.new("Rotated", START)
+	moved.collect_plan(plan)
+	_check(moved.layers[Layer.RUNWAY][0].bounds.size.is_equal_approx(Vector2(15, 610)),
+			"Scaled runway follows the airfield in the editor")
 
 
 func _accelerate(map: Map) -> void:

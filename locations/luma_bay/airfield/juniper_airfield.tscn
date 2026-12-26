@@ -1,0 +1,82 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://locations/luma_bay/airfield/juniper_airfield.gd" id="1_airfield"]
+
+[sub_resource type="BoxShape3D" id="Course"]
+size = Vector3(1312, 0.09, 212)
+
+[sub_resource type="CylinderShape3D" id="Post"]
+radius = 0.085
+height = 5.17
+
+[sub_resource type="BoxShape3D" id="Sign"]
+size = Vector3(2.84, 1.14, 0.22)
+
+[sub_resource type="BoxShape3D" id="Approach"]
+size = Vector3(1, 0.843, 0.91)
+
+[node name="JuniperAirfield" type="StaticBody3D"]
+collision_mask = 0
+
+[node name="Runway09_27" type="MeshInstance3D" parent="."]
+script = ExtResource("1_airfield")
+
+[node name="RunwayTaxiwayApron" type="CollisionShape3D" parent="."]
+position = Vector3(0, -0.015, 0)
+shape = SubResource("Course")
+
+[node name="Sock09" type="CollisionShape3D" parent="."]
+position = Vector3(-274, 2.615, 89)
+shape = SubResource("Post")
+
+[node name="PAPI09_1" type="CollisionShape3D" parent="."]
+position = Vector3(-360, 0.4515, 3)
+shape = SubResource("Approach")
+
+[node name="PAPI09_2" type="CollisionShape3D" parent="."]
+position = Vector3(-360, 0.4515, -3)
+shape = SubResource("Approach")
+
+[node name="PAPI09_3" type="CollisionShape3D" parent="."]
+position = Vector3(-360, 0.4515, -9)
+shape = SubResource("Approach")
+
+[node name="PAPI09_4" type="CollisionShape3D" parent="."]
+position = Vector3(-360, 0.4515, -15)
+shape = SubResource("Approach")
+
+[node name="Sock27" type="CollisionShape3D" parent="."]
+position = Vector3(274, 2.615, 89)
+shape = SubResource("Post")
+
+[node name="PAPI27_1" type="CollisionShape3D" parent="."]
+position = Vector3(360, 0.4515, 77)
+shape = SubResource("Approach")
+
+[node name="PAPI27_2" type="CollisionShape3D" parent="."]
+position = Vector3(360, 0.4515, 83)
+shape = SubResource("Approach")
+
+[node name="PAPI27_3" type="CollisionShape3D" parent="."]
+position = Vector3(360, 0.4515, 89)
+shape = SubResource("Approach")
+
+[node name="PAPI27_4" type="CollisionShape3D" parent="."]
+position = Vector3(360, 0.4515, 95)
+shape = SubResource("Approach")
+
+[node name="HoldA1" type="CollisionShape3D" parent="."]
+position = Vector3(-591, 0.60, -14)
+shape = SubResource("Sign")
+
+[node name="HoldA2" type="CollisionShape3D" parent="."]
+position = Vector3(-207, 0.60, -14)
+shape = SubResource("Sign")
+
+[node name="HoldA3" type="CollisionShape3D" parent="."]
+position = Vector3(177, 0.60, -14)
+shape = SubResource("Sign")
+
+[node name="HoldA4" type="CollisionShape3D" parent="."]
+position = Vector3(561, 0.60, -14)
+shape = SubResource("Sign")

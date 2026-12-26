@@ -100,6 +100,8 @@ func collect_plan(plan: Document) -> void:
 		var pose := Document._render_pose(row)
 		if entry.get("group") == "architecture":
 			_footprint(Layer.ROOF, pose, plan.local_bounds("object", i), entry.name)
+		elif row.id == Catalog.AIRFIELD_ID:
+			_juniper_field(pose)
 		elif row.id in Catalog.LOTS or row.id in Catalog.WOODEN_PIERS or row.id == Catalog.BATHHOUSE_BASE_ID:
 			var layer := Layer.PARK if row.id == Catalog.LAWN_ID else Layer.PAVING
 			_footprint(layer, pose, plan.local_bounds("object", i))
@@ -112,6 +114,22 @@ func collect_plan(plan: Document) -> void:
 				_add(Layer.RAIL, _project(Transform3D.IDENTITY, route.points), 3.0)
 				for i in row.points.size():
 					stations[xz(Layout.point(row.points[i]))] = row.guideway.names[i]
+
+
+func _juniper_field(pose: Transform3D) -> void:
+	# Runway markings use two short edges at the thresholds. Exclude both
+	# overruns and the parallel taxiway from the declared take-off length.
+	const Field := preload("res://locations/luma_bay/airfield/juniper_airfield.gd")
+	var length := roundi(1220 * pose.basis.x.length())
+	_add(Layer.RUNWAY, _project(pose, [
+			Vector3(-610, 0, Field.STRIP - 15), Vector3(-610, 0, Field.STRIP + 15),
+			Vector3(610, 0, Field.STRIP + 15), Vector3(610, 0, Field.STRIP - 15)]),
+			0.0, "ВПП 09/27 · %d м" % length)
+	_footprint(Layer.PAVING, pose, AABB(Vector3(-612, 0, -106), Vector3(1224, 0, 32)))
+	_footprint(Layer.PAVING, pose, AABB(Vector3(-507, 0, -74), Vector3(1014, 0, 18)))
+	_footprint(Layer.ROAD, pose, AABB(Vector3(-585, 0, Field.TAXI - 9), Vector3(1170, 0, 18)))
+	for x in [-576, -192, 192, 576]:
+		_footprint(Layer.ROAD, pose, AABB(Vector3(x - 8, 0, Field.TAXI), Vector3(16, 0, Field.STRIP - Field.TAXI)))
 
 
 static func _route(pose: Transform3D, points: Array) -> PackedVector2Array:
