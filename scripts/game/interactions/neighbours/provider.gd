@@ -9,6 +9,7 @@ const Cast := Crowd.Cast
 const StreetObjects := preload("res://scripts/game/interactions/street_objects.gd")
 const Clock := preload("res://scripts/world/time_of_day.gd")
 const Bouquet := preload("res://scripts/game/interactions/neighbours/bouquet.gd")
+const Reply := preload("res://scripts/game/player/reply.gd")
 const Leads := preload("res://scripts/game/interactions/neighbours/leads.gd")
 const Gesture := Crowd.Attention.Gesture
 const REACH := 2.45
@@ -265,7 +266,9 @@ func _give_bouquet(actor: Actor, receipt: String) -> Dictionary:
 	var group := _motion._contacts.promenade
 	if group and actor.number < group.walkers.size() and group.walkers[actor.number] == actor:
 		crowd = group
-	Bouquet.new().give_to(crowd, _people[actor], actor)
+	var avatar: Node3D = _session.player._avatar
+	avatar.reply = Reply.new(avatar, _point(actor), true, _people[actor].look == Cast.Look.COURIER)
+	Bouquet.new().give_to(crowd, _people[actor], actor, avatar.reply)
 	return result
 
 
@@ -293,6 +296,9 @@ func perform(target: Dictionary, action: Dictionary, _amount: int) -> Dictionary
 	match action.id:
 		"greet":
 			message = _greeting(actor)
+			var avatar: Node3D = _session.player._avatar
+			if not avatar.reply:
+				avatar.reply = Reply.new(avatar, _point(actor))
 			if _familiar.has(actor):
 				gesture = Gesture.THANK
 			elif _greetings[actor] % 2 == 0:

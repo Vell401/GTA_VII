@@ -6,6 +6,7 @@ const Reaction := preload("res://scripts/life/reaction.gd")
 const Footsteps := preload("res://scripts/game/player/footsteps.gd")
 const Styles := preload("res://scripts/life/style_book.gd")
 const HandPose := preload("res://scripts/game/player/hand_pose.gd")
+const Reply := preload("res://scripts/game/player/reply.gd")
 const RUN_STRIDE := 3.14
 const RUN_STANCE := .285
 const LEG_REACH := .800
@@ -39,6 +40,7 @@ var _shoes: Array[Quaternion] = [Quaternion.IDENTITY, Quaternion.IDENTITY]
 var _foot_ray := PhysicsRayQueryParameters3D.new()
 var street_pose: RefCounted
 var hands := HandPose.new()
+var reply: Reply
 
 
 func _ready() -> void:
@@ -119,6 +121,7 @@ func shadows_only(value: bool) -> void:
 
 
 func reset(yaw: float) -> void:
+	reply = null
 	_steps.reset()
 	rotation.y = yaw
 	_clock = 0.0
@@ -146,6 +149,8 @@ func animate(motion: Vector3, grounded: bool, delta: float, reaction: Reaction =
 	if falling:
 		speed = 0.0
 	var before := rotation.y
+	if reply and (not grounded or (reaction and reaction.active) or not reply.advance(speed, delta)):
+		reply = null
 	if speed > 0.12 and (not reaction or not reaction.active or reaction.age > .28):
 		var yaw := atan2(-motion.x, -motion.z)
 		rotation.y = rotate_toward(rotation.y, yaw, 12.0 * delta)
@@ -247,6 +252,10 @@ func _pose(stride: float, grounded: bool, reaction: Reaction = null) -> void:
 		# Brace the upper body while the pelvis and foot clocks stay free.
 		twist *= .43
 		lean = .52 * lean - .025
+	elif reply and reply.offering:
+		var extension := reply.reach()
+		twist = lerpf(twist, .13 * reply.arm_side(_wardrobe[_outfit].look), extension)
+		lean += .20 * extension
 	var torso := Quaternion(Vector3.UP, twist + .135 * _turn)
 	torso *= Quaternion(Vector3.FORWARD, -.74 * roll - .155 * _turn)
 	torso *= Quaternion(Vector3.RIGHT, -lean)
@@ -282,6 +291,8 @@ func _pose(stride: float, grounded: bool, reaction: Reaction = null) -> void:
 	wearer.squint += .43*load
 	wearer.blink = maxf(wearer.blink, load*.52)
 	wearer.hair_lag = Vector2(.005*support*gait-.012*_turn, .006*cos(2.*_phase-1.6)*gait + .009*load-.006*rise)
+	if reply:
+		reply.pose(wearer, hands.carrying)
 	_rig.draw(wearer, Transform3D.IDENTITY, _phase, gait, true, true)
 	_rig.finish()
 

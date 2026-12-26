@@ -56,6 +56,10 @@ func support(avatar, chest: Vector3, torso: Quaternion, gait: float, air: float,
 	var extra := .068 if look == Look.PHOTOGRAPHER else (.042 if look == Look.VISITOR else 0.)
 	var offset := Vector3(0, -.43 + .05 * air + .027 * load - .012 * step - .035 * reach,
 			-.396 - .065 * reach - extra)
+	if avatar.reply and avatar.reply.offering:
+		# Brace the load against the supporting side as the other hand
+		# leaves its slot. Keep both the sleeve and flowers clear of the rim.
+		offset += Vector3(-.085 * avatar.reply.arm_side(look), -.048, .022) * avatar.reply.reach()
 	# Cancel the wearer's non-uniform build before placing the rigid box.
 	# Its transform and the slot targets then stay in the same rig space.
 	var basis := frame.scaled(avatar.scale.inverse())
