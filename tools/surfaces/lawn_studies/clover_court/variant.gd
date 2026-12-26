@@ -19,7 +19,8 @@ static func apply(patch: MeshInstance3D, row: Dictionary) -> void:
 
 
 static func prepare(patch: MeshInstance3D, row: Dictionary) -> Array[Scatter.Cover]:
-	patch.set_surface_override_material(0, ground_material())
+	if patch.mesh:
+		patch.set_surface_override_material(0, ground_material())
 	if _leaves == null:
 		_build_meshes()
 	return [

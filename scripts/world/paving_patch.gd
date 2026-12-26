@@ -2,6 +2,7 @@ extends RefCounted
 
 const Styles := preload("res://scripts/world/paving_styles.gd")
 const LawnSurface := preload("res://scripts/world/lawn_surface.gd")
+const LawnStream := preload("res://scripts/world/lawn_stream.gd")
 const DEFAULT_Y := .15
 const DEPTH := .20
 const MAX_POINTS := 256
@@ -320,7 +321,9 @@ static func mesh_for(row: Dictionary, depth := DEPTH, close_bottom := false) -> 
 	return surface.commit()
 
 
-static func prepare_plots(patches: Array[Node3D]) -> void:
+static func prepare_plots(patches: Array[Node3D], host: Node3D = null) -> void:
+	if host:
+		LawnStream.install(host, patches)
 	var covers: Array[LawnSurface.Scatter.Cover] = []
 	for patch in patches:
 		if patch is LawnSurface:

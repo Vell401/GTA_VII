@@ -9,17 +9,22 @@ const Scatter := preload("res://tools/surfaces/lawn_studies/scatter.gd")
 @export_storage var planting: Dictionary = {}
 @export_storage var footpaths: Array[Dictionary] = []
 var _prepared := false
+var streamed := false
 
 
 func _ready() -> void:
-	if not planting.is_empty() and not _prepared: _grow()
+	if not planting.is_empty() and not _prepared and not streamed:
+		_grow()
 
 
 ## Worn plots bake a mask on entry. Catalogue lots can also require rescaling.
+func can_stream() -> bool:
+	return not _prepared and not planting.is_empty() and footpaths.is_empty() \
+			and is_equal_approx(planting.pose.basis.x.length(), 1.0)
+
+
 func prepare_cover(covers: Array[Scatter.Cover]) -> void:
-	if _prepared or planting.is_empty() or not footpaths.is_empty():
-		return
-	if not is_equal_approx(planting.pose.basis.x.length(), 1.0):
+	if streamed or not can_stream():
 		return
 	var style := Styles.Park if planting.id == "lawn" else Styles.Clover
 	covers.append_array(style.prepare(self, planting))
@@ -30,6 +35,9 @@ func prepare_cover(covers: Array[Scatter.Cover]) -> void:
 ## Repainting or moving a path replaces the batches on that surface only.
 func use_cover(source: MeshInstance3D) -> void:
 	if not source.is_node_ready() or planting != source.planting or footpaths != source.footpaths:
+		return
+	if source.streamed:
+		# The two cameras can be kilometres apart.
 		return
 	for child in source.get_children():
 		if child.has_meta(&"lawn_vegetation"):
@@ -65,9 +73,15 @@ func clear_planting() -> void:
 	if is_inside_tree(): _grow()
 
 
-func _grow() -> void:
+func release_cover() -> void:
 	for child in get_children():
 		if child.has_meta(&"lawn_vegetation"): child.free()
+
+
+func _grow() -> void:
+	# A live edit takes ownership immediately, invalidating any old job.
+	streamed = false
+	release_cover()
 	set_surface_override_material(0, null)
 	if planting.is_empty(): return
 	var row := planting.duplicate()

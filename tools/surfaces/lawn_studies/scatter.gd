@@ -45,16 +45,25 @@ class Cover:
 		detail_range = distance
 
 
+## Sampling only touches the field's own data. Keep all scene and rendering
+## operations in attach(), on the main thread.
+static func sample(cover: Cover) -> void:
+	cover.buffers = _sample_cover(cover.field, cover.density, cover.limit)
+
+
 static func grow(covers: Array[Cover]) -> void:
 	var work := func(i: int) -> void:
-		var cover := covers[i]
-		cover.buffers = _sample_cover(cover.field, cover.density, cover.limit)
+		sample(covers[i])
 	if covers.size() >= 8:
 		var group := WorkerThreadPool.add_group_task(work, covers.size(), 6)
 		WorkerThreadPool.wait_for_group_task_completion(group)
 	else:
 		for i in covers.size():
 			work.call(i)
+	attach(covers)
+
+
+static func attach(covers: Array[Cover]) -> void:
 	for cover in covers:
 		for i in cover.buffers.size():
 			var buffer := cover.buffers[i]

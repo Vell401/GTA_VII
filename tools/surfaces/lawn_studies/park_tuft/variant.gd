@@ -30,7 +30,11 @@ static func apply(patch: MeshInstance3D, row: Dictionary) -> void:
 
 
 static func prepare(patch: MeshInstance3D, row: Dictionary) -> Array[Scatter.Cover]:
-	patch.set_surface_override_material(0, ground_material())
+	# DistrictGeometry may have already merged the ground into its block.
+	if patch.mesh:
+		patch.set_surface_override_material(0, ground_material())
+	elif _sod == null:
+		_prepare()
 	return [Scatter.Cover.new(patch, "ParkGrassTufts", row, _tuft, DENSITY, EDGE_CLEARANCE, 4817,
 			_coverage, Scatter.DEFAULT_CANDIDATE_LIMIT, DETAIL_RANGE, CROWN_RADIUS)]
 

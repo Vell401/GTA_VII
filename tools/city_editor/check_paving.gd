@@ -71,6 +71,7 @@ func _run() -> void:
 	await _files()
 	await _lawn_paths()
 	_compare_cover()
+	await _streaming()
 	_snap_index()
 	_import_grid()
 	app._replace_plan("new")
@@ -311,6 +312,67 @@ func _cover_buffers(plot: Node3D) -> Dictionary:
 	for batch: MultiMeshInstance3D in plot.find_children("*", "MultiMeshInstance3D", true, false):
 		buffers[batch.name] = [batch.multimesh.instance_count, batch.multimesh.buffer, batch.visibility_range_end]
 	return buffers
+
+
+func _approach(stream: Patch.LawnStream, point: Vector3) -> void:
+	var deadline := Time.get_ticks_msec() + 5000
+	while Time.get_ticks_msec() < deadline:
+		stream.focus(point)
+		if stream._working.is_empty() and stream._pending.is_empty():
+			return
+		await process_frame
+	_check(false, "Complete grass jobs near the visitor")
+
+
+func _streaming() -> void:
+	var plan := Editor.Document.new()
+	for i in Patch.LawnStream.MIN_PLOTS:
+		plan.add_surface({"style": "lawn" if i % 2 == 0 else "clover",
+				"rect": [i * 100.0, 0, i * 100.0 + 5, 6]})
+	var stage := Node3D.new()
+	root.add_child(stage)
+	_check(plan.bind_stage(stage) == OK, "Bind a city of widely separated lawns")
+	var stream := plan._content.get_node("NearbyGrass") as Patch.LawnStream
+	stream.set_process(false)
+	var first := plan.node_for("surface", 0) as Patch.LawnSurface
+	var second := plan.node_for("surface", 1) as Patch.LawnSurface
+	_check(first.streamed and second.streamed and _cover_buffers(first).is_empty()
+			and first.has_node("WalkableSurface") and first.get_active_material(0) != null,
+			"Keep ground and collision while distant blades are absent")
+	var expected := Patch.build(plan.surfaces[0])
+	root.add_child(expected)
+	var reference := _cover_buffers(expected)
+	expected.free()
+	await _approach(stream, Vector3.ZERO)
+	_check(not reference.is_empty() and _cover_buffers(first) == reference and _cover_buffers(second).is_empty(),
+			"An approaching camera gets the exact original grid")
+	# Play mode folds the grass bed into a larger pavement mesh.
+	second.mesh = null
+	await _approach(stream, Vector3(100, 1, 0))
+	_check(_cover_buffers(first).is_empty() and _cover_buffers(second).size() == 3,
+			"Unload the far lawn and grow all three clover batches on the merged surface")
+	await _approach(stream, Vector3.ZERO)
+	_check(_cover_buffers(first) == reference, "Return to the same grass without resampling the rest of the city")
+	stream.focus(Vector3(200, 1, 0))
+	var third := plan.node_for("surface", 2) as Patch.LawnSurface
+	third.configure(Patch.decode({"style": "lawn", "rect": [201, 2, 206, 8]}), [])
+	var edited := _cover_buffers(third)
+	await _approach(stream, Vector3(200, 1, 0))
+	_check(not third.streamed and not edited.is_empty() and edited == _cover_buffers(third),
+			"Moving a patch invalidates the previous worker result")
+	stream.focus(Vector3(300, 1, 0))
+	stage.free()
+	var path := folder + "grass-stream.tscn"
+	_check(plan.export_scene(path) == OK, "Export a district with local grass detail")
+	var scene := (load(path) as PackedScene).instantiate()
+	root.add_child(scene)
+	stream = scene.get_node("Surfaces/NearbyGrass") as Patch.LawnStream
+	stream.set_process(false)
+	first = scene.get_node("Surfaces").get_child(0) as Patch.LawnSurface
+	_check(first.streamed and _cover_buffers(first).is_empty(), "Packed scene initializes grass only on approach")
+	await _approach(stream, Vector3.ZERO)
+	_check(reference == _cover_buffers(first), "Export uses the same grass seed and density")
+	scene.free()
 
 
 func _lawn_paths() -> void:

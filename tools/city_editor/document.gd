@@ -190,7 +190,7 @@ func _swap_content(stage: Node3D, content: Node3D, roads: Array[Node3D], props: 
 	_planting_node = null
 	if content:
 		if stage.is_inside_tree():
-			Paving.prepare_plots(patches)
+			Paving.prepare_plots(patches, content)
 		stage.add_child(content)
 		_refresh_plantings()
 
@@ -999,6 +999,7 @@ func export_scene(path: String) -> Error:
 			paving.add_child(patch)
 			patch.owner = root
 			Catalog.assign_owners(patch, root)
+		Paving.LawnStream.install(paving, paving.get_children(), root)
 	if not plantings.is_empty():
 		Plantings.export_plantings(root, self)
 	if not routes.is_empty() or presentation.get("traffic", false):
