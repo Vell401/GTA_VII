@@ -406,7 +406,8 @@ func _lamp_at(index: int) -> SpotLight3D:
 	lamp.shadow_bias = 0.07
 	lamp.distance_fade_enabled = true
 	lamp.distance_fade_begin = 148.0
-	lamp.distance_fade_shadow = 62.0
+	# Keep the receiving street out of the GLES shadow-only fade interval.
+	lamp.distance_fade_shadow = 62.0 if _forward_plus else lamp.distance_fade_begin
 	lamp.distance_fade_length = 49.0
 	add_child(lamp)
 	_lamps.append(lamp)

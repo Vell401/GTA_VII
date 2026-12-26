@@ -31,7 +31,9 @@ class FixtureLight extends SpotLight3D:
 		distance_fade_enabled = true
 		distance_fade_length = 8.0 if compatibility else 20.0
 		distance_fade_begin = DISTANCE - distance_fade_length
-		distance_fade_shadow = 12.0 if compatibility else 19.0
+		# In Compatibility, a spotlight still contributing after its shadow
+		# fades out can flatten the tint of the entire receiving facade.
+		distance_fade_shadow = distance_fade_begin if compatibility else 19.0
 
 	func mount(index: int, fixture: Dictionary) -> void:
 		source = index

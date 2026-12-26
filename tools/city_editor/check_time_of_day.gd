@@ -29,6 +29,10 @@ func _key(code: Key) -> void:
 
 func _run() -> void:
 	root.size = Vector2i(1280, 720)
+	var shop := preload("res://scripts/world/shopfront_lighting.gd").FixtureLight.new(true)
+	_check(shop.shadow_enabled and is_equal_approx(shop.distance_fade_shadow, shop.distance_fade_begin),
+			"Compatibility fades the shop beam and its shadow together")
+	shop.free()
 	var app: Editor = preload("res://scenes/city_editor.tscn").instantiate()
 	app.remember_panels = false
 	root.add_child(app)
