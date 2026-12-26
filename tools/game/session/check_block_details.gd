@@ -1,0 +1,119 @@
+extends SceneTree
+
+const District := preload("res://scripts/game/session/district.gd")
+const Details := District.Details
+const Doc := District.Document
+const Lod := District.BuildingLod
+
+var checks := 0
+var errors: Array[String] = []
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _check(passed: bool, message: String) -> void:
+	checks += 1
+	if not passed:
+		errors.append(message)
+		push_error(message)
+
+
+func _run() -> void:
+	var district := District.new()
+	root.add_child(district)
+	district.add_child(district.ground)
+	var doc := district.plan
+	var layer := Details.new(doc.catalog, doc._facades, Lod.new(true))
+	doc.details = layer
+	district.add_child(layer)
+	var block := Vector3(-1800, 0, 1900)
+	var other := Vector3(1720, 0, -1800)
+	var rows := [
+		["palisade_bench", block, 1.0], ["marina_streetlamp", block + Vector3.RIGHT * 18, 1.4],
+		["paper_nautilus", block - Vector3.RIGHT * 30, 1.18],
+		["centro_cafe_terrace", other, .82], ["corte_mirto", other + Vector3.LEFT * 40, 1.3],
+	]
+	for e: Array in rows:
+		var record := {"id": e[0], "pose": Transform3D(Basis(Vector3.UP, .41), e[1]), "scale": e[2]}
+		if e[0] == "paper_nautilus":
+			record.facade = "clay"
+		doc.objects.append(record)
+	_check(doc.bind_stage(district) == OK, "Bind a playable street without a camera")
+	_check(layer.streamed == rows.size() and layer.resident == 0, "Start with static bodies and distant views")
+	var geometry := District.DistrictGeometry.new()
+	geometry.prepare(doc)
+	var first := doc.node_for("object", 0) as Details.Anchor
+	var lamp := doc.node_for("object", 1) as Details.Anchor
+	var shop := doc.node_for("object", 2) as Details.Anchor
+	if not first or not lamp or not shop:
+		geometry.free()
+		district.free()
+		quit(1)
+		return
+	_check(not first.far and first.get_child_count() == 1, "No hidden full mesh for a distant bench")
+	_check(lamp.has_node("MarinaLens") and lamp.get_node("MarinaLens").is_in_group(&"road_kit_lamp"),
+			"The night lamp index keeps its original marker")
+	_check(shop.far and shop.far.visible and not shop.model.paint.is_empty(), "Keep the painted skyline")
+	_check(shop.find_children("*", "OccluderInstance3D", true, false).size() == 1,
+			"The distant building keeps its original occlusion faces")
+	var bodies: Array[Node] = []
+	for i in rows.size():
+		var anchor := doc.node_for("object", i) as Details.Anchor
+		var ref := doc.catalog.instantiate_object(rows[i][0])
+		_check(anchor.transform == Doc._render_pose(doc.objects[i]), "Preserve the complete placement")
+		_check(not doc.catalog.bounds(rows[i][0], anchor).size.is_zero_approx(), "An unloaded item retains its bounds")
+		var body := anchor.find_children("*", "StaticBody3D", true, false)[0] as StaticBody3D
+		bodies.append(body)
+		var original := ref.find_children("*", "StaticBody3D", true, false)[0] as StaticBody3D
+		var relative := original.transform
+		if original.get_parent() != ref:
+			relative = original.get_parent_node_3d().transform * relative
+		_check(body.get_shape_owners().size() == original.get_child_count(), "Keep every collision shape")
+		for j in original.get_child_count():
+			var owner: int = body.get_shape_owners()[j]
+			var source := original.get_child(j) as CollisionShape3D
+			_check(body.shape_owner_get_shape(owner, 0) == source.shape and
+					(body.transform * body.shape_owner_get_transform(owner)).is_equal_approx(relative * source.transform),
+					"Preserve each local collision and material")
+		ref.free()
+	layer.stream_at(block, true)
+	_check(layer.resident == 3 and shop.close and not shop.far.visible, "Prepare just the arriving block")
+	var front := shop.close.get_child(0) as MeshInstance3D
+	_check(front and front.has_meta(&"_facade_paint") and front.get_node(front.visibility_parent).name == &"StreetBuilding",
+			"Restore the painted source and street hierarchy")
+	var far := shop.close.get_node(^"DistantBuilding") as MeshInstance3D
+	_check(far.mesh == shop.far.mesh and is_equal_approx(far.visibility_range_begin,
+			(Lod.DISTANT_DISTANCE + shop.model.radius) * 1.18), "Match the scaled distant threshold")
+	for i in shop.far.mesh.get_surface_count():
+		_check(shop.far.get_surface_override_material(i) == far.get_surface_override_material(i),
+				"Share the same distant finish on both sides of the boundary")
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	camera.current = true
+	camera.position = other
+	district._process(0.0)
+	_check((doc.node_for("object", 3) as Details.Anchor).close != null,
+			"A different current camera can arrive before the player")
+	layer.stream_at(other, true)
+	_check(layer.resident == 2 and not shop.close and shop.far.visible, "Release the old close views")
+	for i in rows.size():
+		_check(bodies[i].is_inside_tree() and doc.node_for("object", i).is_ancestor_of(bodies[i]),
+				"Remote interactions still refer to the same physics body")
+	layer.stream_at(other + Vector3.UP * 3800.0, true)
+	_check(not layer.resident, "An overview does not load ground-level detail")
+	layer.stream_at(block, true)
+	var last := first.close
+	first.hide()
+	_check(not last.is_visible_in_tree(), "The interaction owner also controls the close visual")
+	first.free()
+	layer.stream_at(other, true)
+	layer.stream_at(block, true)
+	_check(not is_instance_valid(last) and lamp.close and shop.close, "A removed prop never returns")
+	camera.free()
+	geometry.free()
+	district.free()
+	await process_frame
+	print("BLOCK_DETAILS_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))
+	quit(0 if errors.is_empty() else 1)

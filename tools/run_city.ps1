@@ -223,6 +223,7 @@ if ($Check -or $CheckInteractions) {
         'tools/city_editor/check_preview_geometry.gd' = 'PREVIEW_GEOMETRY_CHECK'
         'tools/city_editor/check_preview_resume.gd' = 'PREVIEW_RESUME_CHECK'
         'tools/game/session/check_district_geometry.gd' = 'DISTRICT_GEOMETRY_CHECK'
+        'tools/game/session/check_block_details.gd' = 'BLOCK_DETAILS_CHECK'
         'tools/city_editor/check_time_of_day.gd' = 'TIME_OF_DAY_CHECK'
         'tools/game/session/check_minimap.gd' = 'MINIMAP_CHECK'
         'tools/game/session/check_map_navigation.gd' = 'MAP_NAVIGATION_CHECK'

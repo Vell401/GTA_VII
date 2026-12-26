@@ -1,0 +1,340 @@
+extends Node3D
+
+## A playable placement keeps its identity and world collision even when the
+## camera is elsewhere. Only the close meshes and their shadow passes travel
+## with the camera. The editor and exported scenes keep the original GLBs.
+const Catalog := preload("res://tools/city_editor/catalog.gd")
+const Lod := preload("res://scripts/game/session/building_lod.gd")
+const CELL := 96.0
+const LEAD := 72.0
+const HOLD := 96.0
+const STEP := 16.0
+const FRAME_US := 1400
+const MIN_OBJECTS := 2048
+
+class Model:
+	var id: String
+	var coat: String
+	var prop: bool
+	var mesh: ArrayMesh
+	var mesh_pose: Transform3D
+	var body_pose: Transform3D
+	var body_name: StringName
+	var shapes: Array[Shape3D] = []
+	var poses: Array[Transform3D] = []
+	var distant: ArrayMesh
+	var paint: Dictionary
+	var radius: float
+	var extent: Vector3
+	var offset: float
+	var layers: int
+	var shadow: int
+	var gi: int
+	var lamp := false
+
+	# Only a plain, static catalog entry can take the shortcut. Scripts,
+	# animated or multipart meshes, custom collision and lights stay intact.
+	func read(root: Node3D, lod: Lod) -> bool:
+		if root.get_script() or root.get_class() != "Node3D" or not root.visible:
+			return false
+		var part: MeshInstance3D
+		var body: StaticBody3D
+		for child in root.get_children():
+			if child is MeshInstance3D and not part:
+				part = child
+			elif child is StaticBody3D and not body:
+				body = child
+			elif child is Marker3D and id == "marina_streetlamp" and child.name == &"MarinaLens":
+				lamp = true
+			else:
+				return false
+		if not part or part.get_script() or not part.visible or not part.mesh is ArrayMesh \
+				or part.material_override or part.material_overlay or part.visibility_range_end > 0.0:
+			return false
+		if part.get_child_count():
+			if body or part.get_child_count() != 1 or not part.get_child(0) is StaticBody3D:
+				return false
+			body = part.get_child(0)
+		if not body or body.get_script() or body.collision_layer != 1 or body.collision_mask != 1 \
+				or body.physics_material_override or not body.get_groups().is_empty() or body.has_meta(&"footing") \
+				or body.get_child_count() == 0 or body.get_shape_owners().size() != body.get_child_count():
+			return false
+		for node in body.get_children():
+			var shape := node as CollisionShape3D
+			if not shape or shape.disabled or not shape.shape or shape.get_script() or shape.get_child_count():
+				return false
+			shapes.append(shape.shape)
+			poses.append(shape.transform)
+		body_pose = part.transform * body.transform if body.get_parent() == part else body.transform
+		body_name = body.name
+		mesh = part.mesh
+		mesh_pose = part.transform
+		var bounds := mesh.get_aabb()
+		radius = bounds.size.length() * .5
+		extent = bounds.size * mesh_pose.basis.get_scale()
+		offset = (mesh_pose * bounds.get_center()).length()
+		layers = part.layers
+		if prop:
+			lod.attach_prop(root)
+		else:
+			lod.attach(root)
+		var far := root.get_node_or_null(^"DistantProp" if prop else ^"DistantBuilding") as MeshInstance3D
+		if not far or not far.mesh is ArrayMesh:
+			return false
+		distant = far.mesh
+		shadow = far.cast_shadow
+		gi = far.gi_mode
+		paint = part.get_meta(&"_facade_paint", {})
+		return true
+
+	func collision() -> StaticBody3D:
+		var body := StaticBody3D.new()
+		body.name = body_name
+		body.transform = body_pose
+		for i in shapes.size():
+			var slot := body.create_shape_owner(body)
+			body.shape_owner_set_transform(slot, poses[i])
+			body.shape_owner_add_shape(slot, shapes[i])
+		return body
+
+	func far_mesh(end: float, margin := 0.0) -> MeshInstance3D:
+		var part := MeshInstance3D.new()
+		part.name = &"DistantProp" if prop else &"DistantBuilding"
+		part.mesh = distant
+		part.transform = mesh_pose
+		part.layers = layers
+		part.cast_shadow = shadow
+		part.gi_mode = gi
+		if end > 0.0:
+			part.visibility_range_end = end
+			part.visibility_range_end_margin = margin
+		if not paint.is_empty():
+			part.set_meta(&"_facade_paint", paint)
+			Lod._tint_walls(part, paint.batch)
+		return part
+
+
+class Anchor extends Node3D:
+	var model: Model
+	var close: Node3D
+	var far: MeshInstance3D
+
+
+class Tile:
+	var objects: Array[Anchor] = []
+	var center: Vector2
+	var reach := 0.0
+	var count := 0
+	var priority := 0.0
+	var wanted := false
+	var bottom := INF
+	var top := -INF
+
+	func distance_squared(at: Vector3) -> float:
+		var y := clampf(at.y, bottom, top)
+		return at.distance_squared_to(Vector3(center.x, y, center.y))
+
+
+var _models: Dictionary[String, Model] = {}
+var _scenes: Dictionary[String, PackedScene] = {}
+var _bands: Dictionary[int, Dictionary] = {}
+var _active: Dictionary[Tile, bool] = {}
+var _load: Array[Tile] = []
+var _drop: Array[Tile] = []
+var _catalog: Catalog
+var _finishes: Lod.Finishes
+var _lod: Lod
+var _eye := Vector3.INF
+var streamed := 0
+var resident := 0
+
+
+func _init(catalog: Catalog, finishes: Lod.Finishes, lod: Lod) -> void:
+	name = "BlockDetails"
+	_catalog = catalog
+	_finishes = finishes
+	_lod = lod
+
+
+func _read(id: String, coat: String, prop: bool, scenes: Dictionary[String, PackedScene]) -> Model:
+	var root := _catalog.instantiate_object(id, false, scenes)
+	if not root:
+		return null
+	var model := Model.new()
+	model.id = id
+	model.prop = prop
+	model.coat = coat
+	# Picking and navigation may query bounds before a single near mesh exists.
+	_catalog.bounds(id, root)
+	var ok := (coat.is_empty() or _finishes.apply(root, id, coat)) and model.read(root, _lod)
+	root.free()
+	if not ok:
+		return null
+	if not prop:
+		var path: String = _catalog.entry(id).path
+		_scenes[path] = scenes[path]
+	return model
+
+
+func place(row: Dictionary, pose: Transform3D, scenes: Dictionary[String, PackedScene]) -> Anchor:
+	var id: String = row.id
+	var coat: String = row.get("facade", "")
+	var key := id + "/" + coat
+	if not _models.has(key):
+		var prop := Catalog.Furniture.MODELS.has(id)
+		if not prop and _catalog.entry(id).get("group") != "architecture":
+			_models[key] = null
+		else:
+			_models[key] = _read(id, coat, prop, scenes)
+	var model := _models[key]
+	if not model:
+		return null
+	var anchor := Anchor.new()
+	anchor.model = model
+	anchor.transform = pose
+	anchor.add_child(model.collision())
+	if model.lamp:
+		var lamp := Marker3D.new()
+		var spec: Dictionary = Catalog.Streetscape.Furniture.LOCAL_LIGHTS[id]
+		lamp.name = "MarinaLens"
+		lamp.position = spec.lens
+		lamp.set_meta(&"fixture", "marina")
+		lamp.set_meta(&"beam", (spec.beam as Vector3).normalized())
+		lamp.add_to_group(&"road_kit_lamp", true)
+		anchor.add_child(lamp)
+	var factor := pose.basis.x.length()
+	var reach := (Lod.PROP_DISTANCE + model.radius + 4.0) * factor
+	var size := model.extent.length() * factor
+	if not model.prop:
+		# The evening pass of a tower can remain visible up to 850 m.
+		var lights := minf(850.0, 510.0 + 6.0 * model.mesh.get_aabb().end.y)
+		reach = maxf(lights, (Lod.DISTANT_DISTANCE + model.radius + 18.0) * factor)
+		anchor.far = model.far_mesh(0.0)
+	elif size <= 4.0 and not Catalog.Streetscape.Furniture.LOCAL_LIGHTS.has(id):
+		# Match configure_game_object: a small item needs no permanent proxy.
+		reach = maxf(reach, maxf(85.0, size * 52.0) + 12.0)
+	else:
+		anchor.far = model.far_mesh(480.0 * factor if model.radius <= 4.0 else 0.0, 32.0 * factor)
+	if anchor.far:
+		anchor.add_child(anchor.far)
+	var at := Vector2(pose.origin.x, pose.origin.z)
+	var cell := Vector2i((at / CELL).floor())
+	reach += model.offset * factor
+	var band := ceili((reach + LEAD + CELL * .71) / CELL)
+	if not _bands.has(band):
+		_bands[band] = {}
+	var grid := _bands[band]
+	if not grid.has(cell):
+		var tile := Tile.new()
+		tile.center = (Vector2(cell) + Vector2(.5, .5)) * CELL
+		grid[cell] = tile
+	var group: Tile = grid[cell]
+	group.reach = maxf(group.reach, reach + LEAD + group.center.distance_to(at))
+	group.bottom = minf(group.bottom, pose.origin.y)
+	group.top = maxf(group.top, pose.origin.y)
+	group.objects.append(anchor)
+	streamed += 1
+	return anchor
+
+
+func _mount(anchor: Anchor) -> void:
+	var model := anchor.model
+	var visual: Node3D
+	if model.prop:
+		visual = Node3D.new()
+		var part := MeshInstance3D.new()
+		part.transform = model.mesh_pose
+		part.mesh = model.mesh
+		part.layers = model.layers
+		part.cast_shadow = model.shadow
+		part.gi_mode = model.gi
+		visual.add_child(part)
+	else:
+		# The catalog registers the original shop glass and evening windows.
+		visual = _catalog.instantiate_object(model.id, false, _scenes)
+		for body in visual.find_children("*", "StaticBody3D", true, false):
+			body.free()
+		if not model.coat.is_empty():
+			_finishes.apply(visual, model.id, model.coat)
+	visual.name = "CloseDetail"
+	visual.transform = Transform3D.IDENTITY
+	anchor.add_child(visual)
+	if model.prop:
+		Catalog.Streetscape.configure_game_object(visual, model.id, Catalog.PLANTS)
+		_lod.attach_prop(visual, anchor.basis.x.length())
+	else:
+		_lod.attach(visual, anchor.basis.x.length())
+	if anchor.far:
+		anchor.far.hide()
+	anchor.close = visual
+	resident += 1
+
+
+func _unmount(anchor: Anchor) -> void:
+	if anchor.far:
+		anchor.far.show()
+	anchor.close.free()
+	anchor.close = null
+	resident -= 1
+
+
+func _refresh(pos: Vector3) -> void:
+	_eye = pos
+	_load.clear()
+	_drop.clear()
+	var center := Vector2i((Vector2(pos.x, pos.z) / CELL).floor())
+	for band in _bands:
+		var grid := _bands[band]
+		var width := band * 2 + 1
+		# A few very large placements may share a huge search radius.
+		# In that case enumerate the populated cells, not the empty square.
+		if grid.size() <= width * width:
+			for tile: Tile in grid.values():
+				if not _active.has(tile) and tile.distance_squared(pos) <= tile.reach * tile.reach:
+					_active[tile] = true
+			continue
+		for x in range(center.x - band, center.x + band + 1):
+			for z in range(center.y - band, center.y + band + 1):
+				var tile := grid.get(Vector2i(x, z)) as Tile
+				if tile and not _active.has(tile) and tile.distance_squared(pos) <= tile.reach * tile.reach:
+					_active[tile] = true
+	for tile in _active:
+		var distance := sqrt(tile.distance_squared(pos)) - tile.reach
+		tile.wanted = distance <= 0.0 or (tile.wanted and distance <= HOLD)
+		if tile.wanted and tile.count < tile.objects.size():
+			tile.priority = distance
+			_load.append(tile)
+		elif not tile.wanted:
+			_drop.append(tile)
+	_load.sort_custom(func(a: Tile, b: Tile) -> bool: return a.priority > b.priority)
+
+
+func stream_at(world_position: Vector3, immediate := false) -> void:
+	var pos := to_local(world_position)
+	var jump := _eye.distance_squared_to(pos)
+	if immediate or jump >= STEP * STEP:
+		_refresh(pos)
+	if _load.is_empty() and _drop.is_empty():
+		return
+	var deadline := Time.get_ticks_usec() + FRAME_US
+	while not _load.is_empty():
+		var tile: Tile = _load.back()
+		# Never postpone a cell if the next 16 m can expose its near band.
+		var urgent := immediate or tile.priority <= STEP - LEAD
+		while tile.count < tile.objects.size():
+			if is_instance_valid(tile.objects[tile.count]):
+				_mount(tile.objects[tile.count])
+			tile.count += 1
+			if not urgent and Time.get_ticks_usec() >= deadline:
+				return
+		_load.pop_back()
+	while not _drop.is_empty():
+		var tile: Tile = _drop.back()
+		while tile.count > 0:
+			tile.count -= 1
+			if is_instance_valid(tile.objects[tile.count]):
+				_unmount(tile.objects[tile.count])
+			if not immediate and Time.get_ticks_usec() >= deadline:
+				return
+		_active.erase(tile)
+		_drop.pop_back()

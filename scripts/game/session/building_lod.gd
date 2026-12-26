@@ -262,12 +262,12 @@ func release(source: ArrayMesh) -> void:
 	_cache.erase(source)
 
 
-func attach(building: Node3D) -> void:
-	_attach(building, false)
+func attach(building: Node3D, placement_scale := 0.0) -> void:
+	_attach(building, false, placement_scale)
 
 
-func attach_prop(prop: Node3D) -> void:
-	_attach(prop, true)
+func attach_prop(prop: Node3D, placement_scale := 0.0) -> void:
+	_attach(prop, true, placement_scale)
 
 
 ## An editor plan can grow beyond the large-plan threshold after the
@@ -292,7 +292,7 @@ static func has_custom_overrides(part: MeshInstance3D) -> bool:
 	return false
 
 
-func _attach(model: Node3D, prop: bool) -> void:
+func _attach(model: Node3D, prop: bool, placement_scale := 0.0) -> void:
 	var parts := source_parts(model)
 	if parts.size() != 1:
 		return
@@ -313,7 +313,7 @@ func _attach(model: Node3D, prop: bool) -> void:
 		return
 	# Godot tests the centre of the AABB. Include the radius so the nearest
 	# face keeps full detail even on a deep or uniformly scaled building.
-	var scale_factor := model.basis.x.length()
+	var scale_factor := placement_scale if placement_scale > 0.0 else model.basis.x.length()
 	var radius := source.get_aabb().size.length() * 0.5
 	var parent := original
 	var paint: ShaderMaterial = original.get_meta(&"_facade_paint", {}).get("batch")

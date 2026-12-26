@@ -3,6 +3,7 @@ extends Node3D
 ## Static geometry for large plans. Game-only batches keep walking
 ## surfaces and vegetation separate from the editor's editable plots.
 const Document := preload("res://tools/city_editor/document.gd")
+const Details := preload("res://scripts/game/session/block_details.gd")
 const PavingBatch := preload("res://scripts/game/session/paving_batch.gd")
 const CELL := 96.0
 const REGION_CELLS := 3
@@ -146,18 +147,27 @@ func _replace_patches(_batch: MeshInstance3D, patches: Array) -> void:
 
 
 func _walls(building: Node3D) -> void:
+	# Occlusion follows the original walls even if the close mesh is unloaded.
+	if building is Details.Anchor:
+		_add_wall(building, building.model.mesh, building.model.mesh_pose)
+		return
 	for part: MeshInstance3D in Document.BuildingLod.source_parts(building):
 		var source := part.mesh as ArrayMesh
 		if not source or not part.visible or part.material_override or part.material_overlay:
 			continue
 		if Document.BuildingLod.has_custom_overrides(part):
 			continue
-		if not _occluders.has(source):
-			_occluders[source] = _opaque_faces(source)
-		if _occluders[source]:
-			var wall := OccluderInstance3D.new()
-			wall.occluder = _occluders[source]
-			part.add_child(wall)
+		_add_wall(part, source, Transform3D.IDENTITY)
+
+
+func _add_wall(parent: Node3D, source: ArrayMesh, pose: Transform3D) -> void:
+	if not _occluders.has(source):
+		_occluders[source] = _opaque_faces(source)
+	if _occluders[source]:
+		var wall := OccluderInstance3D.new()
+		wall.occluder = _occluders[source]
+		wall.transform = pose
+		parent.add_child(wall)
 
 
 ## Use large, truly opaque triangles, never the outer box of a building.

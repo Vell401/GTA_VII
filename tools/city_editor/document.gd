@@ -161,12 +161,10 @@ func _build_content(roads: Layout, props: Array[Dictionary], paving: Array[Dicti
 		road_nodes.append(instance)
 	var large := roads.pieces.size() >= Catalog.Streetscape.LARGE_PLAN
 	for i in props.size():
-		var instance := _instantiate("object", i, props[i], paths, scenes)
+		var instance := _build_object(i, props[i], paths, scenes, large)
 		if not instance:
 			content.free()
 			return null
-		if large and Catalog.Furniture.MODELS.has(props[i].id):
-			StaticShapes.compact(instance)
 		content.add_child(instance)
 		object_nodes.append(instance)
 	scenes.clear()
@@ -174,6 +172,14 @@ func _build_content(roads: Layout, props: Array[Dictionary], paving: Array[Dicti
 	roads.rebuild_fixtures(content)
 	_refresh_shore(roads, props, object_nodes)
 	return content
+
+
+func _build_object(index: int, row: Dictionary, paths: Array[Dictionary],
+		scenes: Dictionary[String, PackedScene], large: bool) -> Node3D:
+	var instance := _instantiate("object", index, row, paths, scenes)
+	if instance and large and Catalog.Furniture.MODELS.has(row.id):
+		StaticShapes.compact(instance)
+	return instance
 
 
 func _build_paving(content: Node3D, paving: Array[Dictionary], paths: Array[Dictionary],

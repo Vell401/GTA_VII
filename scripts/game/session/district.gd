@@ -4,6 +4,7 @@ const Document := preload("res://tools/city_editor/document.gd")
 const Ground := preload("res://tools/city_editor/ground.gd")
 const CityMotion := preload("res://scripts/mobility/city_motion.gd")
 const BuildingLod := preload("res://scripts/game/session/building_lod.gd")
+const Details := preload("res://scripts/game/session/block_details.gd")
 const RoadLod := preload("res://scripts/game/session/road_lod.gd")
 const DistrictGeometry := preload("res://scripts/game/session/district_geometry.gd")
 const Walkers := preload("res://tools/city_editor/preview_walkers.gd")
@@ -20,8 +21,25 @@ const Marea := preload("res://scripts/game/session/marea.gd")
 ## drivers only in the private copy, after all support geometry exists.
 class PlayPlan extends Document:
 	var preview: Document
+	var details: Details
+
+	func _build_object(index: int, row: Dictionary, paths: Array[Dictionary],
+			scenes: Dictionary[String, PackedScene], large: bool) -> Node3D:
+		if details:
+			var anchor := details.place(row, _render_pose(row), scenes)
+			if anchor:
+				anchor.name = _node_name("object", row.id, index)
+				anchor.set_meta(&"editor_kind", "object")
+				anchor.set_meta(&"editor_index", index)
+				return anchor
+		return super(index, row, paths, scenes, large)
 
 	func _refresh_plantings() -> void:
+		if not _planting_node and plantings.size() >= 512 and layout.pieces.size() >= RoadLod.LARGE_PLAN:
+			_planting_node = Plantings.new()
+			_content.add_child(_planting_node)
+			_planting_node.prepare_stream(self, preview._planting_node if preview else null)
+			return
 		# Only the initial bind has an exact, suspended editor snapshot.
 		# A plan loaded directly from disk still resolves all its own strokes.
 		if preview and preview._planting_node and not _planting_node:
@@ -188,6 +206,15 @@ func build(source: Document, fleet: Fleet, player: Player) -> Error:
 	# in the physics space before the first synchronous spawn query.
 	for body: StaticBody3D in ground.find_children("GroundCollision", "StaticBody3D", true, false):
 		body.force_update_transform()
+	var large := plan.layout.pieces.size() >= RoadLod.LARGE_PLAN
+	var buildings: BuildingLod
+	if large and source and source.preview_buildings:
+		buildings = source.preview_buildings.play_copy()
+	else:
+		buildings = BuildingLod.new(large)
+	if large and plan.objects.size() >= Details.MIN_OBJECTS:
+		plan.details = Details.new(plan.catalog, plan._facades, buildings)
+		add_child(plan.details)
 	plan.preview = source
 	var error := plan.bind_stage(self)
 	plan.preview = null
@@ -200,21 +227,17 @@ func build(source: Document, fleet: Fleet, player: Player) -> Error:
 	var marks := get_node_or_null(^"SkidMarks") as MultiMeshInstance3D
 	if marks and not marks.multimesh and marks.has_method(&"_start_batch"):
 		marks.call(&"_start_batch")
-	var large := plan.layout.pieces.size() >= RoadLod.LARGE_PLAN
 	if large:
 		var geometry := DistrictGeometry.new()
 		geometry.prepare(plan)
 		add_child(geometry)
 		RoadLod.new().attach(plan, source)
-	var buildings: BuildingLod
-	if large and source and source.preview_buildings:
-		buildings = source.preview_buildings.play_copy()
-	else:
-		buildings = BuildingLod.new(large)
 	var stream_cars := large and plan.objects.size() >= 2048
 	for i in plan.objects.size():
 		var row := plan.objects[i]
 		var instance := plan.node_for("object", i)
+		if instance is Details.Anchor:
+			continue
 		Catalog.Streetscape.configure_game_object(instance, row.id, Catalog.PLANTS)
 		if large and row.id in Catalog.PLANTS:
 			Catalog.Streetscape.configure_large_plant(instance, Catalog.PLANTS[row.id])
@@ -249,6 +272,12 @@ func build(source: Document, fleet: Fleet, player: Player) -> Error:
 		var details := ParkedDetails.new(parked, player.camera)
 		add_child(details)
 		details.update_at(home.origin, home.origin, true)
+	process_priority = 100
+	set_process(plan.details != null or plan._planting_node != null)
+	if plan._planting_node:
+		plan._planting_node.stream_at(home.origin, home.origin, true)
+	if plan.details:
+		plan.details.stream_at(home.origin, true)
 	var walkers := Walkers.new()
 	add_child(walkers)
 	walkers.refresh(plan.presentation.get("walkers", []), player, player.camera,
@@ -263,6 +292,20 @@ func build(source: Document, fleet: Fleet, player: Player) -> Error:
 		motion.enable_contacts(walkers._crowd)
 		motion.refresh(plan, player.camera, player, resolved)
 	return OK
+
+
+func _process(_delta: float) -> void:
+	var current := get_viewport().get_camera_3d()
+	var active := is_instance_valid(_player) and _player.is_inside_tree()
+	if not current and active:
+		current = _player.camera
+	if not is_instance_valid(current) or not current.is_inside_tree():
+		return
+	var eye := current.global_position
+	if plan._planting_node:
+		plan._planting_node.stream_at(eye, _player.global_position if active else eye)
+	if plan.details:
+		plan.details.stream_at(eye)
 
 
 func headlight_candidates(eye: Vector3, focus: Vector3, distance: float, limit: int, daytime := false) -> Array:
