@@ -1,6 +1,10 @@
 extends RefCounted
 
 const REACH := 1.8
+# All drivable road vehicles use unit scale. Include the Suntrail stairs,
+# interior aisle and both Baylink doors in the coarse distance test.
+const CAR_DOOR_RADIUS := 4.0
+const CAR_RANGE_SQ := (CAR_DOOR_RADIUS + REACH) * (CAR_DOOR_RADIUS + REACH)
 const WORLD := 1
 const SOLIDS := WORLD | 2 | 4
 const UP := Vector3.UP
@@ -26,30 +30,36 @@ static func stopped(target: Node3D) -> bool:
 func nearest() -> Dictionary:
 	var best := {}
 	var limit := REACH * REACH
+	var origin := _body.global_position
+	var world := _body.get_world_3d()
 	for target: Node3D in _body.get_tree().get_nodes_in_group(&"game_transport"):
-		if target.is_queued_for_deletion() or target.get_world_3d() != _body.get_world_3d():
+		# Read the current pose even if a parked car has been moved since
+		# the last physics tick. Ships, trains and aircraft have longer hulls.
+		if target is RigidBody3D and origin.distance_squared_to(target.global_position) > CAR_RANGE_SQ:
+			continue
+		if target.is_queued_for_deletion() or target.get_world_3d() != world:
 			continue
 		# Interior boarding is one-way. Exits and pedestrian spawns always use
 		# an outside landing on a real road or pavement, never the cabin floor.
 		if target.has_method(&"interior_access_points"):
 			for point: Vector3 in target.interior_access_points():
 				var inside := target.to_global(point)
-				var gap := _body.global_position.distance_squared_to(inside)
+				var gap := origin.distance_squared_to(inside)
 				if gap < limit and stopped(target) and _in_aisle(target, inside):
 					best = {"vehicle": target, "door": 0}
 					limit = gap
 		var doors: Array = target.access_points()
 		for i in doors.size():
 			var point := target.to_global(doors[i])
-			if _body.global_position.distance_squared_to(point) > limit or not stopped(target):
+			if origin.distance_squared_to(point) > limit or not stopped(target):
 				continue
 			var feet := _landing(target, doors[i])
-			if not feet.is_finite() or absf(feet.y - _body.global_position.y) > 0.6:
+			if not feet.is_finite() or absf(feet.y - origin.y) > 0.6:
 				continue
-			var distance := _body.global_position.distance_squared_to(feet)
+			var distance := origin.distance_squared_to(feet)
 			if distance > limit:
 				continue
-			var start := _body.global_position + UP * 0.9
+			var start := origin + UP * 0.9
 			var end := feet + UP * 0.9
 			if distance > 0.001 and not _ray(start, end, SOLIDS).is_empty():
 				continue
