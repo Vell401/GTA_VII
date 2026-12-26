@@ -185,11 +185,13 @@ func purchase(transaction_id: String, shop: String, product: String) -> Error:
 			"amount": price, "shop": shop, "product": product})
 
 
-func remember_outfit(transaction_id: String, index: int) -> Error:
+func remember_outfit(transaction_id: String, index: int, style := {}) -> Error:
 	if not _id(transaction_id) or index < 0 or index > 2:
 		return _error(ERR_INVALID_PARAMETER, "Неизвестный комплект одежды.")
-	return _commit(checkpoint(), {"kind": "outfit", "id": transaction_id, "member": _member,
-			"amount": 0, "outfit": index})
+	var event := {"kind": "outfit", "id": transaction_id, "member": _member, "amount": 0, "outfit": index}
+	if not style.is_empty():
+		event.style = style.duplicate()
+	return _commit(checkpoint(), event)
 
 
 func give_bouquet(transaction_id: String, recipient: String) -> Error:

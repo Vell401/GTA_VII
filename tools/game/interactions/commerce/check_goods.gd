@@ -18,6 +18,7 @@ func _check(ok: bool, message: String) -> void:
 func _initialize() -> void:
 	_catalog()
 	_cart()
+	_style()
 	_evidence()
 	var dir := DirAccess.open(folder)
 	if dir:
@@ -95,6 +96,26 @@ func _cart() -> void:
 			and other.bag().owned.has("bouquet"), "Failed write leaves local ownership untouched")
 	_check(store.open("new", "solo", folder) == OK and store.bag() == Goods.empty_bag(),
 			"Inventory is scoped to the campaign")
+
+
+func _style() -> void:
+	var store := Store.new()
+	store.open("style", "solo", folder)
+	store.pay_shift("day", "courier", 12)
+	store.purchase("bag", "sienna_tailor", "wardrobe")
+	var original := {"look": 6, "shape": 1, "haircut": 3, "jacket": 9, "trousers": 2}
+	var style := original.duplicate()
+	_check(store.remember_outfit("fit", 0, style) == OK, "Custom look")
+	style.look = 8
+	store.bag().style.shape = 3
+	_check(store.open("style", "solo", folder) == OK and store.bag().outfit == 0 and store.bag().style == original
+			and store.remember_outfit("fit", 0, original) == OK and store.remember_outfit("fit", 0, style) != OK,
+			"Restore independent swatches and deduplicate")
+	for invalid in [{"look": "file"}, {"look": []}, {"look": 6, "haircut": 2.5}, {"shape": 1}, {"look": -1}]:
+		_check(store.remember_outfit("invalid", 0, invalid) != OK and store.bag().style == original,
+				"Reject malformed look " + str(invalid))
+	_check(store.remember_outfit("quick", 2) == OK and store.bag().style.is_empty() and store.bag().outfit == 2,
+			"Quick-change only slots remain valid")
 
 
 func _evidence() -> void:

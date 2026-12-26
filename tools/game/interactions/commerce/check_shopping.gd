@@ -65,7 +65,7 @@ func _start(plan: Session.Document) -> bool:
 	game.drive_prefs_path = ""
 	game.campaign_directory = folder
 	if "wardrobe_path" in game:
-		game.set("wardrobe_path", folder.path_join("wardrobe.json"))
+		game.set("wardrobe_path", folder.path_join("plan-look.json" if plan else "wardrobe.json"))
 	root.add_child(game)
 	if not _check(game.start(plan, evening) == OK, "Start a disposable city"):
 		game.free()
@@ -118,10 +118,16 @@ func _visit(model: String) -> bool:
 	game.player.spawn_at(target.approach + Vector3.UP * .03, target.point)
 	for tick in 14:
 		await physics_frame
+	# A passer-by between the player and the counter can briefly own E.
+	for tick in 125:
+		if game.interactions.current.get("id") == target.id:
+			break
+		await physics_frame
 	if model == "atm":
 		await _shot("03-atm")
+	var focus: String = game.interactions.current.get("id", "none")
 	_tap(KEY_E)
-	if not _check(menu.visible, "E near " + model):
+	if not _check(menu.visible, "E near %s, focus %s" % [model, focus]):
 		return false
 	for step in game.interactions._near.size():
 		if menu._title.text == target.title:
@@ -251,6 +257,49 @@ func _campaign() -> void:
 		_choose("wear")
 		_tap(KEY_ENTER)
 		_check(game.player.get_outfit() == 1 and store.balance() == 8, "Reuse favourite without a charge")
+		if game.has_method("open_wardrobe"):
+			await _style()
+
+
+func _style() -> void:
+	# The full fitting room is optional. Only its explicit Apply command
+	# writes to the temporary profile. The backpack belongs to this campaign.
+	if not await _visit("sienna_tailor"):
+		return
+	_choose("atelier")
+	_tap(KEY_ENTER)
+	await process_frame
+	await process_frame
+	if not _check(paused and is_instance_valid(game.get("_wardrobe")) and not menu.visible,
+			"Open the full fitting room from the shop"):
+		return
+	_tap(KEY_RIGHT)
+	_tap(KEY_RIGHT)
+	_tap(KEY_ENTER)
+	await process_frame
+	await process_frame
+	var avatar: Node = game.player.get_node("Boardwalk")
+	var favourite: Dictionary = avatar.call("style")
+	_tap(KEY_I)
+	_choose("save")
+	_tap(KEY_ENTER)
+	_tap(KEY_ENTER)
+	_check(game.outing.store.bag().style == favourite and game.outing.store.balance() == 8,
+			"Remember the actual fitting room appearance")
+	_tap(KEY_K)
+	await process_frame
+	_tap(KEY_RIGHT)
+	_tap(KEY_ENTER)
+	await process_frame
+	await process_frame
+	var path := folder.path_join("wardrobe.json")
+	var stamp := FileAccess.get_sha256(path)
+	_check(not stamp.is_empty() and avatar.call("style") != favourite, "Change the independent style profile")
+	_tap(KEY_I)
+	_choose("wear")
+	_tap(KEY_ENTER)
+	_check(avatar.call("style") == favourite and FileAccess.get_sha256(path) == stamp,
+			"Wear the saved look without replacing the new profile")
 
 
 func _plan() -> void:
@@ -273,6 +322,7 @@ func _plan() -> void:
 		_check(commerce.has_bouquet() and commerce.give_bouquet(commerce.gift_receipt(), "walker_test").ok,
 				"Free play bouquet")
 	if await _visit("sienna_tailor"):
+		_check(not menu._actions.any(func(row): return row.id == "atelier"), "Free fitting never opens a profile writer")
 		_choose("fit")
 		_tap(KEY_ENTER)
 		_check(game.player.get_outfit() == 1, "Fitting changes clothes on the spot")
@@ -325,6 +375,7 @@ func _plan() -> void:
 		await physics_frame
 		_check(not game.player.first_person and game.player.camera.fov > 50,
 				"Driving uses the original camera")
-	_check(plan.objects == snapshot and not plan.dirty and FileAccess.get_sha256(path) == before,
+	_check(plan.objects == snapshot and not plan.dirty and FileAccess.get_sha256(path) == before
+			and not FileAccess.file_exists(folder.path_join("plan-look.json")),
 			"Untouched city and campaign")
 	game.free()

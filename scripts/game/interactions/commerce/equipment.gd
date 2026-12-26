@@ -2,7 +2,7 @@ extends RefCounted
 
 const Record := preload("res://scripts/game/jobs/record_music.gd")
 const Binoculars := preload("res://scripts/game/interactions/commerce/binoculars.gd")
-const OUTFITS := ["Город", "Побережье", "Гараж"]
+const OUTFIT_COUNT := 3
 
 var reading := false
 var _session: Node
@@ -13,6 +13,33 @@ var _volume := 0.0
 
 func _init(session: Node) -> void:
 	_session = session
+
+
+func style() -> Dictionary:
+	var avatar: Node = _session.player.get_node("Boardwalk")
+	return avatar.style() if avatar.has_method(&"style") else {}
+
+
+func restore(bag: Dictionary) -> void:
+	if bag.outfit < 0:
+		return
+	# Prefer a quick change within the current profile. If the profile has
+	# since changed, restore the saved look on the avatar only.
+	_session.player.set_outfit(bag.outfit)
+	var avatar: Node = _session.player.get_node("Boardwalk")
+	if not bag.style.is_empty() and avatar.has_method(&"apply_style") and bag.style != style():
+		avatar.apply_style(bag.style)
+
+
+func has_fitting_room() -> bool:
+	return _session.has_method(&"open_wardrobe")
+
+
+func open_fitting_room() -> Dictionary:
+	# The interaction menu releases the player before the fitting room
+	# checks their position and opens its own modal controls.
+	_session.call_deferred(&"open_wardrobe")
+	return {"message": ""}
 
 
 func actions(bag: Dictionary) -> Array:
@@ -28,12 +55,14 @@ func actions(bag: Dictionary) -> Array:
 		rows.append({"id": "binoculars", "label": "Морской бинокль", "detail": "Смотреть 15 секунд · V убрать"})
 	if bag.owned.has("wardrobe"):
 		var current: int = _session.player.get_outfit()
+		var current_style := style()
+		var wearing: bool = current == bag.outfit and (bag.style.is_empty() or current_style.is_empty() or bag.style == current_style)
 		if bag.outfit >= 0:
-			rows.append({"id": "wear", "label": "Надеть любимый комплект", "detail": OUTFITS[bag.outfit],
-					"disabled": "Уже на вас" if bag.outfit == current else ""})
-		if bag.outfit != current:
-			rows.append({"id": "save", "label": "Запомнить комплект «%s»" % OUTFITS[current],
-					"detail": "Гардероб · C сменить одежду",
+			rows.append({"id": "wear", "label": "Надеть любимый комплект", "detail": "Из чехла для одежды",
+					"disabled": "Уже на вас" if wearing else ""})
+		if not wearing:
+			rows.append({"id": "save", "label": "Запомнить текущий комплект",
+					"detail": "Чехол для одежды · C сменить комплект",
 					"confirm": "Заменить любимый комплект?" if bag.outfit >= 0 else ""})
 	if bag.owned.has("bouquet"):
 		rows.append({"id": "bouquet", "label": "Букет Bayglass", "detail": "Как подарить цветы"})
@@ -76,8 +105,8 @@ func use(action: Dictionary, bag: Dictionary) -> Dictionary:
 			"bouquet":
 				return {"stay": true, "message": "Подойдите к прохожему, удерживайте E и выберите «Подарить букет»."}
 			"wear":
-				_session.player.set_outfit(bag.outfit)
-				return {"message": "На вас комплект «%s»." % OUTFITS[bag.outfit]}
+				restore(bag)
+				return {"message": "На вас любимый комплект."}
 			_:
 				if row.has("marker"):
 					_session.ui.minimap.set_waypoint(row.marker)

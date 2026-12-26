@@ -27,13 +27,15 @@ func setup(session, hub) -> void:
 	var atm := Terminal.install(session.district, items, session.district.home.origin)
 	if not atm.is_empty():
 		hub.add_target(self, atm)
-	var outfit: int = _bag().outfit
-	if outfit >= 0:
-		_player.set_outfit(outfit)
+	_equipment.restore(_bag())
 
 
 func inventory_target() -> Dictionary:
 	return {"id": "inventory", "kind": "Инвентарь", "title": "Рюкзак", "hint": "Открыть рюкзак"}
+
+
+func in_submenu() -> bool:
+	return _equipment.reading
 
 
 func _bag() -> Dictionary:
@@ -82,6 +84,8 @@ func actions(target: Dictionary) -> Array:
 		rows.append(_offer(target.model, product, bag))
 	if target.model in ["sienna_tailor", "sunset_laundrette"]:
 		rows.append({"id": "fit", "label": "Примерить другой комплект", "detail": "Бесплатно · C сменить одежду"})
+		if _store and _equipment.has_fitting_room():
+			rows.append({"id": "atelier", "label": "Открыть примерочную", "detail": "Гардероб · K"})
 	if target.model == "poppy_surf":
 		rows.append({"id": "look", "label": "Посмотреть в бинокль", "detail": "Пробный осмотр на 15 секунд"})
 	return rows
@@ -119,10 +123,12 @@ func perform(target: Dictionary, action: Dictionary, amount: int) -> Dictionary:
 		if action.id == "save":
 			return _save_outfit(action)
 		return _equipment.use(action, _bag())
-	if action.id == "fit" and target.model in ["sienna_tailor", "sunset_laundrette"]:
-		var next: int = (_player.get_outfit() + 1) % Equipment.OUTFITS.size()
-		_player.set_outfit(next)
-		return {"message": "На вас комплект «%s». Сменить его можно клавишей C." % Equipment.OUTFITS[next]}
+	if target.model in ["sienna_tailor", "sunset_laundrette"]:
+		if _store and action.id == "atelier" and _equipment.has_fitting_room():
+			return _equipment.open_fitting_room()
+		if action.id == "fit":
+			_player.set_outfit((_player.get_outfit() + 1) % Equipment.OUTFIT_COUNT)
+			return {"message": "Вы сменили комплект. Нажмите C, чтобы примерить следующий."}
 	if action.id == "look" and target.model == "poppy_surf":
 		return _equipment.look()
 	return _purchase(target.model, action)
@@ -161,15 +167,17 @@ func _save_outfit(action: Dictionary) -> Dictionary:
 	var index: int = _player.get_outfit()
 	var receipt: String = action.get("receipt", "")
 	if not _bag().owned.has("wardrobe") or _used(receipt, "outfit"):
-		return _fail("Абонемент недоступен.")
+		return _fail("Чехол недоступен.")
+	var style := _equipment.style()
 	if _store:
-		if _store.remember_outfit(receipt, index) != OK:
+		if _store.remember_outfit(receipt, index, style) != OK:
 			return _fail(_store.last_error)
 	else:
 		_demo_serial += 1
 		_demo.outfit = index
+		_demo.style = style
 	var note := "Вы начнёте следующий выезд в этом комплекте." if _store else "Комплект сохранён до выхода с плана."
-	return _success("Комплект «%s»" % Equipment.OUTFITS[index], note)
+	return _success("Любимый комплект", note)
 
 
 func back(_target: Dictionary) -> bool:

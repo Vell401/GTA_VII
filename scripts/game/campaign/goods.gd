@@ -38,7 +38,7 @@ const PRODUCTS := {
 	"popcorn": {"title": "Карамельный попкорн", "price": 4, "seconds": 55},
 	"single": {"title": "Пластинка Side B", "price": 14, "detail": "Слушать концертную запись из рюкзака"},
 	"guide": {"title": "Путеводитель по лавкам", "price": 8, "detail": "Искать по названию и ставить метки"},
-	"wardrobe": {"title": "Абонемент в гардероб", "price": 12, "detail": "Сохранять любимый комплект одежды"},
+	"wardrobe": {"title": "Чехол для одежды", "price": 12, "detail": "Сохранять любимый комплект одежды"},
 	"binoculars": {"title": "Морской бинокль", "price": 18, "detail": "Рассматривать город издалека"},
 	"bouquet": {"title": "Букет Bayglass", "price": 9, "detail": "Можно подарить прохожему"},
 }
@@ -53,7 +53,30 @@ static func carry(product: String) -> bool:
 
 
 static func empty_bag() -> Dictionary:
-	return {"owned": {}, "samples": {}, "outfit": -1}
+	return {"owned": {}, "samples": {}, "outfit": -1, "style": {}}
+
+
+## A fitting room may supply a snapshot of model IDs and colour swatches
+## in addition to the three quick-change slots. The profile file is separate.
+static func _style(event: Dictionary, bag: Dictionary) -> bool:
+	var raw: Variant = event.get("style", {})
+	if not raw is Dictionary or raw.size() > 32:
+		return false
+	var snapshot := {}
+	for field in raw:
+		var number: Variant = raw[field]
+		if not field is String or field.is_empty() or field.length() > 32:
+			return false
+		if not (number is int or number is float) or not is_finite(number) or number < 0 \
+				or number > 255 or floorf(number) != number:
+			return false
+		snapshot[field] = int(number)
+	if event.has("style"):
+		if not snapshot.has("look"):
+			return false
+		event.style = snapshot
+	bag.style = snapshot
+	return true
 
 
 ## Reconstruct a member's belongings from validated operations, including
@@ -85,5 +108,5 @@ static func apply(event: Dictionary, bag: Dictionary) -> bool:
 				return false
 			event.outfit = int(choice)
 			bag.outfit = event.outfit
-			return true
+			return _style(event, bag)
 	return false
