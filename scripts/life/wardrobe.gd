@@ -7,13 +7,12 @@ signal applied(data: Dictionary)
 
 const Styles := preload("res://scripts/life/style_book.gd")
 const FittingRoom := preload("res://scripts/life/fitting_room.gd")
-const UI := preload("res://scripts/game/session/style.gd")
-const OVERLOOK := preload("res://assets/ui/pacific/overlook.png")
+const UI := preload("res://scripts/life/studio_style.gd")
+const OVERLOOK := preload("res://assets/people/terrace.jpg")
 const BACKDROP := preload("res://scripts/life/studio_backdrop.gdshader")
 const THUMBNAILS := "res://assets/people/lineup.jpg"
 const TABS := ["Внешность", "Волосы", "Одежда"]
 const LIGHTS := ["Закат", "День", "Вечер"]
-const SOFT := Color("#fff1d995")
 const MUTED := Color("#fff1d952")
 const RULE := Color("#fce9d23d")
 const PANEL := Color("#1a1510a8")
@@ -87,12 +86,7 @@ func _build() -> void:
 	_background.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_background.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	if DisplayServer.get_name() != "headless":
-		var photo := OVERLOOK.get_image()
-		if photo.is_compressed():
-			photo.decompress()
-		photo.generate_mipmaps()
-		_background.texture = ImageTexture.create_from_image(photo)
+	_background.texture = OVERLOOK
 	_back.shader = BACKDROP
 	_background.material = _back
 	add_child(_canvas)

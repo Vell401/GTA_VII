@@ -183,7 +183,7 @@ func _process(delta: float) -> void:
 
 func _frame() -> void:
 	var w := smoothstep(0.,1.,_zoom)
-	var h := lerpf(.828,1.456,w)
+	var h := lerpf(.828,1.482,w)
 	var distance := lerpf(6.09,2.14,w)
 	var eye := Vector3(0.,h+lerpf(.43,.11,w),-distance)
 	camera.look_at_from_position(eye,Vector3(0.,h,0.))

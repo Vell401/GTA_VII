@@ -11,7 +11,7 @@ void fragment() {
 	vec2 ratio = vec2(aspect,1.) / (vec2(textureSize(TEXTURE,0)));
 	vec2 fit = ratio / max(ratio.x,ratio.y);
 	vec2 uv = (UV-.5)*fit*(1.-.085*focus)+.5;
-	vec3 scene = textureLod(TEXTURE,uv,mix(1.48,4.14,focus)).rgb;
+	vec3 scene = textureLod(TEXTURE,uv,mix(1.13,3.8,focus)).rgb;
 	float depth = smoothstep(.44,.94,UV.x);
 	vec3 sky = vec3(.38,.57,.65) + .25*(1.-UV.y);
 	if (light_mode == 1) {
