@@ -42,10 +42,53 @@ def finish_image(finish, normal):
     return data.getvalue()
 
 
+def _draw_sign(alpha, origin, text, font):
+    """Keep the original UV rectangles even with Pillow's Latin subset."""
+    draw = ImageDraw.Draw(alpha)
+    paint = dict(fill=255, font=font, stroke_width=1, stroke_fill=255)
+    if text.isascii():
+        draw.text(origin, text, **paint)
+        return
+    # ImageFont.load_default lacks these Spanish capitals and the round
+    # separator. Build them in the same face without a system font dependency.
+    letters = str.maketrans("ÁÉÍÓÚÑ•", "AEIOUN ")
+    stride = (draw.textbbox((0, 0), "A\nA", font=font, stroke_width=1)[3]
+              - font.getbbox("A", stroke_width=1)[3])
+    for n, line in enumerate(text.split("\n")):
+        x, y = origin[0], origin[1] + n * stride
+        plain = line.translate(letters)
+        if plain == line:
+            draw.text((x, y), line, **paint)
+            continue
+        left, top, right, bottom = font.getbbox(line, stroke_width=1)
+        a, b, c, d = font.getbbox(plain, stroke_width=1)
+        cap = font.getbbox("H")[1]
+        h = font.getbbox("H")[3] - cap
+        extra = round(.34 * h) if any(ch in "ÁÉÍÓÚÑ" for ch in line) else 0
+        mask = Image.new("L", (c - a, d - b + extra))
+        pen = ImageDraw.Draw(mask)
+        pen.text((-a, extra - b), plain, **paint)
+        for i, ch in enumerate(line):
+            if ch == plain[i]:
+                continue
+            center = font.getlength(plain[:i]) + font.getlength(plain[i]) / 2 - a
+            baseline = cap - b + extra
+            if ch == "•":
+                pen.ellipse((center - .1*h, baseline + .4*h, center + .1*h, baseline + .6*h), fill=255)
+            elif ch == "Ñ":
+                wave = [(-.24, -.16), (-.18, -.25), (-.1, -.26), (.09, -.16), (.17, -.17), (.24, -.26)]
+                pen.line([(center + u*h, baseline + v*h) for u, v in wave], fill=255,
+                         width=max(2, round(.08*h)), joint="curve")
+            else:
+                acute = [(-.13, -.12), (.01, -.30), (.18, -.30), (-.02, -.12)]
+                pen.polygon([(center + u*h, baseline + v*h) for u, v in acute], fill=255)
+        alpha.paste(mask.resize((right - left, bottom - top), Image.Resampling.LANCZOS), (x + left, y + top))
+
+
 def sign_image(lettering):
     text, font, (left, top, right, bottom), pad = lettering
     alpha = Image.new("L", (right-left+2*pad, bottom-top+2*pad))
-    ImageDraw.Draw(alpha).text((pad-left, pad-top), text, fill=255, font=font, stroke_width=1, stroke_fill=255)
+    _draw_sign(alpha, (pad-left, pad-top), text, font)
     image = Image.new("RGBA", alpha.size, (255, 255, 255, 0))
     image.putalpha(alpha)
     # Keep each mip level portable on both desktop renderers. The sign plane
