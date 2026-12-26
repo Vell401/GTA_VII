@@ -77,6 +77,10 @@ func _at_signal(actor: Actor, msec: int) -> bool:
 ## routes so a person can enter the frame from either end. The contact
 ## area follows the observer even if the camera is far from the player.
 class Walks:
+	# Unlike road traffic, free walkers have no signals or neighbours
+	# outside the contact area. Consume their travel at most .5 s apart.
+	const INTERVAL := 12
+	const MAX_WAIT := .5
 	const PAD := 100.0
 	const SHIFT := 40.0
 	var _eye := Vector2.INF
@@ -92,12 +96,12 @@ class Walks:
 		_eye = eye
 		_center = center
 		_radius = radius
-		# Camera motion and radius growth can each use SHIFT before
-		# rebuilding. The pedestrian draw radius itself never grows past
-		# its cap, even when the vehicle view extends to the next district.
-		var reach := minf(radius + PAD, crowd.MAX_DRAW_RADIUS + SHIFT)
+		# Camera motion and radius growth each get SHIFT. The local
+		# solver admits at 32 m and retains to 40 m. Include a spare 8 m
+		# beyond that and always keep displaced actors explicitly below.
+		var reach := minf(radius + SHIFT, crowd.MAX_DRAW_RADIUS) + SHIFT
 		var reach_sq := reach * reach
-		var contact := Rect2(center, Vector2.ZERO).grow(145.0)
+		var contact := Rect2(center, Vector2.ZERO).grow(SHIFT + 48.0)
 		_slots.clear()
 		_local.clear()
 		var walkers: Array[Actor] = crowd.walkers
@@ -106,7 +110,7 @@ class Walks:
 		if _last.size() != walkers.size():
 			_last.resize(walkers.size())
 			_last.fill(_clock)
-		for i in PERIOD:
+		for i in INTERVAL:
 			var list: Array[Actor] = []
 			_slots.append(list)
 		var first := 0
@@ -128,20 +132,21 @@ class Walks:
 					for slot in _slots:
 						slot.append(actor)
 				else:
-					_slots[index % PERIOD].append(actor)
+					_slots[index % INTERVAL].append(actor)
 			first = ends[j]
 
 	func roster(crowd, eye: Vector3, observer: Vector3, radius: float, step: float) -> Array[Actor]:
 		var pos := Vector2(eye.x, eye.z)
 		var center := Vector2(observer.x, observer.z)
+		radius = minf(radius, crowd.MAX_DRAW_RADIUS)
 		if pos.distance_squared_to(_eye) > SHIFT * SHIFT or center.distance_squared_to(_center) > SHIFT * SHIFT \
 				or radius > _radius + SHIFT or radius < _radius - PAD or _last.size() != crowd.walkers.size():
 			_rebuild(crowd, pos, center, radius)
 		if step <= 0.0:
 			return _local
 		_clock += step
-		_phase = (_phase + 1) % PERIOD
-		return _slots[_phase] if step * PERIOD <= .20 else crowd.walkers
+		_phase = (_phase + 1) % INTERVAL
+		return _slots[_phase] if step * INTERVAL <= MAX_WAIT else crowd.walkers
 
 	func interval(index: int, step: float) -> float:
 		var passed := _clock - _last[index]

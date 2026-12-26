@@ -36,7 +36,7 @@ class Promenade extends Crowd:
 				return
 			# The live clock advances on every tick. If tick lengths vary,
 			# doubling the even ticks does not recover the times of pauses.
-			if _history.size() >= DistanceSteps.PERIOD:
+			if _history.size() >= DistanceSteps.Walks.INTERVAL:
 				_history.remove_at(0)
 				_times.remove_at(0)
 			_history.append(step)
@@ -59,11 +59,20 @@ class Promenade extends Crowd:
 				return
 			# Preserve normal acceleration, stopping and the exact tick of a turn.
 			var end := actor.last - actor.along if actor.direction > 0 else actor.along - actor.first
-			# The fastest step covers .4 m with another .72 m for braking.
+			# Allow 2 m/s of travel and .73 m for braking at the fastest pace.
 			# Crossing a path point in one chord shortens the odometer
 			# and shifts the stride phase after a sharp bend.
 			var knots := actor.path._metres
-			if actor.finished or end < 1.12 or actor.speed + actor._power * _step < actor._pace() or elapsed > .2 + 1e-8 \
+			var target := actor._pace()
+			# Normal cruise speed varies by less than .3 m/s each second.
+			# Greater changes can include a stop or a recent physical contact.
+			var accelerating := absf(actor.speed - target) > maxf(actor._power * _step, .15 * (elapsed + _step))
+			var pause := person.pause < Promenade.PAUSE_THRESHOLD * _variation
+			if pause:
+				var cycle := fposmod(_clock + person.phase * 4., 25. + person.pause)
+				pause = cycle > 9.55 and cycle < 12.55 + maxf(elapsed, _clock - _times[0])
+			if pause or actor.finished or end < .73 + 2. * elapsed or accelerating \
+					or elapsed > DistanceSteps.Walks.MAX_WAIT + 1e-8 \
 					or knots.bsearch(actor.along) != knots.bsearch(actor.along + actor.speed * elapsed * actor.direction):
 				var first := _history.size() - 1
 				var left := elapsed - _step
@@ -80,7 +89,9 @@ class Promenade extends Crowd:
 			var half := .5 * (elapsed - _step)
 			var speed_factor := Promenade.rate(actor, person, _variation, _clock - half)
 			if speed_factor > 0.0:
-				var lead := actor.speed * half * speed_factor
+				# The last speed came from the previous interval's midpoint.
+				# Extrapolate half its change for the new midpoint.
+				var lead := lerpf(actor.speed, target, 1.5) * half * speed_factor
 				actor.metres += lead
 				actor.advance(elapsed * speed_factor, 0, NO_NEIGHBOURS)
 				actor.metres -= lead

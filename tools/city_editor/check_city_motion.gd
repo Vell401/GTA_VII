@@ -627,7 +627,7 @@ func _dense_promenade() -> void:
 
 
 func _distance_walks() -> void:
-	const PERIOD := Preview.DistanceSteps.PERIOD
+	const PERIOD := Preview.DistanceSteps.Walks.INTERVAL
 	# Both endpoints of the second walk lie well outside the camera.
 	var rows := [{"points": [[0, 0, 6], [90, 0, 6]], "count": 1},
 			{"points": [[-900, 0, 190], [900, 0, 190]], "count": 1}]
@@ -635,6 +635,7 @@ func _distance_walks() -> void:
 		var x := 900 + i * 640
 		rows.append({"points": [[x, 0, 0], [x, 0, 260]], "count": 30})
 	rows[2].points = [[900, 0, 0], [900, 0, 200], [960, 0, 200]]
+	rows[3].points = [[1540, 0, 0], [1540, 2, 4], [1543, 2, 4], [1543, 5, 16]]
 	var saved := camera.position
 	camera.position = Vector3.UP * 1.8
 	var preview := Preview.new()
@@ -706,9 +707,29 @@ func _distance_walks() -> void:
 	preview.refresh(rows, player, camera, 518, 1.0)
 	_expect(not is_instance_valid(crowd) and preview._crowd.distance_steps != schedule
 			and preview._crowd.distance_steps._clock == 0.0, "A replacement crowd starts with no pending time")
+	_check_walk_window(preview._crowd)
 	_check_catchup(preview._crowd)
 	preview.free()
 	camera.position = saved
+
+
+func _check_walk_window(crowd: Preview.Promenade) -> void:
+	var schedule := Preview.DistanceSteps.Walks.new()
+	var actor := crowd.walkers[2]
+	var area := crowd.route_bounds[2]
+	var eye := Vector3(area.end.x + 299., 2., area.get_center().y)
+	var away := Vector3(-800, 0, 0)
+	schedule.roster(crowd, eye, away, 218., 0.)
+	_expect(not schedule._slots[0].has(actor), "A hidden route does not need every walking step")
+	# Consume both allowances, then expand the radius by two more metres.
+	schedule.roster(crowd, eye - Vector3.RIGHT * 40., away, 258., 0.)
+	_expect(schedule._eye == Vector2(eye.x, eye.z) and not schedule._slots[0].has(actor),
+			"Keep the current ring just outside the simultaneous pan and zoom limit")
+	schedule.roster(crowd, eye - Vector3.RIGHT * 40., away, 260., 0.)
+	_expect(schedule._slots[0].has(actor), "Reveal the route when panning and gaining altitude together")
+	var observer := Vector3(area.end.x + 78., 0., area.get_center().y)
+	var local := schedule.roster(crowd, away, observer, 218., 0.)
+	_expect(local.has(actor), "Keep a contact candidate over the entire observer movement allowance")
 
 
 func _check_catchup(crowd: Preview.Promenade) -> void:
@@ -724,8 +745,13 @@ func _check_catchup(crowd: Preview.Promenade) -> void:
 	pause.speed = pause._pace()
 	crowd._people[3].pause = 1.0
 	crowd._people[3].phase = 2.3
-	var expected := [Motion.MotionStep._clone(turn), Motion.MotionStep._clone(pause)]
-	for tick in 26:
+	var stairs := crowd.walkers[32]
+	stairs.direction = 1
+	stairs.place(3.92)
+	stairs.speed = stairs._pace()
+	crowd._people[32].pause = 25.
+	var expected := [Motion.MotionStep._clone(turn), Motion.MotionStep._clone(pause), Motion.MotionStep._clone(stairs)]
+	for tick in Preview.DistanceSteps.Walks.INTERVAL * 3 + 1:
 		var dt: float = [DT, .021, .039, .017, .032][tick % 5]
 		crowd._time += dt
 		crowd._advance_group(Vector3.ZERO, 218.0, dt)
@@ -739,6 +765,9 @@ func _check_catchup(crowd: Preview.Promenade) -> void:
 			"A newly local walker has already turned and accelerated")
 	_expect(roster.has(pause) and pause.at.distance_to(expected[1].at) < .01,
 			"Entering a pause between visits preserves sub-centimetre position")
+	roster = crowd.distance_steps.roster(crowd, stairs.at, stairs.at, 218., 0.)
+	_expect(roster.has(stairs) and stairs.at.distance_to(expected[2].at) < .01
+			and absf(stairs.metres - expected[2].metres) < .01, "Keep distance and stride over a stair landing")
 
 
 func _editor_preview() -> void:
