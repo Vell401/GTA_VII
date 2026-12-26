@@ -51,19 +51,28 @@ func _run() -> void:
 	var stamp := FileAccess.get_sha256(profile)
 	var saved_slots := studio.slots.duplicate(true)
 	var gear := Equipment.new(scene)
+	var looks: Array[Dictionary] = []
 	for model: int in Styles.ORDER:
 		var custom := Styles.fresh(model)
 		Styles.randomize_style(custom, rng)
-		_reload_avatar(custom)
+		looks.append({"name": Styles.TITLES[model], "data": custom})
+	# The second page holds complete profiles. Keep their exact colours,
+	# face and haircut when the favourite is loaded from the campaign.
+	for i in Styles.RESIDENTS.size():
+		var resident := Styles.resident(i)
+		_check(not resident.is_empty() and Styles.resident_index(resident) == i, "Decode resident %d" % i)
+		looks.append({"name": Styles.RESIDENTS[i][0], "data": resident})
+	for look in looks:
+		_reload_avatar(look.data)
 		var choice := scene.player.get_outfit()
-		_check(gear.style() == custom, "Wear the original swatches for " + Styles.TITLES[model])
+		_check(gear.style() == look.data, "Wear the original swatches for " + look.name)
 		var tx := store.next_transaction_id("outfit")
-		_check(store.remember_outfit(tx, choice, gear.style()) == OK, "Save " + Styles.TITLES[model])
+		_check(store.remember_outfit(tx, choice, gear.style()) == OK, "Save " + look.name)
 		_reload_avatar(studio.restore(profile))
 		_check(store.open("solo", "local", folder) == OK, "Reload campaign")
 		gear.restore(store.bag())
-		_check(scene.player.get_outfit() == choice and gear.style() == custom
-				and store.remember_outfit(tx, choice, custom) == OK, "Restore " + Styles.TITLES[model])
+		_check(scene.player.get_outfit() == choice and gear.style() == look.data
+				and store.remember_outfit(tx, choice, look.data) == OK, "Restore " + look.name)
 		_check(FileAccess.get_sha256(profile) == stamp and studio.slots == saved_slots,
 				"Do not alter personal slots")
 	for index in Styles.HERO_CUTS.size():
@@ -80,6 +89,6 @@ func _run() -> void:
 			dir.remove(file)
 		dir = null
 		DirAccess.remove_absolute(folder)
-	print("FAVOURITE_CHECK ", JSON.stringify({"models": Styles.ORDER.size(), "slots": Styles.SLOTS,
-			"checks": checks, "errors": errors}))
+	print("FAVOURITE_CHECK ", JSON.stringify({"models": Styles.ORDER.size(), "residents": Styles.RESIDENTS.size(),
+			"slots": Styles.SLOTS, "checks": checks, "errors": errors}))
 	quit(0 if errors.is_empty() else 1)
