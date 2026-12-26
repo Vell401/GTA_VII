@@ -7,6 +7,8 @@ extends RefCounted
 const SHADER := preload("res://scripts/game/session/facade_lod.gdshader")
 const NAMES := {"clay": "Глина", "tide": "Прибой", "sage": "Шалфей", "sand": "Песок"}
 const WALLS := {
+	"alianza_exchange": [["Alianza rust brick", "Alianza dark pressed brick"],
+			["a14936", "6b747e", "86745c", "c78956"]],
 	"aliso_court": [["Aliso limewash"],
 			["eab399", "a2c1c5", "b2c9b0", "f7edd2"]],
 	"azahar_dingbat": [["Azahar custard stucco"],
@@ -17,10 +19,14 @@ const WALLS := {
 			["bb786b", "6692a2", "70a591", "c19769"]],
 	"breakwater_lofts": [["Salt red warehouse brick", "Russet arch brick", "Overfired arch brick", "Repaired oxblood brick"],
 			["9c543d", "7a7376", "867464", "bf895f"]],
+	"cabrillo_workhall": [["Cabrillo pearl plaster"],
+			["eac3ab", "a9c8d4", "b9d1c4", "f1d89b"]],
 	"canal_gardens": [["Canal pale precast panels"],
 			["e0ad96", "a8c3d1", "c0ccad", "e4c698"]],
 	"citrus_market": [["Butter stucco"],
 			["d4845b", "7da4a5", "8eb091", "dfa64f"]],
+	"cobre_design_house": [["Cobre buff sandstone"],
+			["c77d5f", "8daeb9", "aeb59e", "d6b17e"]],
 	"driftwood_cottage": [["Sea-glass clapboard 1", "Sea-glass clapboard 2", "Sea-glass clapboard 3"],
 			["d17c67", "6995af", "97ab68", "e5b674"]],
 	"foxtail_house": [["Foxtail oyster stucco"],
@@ -35,6 +41,8 @@ const WALLS := {
 			["bf6e4c", "83a4ab", "93a584", "d49f58"]],
 	"mariposa_walkup": [["Mariposa red common brick", "Brown clinker brick"],
 			["ac563d", "787a81", "95846c", "c08b61"]],
+	"marlin_dispatch": [["Shell dispatch plaster"],
+			["da9b7a", "b3c9d1", "aebfa3", "f4cc83"]],
 	"mesa_starter": [["Mesa seafoam render"],
 			["d28169", "85aabd", "98b382", "d8b270"]],
 	"morada_adobe": [["Morada straw lime"],
@@ -47,6 +55,8 @@ const WALLS := {
 			["c96c53", "678da5", "67978b", "f1b765"]],
 	"redwood_corner": [["Russet bakehouse brick"],
 			["994e38", "7c818a", "997d69", "c7976a"]],
+	"rivet_toolroom": [["Rivet red kiln brick"],
+			["a14a36", "68787e", "88765f", "ca8a50"]],
 	"seacliff_walkup": [["Seacliff ink blue weatherboards"],
 			["a76655", "507586", "708f7b", "b28e60"]],
 	"side_b_records": [["Fired copper brick", "Dark pressed arch brick"],
@@ -55,6 +65,8 @@ const WALLS := {
 			["c57f6d", "86a1ac", "9fb694", "e8ca90"]],
 	"solano_bungalow": [["Sage lap siding 0", "Sage lap siding 1", "Sage lap siding 2"],
 			["c97861", "61809a", "64a08b", "d3a15c"]],
+	"taller_training_hall": [["Taller oyster aggregate"],
+			["df9d7d", "a1bcc2", "adbea5", "e5c082"]],
 }
 
 var _paints := {}
