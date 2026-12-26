@@ -1,16 +1,12 @@
 extends MeshInstance3D
 
-## Both props already exist in the city. Keep only the small drinking
-## vessels, loaded once on demand, with no physics or scene processing.
+## tools/game/interactions/gestures/bake_cups.gd extracts these two small
+## meshes. Taking a drink needs neither disk access nor the Suntrail scene.
 const Cast := preload("res://scripts/life/walker_batches.gd")
 const Look := Cast.Look
-const MESA := "res://assets/vehicles/mesa_suntrail.glb"
-const CENTER := Vector3(.809, 1.668, 1.266)
-const CROP := AABB(CENTER + Vector3(-.05, -.056, -.086), Vector3(.10, .112, .14))
-const PAPER := {9: Color("#fff1d2"), 17: Color("#b56536"), 15: Color("#233948")}
+const TAKEAWAY := preload("res://assets/people/boardwalk_takeaway.res")
+const LIRIO := preload("res://assets/people/lirio_mug.res")
 const DURATION := 1.84
-static var _paper: ArrayMesh
-static var _ceramic: ArrayMesh
 var reusable := false
 var age := 0.
 
@@ -18,57 +14,8 @@ var age := 0.
 func _init(personal: bool) -> void:
 	reusable = personal
 	name = "LirioMug" if reusable else "Takeaway"
-	if reusable and not _ceramic:
-		_ceramic = _cup(true)
-	elif not reusable and not _paper:
-		_paper = _cup(false)
-	mesh = _ceramic if reusable else _paper
+	mesh = LIRIO if reusable else TAKEAWAY
 	hide()
-
-
-static func _cup(personal: bool) -> ArrayMesh:
-	var scene: PackedScene = load(MESA) if personal else Cast.CAST
-	var source := scene.instantiate()
-	var part := source.find_child("Interior" if personal else "Coffee", true, false) as MeshInstance3D
-	var arrays := part.mesh.surface_get_arrays(0)
-	source.free()
-	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-	var material := StandardMaterial3D.new()
-	material.vertex_color_use_as_albedo = true
-	material.roughness = .30 if personal else .72
-	var result := ArrayMesh.new()
-	if personal:
-		# The teal cup on the kitchen worktop shares a draw with the
-		# whole interior. Copy just its glaze, handle, gold foot and tea.
-		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
-		var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
-		var surface := SurfaceTool.new()
-		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-		for i in range(0, indices.size(), 3):
-			if not CROP.has_point(points[indices[i]]) or not CROP.has_point(points[indices[i+1]]) \
-					or not CROP.has_point(points[indices[i+2]]):
-				continue
-			for j in 3:
-				var k := indices[i + j]
-				surface.set_normal(normals[k])
-				surface.set_color(colors[k])
-				surface.add_vertex(points[k] - CENTER)
-		surface.index()
-		result = surface.commit()
-	else:
-		# The original Boardwalk cup encodes paper, sleeve and lid as
-		# wardrobe slots. Bake the dye once to keep it independent of C.
-		material.cull_mode = BaseMaterial3D.CULL_DISABLED
-		var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
-		var colors := PackedColorArray()
-		for value in uv:
-			var dye: Color = PAPER[floori(value.x * 32.)]
-			colors.append(dye.srgb_to_linear() * value.y)
-		arrays[Mesh.ARRAY_COLOR] = colors
-		result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	result.surface_set_material(0, material)
-	return result
 
 
 func visibility(shadow_only: bool) -> void:
