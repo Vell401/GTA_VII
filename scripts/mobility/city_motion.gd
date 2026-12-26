@@ -14,7 +14,7 @@ const RouteBatches := preload("res://scripts/mobility/route_batches.gd")
 const Fleet := preload("res://scripts/mobility/traffic_fleet.gd")
 const TrafficModels := preload("res://scripts/mobility/traffic_models.gd")
 const Train := preload("res://scripts/mobility/line_train.gd")
-const CAPACITY := {"walk": 224, "car": 544, "bus": 96, "rail": 8}
+const CAPACITY := {"walk": 320, "car": 896, "bus": 208, "rail": 8}
 const PREVIEW_MIN_ACTORS := 48
 const RANGE_MARGIN := 12.0
 

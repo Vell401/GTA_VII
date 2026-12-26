@@ -23,7 +23,7 @@ const FORMAT := "luma-bay-city"
 const VERSION := 3
 const MIN_SCALE := .05
 const MAX_SCALE := 100.0
-const MAX_WALKER_PATHS := 512
+const MAX_WALKER_PATHS := 1024
 const MAX_WALKERS := MAX_WALKER_PATHS * 4
 
 var layout := Layout.new()
@@ -192,10 +192,21 @@ func _swap_content(stage: Node3D, content: Node3D, roads: Array[Node3D], props: 
 	_surface_nodes = patches
 	_planting_node = null
 	if content:
+		# Node3D transforms are normally flushed at the end of the frame.
+		# Materials and mirrors built in _ready can flush the renderer first,
+		# while the whole island still overlaps at the origin. Register the
+		# district out of sight and publish only its final transforms.
+		var large := stage.is_inside_tree() and roads.size() >= Catalog.Streetscape.LARGE_PLAN
+		if large:
+			content.hide()
 		if stage.is_inside_tree():
 			Paving.prepare_plots(patches, content)
 		stage.add_child(content)
 		_refresh_plantings()
+		if large:
+			for visual: VisualInstance3D in content.find_children("*", "VisualInstance3D", true, false):
+				visual.force_update_transform()
+			content.show()
 
 
 func _refresh_plantings() -> void:

@@ -107,6 +107,9 @@ func _fixture_selection() -> void:
 	doc.layout.rebuild_ports()
 	var bench := doc.add_object("palisade_bench", Vector3(30, 0, 30))
 	_check(doc.bind_stage(stage) == OK, "Large plan with street furniture")
+	var placed := doc.node_for("object", bench)
+	_check(placed.is_visible_in_tree() and placed.global_position.is_equal_approx(stage.to_global(Vector3(30, 0, 30))),
+			"Publish the large district at its final position before the first frame")
 	var rack := doc.add_object("valencia_bike_rack", Vector3(50, 0, 30), 21)
 	_check(doc.set_transform("object", bench, Vector3(40, 0, 30), 47)
 			and doc.set_object_scale(bench, 1.5), "Move and scale the compact bench")
