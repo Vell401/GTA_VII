@@ -137,8 +137,12 @@ func _clear_motion() -> void:
 	_operate_door = false
 
 
+func can_interact() -> bool:
+	return not is_instance_valid(vehicle) and _grounded and not _reaction.locked
+
+
 func try_enter() -> bool:
-	if is_instance_valid(vehicle) or not _grounded or _reaction.locked:
+	if not can_interact():
 		return false
 	var found := _access.nearest()
 	if found.is_empty() or not board(found.vehicle):
@@ -198,11 +202,18 @@ func _can_operate(target: Node3D, index: int) -> bool:
 			absf(offset.z) < (.65 if target is RigidBody3D else .24)
 
 
+func door_in_reach() -> bool:
+	if not can_interact():
+		return false
+	var found := _access.nearest()
+	return not found.is_empty() and _can_operate(found.vehicle, found.door)
+
+
 func _use_door() -> void:
 	if is_instance_valid(vehicle):
 		if _can_operate(vehicle, _door):
 			vehicle.toggle_door()
-	elif _grounded and not _reaction.locked:
+	elif can_interact():
 		var found := _access.nearest()
 		if not found.is_empty() and _can_operate(found.vehicle, found.door):
 			found.vehicle.toggle_door()

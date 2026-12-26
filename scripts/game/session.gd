@@ -7,6 +7,7 @@ signal return_requested
 const Document := preload("res://tools/city_editor/document.gd")
 const District := preload("res://scripts/game/session/district.gd")
 const JobController := preload("res://scripts/game/jobs/job_controller.gd")
+const Interactions := preload("res://scripts/game/interactions/controller.gd")
 const Fleet := preload("res://scripts/game/session/fleet.gd")
 const Player := preload("res://scripts/game/player/player.gd")
 const Ports := preload("res://scripts/game/transit/ports.gd")
@@ -21,6 +22,7 @@ const DRIVE := "W/S • газ / тормоз    A/D • руль    Пробе�
 var player: Player
 var district: District
 var outing: JobController
+var interactions: Interactions
 var campaign_directory := "user://campaigns"
 var drive_prefs_path := Overlay.DriveHud.PREFS
 var lighting: Lighting
@@ -96,6 +98,8 @@ func start(plan: Document, evening: bool, fps_counter: Overlay.FpsCounter = null
 		outing = JobController.new()
 		outing.start(district, ui, player, campaign_directory)
 		outing.close_book.connect(_close_book)
+	interactions = Interactions.new()
+	interactions.setup(self)
 	ui.chosen.connect(select_vehicle)
 	ui.back_requested.connect(_back)
 	get_window().focus_exited.connect(_focus_lost)
@@ -114,6 +118,8 @@ func _restore_host() -> void:
 	if not _playing:
 		return
 	_playing = false
+	if interactions:
+		interactions.cancel()
 	lighting.set_flight_shadows(false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	get_tree().paused = _initial_pause
@@ -132,7 +138,12 @@ func request_return() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not _playing or not ui or not event is InputEventKey or not event.pressed or event.echo:
+	if not _playing or not ui:
+		return
+	if interactions.handle(event):
+		get_viewport().set_input_as_handled()
+		return
+	if interactions.menu.visible or not event is InputEventKey or not event.pressed or event.echo:
 		return
 	var key: Key = event.physical_keycode if event.physical_keycode else event.keycode
 	if outing and outing.book.visible:
@@ -198,7 +209,7 @@ func _input(event: InputEvent) -> void:
 
 
 func _focus_lost() -> void:
-	if _playing and player.enabled:
+	if _playing and (player.enabled or interactions.menu.visible):
 		pause_game()
 
 
@@ -209,7 +220,9 @@ func _back() -> void:
 		resume()
 
 
-func _pause() -> void:
+func _pause(choosing := false) -> void:
+	if not choosing:
+		interactions.cancel()
 	if outing:
 		outing.hud.hide()
 	player.enabled = false
@@ -243,6 +256,7 @@ func open_transport() -> void:
 
 
 func resume(confirmed := false) -> void:
+	interactions.cancel()
 	if confirmed:
 		ui.sounds.cue("accept")
 	elif ui.pause_menu.visible or ui.transport_menu.visible or ui.minimap.expanded:
@@ -378,6 +392,7 @@ func _process(delta: float) -> void:
 	if not _playing or not player.enabled:
 		return
 	# Navigation and attitude follow the camera, independently of the text.
+	interactions.track(delta)
 	ui.minimap.track(player, ports, delta)
 	ui.track_driver(player.vehicle as Fleet.Car)
 	if player.vehicle is Fleet.Aircraft:
@@ -385,6 +400,9 @@ func _process(delta: float) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if _playing and interactions.menu.visible:
+		interactions.validate_menu(delta)
+		return
 	if not _playing or not player.enabled:
 		return
 	var at := player.vehicle.global_position if player.vehicle else player.global_position
@@ -392,6 +410,9 @@ func _physics_process(delta: float) -> void:
 		reset_active()
 	if outing and not ports:
 		outing.advance(delta)
+	interactions.advance(delta)
+	if not player.enabled:
+		return
 	_soundscape.mix(delta, player, district, _port_group, lighting.evening)
 	_notice_left -= delta
 	_hud_elapsed += delta

@@ -190,6 +190,10 @@ func _build_pause() -> void:
 	settings.add_child(fps_toggle)
 
 
+func hints_enabled() -> bool:
+	return true
+
+
 func track_driver(car: Fleet.Car) -> void:
 	drive.visible = car != null and drive_toggle.button_pressed
 	if drive.visible:
