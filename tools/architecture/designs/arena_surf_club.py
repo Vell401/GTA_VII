@@ -4,7 +4,7 @@ A folded copper roof drains into a single sand-side scupper. One shaded bay
 opens straight to the beach. The counter, rented boards and waiting seats
 have their own bays. The front pavement is -Z and the water is +Z.
 """
-from math import cos, sin, tau, sqrt
+from math import ceil, cos, sin, tau, sqrt
 from architecture.designs.poppy_surf import _across, _board, _upright
 
 
@@ -105,26 +105,55 @@ def build(m):
     lamp = m.mat("Arena opal shade", "#ffe4a8", .27, emission=.95)
     ivory = m.mat("Arena lettering edge", "#fff4d4", .36, emission=.33)
 
-    # Horizontal tongue-and-groove deck on a continuous solid plinth.
-    m.prism(sand, [(-5.47,-3.39),(-5.17,-3.69),(5.15,-3.69),(5.46,-3.38),
-                   (5.46,3.33),(5.21,3.58),(-5.21,3.58),(-5.47,3.32)], 0, .062)
+    # One uninterrupted structural profile from ramp toe to ramp toe through
+    # the public aisle. There are no upright end faces at either grade break.
+    substrate = DECK - .007
+    _across(m,sand,-3.38,-1.34,[(-4.085,0),(4.015,0),(4.015,.009),
+                                (3.58,substrate),(-3.69,substrate),(-4.085,.009)])
+    _across(m,sand,-1.34,1.32,[(-4.085,0),(3.58,0),(3.58,substrate),
+                               (-3.69,substrate),(-4.085,.009)])
+    m.prism(sand,[(-5.47,-3.39),(-5.17,-3.69),(-3.38,-3.69),(-3.38,3.58),
+                  (-5.21,3.58),(-5.47,3.32)],0,substrate)
+    m.prism(sand,[(1.32,-3.69),(5.15,-3.69),(5.46,-3.38),(5.46,3.33),
+                  (5.21,3.58),(1.32,3.58)],0,substrate)
+
+    # Independent finish materials keep the thin lamellae out of the solid
+    # collision mesh. UVs follow world metres across the sub-metre segments.
+    deck_teak = m.mat("Arena deck pale teak","#dfa870",.71,finish="wood")
+    deck_cedar = m.mat("Arena deck cedar","#c4844e",.67,finish="wood")
+    deck_rim = m.mat("Arena deck oiled trim","#875036",.62,finish="wood")
+    inlay = m.mat("Arena deck bronze line","#c88b48",.36,.58)
+    def slat(mat,a,b,z,depth,along_z=False):
+        pieces = ceil((b-a)/.90)
+        stride = (b-a)/pieces
+        for i in range(pieces):
+            x = a+(i+.5)*stride
+            center = (z,DECK-.0035,x) if along_z else (x,DECK-.0035,z)
+            size = (depth,.007,stride) if along_z else (stride,.007,depth)
+            m.box(mat,center,size)
+
+    front_sill, rear_sill = -3.607, 3.487
+    half_sill = .0675
+    course = (rear_sill-front_sill-2*half_sill)/40
     for i in range(40):
-        z=-3.535+i*.177
+        z=front_sill+half_sill+(i+.5)*course
         end=5.342 if i not in (0,39) else 5.19
         join = -.3 + (i%4-1.5)*1.48
         for j,(a,b) in enumerate(((-end,join),(join,end))):
-            m.box((teak,cedar,teak,teak,cedar)[(i*2+j)%5], ((a+b)/2,.075,z+.0885),
-                  (b-a-.006,.026,.172))
+            slat((deck_teak,deck_cedar,deck_teak,deck_teak,deck_cedar)[(i*2+j)%5],
+                 a+.003,b-.003,z,course-.005)
     for sign in (-1,1):
         x=5.401*sign
-        m.box(redwood,(x,.074,-.057),(.116,.024,6.744))
-        m.box(bronze,(x,.087,-.057),(.018,.004,6.676))
-    for z in (-3.607,3.487):
-        m.box(redwood,(0,.075,z),(10.32,.026,.135))
-        m.box(bronze,(0,.089,z),(10.28,.004,.021))
-    # Shallow thresholds keep both halves of the approach step-free.
-    _across(m, sand, -3.38,1.32,[(-4.085,.002),(-3.676,.002),(-3.676,.084),(-4.085,.014)])
-    _across(m, sand, -3.36,-1.34,[(3.574,.002),(4.015,.002),(4.015,.014),(3.574,.084)])
+        slat(deck_rim,-3.33,3.30,x-.0335,.049,True)
+        slat(deck_rim,-3.33,3.30,x+.0335,.049,True)
+        slat(inlay,-3.33,3.30,x,.018,True)
+    # The bronze is let into the sill, sharing the top plane and both edges.
+    # A thin box on top gives a capsule two opposing contact normals at the lip.
+    for z in (front_sill, rear_sill):
+        edge0, edge1 = z-half_sill, z+half_sill
+        for mat, a, b in ((deck_rim,edge0,z-.0105), (inlay,z-.0105,z+.0105),
+                          (deck_rim,z+.0105,edge1)):
+            slat(mat,-5.16,5.16,(a+b)*.5,b-a)
 
     # Roof folded around a visible valley. Underside ribs, solid webs and returns
     # meet the timber columns at both ends. The rear wing also shields the lockers.
