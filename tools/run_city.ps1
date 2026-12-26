@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [switch] $Check,
+    [switch] $CheckInteractions,
     [string] $ValidateJobs,
     [switch] $Editor,
     [switch] $DevTool,
@@ -24,11 +25,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $project = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
-if (@($Check, $ValidateJobs, $Editor, $DevTool, $Villa, $Vehicles, $Aircraft, $Architecture, $ArchitectureTour, $Streetscape, $RoadKit, $ValidatePlan).Where({ $_ }).Count -gt 1) {
-    throw 'Choose one of -DevTool, -Check, -ValidateJobs, -ValidatePlan, -Editor, -Villa, -Vehicles, -Aircraft, -Architecture, -ArchitectureTour, -Streetscape or -RoadKit.'
+if (@($Check, $CheckInteractions, $ValidateJobs, $Editor, $DevTool, $Villa, $Vehicles, $Aircraft, $Architecture, $ArchitectureTour, $Streetscape, $RoadKit, $ValidatePlan).Where({ $_ }).Count -gt 1) {
+    throw 'Choose one of -DevTool, -Check, -CheckInteractions, -ValidateJobs, -ValidatePlan, -Editor, -Villa, -Vehicles, -Aircraft, -Architecture, -ArchitectureTour, -Streetscape or -RoadKit.'
 }
 
-if (($Island -or $Release) -and @($Check, $ValidateJobs, $Editor, $Villa, $Vehicles, $Aircraft, $Architecture, $ArchitectureTour, $Streetscape, $RoadKit, $ValidatePlan).Where({ $_ }).Count) {
+if (($Island -or $Release) -and @($Check, $CheckInteractions, $ValidateJobs, $Editor, $Villa, $Vehicles, $Aircraft, $Architecture, $ArchitectureTour, $Streetscape, $RoadKit, $ValidatePlan).Where({ $_ }).Count) {
     throw 'Use -Island and -Release with the city editor.'
 }
 
@@ -162,7 +163,7 @@ if ($ValidateJobs) {
     & $GodotPath @engineArgs --headless --log-file (Join-Path $logDir "validate-jobs-$PID.log") --script res://tools/game/session/check_jobs.gd -- $jobs
     exit $LASTEXITCODE
 }
-if ($Check) {
+if ($Check -or $CheckInteractions) {
     $checks = [ordered]@{
         'tools/city_editor/check_document.gd' = 'CITY_EDITOR_DOCUMENT_CHECK'
         'tools/city_editor/check_editor.gd' = 'CITY_EDITOR_UI_CHECK'
@@ -227,6 +228,9 @@ if ($Check) {
         'tools/game/interactions/neighbours/check_neighbours.gd' = 'NEIGHBOURS_CHECK'
         'tools/game/interactions/neighbours/check_furniture.gd' = 'FURNITURE_CHECK'
         'tools/game/interactions/neighbours/check_gifts.gd' = 'NEIGHBOUR_GIFTS_CHECK'
+        'tools/game/interactions/neighbours/check_advice.gd' = 'NEIGHBOUR_ADVICE_CHECK'
+        'tools/game/interactions/neighbours/check_reunion.gd' = 'NEIGHBOUR_REUNION_CHECK'
+        'tools/game/interactions/neighbours/check_shop_talk.gd' = 'SHOP_TALK_CHECK'
         'tools/game/interactions/commerce/check_bank.gd' = 'BANK_CHECK'
         'tools/game/interactions/commerce/check_frontages.gd' = 'SHOP_FRONTAGE_CHECK'
         'tools/game/interactions/commerce/check_goods.gd' = 'GOODS_CHECK'
@@ -235,6 +239,12 @@ if ($Check) {
         'tools/game/interactions/commerce/check_shifts.gd' = 'SHIFT_LEDGER_CHECK'
         'tools/game/interactions/commerce/check_work_places.gd' = 'WORK_PLACES_CHECK'
         'tools/game/interactions/commerce/check_orders.gd' = 'ORDER_PLAY_CHECK'
+        'tools/game/interactions/commerce/check_cargo_book.gd' = 'CARGO_LEDGER_CHECK'
+        'tools/game/interactions/commerce/check_cargo_routes.gd' = 'CARGO_ROUTES_CHECK'
+        'tools/game/interactions/commerce/check_cargo_drive.gd' = 'CARGO_DRIVE_CHECK'
+        'tools/game/interactions/commerce/check_cargo_restore.gd' = 'CARGO_RESTORE_CHECK'
+        'tools/game/interactions/commerce/check_cargo_fleet.gd' = 'CARGO_FLEET_CHECK'
+        'tools/game/interactions/commerce/check_mesa_kerb.gd' = 'MESA_KERB_CHECK'
         'tools/game/interactions/vehicles/check_actions.gd' = 'VEHICLE_ACTIONS_CHECK'
         'tools/game/interactions/vehicles/check_lamps.gd' = 'VEHICLE_LAMPS_CHECK'
         'tools/game/interactions/mesa/check_home_hint.gd' = 'MESA_HOME_HINT_CHECK'
@@ -242,6 +252,9 @@ if ($Check) {
         'tools/game/interactions/map/check_priority.gd' = 'MAP_PRIORITY_CHECK'
         'tools/game/interactions/map/check_places.gd' = 'MAP_PLACES_CHECK'
         'tools/game/interactions/map/check_map_return.gd' = 'MAP_RETURN_CHECK'
+        'tools/game/interactions/rides/check_stops.gd' = 'BUS_STOPS_CHECK'
+        'tools/game/interactions/rides/check_rides.gd' = 'BUS_RIDE_CHECK'
+        'tools/game/interactions/rides/check_plans.gd' = 'BUS_PLAN_CHECK'
         'tools/game/interactions/journey/check_journey.gd' = 'CITY_JOURNEY_CHECK'
         'tools/game/interactions/journey/check_editor_journey.gd' = 'EDITOR_JOURNEY_CHECK'
         'tools/game/session/check_time_map.gd' = 'TIME_MAP_CHECK'
@@ -272,7 +285,11 @@ if ($Check) {
         'locations/casa_de_la_garza/checks/check_island_lot.gd' = 'GARZA_ISLAND_LOT'
         'locations/casa_de_la_garza/checks/check_island_interactions.gd' = 'GARZA_ISLAND_INTERACTIONS'
     }
-    foreach ($entry in $checks.GetEnumerator()) {
+    $batch = @($checks.GetEnumerator())
+    if ($CheckInteractions) {
+        $batch = $batch.Where({ $_.Key -like 'tools/game/interactions/*' })
+    }
+    foreach ($entry in $batch) {
         $testLog = Join-Path $logDir ($entry.Value.ToLowerInvariant() + '.log')
         # Exercise rendered poses between 60 Hz physics ticks in the driver test.
         $frameRate = if ($entry.Value -eq 'DRIVE_PRESENTATION_CHECK') { 165 } else { 60 }
@@ -283,7 +300,8 @@ if ($Check) {
             throw "Check failed for $($entry.Key). See $testLog."
         }
     }
-    Write-Output "LIBRARY_CHECK $($checks.Count) passed"
+    $summary = if ($CheckInteractions) { 'INTERACTIONS_CHECK' } else { 'LIBRARY_CHECK' }
+    Write-Output "$summary $($batch.Count) passed"
     exit 0
 }
 
