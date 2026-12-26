@@ -241,6 +241,20 @@ func _reuse() -> void:
 			"An obstacle in the same tile but outside all clearances keeps the probes")
 	_expect(plan.set_transform("object", post, Vector3.ZERO, 37) and plan.undo() and plan.redo()
 			and layer._probes == probes and _matches_replay(plan), "Remote move, undo and redo reuse the planting")
+	var brush_site := layer.preview_site(plan)
+	_expect(not layer._neighbors.is_empty() and not is_finite(brush_site.height(Vector2.ZERO))
+			and is_finite(brush_site.height(Vector2(-2, 5))), "The brush uses the current obstacle after a remote edit")
+	var eraser := {"erase": true, "points": [[0, 5], [30, 5]], "radius": 2}
+	var fresh := Plantings.Site.new(plan)
+	var preview := brush_site.paint(eraser, false)
+	_expect(not preview.is_empty() and preview == fresh.paint(eraser, false)
+			and brush_site.paint(row, false) == fresh.paint(row, false), "Brush and eraser preview match a full replay")
+	if not preview.is_empty():
+		preview[0].position = Vector3.ZERO
+	_expect(brush_site.tiles() == original, "Editing a preview result leaves the cached plants intact")
+	brush_site.paint(eraser)
+	_expect(brush_site.tiles().is_empty() and layer.preview_site(plan).tiles() == original,
+			"Changing a temporary site leaves the live planting untouched")
 	_expect(plan.set_transform("object", post, Vector3(0, 0, 5), 0)
 			and layer._probes != probes and _matches_replay(plan), "Entering a row reruns neighbour checks")
 	var displaced := Plantings.Site.new(plan).tiles()
@@ -325,6 +339,7 @@ func _files() -> void:
 
 
 func _editor() -> void:
+	_expect(doc.bind_stage(stage, ground) == OK, "Bind editor ground for live brush previews")
 	outline = Outline.new()
 	placement = Placement.new()
 	brush = Brush.new()
@@ -369,8 +384,20 @@ func _editor() -> void:
 	brush.click(a, true)
 	brush.finish()
 	_expect(doc.plantings.size() == 2 and doc._planting_node.count == 3, "Enter commits an eraser dab")
+	brush._history.select(1)
+	brush.click(b, true)
+	_expect(brush._site and brush.dragging() and brush._history.get_selected_id() == 0,
+			"Begin erasing with an older stroke selected")
+	_expect(doc.add_object("palisade_bench", Vector3(70, 0, 20)) >= 0
+			and not brush._site and not brush.dragging() and brush._preview.is_empty()
+			and doc.undo() and doc.redo() and brush._history.get_selected_id() == 0,
+			"Unrelated edits reset the preview but keep the selected stroke")
+	brush._history.select(0)
 	brush._remove.pressed.emit()
 	_expect(doc.plantings.size() == 1 and doc._planting_node.count == 4, "Remove the selected eraser")
+	_expect(brush._history.item_count == 1 and doc.undo() and brush._history.item_count == 2
+			and brush._history.get_selected_id() == 1 and doc.redo() and brush._history.item_count == 1,
+			"Removing a stroke, undo and redo update the list of strokes")
 	brush.set_active(false)
 	_expect(not brush.visible and not brush.dragging(), "Close brush mode")
 	canvas.free()

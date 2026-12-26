@@ -30,6 +30,7 @@ var _preset := OptionButton.new()
 var _mix := CheckBox.new()
 var _settings := VBoxContainer.new()
 var _history := OptionButton.new()
+var _history_revision := -1
 var _remove := Style.button("Удалить мазок")
 var _site: Plantings.Site
 var _preview: Array[Dictionary] = []
@@ -162,6 +163,10 @@ func _pick(id: String) -> void:
 func _sync() -> void:
 	_site = null
 	cancel()
+	_invalidate()
+	if _history_revision == _editor.doc.planting_revision:
+		return
+	_history_revision = _editor.doc.planting_revision
 	_history.clear()
 	var rows: Array = _editor.doc.plantings
 	for i in range(rows.size() - 1, -1, -1):
@@ -172,7 +177,6 @@ func _sync() -> void:
 	_history.disabled = rows.is_empty()
 	_remove.disabled = rows.is_empty()
 	if rows.is_empty(): _history.add_item("Нет мазков")
-	_invalidate()
 
 
 func _remove_row() -> void:
@@ -238,7 +242,9 @@ func _show_preview() -> void:
 	_too_dense = not Plantings.validate(row)
 	_preview.clear()
 	if not _too_dense:
-		if not _site: _site = Plantings.Site.new(_editor.doc)
+		if not _site:
+			var layer: Plantings = _editor.doc._planting_node
+			_site = layer.preview_site(_editor.doc) if layer else Plantings.Site.new(_editor.doc)
 		_preview = _site.paint(row, false)
 	_last_preview = Time.get_ticks_msec()
 	_preview_at = _cursor

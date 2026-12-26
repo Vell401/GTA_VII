@@ -17,6 +17,7 @@ var _tiles := {}
 var _templates := {}
 var _large_plan := false
 var _probes: PlacementProbes
+var _neighbors := {}
 var count := 0
 
 
@@ -63,13 +64,14 @@ class Site:
 	var _wide: Array[int] = []
 	var _nearby := {}
 	var _planted := {}
+	var _shared := false
 	var _probes: PlacementProbes
 	var _rng := RandomNumberGenerator.new()
 
 	static func kind_for(id: String) -> String:
 		return Catalog.PLANTS[id][0] if Catalog.PLANTS.has(id) else id
 
-	func _init(doc: Variant, probes: PlacementProbes = null) -> void:
+	func _init(doc: Variant, probes: PlacementProbes = null, neighbors: Dictionary = {}) -> void:
 		_probes = probes
 		_terrain = Terrain.new(doc.layout, doc.terrain, doc.harbor_poses())
 		# Even when terrain grading is switched off, keep all streets, paths,
@@ -99,8 +101,14 @@ class Site:
 			var path := PackedVector2Array()
 			for point: Array in edge.row.points: path.append(Terrain._xz(point))
 			_area(path, 1.6, false)
-		for row: Dictionary in doc.plantings:
-			paint(row)
+		# A preview needs current obstacles even after an unrelated edit,
+		# but its initial tree positions already belong to the live layer.
+		if not neighbors.is_empty():
+			_planted = neighbors
+			_shared = true
+		else:
+			for row: Dictionary in doc.plantings:
+				paint(row)
 
 	static func _obstacle(catalog: Catalog, id: String, pose: Transform3D, box: AABB) -> Dictionary:
 		var a := box.position
@@ -210,6 +218,10 @@ class Site:
 		return y
 
 	func paint(row: Dictionary, commit := true) -> Array[Dictionary]:
+		# Normal previews only read the live layer. Detach before an edit.
+		if _shared and commit:
+			_planted = _planted.duplicate(true)
+			_shared = false
 		var result: Array[Dictionary] = []
 		if row.get("erase", false):
 			var line := PackedVector2Array()
@@ -218,9 +230,9 @@ class Site:
 				var cell: Array = _planted[key]
 				for i in range(cell.size() - 1, -1, -1):
 					if _touches(Paving.xz(cell[i].position), line, row.radius):
-						result.append(cell[i])
+						result.append(cell[i].duplicate() if _shared else cell[i])
 						if commit: cell.remove_at(i)
-				if cell.is_empty(): _planted.erase(key)
+				if commit and cell.is_empty(): _planted.erase(key)
 			return result
 		var staged := {}
 		for p in _samples(row):
@@ -319,7 +331,7 @@ class Site:
 			for tree: Dictionary in cell:
 				var key := Vector2i((Paving.xz(tree.position) / TILE).floor())
 				if not grouped.has(key): grouped[key] = []
-				grouped[key].append(tree)
+				grouped[key].append(tree.duplicate() if _shared else tree)
 		return grouped
 
 
@@ -399,9 +411,16 @@ func can_keep_groves(doc: Variant, edit: Dictionary) -> bool:
 	return _probes != null and _probes.unchanged(doc, edit)
 
 
+func preview_site(doc: Variant) -> Site:
+	return Site.new(doc, null, _neighbors)
+
+
 func refresh(doc: Variant, exporting := false) -> void:
 	_probes = PlacementProbes.new() if not exporting and is_instance_valid(doc.preview_ground) else null
-	var groups := Site.new(doc, _probes).tiles()
+	var site := Site.new(doc, _probes)
+	var groups := site.tiles()
+	_neighbors = site._planted if _probes and _probes._count <= PlacementProbes.LIMIT else {}
+	site = null
 	var large: bool = not exporting and doc.layout.pieces.size() >= Street.LARGE_PLAN
 	if large != _large_plan:
 		_templates.clear()
@@ -414,7 +433,11 @@ func refresh(doc: Variant, exporting := false) -> void:
 	for key: Vector2i in groups:
 		var rows: Array = groups[key]
 		count += rows.size()
-		if _tiles.has(key): continue
+		if _tiles.has(key):
+			# The batch is unchanged. Share the new placement records with
+			# the brush instead of retaining a second identical copy.
+			_tiles[key].rows = rows
+			continue
 		var tile := Node3D.new()
 		tile.name = "Grove_%d_%d" % [key.x, key.y]
 		Street.build_game(tile, rows, _templates, large)
