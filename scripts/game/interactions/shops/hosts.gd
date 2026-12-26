@@ -33,7 +33,7 @@ func mount(district: Node3D, player: Player, shops: Array[Dictionary]) -> void:
 	for model in counters.styles:
 		for i in Counters.LIMIT:
 			wardrobe.append(Clerk.costume(model, counters.styles[model], i))
-	_batches.setup(self, wardrobe, AABB(), Counters.LIMIT)
+	_batches.setup(self, wardrobe, AABB(), Counters.LIMIT, false, true)
 	# Frontages and canopies put faces in deep shade. The soft bounce from
 	# the opening reaches the close cast alone, never the glazing or street.
 	for batch: MultiMeshInstance3D in get_children():

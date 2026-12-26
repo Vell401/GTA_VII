@@ -22,7 +22,8 @@ var _neck := Vector2.ZERO
 static func costume(model: String, first: int, variation: int) -> Crowd.Walker:
 	var mark: Array = Counters.MARKS[model]
 	var walker := Crowd.Walker.new()
-	walker.wear(mark[1])
+	var crew: Array = Counters.STALL_LOOKS.get(model, [])
+	walker.wear(mark[1] if crew.is_empty() else crew[variation])
 	if model == "sienna_tailor":
 		walker.haircut = 3 # Ponytail clear of the collar.
 	elif model == "seafoam_cycles":
@@ -39,13 +40,21 @@ static func costume(model: String, first: int, variation: int) -> Crowd.Walker:
 	walker.skin = walker.skin.lerp([Color("#e3b58a"), Color("#9b664b"),
 			Color("#c78769"), Color("#8d513a")][variation], .36)
 	walker.head_shape = variation
+	if not crew.is_empty():
+		walker.skin_detail = [1, 0, 3, 0][variation]
+		if walker.look == Cast.Look.MARKET:
+			walker.hair = Color("#d6c6b3")
+		elif walker.look == Cast.Look.BRETON and variation == 2:
+			walker.haircut = 3
+		walker.trim = Color("#f0ba47" if model == "sol_gelato" else "#e2d9af")
 	return walker
 
 
 func _init(mark: Counters.Station, first: int) -> void:
 	station = mark
 	var seed_value := hash([mark.shop.model, mark.feet.snapped(Vector3.ONE * .01)])
-	person = costume(mark.shop.model, first, posmod(seed_value, Counters.LIMIT))
+	var variant := mark.variation if mark.variation >= 0 else posmod(seed_value, Counters.LIMIT)
+	person = costume(mark.shop.model, first, variant)
 	person.phase = TAU * float(seed_value & 255) / 256.
 	clock = person.phase
 	pose = person.transform_at(mark.feet, mark.facing)

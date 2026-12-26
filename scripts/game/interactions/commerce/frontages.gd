@@ -22,6 +22,8 @@ const DOORS := {
 	"tidal_fishmarket": ["Рыбный рынок Bluefin", Vector3(4.47, 1.12, -4.50)],
 	"dawn_petrol": ["Dawn Service", Vector3(-7.12, 1.38, 5.18), Vector3(.122, 0, -.993)],
 	"solstice_cinema": ["Касса Solstice", Vector3(-.49, 1.42, -13.27)],
+	"huerta_fruit_stall": ["Фрукты Huerta", Vector3(.06, 1.09, -1.12)],
+	"sol_gelato": ["Мороженое Sol", Vector3(-.09, 1.18, -.56)],
 	"paloma_coffee_cart": ["Кофейня Paloma", Vector3(0, 1.10, -.69)],
 	"nautilus_book_cart": ["Книжная тележка Nautilus", Vector3(0, 1.00, -.35)],
 	"bayglass_flower_stand": ["Цветы Bayglass", Vector3(0, 1.04, -.52)],

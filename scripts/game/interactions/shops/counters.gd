@@ -6,6 +6,11 @@ extends RefCounted
 const Motion := preload("res://scripts/mobility/city_motion.gd")
 const Look := Motion.Crowd.Cast.Look
 const CART := "paloma_coffee_cart"
+const STREET_COUNTERS := [CART, "huerta_fruit_stall", "sol_gelato"]
+const STALL_LOOKS := {
+	"huerta_fruit_stall": [Look.BRETON, Look.MARKET, Look.BARISTA, Look.VARSITY],
+	"sol_gelato": [Look.BARISTA, Look.CLUB, Look.BRETON, Look.MARKET],
+}
 const MARKS := {
 	"sienna_tailor": [Vector3(-2.02, .18, -3.34), Look.CLUB, "98334b", 1.],
 	"paper_nautilus": [Vector3(-.65, .165, -6.32), Look.PHOTOGRAPHER, "d7a260", .99],
@@ -13,6 +18,8 @@ const MARKS := {
 	"manta_diner": [Vector3(1.52, .195, -.47), Look.BARISTA, "b84a34", .99],
 	"bayglass_florist": [Vector3(2.50, .17, -1.92), Look.BRETON, "49786d", 1.01],
 	"sunset_laundrette": [Vector3(2.85, .155, -2.08), Look.CLUB, "d89238", 1.025],
+	"huerta_fruit_stall": [Vector3(.06, 0, .69), Look.BRETON, "a73143", 1.01],
+	"sol_gelato": [Vector3(-.09, 0, .98), Look.BARISTA, "138c85", 1.],
 	CART: [Vector3(.10, 0, .94), Look.BARISTA, "28695f", 1.02],
 	"redwood_corner": [Vector3(1.94, .16, -1.05), Look.BARISTA, "99623b", 1.],
 	"seafoam_cycles": [Vector3(.20, .136, -.44), Look.CLUB, "32616c", 1.025],
@@ -35,6 +42,7 @@ class Station:
 	var feet: Vector3
 	var facing: Vector3
 	var distance: float
+	var variation := -1
 	var checked := false
 	var clear := false
 
@@ -64,11 +72,16 @@ func _init(district: Node3D, shops: Array[Dictionary]) -> void:
 		station.facing = (shop.approach - station.feet).slide(Vector3.UP).normalized()
 		if station.facing.is_zero_approx():
 			continue
+		if STALL_LOOKS.has(shop.model):
+			station.variation = _stall_variant(station)
 		cells.get_or_add(_cell(station.feet), []).append(station)
 		if not styles.has(shop.model):
 			styles[shop.model] = styles.size() * LIMIT
-	if styles.has(CART) and _motion:
-		_index_lanes()
+	if _motion:
+		for id: String in STREET_COUNTERS:
+			if styles.has(id):
+				_index_lanes()
+				break
 	var body := CapsuleShape3D.new()
 	body.height = 1.83
 	body.radius = .32
@@ -78,6 +91,24 @@ func _init(district: Node3D, shops: Array[Dictionary]) -> void:
 
 static func _cell(point: Vector3) -> Vector2i:
 	return Vector2i(floori(point.x / EXIT), floori(point.z / EXIT))
+
+
+## Assign a permanent look when the plan opens. Adjacent pitches should
+## not have the same clerk when an alternative is still available.
+func _stall_variant(station: Station) -> int:
+	var center := _cell(station.feet)
+	var used := {}
+	for x in range(center.x - 1, center.x + 2):
+		for z in range(center.y - 1, center.y + 2):
+			for other: Station in cells.get(Vector2i(x, z), []):
+				if other.shop.model == station.shop.model and other.feet.distance_squared_to(station.feet) < EXIT * EXIT:
+					used[other.variation] = true
+	var first := posmod(hash([station.shop.model, station.feet.snapped(Vector3.ONE * .01)]), LIMIT)
+	for i in LIMIT:
+		var slot := (first + i) % LIMIT
+		if not used.has(slot):
+			return slot
+	return first
 
 
 func nearest(eye: Vector3, current: Dictionary, serving: String) -> Array[Station]:
@@ -117,7 +148,7 @@ func _standing_room(station: Station) -> bool:
 		var hit := space.intersect_ray(ray)
 		if hit.is_empty() or hit.normal.y < .98:
 			return false
-		if shop.model != CART and not shop.owner.is_ancestor_of(hit.collider):
+		if shop.model not in STREET_COUNTERS and not shop.owner.is_ancestor_of(hit.collider):
 			return false
 		if i == 1 and absf(grade - hit.position.y) > .02:
 			return false
@@ -126,7 +157,7 @@ func _standing_room(station: Station) -> bool:
 	_room.transform = Transform3D(Basis.IDENTITY, station.feet + Vector3.UP * .95)
 	if not space.intersect_shape(_room, 1).is_empty():
 		return false
-	return shop.model != CART or _off_path(station.feet)
+	return shop.model not in STREET_COUNTERS or _off_path(station.feet)
 
 
 ## A walking line can serve many people. Bound each distinct centreline

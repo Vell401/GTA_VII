@@ -7,6 +7,8 @@ const SHOPS := {
 	"arena_surf_club": Vector4(14, .14, -14, 59.6),
 	"lirio_atelier": Vector4(-16, 1.64, 17, 26.9),
 	"rosal_courtyard": Vector4(16, .14, 18, -64.7),
+	"huerta_fruit_stall": Vector4(-48, .14, -12, 31.7),
+	"sol_gelato": Vector4(48, .14, 16, -43.2),
 }
 const WALKS := {
 	"alameda_mercado": [Vector3(0, 0, -8.13), Vector3(0, .054, -4.48)],
@@ -14,6 +16,8 @@ const WALKS := {
 	"lirio_atelier": [Vector3(0, 0, -8.29), Vector3(0, .09, -4.60),
 			Vector3(-1.07, .09, -3.1), Vector3(-1.07, .09, 2.15)],
 	"rosal_courtyard": [Vector3(-5.65, 0, -9.05)],
+	"huerta_fruit_stall": [Vector3(.06, 0, -5.15)],
+	"sol_gelato": [Vector3(-.09, 0, -4.7)],
 }
 
 
@@ -67,6 +71,10 @@ func _custom_shops() -> void:
 		if not await _walk_in(shop):
 			continue
 		match model:
+			"huerta_fruit_stall", "sol_gelato":
+				var fruit: bool = model == "huerta_fruit_stall"
+				_buy("strawberry" if fruit else "gelato_double")
+				_check(game.player.sprint_bonus_left == (55. if fruit else 70.), "Food at " + model)
 			"alameda_mercado", "rosal_courtyard":
 				_buy("sample")
 				_check(game.player.sprint_bonus_left == 15., "Free tasting at " + model)
@@ -99,6 +107,34 @@ func _custom_shops() -> void:
 	if _start(doc):
 		_check(not commerce.has_mug() and commerce._bag().owned.is_empty(), "No purchases carried into a new preview")
 		game.free()
+	await _market_crew()
+
+
+func _market_crew() -> void:
+	var doc := Session.Document.new()
+	for side in 2:
+		var model: String = ["huerta_fruit_stall", "sol_gelato"][side]
+		for i in Counters.LIMIT:
+			var at := Vector3((i - 1.5) * 4.4, .14, side * 64.)
+			doc.add_object(Session.Document.Catalog.PAVING_ID, at + Vector3.FORWARD, 0.)
+			doc.add_object(model, at, 0.)
+	if not _start(doc):
+		return
+	var hosts := commerce._hosts
+	var visits := {}
+	for side in [0, 1, 0, 1]:
+		var center := Vector3(0, .14, side * 64.)
+		game.player.spawn_at(center + Vector3(.0, .03, -3.1), center + Vector3.UP)
+		await _ticks(14)
+		var outfits := {}
+		for id in hosts.active:
+			var person := hosts.active[id].person
+			outfits[person.look] = id
+		_check(outfits.size() == Counters.LIMIT, "Different staff at nearby food stands")
+		if visits.has(side):
+			_check(visits[side] == outfits, "Same faces when the customer returns")
+		visits[side] = outfits
+	game.free()
 
 
 func _key(code: Key, down: bool) -> void:

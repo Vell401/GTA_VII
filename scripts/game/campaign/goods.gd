@@ -20,6 +20,8 @@ const STOCK := {
 	"tidal_fishmarket": ["fish_roll", "lemonade"],
 	"dawn_petrol": ["water", "coffee", "guide"],
 	"solstice_cinema": ["popcorn", "lemonade"],
+	"huerta_fruit_stall": ["apple", "strawberry", "orange", "mango", "pineapple", "lemon"],
+	"sol_gelato": ["gelato", "gelato_double"],
 	"paloma_coffee_cart": ["sample", "coffee", "croissant"],
 	"nautilus_book_cart": ["guide"],
 	"bayglass_flower_stand": ["bouquet"],
@@ -30,6 +32,15 @@ const MUG_TEA_SECONDS := 30
 # Seconds are spent only while on foot. Each snack is eaten on the spot.
 const PRODUCTS := {
 	"sample": {"title": "Бесплатная проба", "price": 0, "seconds": 15},
+	# Left to right on the two tiers of Huerta, then the two cone sizes at Sol.
+	"apple": {"title": "Яблоко", "price": 3, "seconds": 40},
+	"strawberry": {"title": "Клубника", "price": 4, "seconds": 55},
+	"orange": {"title": "Апельсин", "price": 2, "seconds": 30},
+	"mango": {"title": "Манго", "price": 3, "seconds": 40},
+	"pineapple": {"title": "Ананас", "price": 5, "seconds": 70},
+	"lemon": {"title": "Лимон", "price": 2, "seconds": 30},
+	"gelato": {"title": "Рожок с одним шариком", "price": 3, "seconds": 40},
+	"gelato_double": {"title": "Рожок с двумя шариками", "price": 5, "seconds": 70},
 	"juice": {"title": "Апельсиновый фреш", "price": 3, "seconds": 40},
 	"fruit": {"title": "Фруктовый салат", "price": 6, "seconds": 80},
 	"croissant": {"title": "Миндальный круассан", "price": 4, "seconds": 55},

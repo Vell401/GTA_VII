@@ -18,6 +18,7 @@ func _check(ok: bool, message: String) -> void:
 func _initialize() -> void:
 	_catalog()
 	_cart()
+	_stands()
 	_ceramics()
 	_style()
 	_evidence()
@@ -97,6 +98,26 @@ func _cart() -> void:
 			and other.bag().owned.has("bouquet"), "Failed write leaves local ownership untouched")
 	_check(store.open("new", "solo", folder) == OK and store.bag() == Goods.empty_bag(),
 			"Inventory is scoped to the campaign")
+
+
+func _stands() -> void:
+	var store := Store.new()
+	var fruit := "huerta_fruit_stall"
+	var ice := "sol_gelato"
+	_check(store.open("promenade", "solo", folder) == OK and store.pay_shift("day", "courier", 32) == OK,
+			"Start a walk with cash")
+	_check(store.purchase("wrong", fruit, "gelato") != OK and store.purchase("wrong", ice, "apple") != OK,
+			"Each cart honours its own selection")
+	var tags := {"orange": 2, "strawberry": 4, "apple": 3, "lemon": 2, "pineapple": 5, "mango": 3,
+			"gelato": 3, "gelato_double": 5}
+	var cash := 32
+	for product: String in tags:
+		var vendor := ice if product.begins_with("gelato") else fruit
+		cash -= int(tags[product])
+		_check(store.purchase("order_" + product, vendor, product) == OK and store.balance() == cash,
+				"Match the price displayed on the stand for " + product)
+	_check(store.open("promenade", "solo", folder) == OK and store.balance() == 5
+			and store.bag().owned.is_empty(), "Snacks leave no inventory items after reload")
 
 
 func _ceramics() -> void:

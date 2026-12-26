@@ -236,7 +236,7 @@ var _fixed_bounds: AABB
 
 
 func setup(parent: Node3D, people: Array, fixed_bounds := AABB(), max_poses := POSE_CAPACITY,
-		close_only := false) -> void:
+		close_only := false, shared_wardrobe := false) -> void:
 	_fixed_bounds = fixed_bounds
 	var catalog := CAST.instantiate()
 	# Pose rows are uploaded every tick. A single speaker needs one row,
@@ -251,8 +251,9 @@ func setup(parent: Node3D, people: Array, fixed_bounds := AABB(), max_poses := P
 	haircuts.resize(CUT_COUNT)
 	for i in people.size():
 		var person: Appearance = people[i]
-		looks[person.look] += 1
-		haircuts[person.haircut] += 1
+		# A shop can draw the same swatch on several different clerks.
+		looks[person.look] = capacity if shared_wardrobe else looks[person.look] + 1
+		haircuts[person.haircut] = capacity if shared_wardrobe else haircuts[person.haircut] + 1
 	_wardrobe = ImageTexture.create_from_image(dyes)
 	# Empty cuts cost no RenderingServer instances. Only the player uses
 	# the three last cuts, which never need a second or third distance tier.
