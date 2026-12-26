@@ -23,17 +23,20 @@ static func fresh() -> Dictionary:
 
 ## Document indices may change when another object is inserted. Identify a
 ## branch by its model and placement in the plan, rounded to the centimetre.
+## The last component distinguishes shops on stacked decks.
 static func address(model: String, origin: Vector3) -> String:
-	return "%s_%d_%d" % [model, roundi(origin.x * 100), roundi(origin.z * 100)]
+	return "%s_%d_%d_%d" % [model, roundi(origin.x * 100), roundi(origin.z * 100), roundi(origin.y * 100)]
 
 
 static func _decode(address_id: Variant) -> Dictionary:
 	if not address_id is String or address_id.length() > 64:
 		return {}
-	var fields: PackedStringArray = address_id.rsplit("_", true, 2)
-	if fields.size() != 3:
+	var fields: PackedStringArray = address_id.rsplit("_", true, 3)
+	if fields.size() == 4 and not fields[1].is_valid_int():
+		fields = address_id.rsplit("_", true, 2) # Original one-level address.
+	if fields.size() not in [3, 4]:
 		return {}
-	for field in [fields[1], fields[2]]:
+	for field in fields.slice(1):
 		if not field.is_valid_int() or field.length() > 10 or str(int(field)) != field:
 			return {}
 	return {"model": fields[0], "at": Vector2(int(fields[1]), int(fields[2])) * .01}
