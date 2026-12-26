@@ -29,14 +29,15 @@ class PlayPlan extends Document:
 		else:
 			super()
 
-	func _instantiate(kind: String, index: int, record: Dictionary, paths: Array[Dictionary] = [],
-			scenes: Dictionary[String, PackedScene] = {}) -> Node3D:
-		var instance := super(kind, index, record, paths, scenes)
-		if preview and kind == "surface" and Paving.Styles.is_lawn(record.id):
-			var original := preview.node_for(kind, index)
-			if original is Paving.LawnSurface:
-				instance.use_cover(original)
-		return instance
+	func _paving_source(index: int, record: Dictionary) -> Paving.LawnSurface:
+		# The editor owns the original slab. Only its immutable resources
+		# can be shared while the new stage creates its own physics bodies.
+		if not preview or index < 0 or index >= preview._surface_nodes.size():
+			return null
+		var source := preview.node_for("surface", index)
+		if not is_instance_valid(source) or preview.surfaces[index] != record:
+			return null
+		return source as Paving.LawnSurface
 
 	# Resolve cars in the private play copy so a driver can leave a parking
 	# bay without modifying the section or creating a second parked mesh.

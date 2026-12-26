@@ -300,7 +300,8 @@ static func _triangle(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) 
 		surface.add_vertex(vertex)
 
 
-static func mesh_for(row: Dictionary, depth := DEPTH, close_bottom := false) -> ArrayMesh:
+static func mesh_for(row: Dictionary, depth := DEPTH, close_bottom := false,
+		shape: ConcavePolygonShape3D = null) -> ArrayMesh:
 	var ring: PackedVector3Array = row.ring
 	var indices: PackedInt32Array = row.indices
 	var surface := SurfaceTool.new()
@@ -317,6 +318,12 @@ static func mesh_for(row: Dictionary, depth := DEPTH, close_bottom := false) -> 
 		var down := Vector3.DOWN * depth
 		_triangle(surface, a, b + down, b)
 		_triangle(surface, a, a + down, b + down)
+	if shape:
+		# Use the original corner order before indexing. A temporary triangle
+		# mesh preserves Godot's vertex rounding without retaining its tree.
+		var local := TriangleMesh.new()
+		local.create_from_faces(surface.commit_to_arrays()[Mesh.ARRAY_VERTEX])
+		shape.set_faces(local.get_faces())
 	surface.index()
 	return surface.commit()
 
@@ -331,13 +338,24 @@ static func prepare_plots(patches: Array[Node3D], host: Node3D = null) -> void:
 	LawnSurface.Scatter.grow(covers)
 
 
-static func build(row: Dictionary, paths: Array[Dictionary] = []) -> MeshInstance3D:
+static func build(row: Dictionary, paths: Array[Dictionary] = [], source: LawnSurface = null) -> MeshInstance3D:
 	if row.id == Styles.TRAIL:
 		var marker := MeshInstance3D.new()
 		marker.set_meta(&"trail_axis", row.controls)
 		return marker
 	var instance := LawnSurface.new()
-	instance.mesh = mesh_for(row)
+	var shape: ConcavePolygonShape3D
+	# A style change can leave the old paint on the mesh with the current
+	# finish on the instance. Only borrow geometry with the matching base.
+	if source and source.mesh and source.mesh.get_surface_count() == 1 \
+			and source.mesh.surface_get_material(0) == Styles.material_for(row.id):
+		var original := source.get_node_or_null(^"WalkableSurface/Shape") as CollisionShape3D
+		if original and original.shape is ConcavePolygonShape3D:
+			shape = original.shape
+			instance.mesh = source.mesh
+	if not shape:
+		shape = ConcavePolygonShape3D.new()
+		instance.mesh = mesh_for(row, DEPTH, false, shape)
 	instance.configure(row, paths)
 	var body := StaticBody3D.new()
 	body.name = "WalkableSurface"
@@ -345,7 +363,9 @@ static func build(row: Dictionary, paths: Array[Dictionary] = []) -> MeshInstanc
 	body.collision_mask = 0
 	var collider := CollisionShape3D.new()
 	collider.name = "Shape"
-	collider.shape = instance.mesh.create_trimesh_shape()
+	collider.shape = shape
 	body.add_child(collider)
 	instance.add_child(body)
+	if source and Styles.is_lawn(row.id):
+		instance.use_cover(source)
 	return instance

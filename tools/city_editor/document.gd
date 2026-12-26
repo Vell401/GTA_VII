@@ -233,13 +233,17 @@ static func _paths_in(paving: Array[Dictionary]) -> Array[Dictionary]:
 	return paths
 
 
+func _paving_source(_index: int, _record: Dictionary) -> Paving.LawnSurface:
+	return null
+
+
 func _instantiate(kind: String, index: int, record: Dictionary, paths: Array[Dictionary] = [],
 		scenes: Dictionary[String, PackedScene] = {}) -> Node3D:
 	var instance: Node3D
 	if kind == "road":
 		instance = Layout.instantiate_piece(record.id, record.get("curve", {}), record.pose.origin.y, scenes)
 	elif kind == "surface":
-		instance = Paving.build(record, paths)
+		instance = Paving.build(record, paths, _paving_source(index, record))
 	else:
 		instance = catalog.instantiate_object(record.id, true, scenes)
 		if instance and record.id == Catalog.LAWN_ID:

@@ -19,6 +19,7 @@ func _check(ok: bool, label: String) -> void:
 func _run() -> void:
 	_occlusion_faces()
 	_paving_regions()
+	_play_paving()
 	var doc := Document.new()
 	var stage := Node3D.new()
 	root.add_child(stage)
@@ -73,6 +74,46 @@ class LocalPaving extends Geometry:
 	# Leave the source meshes available for the game pass.
 	func _replace_patches(_batch: MeshInstance3D, _patches: Array) -> void:
 		pass
+
+
+func _play_paving() -> void:
+	var editor := Document.new()
+	var stage := Node3D.new()
+	root.add_child(stage)
+	editor.add_surface({"style": "brick", "points": [[.113, .1, 0], [3.5, .45, 0], [3.5, .46, 3], [.113, .12, 3]]})
+	editor.add_surface({"style": "brick", "rect": [5, 0, 9, 3]})
+	editor.add_surface({"style": "concrete", "rect": [12, 0, 15, 3]})
+	_check(editor.bind_stage(stage) == OK and editor.set_surface_style(2, "stone"), "Paint the live slab")
+	var source := editor.node_for("surface", 0) as MeshInstance3D
+	var collision := source.get_node("WalkableSurface/Shape") as CollisionShape3D
+	var reference := source.mesh.create_trimesh_shape()
+	_check(collision.shape.get_faces().to_byte_array() == reference.get_faces().to_byte_array(),
+			"Preserve the indexed top and side faces on a slope")
+	var plan := preload("res://scripts/game/session/district.gd").PlayPlan.new()
+	plan.surfaces = editor.surfaces.duplicate(true)
+	plan.preview = editor
+	editor.surfaces.append(editor.surfaces[0])
+	_check(plan._paving_source(3, editor.surfaces[3]) == null, "A row without a live slab cannot be shared")
+	editor.surfaces.pop_back()
+	_check(plan.bind_stage(stage) == OK, "Bind the private play copy")
+	plan.preview = null
+	var slab := plan.node_for("surface", 0) as MeshInstance3D
+	var copy := slab.get_node("WalkableSurface/Shape") as CollisionShape3D
+	_check(slab != source and slab.mesh == source.mesh and collision != copy and collision.shape == copy.shape
+			and collision.get_parent() != copy.get_parent(), "Share only immutable mesh and shape resources")
+	_check(plan.node_for("surface", 2).mesh != editor.node_for("surface", 2).mesh
+			and plan.node_for("surface", 2).get_active_material(0) == Document.Paving.Styles.material_for("stone"),
+			"The game takes the current finish after a live style change")
+	var geometry := Geometry.new()
+	geometry.prepare(plan)
+	_check(not slab.mesh and source.mesh and source.get_active_material(0) == Document.Paving.Styles.material_for("brick"),
+			"Batching the play copy leaves the editor drawing intact")
+	_check(editor.undo() and plan.node_for("surface", 2).get_active_material(0) == Document.Paving.Styles.material_for("stone"),
+			"Editor undo cannot repaint the play copy")
+	_check(editor.new_empty() == OK and copy.shape.get_faces().to_byte_array() == reference.get_faces().to_byte_array(),
+			"Replacing the source plan cannot discard the active floor")
+	geometry.free()
+	stage.free()
 
 
 func _paving_regions() -> void:
