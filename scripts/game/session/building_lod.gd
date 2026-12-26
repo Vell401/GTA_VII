@@ -3,6 +3,7 @@ extends RefCounted
 ## Share derived meshes between the editor and its temporary play copy.
 ## The original GLB still supplies collision, signs and occupied window data.
 const FACADE := preload("res://scripts/game/session/facade_lod.gdshader")
+const Finishes := preload("res://scripts/buildings/facade_finishes.gd")
 const SIGN_SHADER := preload("res://scripts/game/session/facade_signs.gdshader")
 const SIGN_SLOTS := 8
 const STREET_DISTANCE := 60.0
@@ -51,7 +52,8 @@ class Batch:
 			local[i] = data.decode_u16(i * 2)
 		return local
 
-	func append(arrays: Array, mat: BaseMaterial3D, levels: Array, stride: int, limit: float, next_limit := 0.0) -> void:
+	func append(arrays: Array, mat: BaseMaterial3D, levels: Array, stride: int, limit: float,
+			next_limit := 0.0, wall := false) -> void:
 		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		var directions: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
 		var local := _lod(arrays, levels, stride, limit)
@@ -103,7 +105,9 @@ class Batch:
 			params.resize(count)
 			params.fill(Vector2(glow.r, glow.g))
 			uv.append_array(params)
-			params.fill(Vector2(glow.b, mat.metallic))
+			# Stay in the normalised UV range. A signed channel would also
+			# remap the zero blue emission of all the unlit surfaces.
+			params.fill(Vector2(glow.b, mat.metallic * .4 + (.6 if wall else 0.0)))
 			uv2.append_array(params)
 		var tint := PackedColorArray()
 		tint.resize(count)
@@ -272,9 +276,10 @@ static func has_custom_overrides(part: MeshInstance3D) -> bool:
 	# A copied or replaced finish belongs to the user. Match the exact
 	# instance and surface, even if the new material looks identical.
 	var managed: Dictionary = part.get_meta(&"_window_finishes", {})
+	var paint: Dictionary = part.get_meta(&"_facade_paint", {}).get("surfaces", {})
 	for i in part.get_surface_override_material_count():
 		var material := part.get_surface_override_material(i)
-		if material and material != managed.get(i):
+		if material and material != managed.get(i) and material != paint.get(i):
 			return true
 	return false
 
@@ -303,10 +308,13 @@ func _attach(model: Node3D, prop: bool) -> void:
 	var scale_factor := model.basis.x.length()
 	var radius := source.get_aabb().size.length() * 0.5
 	var parent := original
+	var paint: ShaderMaterial = original.get_meta(&"_facade_paint", {}).get("batch")
 	if levels.street:
 		var distance := PROP_DISTANCE if prop else STREET_DISTANCE
 		parent = _link(parent, levels.street, "DistantProp" if prop else "StreetBuilding",
 				(distance + radius) * scale_factor, (4.0 if prop else 7.0) * scale_factor)
+		if paint:
+			_tint_walls(parent, paint)
 		if prop and radius <= 4.0 and parent.visibility_range_end == 0.0:
 			parent.visibility_range_end = 480.0 * scale_factor
 			parent.visibility_range_end_margin = 32.0 * scale_factor
@@ -324,8 +332,18 @@ func _attach(model: Node3D, prop: bool) -> void:
 		caster.visibility_parent = original.visibility_parent
 		original.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if levels.distant:
-		_link(parent, levels.distant, "DistantBuilding",
+		var far := _link(parent, levels.distant, "DistantBuilding",
 				(DISTANT_DISTANCE + radius) * scale_factor, 18.0 * scale_factor)
+		if paint:
+			_tint_walls(far, paint)
+
+
+static func _tint_walls(part: MeshInstance3D, paint: ShaderMaterial) -> void:
+	for i in part.mesh.get_surface_count():
+		var material := part.mesh.surface_get_material(i) as ShaderMaterial
+		if material and material.shader == FACADE:
+			part.set_surface_override_material(i, paint)
+			return
 
 
 static func _link(near: MeshInstance3D, mesh: ArrayMesh, label: String, distance: float, margin: float) -> MeshInstance3D:
@@ -425,6 +443,7 @@ func _merge(source: ArrayMesh, prop: bool) -> Levels:
 	var separate := []
 	var signs := PackedInt32Array()
 	var masked := []
+	var walls := Finishes.slots(source) if not prop else PackedInt32Array()
 	for i in source.get_surface_count():
 		var mat := source.surface_get_material(i) as BaseMaterial3D
 		if not mat or source.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES:
@@ -464,8 +483,12 @@ func _merge(source: ArrayMesh, prop: bool) -> Levels:
 			street.append(arrays, mat, levels, stride, detail, 0.32 if polished else 0.65)
 		else:
 			if _street_detail:
-				street.append(arrays, mat, levels, stride, 0.16 if polished else 0.32, 0.60 if polished else 1.20)
-			distant.append(arrays, mat, levels, stride, 1.5 if polished else 3.0)
+				street.append(arrays, mat, levels, stride, 0.16 if polished else 0.32,
+						0.60 if polished else 1.20, i in walls)
+			# Retain the painted arches and boards right out to the skyline.
+			# The coarsest imports can drop nearly all of a storefront's trim.
+			var wall := i in walls
+			distant.append(arrays, mat, levels, stride, 1.5 if polished or wall else 3.0, 0.0, wall)
 	var result := Levels.new()
 	if not street.indices.is_empty():
 		result.street = ArrayMesh.new()

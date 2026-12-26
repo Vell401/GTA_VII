@@ -18,6 +18,7 @@ const Plantings := preload("res://scripts/world/plantings.gd")
 const RouteNetwork := preload("res://scripts/mobility/route_network.gd")
 const CityMotion := preload("res://scripts/mobility/city_motion.gd")
 const BuildingLod := preload("res://scripts/game/session/building_lod.gd")
+const Facades := preload("res://scripts/buildings/facade_finishes.gd")
 const LAYERS := {"terrain": Terrain, "plantings": Plantings, "routes": RouteNetwork}
 const FORMAT := "luma-bay-city"
 const VERSION := 3
@@ -28,6 +29,7 @@ const MAX_WALKERS := MAX_WALKER_PATHS * 4
 
 var layout := Layout.new()
 var catalog := Catalog.new()
+var _facades := Facades.new()
 var objects: Array[Dictionary] = []
 var surfaces: Array[Dictionary] = []
 var terrain: Array[Dictionary] = []
@@ -246,6 +248,9 @@ func _instantiate(kind: String, index: int, record: Dictionary, paths: Array[Dic
 		instance = Paving.build(record, paths, _paving_source(index, record))
 	else:
 		instance = catalog.instantiate_object(record.id, true, scenes)
+		if instance and record.has("facade") and not _facades.apply(instance, record.id, record.facade):
+			instance.free()
+			return null
 		if instance and record.id == Catalog.LAWN_ID:
 			instance.get_node("Surface").configure(Catalog.lawn_row(_render_pose(record)), paths)
 	if instance:
@@ -509,6 +514,22 @@ func set_object_scale(index: int, value: float) -> bool:
 	return _commit("object", index, old, updated, selection)
 
 
+func set_object_facade(index: int, coat: String) -> bool:
+	if not _exists("object", index):
+		return false
+	var old := objects[index]
+	if not Facades.WALLS.has(old.id) or (not coat.is_empty() and not Facades.accepts(old.id, coat)):
+		return false
+	if old.get("facade", "") == coat:
+		return true
+	var updated := old.duplicate()
+	if coat.is_empty():
+		updated.erase("facade")
+	else:
+		updated.facade = coat
+	return _commit("object", index, old, updated, selection)
+
+
 func duplicate_selection(offset := Vector3(2, 0, 2)) -> bool:
 	if selection.is_empty() or not offset.is_finite():
 		return false
@@ -715,7 +736,8 @@ func _apply_row(edit: Dictionary, forward: bool) -> bool:
 	var rebuild: bool = not after.is_empty() and (before.is_empty() or switches_trail or
 			(after.id == "drawn" and before.curve.ground != after.curve.ground) or
 			(kind == "surface" and (before.ring != after.ring or (before.id != after.id and
-			(Paving.Styles.is_lawn(before.id) or Paving.Styles.is_lawn(after.id))))))
+			(Paving.Styles.is_lawn(before.id) or Paving.Styles.is_lawn(after.id))))) or
+			after.get("facade") != before.get("facade"))
 	var instance: Node3D
 	if live and rebuild:
 		var paths: Array[Dictionary] = []
@@ -815,6 +837,8 @@ static func _encode(rows: Array[Dictionary]) -> Array[Dictionary]:
 		var pose: Transform3D = row.pose
 		var at := pose.origin
 		var item := {"id": row.id, "at": [at.x, at.y, at.z], "yaw": _yaw(pose)}
+		if row.has("facade"):
+			item.facade = row.facade
 		if row.has("curve"):
 			item.curve = row.curve
 		if row.has("scale"):
@@ -1040,6 +1064,10 @@ func _decode(input: Array, kind: String, result: Array[Dictionary]) -> Error:
 				return ERR_INVALID_DATA
 		elif catalog.entry(row.id).get("kind") != kind:
 			return ERR_INVALID_DATA
+		if row.has("facade"):
+			if kind != "object" or not Facades.accepts(row.id, row.facade):
+				return ERR_INVALID_DATA
+			item.facade = row.facade
 		if kind == "object" and row.has("scale"):
 			if not _number(row.scale) or row.scale < MIN_SCALE or row.scale > MAX_SCALE:
 				return ERR_INVALID_DATA
@@ -1066,6 +1094,7 @@ func export_scene(path: String) -> Error:
 	placements.name = "Objects"
 	root.add_child(placements)
 	placements.owner = root
+	var colors: Dictionary[NodePath, PackedStringArray] = {}
 	var paths := _paths_in(surfaces)
 	for i in objects.size():
 		var row := objects[i]
@@ -1082,6 +1111,11 @@ func export_scene(path: String) -> Error:
 		placements.add_child(instance)
 		instance.owner = root
 		Catalog.assign_owners(instance, root)
+		if row.has("facade"):
+			colors[placements.get_path_to(instance)] = PackedStringArray([row.id, row.facade])
+	if not colors.is_empty():
+		placements.set_script(preload("res://scripts/buildings/export_facades.gd"))
+		placements.set("facades", colors)
 	scenes.clear()
 	if not surfaces.is_empty():
 		var paving := Node3D.new()

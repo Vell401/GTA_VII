@@ -2,6 +2,7 @@ extends RefCounted
 
 const Viewpoints := preload("res://tools/city_editor/viewpoints.gd")
 const UI := preload("res://tools/city_editor/ui_style.gd")
+const Facades := preload("res://scripts/buildings/facade_finishes.gd")
 const Shell := preload("res://tools/city_editor/shell.gd")
 const TimeSlider := preload("res://scripts/world/time_slider.gd")
 const RoadCurve := preload("res://scripts/roads/road_curve.gd")
@@ -38,6 +39,7 @@ var _strip_width := 2.0
 var _showing_trail := false
 var surface_fields: VBoxContainer
 var selected_style: OptionButton
+var facade: OptionButton
 var rise: SpinBox
 var fields := {}
 var inspector_body: VBoxContainer
@@ -240,6 +242,18 @@ func _inspector() -> void:
 		fields[axis] = spin
 		spin.value_changed.connect(func(_number: float) -> void: _change_transform())
 	scale_row = fields["Масштаб"].get_parent()
+	facade = OptionButton.new()
+	facade.tooltip_text = "Окраска стен выбранного здания"
+	facade.add_item("Фасад · Исходный")
+	facade.set_item_metadata(0, "")
+	for coat: String in Facades.NAMES:
+		facade.add_item("Фасад · " + Facades.NAMES[coat])
+		facade.set_item_metadata(facade.item_count - 1, coat)
+	facade.item_selected.connect(func(_i: int) -> void:
+		if not _sync and doc.selection.get("kind") == "object":
+			if not doc.set_object_facade(doc.selection.index, facade.get_selected_metadata()):
+				show_selection())
+	inspector_body.add_child(facade)
 	surface_fields = VBoxContainer.new()
 	inspector_body.add_child(surface_fields)
 	_text(surface_fields, "Материал покрытия", 11, UI.QUIET)
@@ -274,6 +288,9 @@ func show_selection() -> void:
 	var got: Dictionary = {} if s.is_empty() else doc.entry(s.kind,s.index)
 	inspector_body.visible = not got.is_empty()
 	item_id.visible = not got.is_empty()
+	facade.visible = s.get("kind") == "object" and Facades.WALLS.has(got.get("id"))
+	if facade.visible:
+		_choose(facade, doc.objects[s.index].get("facade", ""))
 	if got.is_empty():
 		item_title.text = "На сцене ничего не выделено."
 	else:
