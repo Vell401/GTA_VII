@@ -1,0 +1,229 @@
+extends RefCounted
+
+## Only the local, physical walkers of the current play copy can answer.
+## Contacts, witnesses and background extras have their own controllers.
+const Actor := preload("res://scripts/mobility/motion_actor.gd")
+const CityMotion := preload("res://scripts/mobility/city_motion.gd")
+const Crowd := preload("res://scripts/life/pedestrians.gd")
+const Cast := Crowd.Cast
+const StreetObjects := preload("res://scripts/game/interactions/street_objects.gd")
+const Clock := preload("res://scripts/world/time_of_day.gd")
+const REACH := 2.45
+const SAME_LEVEL := .72
+const QUESTIONS := {
+	"Магазин": "Где ближайший магазин?",
+	"Банкомат": "Где снять наличные?",
+	"Остановка": "Где сесть на автобус?",
+	"Скамья": "Где можно присесть?",
+	"Питьевой фонтанчик": "Где попить воды?",
+}
+const COMPASS := ["к северу", "к северо-востоку", "к востоку", "к юго-востоку",
+		"к югу", "к юго-западу", "к западу", "к северо-западу"]
+
+var _session: Node
+var _hub: WeakRef
+var _motion: CityMotion
+var _people: Dictionary[Actor, Crowd.Walker] = {}
+var _speaker: Actor
+var _remaining := 0.0
+var _answered := false
+var _next_sight := 0.0
+var _time := 0.0
+var _last_greeting: Dictionary[Actor, float] = {}
+
+
+func setup(session, hub) -> void:
+	_session = session
+	_hub = weakref(hub)
+	_motion = session.district.motion
+	if not _motion or not _motion._contacts:
+		return
+	# CityMotion numbers vehicles and walkers together. The draw batch
+	# contains walkers only, in their original route order.
+	var index := 0
+	for actor in _motion.actors:
+		if actor.mode == "walk":
+			_people[actor] = _motion._crowd._people[index]
+			index += 1
+	var promenade := _motion._contacts.promenade
+	if promenade:
+		for actor in promenade.walkers:
+			_people[actor] = promenade._people[actor.number]
+
+
+func nearby(feet: Vector3) -> Array:
+	var found := []
+	if _people.is_empty() or not _available():
+		return found
+	var origin := _motion.to_local(feet)
+	for body in _motion._contacts._local:
+		var actor := body.actor
+		if not body.pedestrian or not _eligible(actor, origin):
+			continue
+		var person := _people[actor]
+		if not person.detailed or person.idle or person.seated or person.look in [Cast.Look.LEA, Cast.Look.NIKO]:
+			continue
+		found.append({"id": "walker.%d" % actor.get_instance_id(), "title": _title(person),
+				"kind": "Прохожий", "hint": "Поздороваться", "quick": "greet",
+				"point": _point(actor),
+				"reach": REACH, "actor": actor})
+	return found
+
+
+func _point(actor: Actor) -> Vector3:
+	return _motion.to_global(actor.at + Vector3.UP * 1.53 * _people[actor].scale)
+
+
+func _available() -> bool:
+	return is_instance_valid(_motion) and _motion.is_inside_tree() and not _session.ports \
+			and (not _session.outing or _session.outing.state.get("stage") != "pursuit")
+
+
+func _eligible(actor: Actor, origin: Vector3) -> bool:
+	var gap := actor.at - origin
+	return absf(gap.y) <= SAME_LEVEL and gap.x * gap.x + gap.z * gap.z <= REACH * REACH \
+			and actor.active and actor.physical and not actor.reaction and actor.crossing.is_empty() \
+			and not actor.finished and actor.dwell <= 0.0 and _people.has(actor)
+
+
+static func _title(person: Crowd.Walker) -> String:
+	match person.look:
+		Cast.Look.COURIER: return "Курьер"
+		Cast.Look.MARKET: return "Покупатель с корзиной"
+		Cast.Look.CREW: return "Рабочий"
+		_: return "Местный житель"
+
+
+func _can_answer(actor: Actor, sight := true) -> bool:
+	if not _available() or not _session.player.can_interact():
+		return false
+	if not _eligible(actor, _motion.to_local(_session.player.global_position)):
+		return false
+	return not sight or _hub.get_ref().can_see(_point(actor))
+
+
+func _release() -> void:
+	if not _speaker:
+		return
+	var person := _people[_speaker]
+	if person.attention:
+		person.attention.remaining = 0.0
+	if is_instance_valid(_motion):
+		_motion._contacts.listen(null, 0.0)
+	_speaker = null
+	_answered = false
+
+
+func _listen(actor: Actor, duration: float) -> void:
+	if actor != _speaker:
+		_release()
+	var person := _people[actor]
+	_speaker = actor
+	_remaining = duration
+	_next_sight = .1
+	_motion._contacts.listen(actor, duration)
+	if not person.attention:
+		person.attention = Crowd.Attention.new(person.heading)
+	person.attention.remaining = duration
+
+
+func pressed(target: Dictionary) -> void:
+	if _can_answer(target.actor):
+		_listen(target.actor, 1.0)
+		_answered = false
+
+
+func closed(target: Dictionary) -> void:
+	if _speaker == target.actor and not _answered:
+		_release()
+
+
+func advance(delta: float) -> void:
+	_time += delta
+	if not _speaker:
+		return
+	_remaining -= delta
+	_next_sight -= delta
+	if _remaining <= 0.0 or not _can_answer(_speaker, _next_sight <= 0.0):
+		_release()
+	elif _next_sight <= 0.0:
+		_next_sight = .1
+
+
+func actions(_target: Dictionary) -> Array:
+	var list := [{"id": "greet", "label": "Поздороваться"},
+			{"id": "time", "label": "Который сейчас час?"}]
+	var pin: Vector2 = _session.ui.minimap.navigation.manual()
+	var origin: Vector3 = _session.player.global_position
+	for kind: String in QUESTIONS:
+		var place := StreetObjects.nearest(_hub.get_ref().targets(kind), origin)
+		if place.is_empty():
+			continue
+		var at: Vector3 = place.get("approach", place.point)
+		var action := {"id": kind, "label": QUESTIONS[kind], "place": place,
+				"detail": "Показать на карте"}
+		if pin.is_finite() and pin.distance_squared_to(Vector2(at.x, at.z)) > .01:
+			action.confirm = "Заменить вашу метку на карте?"
+			action.detail = "Заменить метку на карте"
+		list.append(action)
+	return list
+
+
+func _greeting(actor: Actor) -> String:
+	var again: bool = _time - _last_greeting.get(actor, -INF) < 14.0
+	_last_greeting[actor] = _time
+	if again:
+		return "Ещё раз привет! Что-то подсказать?"
+	var hour := floori(_session.time_minutes / 60.0)
+	var hello := "Добрый день!"
+	if hour < 5 or hour >= 23:
+		hello = "Доброй ночи!"
+	elif hour < 12:
+		hello = "Доброе утро!"
+	elif hour >= 18:
+		hello = "Добрый вечер!"
+	match _people[actor].look:
+		Cast.Look.COURIER: return hello + " Я на доставке, но минутка есть."
+		Cast.Look.MARKET: return hello + " Магазин ищете?"
+		Cast.Look.CREW: return hello + " У меня как раз перерыв."
+	var reply := [" Хорошей прогулки!", " Как дела?", " Вам подсказать дорогу?", " Вы здесь впервые?"]
+	return hello + reply[posmod(actor.variant_key, reply.size())]
+
+
+static func _directions(title: String, offset: Vector3) -> String:
+	var distance := offset.length()
+	if offset.slide(Vector3.UP).length_squared() < 12.25 and absf(offset.y) > 3.0:
+		return title + (" выше нас." if offset.y > 0 else " ниже нас.")
+	if distance < 5.0:
+		return "%s совсем рядом." % title
+	var sector := posmod(roundi(atan2(offset.x, -offset.z) * 4.0 / PI), 8)
+	var length := "%d м" % roundi(distance)
+	if distance >= 999.5:
+		length = ("%.1f км" % (distance * .001)).replace(".", ",")
+	return "%s — %s %s." % [title, length, COMPASS[sector]]
+
+
+func perform(target: Dictionary, action: Dictionary, _amount: int) -> Dictionary:
+	var actor: Actor = target.actor
+	if not _can_answer(actor):
+		_release()
+		return {"ok": false, "message": "Прохожий уже отошёл."}
+	var message := ""
+	var direction := Vector3.ZERO
+	match action.id:
+		"greet":
+			message = _greeting(actor)
+		"time":
+			message = "Сейчас %s." % Clock.format_time(_session.time_minutes)
+		_:
+			var place: Dictionary = action.place
+			var at: Vector3 = place.get("approach", place.point)
+			message = _directions(place.title, at - _session.player.global_position)
+			_session.ui.minimap.set_waypoint(Vector2(at.x, at.z))
+			message += " Вот, смотрите на карте."
+			direction = _motion.to_local(at) - actor.at
+	var duration := clampf(.85 + message.length() * .044, 2.0, 3.65)
+	_listen(actor, duration)
+	_answered = true
+	_people[actor].attention.answer(duration - .28, direction)
+	return {"title": target.title, "speaker": true, "message": message}

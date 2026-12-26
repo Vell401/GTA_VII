@@ -2,6 +2,7 @@ extends Node3D
 
 const Cast := preload("res://scripts/life/walker_batches.gd")
 const Reaction := preload("res://scripts/life/reaction.gd")
+const Attention := preload("res://scripts/life/attention.gd")
 const COLORS := [
 	Color("#cc5943"), Color("#efb64d"), Color("#279989"), Color("#6287b7"), Color("#efe6ce"),
 	Color("#8e639b"), Color("#204b61"), Color("#aaa64e"), Color("#ac3d58"), Color("#5da9bf"),
@@ -61,6 +62,7 @@ class Walker extends Cast.Appearance:
 	var pause: float
 	var hair_style: int
 	var reaction: Reaction
+	var attention: Attention
 	var last_glance := -INF
 	var torso_turn := 0.
 	var _facing := Vector3.INF
@@ -293,10 +295,11 @@ func _choose_portraits() -> void:
 	for person in _nearby:
 		var limit := 64.0 if person.close_up else 36.0
 		person.close_up = false
-		if person.eye_distance_sq > limit:
+		if person.eye_distance_sq > limit and not person.attention:
 			continue
 		var slot := _portraits.size()
-		while slot > 0 and _portraits[slot - 1].eye_distance_sq > person.eye_distance_sq:
+		while slot > 0 and not _portraits[slot - 1].attention \
+				and (person.attention or _portraits[slot - 1].eye_distance_sq > person.eye_distance_sq):
 			slot -= 1
 		if slot < Cast.CLOSE_LIMIT:
 			_portraits.insert(slot, person)
@@ -369,7 +372,16 @@ func finish_walkers(eye: Vector3, step_time: float) -> void:
 		var at := person.at
 		if not _controlled and not person.idle and (person.eye_distance_sq < 225.0 or person.detour != 0.0):
 			at = _make_room(person, at, person.heading.cross(Vector3.UP), eye, space, step_time)
-		var pose := person.transform_at(at, person.heading)
+		var heading := person.heading
+		if person.attention:
+			if not on_foot or person.reaction:
+				person.attention = null
+			else:
+				var eyes := to_local(explorer.global_position) - at + Vector3.UP * (1.65 - 1.578 * person.scale)
+				heading = person.attention.turn(heading, eyes, step_time)
+				if person.attention.finished:
+					person.attention = null
+		var pose := person.transform_at(at, heading)
 		var contact := floori(person.stride_phase / PI)
 		if person.reaction and person.reaction.take_landing() and budget > 0 and person.eye_distance_sq < 144.0 \
 				and is_instance_valid(explorer) and explorer.has_method(&"board"):
@@ -393,6 +405,8 @@ func finish_walkers(eye: Vector3, step_time: float) -> void:
 				not person.reaction and person.eye_distance_sq < SOLE_EXIT * SOLE_EXIT)
 		if person.reaction:
 			person.reaction.pose(_batches, global_transform * pose, space, pose, person.eye_distance_sq)
+		elif person.attention:
+			person.attention.pose(_batches, person)
 		_batches.draw(person, pose, person.stride_phase, person.gait, true, true)
 	_batches.finish()
 

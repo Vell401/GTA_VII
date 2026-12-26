@@ -94,6 +94,8 @@ var _free_walk := FreeWalk.new()
 var _walk_task := -1
 var _parallel := OS.get_processor_count() >= 4
 var _walk_workers := clampi(OS.get_processor_count() - 1, 2, 4)
+var _listener: Actor
+var _listen_until := 0.0
 
 
 func _init(crowd: Promenade = null) -> void:
@@ -127,11 +129,20 @@ func near(actor: Actor) -> bool:
 			or (_bodies.has(actor) and absf(_bodies[actor].yaw) > .01)
 
 
+## A brief conversation holds the next voluntary step only. Never alter
+## route dwell, turn-around, traffic lights or contact/impact handling.
+func listen(actor: Actor, seconds: float) -> void:
+	_listener = actor
+	_listen_until = _time + clampf(seconds, 0.0, 4.0)
+
+
 func index(city, occupied: Node3D, delta := 0.0, prepared: MotionStep = null) -> void:
 	_world = city.global_transform
 	_space = city.get_world_3d().direct_space_state
 	_center = city._observer.at
 	_frame += 1
+	if _listener and (_time >= _listen_until or _listener.reaction or not near(_listener)):
+		_listener = null
 	_local.clear()
 	_pairs.clear()
 	for actor in _bodies.keys():
@@ -196,7 +207,9 @@ func advance(actor: Actor, delta: float, msec: int, neighbours: Array[Actor], pa
 			actor.reaction = null
 	var down := actor.reaction and actor.reaction.locked
 	var odometer := actor.metres
-	if not down and pace > 0.0:
+	if actor == _listener:
+		actor.speed = 0.0
+	elif not down and pace > 0.0:
 		actor.advance(delta * pace, msec, neighbours)
 	body.guide = actor.at
 	body.release = maxf(0.0, body.release - delta)
