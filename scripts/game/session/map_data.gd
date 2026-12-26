@@ -98,7 +98,7 @@ func collect_plan(plan: Document) -> void:
 		var row := plan.objects[i]
 		var entry := plan.catalog.entry(row.id)
 		var pose := Document._render_pose(row)
-		if entry.get("group") == "architecture":
+		if entry.get("group") == "architecture" or row.id == Catalog.ESTATE_ID:
 			_footprint(Layer.ROOF, pose, plan.local_bounds("object", i), entry.name)
 		elif row.id == Catalog.AIRFIELD_ID:
 			_juniper_field(pose)

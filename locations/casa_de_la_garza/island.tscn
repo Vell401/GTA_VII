@@ -1,0 +1,9 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://locations/casa_de_la_garza/villa.tscn" id="1_villa"]
+[ext_resource type="Script" path="res://locations/casa_de_la_garza/scripts/island.gd" id="2_island"]
+
+[node name="CasaDeLaGarza" instance=ExtResource("1_villa")]
+
+[node name="IslandLot" type="Node3D" parent="."]
+script = ExtResource("2_island")

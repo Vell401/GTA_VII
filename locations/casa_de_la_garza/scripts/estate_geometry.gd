@@ -13,7 +13,11 @@ var colors := {
 var materials: Dictionary = {}
 var batches: Dictionary = {}
 var meshes: Dictionary = {}
-var masonry := StaticBody3D.new()
+var masonry: StaticBody3D:
+	get:
+		if not masonry:
+			masonry = StaticBody3D.new()
+		return masonry
 var box_shapes: Dictionary = {}
 var arch_shapes: Dictionary = {}
 var fixed_shapes := 0

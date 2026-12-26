@@ -42,6 +42,7 @@ const WOODEN_PIERS := [BERTH_ID, "pelican_quay_pier", "pelican_yard_pier"]
 const BATHHOUSE_BASE_ID := "juniper_bathhouse_base"
 const MOORING_ID := "juniper_mooring_line"
 const AIRFIELD_ID := "juniper_airfield"
+const ESTATE_ID := "casa_de_la_garza"
 
 var _by_id: Dictionary[String, Dictionary] = {}
 var _ordered: Array[Dictionary] = []
@@ -82,6 +83,9 @@ func _init() -> void:
 	_register(AIRFIELD_ID, "Аэродром Джунипер · ВПП 09/27", "streetscape", "Благоустройство", "Аэродром",
 			"res://locations/luma_bay/airfield/juniper_airfield.tscn")
 	_bounds[AIRFIELD_ID] = AABB(Vector3(-656, -.06, -106), Vector3(1312, 5.26, 212))
+	_register(ESTATE_ID, "Вилла Каса-де-ла-Гарса", "location", "Архитектура", "Усадьба",
+			"res://locations/casa_de_la_garza/island.tscn")
+	_bounds[ESTATE_ID] = AABB(Vector3(-43, -8, -37), Vector3(86, 28, 93))
 	_register(WATER_ID, "Акватория причала Juniper", "streetscape", "Благоустройство", "Берег",
 			"res://locations/juniper_quay/harbor_water.tscn")
 	_bounds[WATER_ID] = HarborProfile.BOUNDS
@@ -179,7 +183,7 @@ func instantiate_object(id: String, editor_pick := false, scenes: Dictionary[Str
 			lens.set_meta(&"beam", (spec.beam as Vector3).normalized())
 			lens.add_to_group(&"road_kit_lamp", true)
 			object.add_child(lens)
-		elif editor_pick and id not in [WATER_ID, FOOTHILLS_ID] and object.find_children("*", "CollisionShape3D", true, false).is_empty():
+		elif editor_pick and id not in [WATER_ID, FOOTHILLS_ID, ESTATE_ID] and object.find_children("*", "CollisionShape3D", true, false).is_empty():
 			var box := bounds(id, object)
 			_add_box(object, "EditorPick", box.size, box.get_center(), PICK_LAYER)
 	return object

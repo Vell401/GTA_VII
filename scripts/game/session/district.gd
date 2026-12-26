@@ -96,6 +96,7 @@ func build(source: Document, fleet: Fleet, player: Player) -> Error:
 	ground.material.set_shader_parameter("show_grid", false)
 	ground.material.set_shader_parameter("coastal_ground", plan.presentation.get("coastal_ground", true))
 	var basins := plan.harbor_poses()
+	ground.set_estates(plan.estate_poses())
 	ground.refresh(plan.layout, basins, plan.terrain, source.preview_ground if source else null)
 	# Ground assigns its shape after entering the tree. Empty plans need it
 	# in the physics space before the first synchronous spawn query.

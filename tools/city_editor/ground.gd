@@ -12,6 +12,7 @@ var _ground := MeshInstance3D.new()
 var _body := StaticBody3D.new()
 var _collider := CollisionShape3D.new()
 var _holes: Array = []
+var _estates: Array[Transform3D] = []
 var _banks: Array = []
 var _terrain_mesh := TerrainMesh.new()
 var _tiles := _terrain_mesh.tiles
@@ -42,8 +43,18 @@ func height_at(x: float, z: float) -> float:
 	return _field.height_at(x, z) if _field else 0.0
 
 
+## Keep these poses through temporary brush previews as well as plan edits.
+func set_estates(poses: Array[Transform3D]) -> bool:
+	if _estates == poses:
+		return false
+	_estates = poses
+	return true
+
+
 func refresh(layout: Variant, basins: Array[Transform3D] = [], terrain: Array = [], preview: Node3D = null) -> void:
 	var openings: Array = layout.ground_openings(LEVEL)
+	for pose in _estates:
+		openings.append(preload("res://locations/casa_de_la_garza/scripts/site.gd").opening(pose))
 	for basin: Transform3D in basins:
 		openings.append_array(HarborProfile.cuts(basin))
 	var banks := Shoreline.banks(layout, basins)
@@ -105,10 +116,12 @@ func _refresh_edges(field: Terrain, dirty: Dictionary) -> void:
 
 ## Bake only ordinary nodes and resources. No editor scripts or city document
 ## need to run when the resulting district is instanced in another scene.
-static func export_terrain(root: Node3D, layout: Variant, basins: Array[Transform3D], terrain: Array) -> void:
-	if terrain.is_empty():
+static func export_terrain(root: Node3D, layout: Variant, basins: Array[Transform3D], terrain: Array,
+		estates: Array[Transform3D] = []) -> void:
+	if terrain.is_empty() and estates.is_empty():
 		return
 	var generated: Node3D = load("res://tools/city_editor/ground.gd").new()
+	generated.set_estates(estates)
 	generated.refresh(layout, basins, terrain)
 	generated.material.set_shader_parameter("show_grid", false)
 	var baked := Node3D.new()

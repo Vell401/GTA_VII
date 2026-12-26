@@ -105,6 +105,7 @@ func start(plan: Document, evening: bool, fps_counter: Overlay.FpsCounter = null
 		outing.close_book.connect(_close_book)
 	interactions = Interactions.new()
 	interactions.setup(self)
+	interactions.register(preload("res://locations/casa_de_la_garza/scripts/island_interactions.gd").new())
 	ui.chosen.connect(select_vehicle)
 	ui.back_requested.connect(_back)
 	get_window().focus_exited.connect(_focus_lost)

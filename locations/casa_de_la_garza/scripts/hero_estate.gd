@@ -7,8 +7,10 @@ const ARCHIVE_IN := Vector3(25.3,0,10.0)
 const POOL_TRAVEL := 10.1
 const SHELF_TRAVEL := 3.9
 const ESTATE_LAYER := 1 << 10
-var pool := AnimatableBody3D.new()
-var shelf := AnimatableBody3D.new()
+# A packed export can instantiate and release this scene without entering a
+# tree. Allocate owned nodes only when the house will actually be assembled.
+@onready var pool := AnimatableBody3D.new()
+@onready var shelf := AnimatableBody3D.new()
 var pool_amount := 0.0
 var shelf_amount := 0.0
 var pool_open := false
@@ -16,11 +18,11 @@ var archive_open := false
 var visitor: Node3D
 var colliders_ready := false
 var joinery := preload("res://locations/casa_de_la_garza/scripts/house_joinery.gd").new(self)
-var activities := preload("res://locations/casa_de_la_garza/scripts/house_activities.gd").new()
-var secrets := preload("res://locations/casa_de_la_garza/scripts/secret_passages.gd").new()
-var armory := preload("res://locations/casa_de_la_garza/scripts/wardrobe_room.gd").new()
-var glasshouse := preload("res://locations/casa_de_la_garza/scripts/hidden_glasshouse.gd").new()
-var bunker := preload("res://locations/casa_de_la_garza/scripts/tidal_bunker.gd").new()
+@onready var activities := preload("res://locations/casa_de_la_garza/scripts/house_activities.gd").new()
+@onready var secrets := preload("res://locations/casa_de_la_garza/scripts/secret_passages.gd").new()
+@onready var armory := preload("res://locations/casa_de_la_garza/scripts/wardrobe_room.gd").new()
+@onready var glasshouse := preload("res://locations/casa_de_la_garza/scripts/hidden_glasshouse.gd").new()
+@onready var bunker := preload("res://locations/casa_de_la_garza/scripts/tidal_bunker.gd").new()
 var enclosed_camera: Camera3D
 var outside_mask := 0
 var gate_lights: Array[OmniLight3D] = []

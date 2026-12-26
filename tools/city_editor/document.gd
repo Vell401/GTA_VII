@@ -238,9 +238,17 @@ static func _render_pose(record: Dictionary) -> Transform3D:
 
 
 func harbor_poses() -> Array[Transform3D]:
+	return _site_poses(Catalog.WATER_ID)
+
+
+func estate_poses() -> Array[Transform3D]:
+	return _site_poses(Catalog.ESTATE_ID)
+
+
+func _site_poses(id: String) -> Array[Transform3D]:
 	var poses: Array[Transform3D] = []
 	for row in objects:
-		if row.id == Catalog.WATER_ID:
+		if row.id == id:
 			poses.append(_render_pose(row))
 	return poses
 
@@ -947,7 +955,7 @@ func export_scene(path: String) -> Error:
 		return ERR_CANT_CREATE
 	root.name = "LumaBayDistrict"
 	root.set_meta(&"district_name", title)
-	Ground.export_terrain(root, layout, harbor_poses(), terrain)
+	Ground.export_terrain(root, layout, harbor_poses(), terrain, estate_poses())
 	var placements := Node3D.new()
 	placements.name = "Objects"
 	root.add_child(placements)

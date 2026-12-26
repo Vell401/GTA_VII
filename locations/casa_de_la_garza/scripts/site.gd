@@ -10,6 +10,15 @@ const PAD := Rect2(-50, -48, 100, 107)
 const BLEND := 22.0
 
 
+static func opening(pose: Transform3D) -> PackedVector2Array:
+	var border := PackedVector2Array()
+	for corner: Vector2 in [COLLAR.position, Vector2(COLLAR.end.x, COLLAR.position.y),
+			COLLAR.end, Vector2(COLLAR.position.x, COLLAR.end.y)]:
+		var point := pose * Vector3(corner.x, 0, corner.y)
+		border.append(Vector2(point.x, point.z))
+	return border
+
+
 static func garage_bay() -> Transform3D:
 	return Transform3D(Basis(Vector3.UP, PI), Vector3(-20.8, .01, 2.2))
 

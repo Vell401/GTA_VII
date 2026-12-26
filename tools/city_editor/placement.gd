@@ -94,6 +94,10 @@ func set_mode(id: String) -> void:
 			_prepare_ghost(_ghost)
 			_ghost.hide()
 			stage.add_child(_ghost)
+			if asset == Document.Catalog.ESTATE_ID:
+				# This scene constructs its walls and lights on entering the tree.
+				_ghost.process_mode = Node.PROCESS_MODE_DISABLED
+				_prepare_ghost(_ghost)
 
 
 func _prepare_ghost(node: Node) -> void:
@@ -192,6 +196,8 @@ func hover(cursor: Vector2) -> void:
 		var point: Vector3 = _object_position(cursor) if aligned.is_empty() else aligned.position
 		if asset == Document.Catalog.WATER_ID and point.is_finite():
 			point.y += Document.Shoreline.WATER_LEVEL
+		elif asset == Document.Catalog.ESTATE_ID and point.is_finite():
+			point.y -= preload("res://locations/casa_de_la_garza/scripts/site.gd").GRADE
 		_ghost.visible = point.is_finite()
 		if _ghost.visible:
 			_ghost.position = point

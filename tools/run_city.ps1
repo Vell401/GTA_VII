@@ -203,6 +203,8 @@ if ($Check) {
         'locations/casa_de_la_garza/checks/check_house.gd' = 'ESTATE_CHECK'
         'locations/casa_de_la_garza/checks/check_wardrobe.gd' = 'WARDROBE'
         'locations/casa_de_la_garza/checks/check_basement.gd' = 'ESTATE_BASEMENT_CHECK'
+        'locations/casa_de_la_garza/checks/check_island_lot.gd' = 'GARZA_ISLAND_LOT'
+        'locations/casa_de_la_garza/checks/check_island_interactions.gd' = 'GARZA_ISLAND_INTERACTIONS'
     }
     foreach ($entry in $checks.GetEnumerator()) {
         $testLog = Join-Path $logDir ($entry.Value.ToLowerInvariant() + '.log')
