@@ -1,0 +1,212 @@
+extends RefCounted
+
+const Street := preload("res://scripts/game/interactions/street_objects.gd")
+const Frontages := preload("res://scripts/game/interactions/commerce/frontages.gd")
+const Terminal := preload("res://scripts/game/interactions/commerce/terminal.gd")
+const Banking := preload("res://scripts/game/interactions/commerce/banking.gd")
+const Equipment := preload("res://scripts/game/interactions/commerce/equipment.gd")
+const Store := preload("res://scripts/game/campaign/store.gd")
+const Goods := Store.Goods
+
+var _store: Store
+var _bank: Banking
+var _equipment: Equipment
+var _player: CharacterBody3D
+var _demo := Goods.empty_bag()
+var _demo_serial := 1
+
+
+func setup(session, hub) -> void:
+	_player = session.player
+	_store = session.outing.store if session.outing else null
+	_bank = Banking.new(_store)
+	_equipment = Equipment.new(session)
+	var items := Street.for_plan(session.district.plan, Frontages.DOORS.keys())
+	for item in items:
+		hub.add_target(self, Frontages.shop(item))
+	var atm := Terminal.install(session.district, items, session.district.home.origin)
+	if not atm.is_empty():
+		hub.add_target(self, atm)
+	var outfit: int = _bag().outfit
+	if outfit >= 0:
+		_player.set_outfit(outfit)
+
+
+func inventory_target() -> Dictionary:
+	return {"id": "inventory", "kind": "Инвентарь", "title": "Рюкзак", "hint": "Открыть рюкзак"}
+
+
+func _bag() -> Dictionary:
+	return _store.bag() if _store else _demo
+
+
+func _receipt(prefix: String) -> String:
+	return _store.next_transaction_id(prefix) if _store else "%s_%d" % [prefix, _demo_serial]
+
+
+func _used(receipt: String, prefix: String) -> bool:
+	if not receipt.begins_with(prefix + "_"):
+		return true
+	return _store.has_transaction(receipt) if _store else receipt != _receipt(prefix)
+
+
+func subtitle(target: Dictionary) -> String:
+	if target.kind == "Банкомат":
+		return _bank.subtitle()
+	if _store and not _store.ready:
+		return "Кампания недоступна. " + _store.last_error
+	if _equipment.reading:
+		return "Путеводитель · Ближайший адрес каждой лавки"
+	var line := "При себе   %d $" % _store.balance() if _store else "Свободный план · Всё бесплатно"
+	if _player.sprint_bonus_left > 0:
+		line += "\nБег на 10%% быстрее · ещё %d с" % ceili(_player.sprint_bonus_left)
+	if target.id == "inventory" and _bag().owned.is_empty():
+		line += "\nЗдесь появятся вещи из магазинов."
+	return line
+
+
+func actions(target: Dictionary) -> Array:
+	if _store and not _store.ready:
+		return []
+	if target.kind == "Банкомат":
+		return _bank.actions()
+	var bag := _bag()
+	if target.id == "inventory":
+		var rows := _equipment.actions(bag)
+		for row: Dictionary in rows:
+			if row.id == "save":
+				row.receipt = _receipt("outfit")
+		return rows
+	var rows := []
+	for product: String in Goods.STOCK.get(target.model, []):
+		rows.append(_offer(target.model, product, bag))
+	if target.model in ["sienna_tailor", "sunset_laundrette"]:
+		rows.append({"id": "fit", "label": "Примерить другой комплект", "detail": "Бесплатно · C сменить одежду"})
+	if target.model == "poppy_surf":
+		rows.append({"id": "look", "label": "Посмотреть в бинокль", "detail": "Пробный осмотр на 15 секунд"})
+	return rows
+
+
+func _offer(shop: String, product: String, bag: Dictionary) -> Dictionary:
+	var spec: Dictionary = Goods.PRODUCTS[product]
+	var row := {"id": product, "shop": shop, "label": spec.title, "receipt": _receipt("shop"),
+			"detail": spec.get("detail", ""), "price": spec.price if _store else 0}
+	if spec.has("seconds"):
+		row.detail = "Бег на 10%% быстрее · %d с" % spec.seconds
+	if row.price:
+		row.confirm = "Оплата наличными. " + row.detail
+	if bag.owned.has(product):
+		row.disabled = "Уже в рюкзаке · I открыть"
+	elif product == "sample" and bag.samples.has(shop):
+		row.disabled = "Вы уже пробовали здесь"
+	elif product == "single" and _store and not _store.completed("side_b"):
+		row.disabled = "После дела «Сторона Б»"
+	elif _store and row.price > _store.balance():
+		row.disabled = "Не хватает %d $ наличными" % (row.price - _store.balance())
+	elif spec.has("seconds") and _player.sprint_bonus_left >= spec.seconds:
+		row.disabled = "Сейчас уже действует более долгий бонус"
+	elif spec.has("seconds") and _player.sprint_bonus_left > 0:
+		row.confirm = row.get("confirm", row.detail) + "\nЗаменить текущий бонус?"
+	return row
+
+
+func perform(target: Dictionary, action: Dictionary, amount: int) -> Dictionary:
+	if _store and not _store.ready:
+		return _fail("Кампания недоступна.")
+	if target.kind == "Банкомат":
+		return _bank.perform(action, amount)
+	if target.id == "inventory":
+		if action.id == "save":
+			return _save_outfit(action)
+		return _equipment.use(action, _bag())
+	if action.id == "fit" and target.model in ["sienna_tailor", "sunset_laundrette"]:
+		var next: int = (_player.get_outfit() + 1) % Equipment.OUTFITS.size()
+		_player.set_outfit(next)
+		return {"message": "На вас комплект «%s». Сменить его можно клавишей C." % Equipment.OUTFITS[next]}
+	if action.id == "look" and target.model == "poppy_surf":
+		return _equipment.look()
+	return _purchase(target.model, action)
+
+
+func _purchase(shop: String, action: Dictionary) -> Dictionary:
+	var product: String = action.id
+	if not Goods.sold_by(shop, product) or action.get("shop") != shop:
+		return _fail("В этом магазине такого товара нет.")
+	var row := _offer(shop, product, _bag())
+	if row.has("disabled"):
+		return _fail(row.disabled)
+	var receipt: String = action.get("receipt", "")
+	if _used(receipt, "shop") or row.price != action.get("price"):
+		return _fail("Выберите товар заново.")
+	if _store:
+		if _store.purchase(receipt, shop, product) != OK:
+			return _fail(_store.last_error)
+	else:
+		_demo_serial += 1
+		if Goods.carry(product):
+			_demo.owned[product] = true
+	# Deliver effects only after the receipt is durable. A cancelled order
+	# or a failed write cannot grant a free boost or change the wardrobe.
+	var spec: Dictionary = Goods.PRODUCTS[product]
+	var message := "Вещь в рюкзаке. Откройте его клавишей I."
+	if spec.has("seconds"):
+		_player.sprint_bonus_left = spec.seconds
+		message = row.detail + "."
+	if row.price:
+		message += " Осталось %d $." % _store.balance()
+	return _success(spec.title, message)
+
+
+func _save_outfit(action: Dictionary) -> Dictionary:
+	var index: int = _player.get_outfit()
+	var receipt: String = action.get("receipt", "")
+	if not _bag().owned.has("wardrobe") or _used(receipt, "outfit"):
+		return _fail("Абонемент недоступен.")
+	if _store:
+		if _store.remember_outfit(receipt, index) != OK:
+			return _fail(_store.last_error)
+	else:
+		_demo_serial += 1
+		_demo.outfit = index
+	var note := "Вы начнёте следующий выезд в этом комплекте." if _store else "Комплект сохранён до выхода с плана."
+	return _success("Комплект «%s»" % Equipment.OUTFITS[index], note)
+
+
+func back(_target: Dictionary) -> bool:
+	var reading := _equipment.reading
+	_equipment.reading = false
+	return reading
+
+
+func closed(_target: Dictionary) -> void:
+	_equipment.reading = false
+
+
+func has_bouquet() -> bool:
+	return _bag().owned.has("bouquet")
+
+
+func gift_receipt() -> String:
+	return _receipt("gift")
+
+
+func give_bouquet(receipt: String, person_id: String) -> Dictionary:
+	if _used(receipt, "gift") or not has_bouquet() or person_id.is_empty():
+		return _fail("В рюкзаке нет букета для подарка.")
+	if _store:
+		if _store.give_bouquet(receipt, person_id) != OK:
+			return _fail(_store.last_error)
+	else:
+		_demo_serial += 1
+		_demo.owned.erase("bouquet")
+	return _success("Bayglass", "Букет вручён.")
+
+
+func _success(title: String, message: String) -> Dictionary:
+	if _store and not _store.last_error.is_empty():
+		message += " " + _store.last_error
+	return {"ok": true, "title": title, "message": message}
+
+
+static func _fail(text: String) -> Dictionary:
+	return {"ok": false, "message": text, "stay": true}

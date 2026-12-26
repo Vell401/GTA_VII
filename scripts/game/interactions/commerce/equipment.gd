@@ -1,0 +1,112 @@
+extends RefCounted
+
+const Record := preload("res://scripts/game/jobs/record_music.gd")
+const Binoculars := preload("res://scripts/game/interactions/commerce/binoculars.gd")
+const OUTFITS := ["Город", "Побережье", "Гараж"]
+
+var reading := false
+var _session: Node
+var _record: AudioStreamPlayer3D
+var _ambient: AudioStreamPlayer3D
+var _volume := 0.0
+
+
+func _init(session: Node) -> void:
+	_session = session
+
+
+func actions(bag: Dictionary) -> Array:
+	if reading and bag.owned.has("guide"):
+		return _directory()
+	var rows := []
+	if bag.owned.has("guide"):
+		rows.append({"id": "guide", "label": "Путеводитель", "detail": "Адреса магазинов на карте"})
+	if bag.owned.has("single"):
+		rows.append({"id": "single", "label": "Пластинка Side B",
+				"detail": "Остановить запись" if is_instance_valid(_record) else "Слушать концертную запись"})
+	if bag.owned.has("binoculars"):
+		rows.append({"id": "binoculars", "label": "Морской бинокль", "detail": "Смотреть 15 секунд · V убрать"})
+	if bag.owned.has("wardrobe"):
+		var current: int = _session.player.get_outfit()
+		if bag.outfit >= 0:
+			rows.append({"id": "wear", "label": "Надеть любимый комплект", "detail": OUTFITS[bag.outfit],
+					"disabled": "Уже на вас" if bag.outfit == current else ""})
+		if bag.outfit != current:
+			rows.append({"id": "save", "label": "Запомнить комплект «%s»" % OUTFITS[current],
+					"detail": "Гардероб · C сменить одежду",
+					"confirm": "Заменить любимый комплект?" if bag.outfit >= 0 else ""})
+	if bag.owned.has("bouquet"):
+		rows.append({"id": "bouquet", "label": "Букет Bayglass", "detail": "Как подарить цветы"})
+	return rows
+
+
+func _directory() -> Array:
+	var nearest := {}
+	for shop: Dictionary in _session.interactions.targets("Магазин"):
+		if not shop.has("model") or not is_instance_valid(shop.get("owner")) or not shop.owner.is_inside_tree():
+			continue
+		var at: Vector3 = shop.approach
+		var distance: float = _session.player.global_position.distance_to(at)
+		if nearest.has(shop.model) and nearest[shop.model].distance <= distance:
+			continue
+		var marker := Vector2(at.x, at.z)
+		var pin: Vector2 = _session.ui.minimap.navigation.waypoint
+		var replace := pin.is_finite() and not pin.is_equal_approx(marker)
+		nearest[shop.model] = {"id": "pin." + shop.model, "label": shop.title, "marker": marker,
+				"distance": distance, "detail": "%d м по прямой · На карту" % roundi(distance),
+				"confirm": "Заменить текущую метку на карте?" if replace else ""}
+	var rows := nearest.values()
+	rows.sort_custom(func(a, b): return a.distance < b.distance)
+	rows.append({"id": "close", "label": "Закрыть путеводитель", "detail": "Вернуться к вещам"})
+	return rows
+
+
+func use(action: Dictionary, bag: Dictionary) -> Dictionary:
+	# Resolve the offer again. Only show items the member still owns and
+	# places which exist in this district.
+	for row: Dictionary in actions(bag):
+		if action.id != row.id or not row.get("disabled", "").is_empty():
+			continue
+		match row.id:
+			"guide", "close":
+				reading = row.id == "guide"
+				return {"stay": true, "message": ""}
+			"single": return _listen()
+			"binoculars": return look()
+			"bouquet":
+				return {"stay": true, "message": "Подойдите к прохожему, удерживайте E и выберите «Подарить букет»."}
+			"wear":
+				_session.player.set_outfit(bag.outfit)
+				return {"message": "На вас комплект «%s»." % OUTFITS[bag.outfit]}
+			_:
+				if row.has("marker"):
+					_session.ui.minimap.set_waypoint(row.marker)
+					var hint := "Метка у входа. Нажмите M, чтобы увидеть путь."
+					if _session.ui.minimap.navigation.mission:
+						hint = "Метка сохранена. Маршрут появится после дела."
+					return {"message": hint, "title": row.label}
+	return {"ok": false, "message": "Вещь недоступна."}
+
+
+func look() -> Dictionary:
+	_session.ui._root.add_child(Binoculars.new(_session.player))
+	return {"title": "Морской бинокль", "message": "Осмотр на 15 секунд. Нажмите V, чтобы убрать бинокль."}
+
+
+func _listen() -> Dictionary:
+	# The same local recording is already playing at the shop after the
+	# handover. Mute only that source while listening on the move.
+	if is_instance_valid(_record):
+		_record.queue_free()
+		_record = null
+		if is_instance_valid(_ambient):
+			_ambient.volume_db = _volume
+		return {"message": "Запись остановлена."}
+	_ambient = _session.district.get_node_or_null("SideBRecord")
+	if _ambient:
+		_volume = _ambient.volume_db
+		_ambient.volume_db = -80
+	_record = Record.new()
+	_record.volume_db = -16
+	_session.player.camera.add_child(_record)
+	return {"title": "Side B Records", "message": "Играет концертная запись. Чтобы остановить её, выберите пластинку в рюкзаке ещё раз."}

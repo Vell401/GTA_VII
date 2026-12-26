@@ -36,6 +36,7 @@ func setup(session: Node) -> void:
 	menu.browse.connect(session.ui.sounds.cue.bind("browse"))
 	register(Signs.new())
 	register(preload("res://scripts/game/interactions/neighbours/provider.gd").new())
+	register(preload("res://scripts/game/interactions/commerce/provider.gd").new())
 
 
 func register(provider: RefCounted) -> void:
