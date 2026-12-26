@@ -50,6 +50,8 @@ class Pending:
 
 class Walker extends Cast.Appearance:
 	var detailed := false
+	var seat_height := .4
+	var table_height := 0.0
 	var available_lane: float
 	var at: Vector3
 	var heading: Vector3
@@ -611,7 +613,11 @@ func _pose_walker(person: Walker, pose: Transform3D, phase: float, gait: float,
 			var advance := .100 * tilt + contact * lift
 			at.x -= side * toe_x * advance
 			at.z += toe_z * advance
-		if person.seated:
+		if person.table_height > 0.0:
+			# Tuck the shoes in between the chair legs and the pedestal.
+			at.z = -.225 + .009 * side + .006 * seed
+			at.x = .089 * side
+		elif person.seated:
 			at.z -= .365
 		if check_floor:
 			var sole := pose * Vector3(at.x, 0.0, at.z - .046 + pitch * .11)
@@ -626,7 +632,7 @@ func _pose_walker(person: Walker, pose: Transform3D, phase: float, gait: float,
 		var span := Vector2(weight_shift + side*hip_axis.x - at.x, hip_z + side*hip_axis.z - at.z)
 		hip_y = minf(hip_y, at.y - side*hip_axis.y + sqrt(maxf(0., .803*.803 - span.length_squared())))
 	if person.seated:
-		hip_y = .478
+		hip_y = person.seat_height + .078
 	var pelvis := Vector3(weight_shift, hip_y, hip_z)
 	var chest := pelvis + hip_rotation * (CHEST_REST - HIP_REST)
 	chest.y += .004 * breath
@@ -831,6 +837,19 @@ func _pose_arm(person: Walker, row: int, side: float, chest: Vector3, torso: Qua
 				hand = chest + torso * Vector3(.221+.110*gesture, -.077+.159*gesture, -.230-.077*gesture)
 				twist = -.32 - .62*gesture
 		bend = 1.0
+		if person.table_height > 0.0:
+			# Lift the cup or phone above the rim before bringing it to
+			# the face. An empty hand can gesture above the lap instead.
+			if person.prop >= 0:
+				hand.y = maxf(hand.y, person.table_height + .142)
+			elif person.activity == 1:
+				hand = chest + torso * Vector3(.175 + .055*gesture, .135 + .095*gesture, -.236 - .061*gesture)
+			else:
+				hand = chest + torso * Vector3(.157, -.123 + .023*gesture, -.25 - .014*gesture)
+			# Draw back from the tumbler until the hand clears its straw.
+			if person.activity != 3:
+				var clear := smoothstep(.22, .31, hand.y - person.table_height)
+				hand.z = maxf(hand.z, -.18 - .18 * clear)
 	if person.activity == 4:
 		hand = head + look * Vector3(side*.094, .035, -.143)
 		hint = Vector3(side*.87, -.77, .08)

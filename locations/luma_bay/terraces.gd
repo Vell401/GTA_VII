@@ -4,6 +4,7 @@ extends Node3D
 ## belong to the island view, outside the document, collision and export.
 const Document := preload("res://tools/city_editor/document.gd")
 const Ground := preload("res://tools/city_editor/ground.gd")
+const Guests := preload("res://locations/luma_bay/cafe_guests.gd")
 const STREETS := Rect2(31, -216, 278, 255)
 # Shop rows around the plazas. Each borrows the planting and shade design
 # of a Centro block. No building means no roof, awning or planting here.
@@ -60,6 +61,7 @@ const MASTS := [
 ]
 const STRINGS := [Vector2i(0, 1), Vector2i(1, 2), Vector2i(2, 0), Vector2i(2, 3), Vector2i(3, 4), Vector2i(3, 5)]
 
+var _visitors: Guests
 var _posts := {}
 var _revision := -1
 var _document := 0
@@ -120,6 +122,10 @@ static func refresh(ground: Ground, plan: Document) -> void:
 	# The construction plane sits slightly below the document origin.
 	layer.transform = ground.transform.affine_inverse()
 	layer._sync(plan)
+	if layer._visitors:
+		# The island uses authored pedestrian paths with automatic traffic off.
+		layer._visitors.visible = not plan.presentation.get("walkers", []).is_empty() \
+				or plan.presentation.get("traffic", false)
 
 
 func _sync(plan: Document) -> void:
@@ -129,9 +135,18 @@ func _sync(plan: Document) -> void:
 	_document = plan.get_instance_id()
 	var streets := {}
 	var posts := {}
-	for i in plan.matching_indices(ROOFS.merged({"marina_streetlamp": true})):
+	var tables := []
+	for i in plan.matching_indices(ROOFS.merged({"marina_streetlamp": true}).merged(Guests.TABLES)):
 		var row := plan.objects[i]
 		var at := Vector2(row.pose.origin.x, row.pose.origin.z)
+		if Guests.TABLES.has(row.id):
+			var table := Document._render_pose(row)
+			var people := Guests.seats(table, not _block(at).is_empty())
+			if people:
+				var furniture := plan.node_for("object", i)
+				if furniture:
+					tables.append([furniture, table, people])
+			continue
 		if row.id == "marina_streetlamp":
 			var slot := MASTS.find(at)
 			if slot < 0:
@@ -149,6 +164,14 @@ func _sync(plan: Document) -> void:
 		streets[key].append([row.id, pose.translated_local(Vector3.UP * ROOFS[row.id])])
 
 	_lights(posts)
+	if _visitors and _visitors.tables != tables:
+		_visitors.free()
+		_visitors = null
+	if not tables.is_empty() and not _visitors:
+		_visitors = Guests.new()
+		_visitors.name = "CafeGuests"
+		add_child(_visitors)
+		_visitors.place(tables)
 
 	# A move only affects the block containing that building. A new row in
 	# the document must not reseed the plants on neighbouring roofs.
