@@ -64,6 +64,7 @@ func _run() -> void:
 	_shore(district.plan)
 	_street_counters(district.plan)
 	_bike_racks(district.plan)
+	_workplaces(district.plan)
 	_expansion(district.plan)
 	_caleta(district.plan)
 	_occidente()
@@ -191,6 +192,41 @@ func _bike_racks(plan: Doc) -> void:
 		_return_trip("Bike entry at %s" % pose.origin, PackedVector3Array([pose * start, pose * end]))
 	_check(count > 0, "Paseo bike parking")
 	print("BIKE_ENTRIES ", count, " samples ", samples - start_samples)
+
+
+## Reuse the model's actual scale. The exchange has a covered cross
+## passage, the dispatch windows have an outside counter, and only the
+## tool supplier lets customers walk into the ground-floor shop.
+func _workplaces(plan: Doc) -> void:
+	var walks := {
+		"rivet_toolroom": [
+			[[0, 0, -10.65], [0, 0, -6.45], [0, 0, -5.07], [0, .04, -3.84], [0, .04, -.18], [0, .04, .88]],
+			[[-3.35, .04, 2.77], [-3.35, .04, .88], [3.35, .04, .88], [3.35, .04, 2.77]]],
+		"cobre_design_house": [[[0, 0, -12.50], [0, 0, -7.65], [0, .008, -6.48], [0, .056, -5.85], [0, .056, -5.02]]],
+		"taller_training_hall": [[[0, 0, -12.40], [0, 0, -8.13], [0, .026, -6.12], [0, .033, -5.65]]],
+		"cabrillo_workhall": [[[0, 0, -13.42], [0, 0, -9.60], [0, 0, -8.311], [0, .115, -6.895], [0, .115, -6.56]]],
+		"marlin_dispatch": [
+			[[0, 0, -11.40], [0, 0, -7.60], [0, .016, -6.222], [0, .04, -6.036], [0, .04, -5.02]],
+			[[-7.16, .04, -5.826], [7.16, .04, -5.826]]],
+		"alianza_exchange": [
+			[[0, 0, -13.42], [0, 0, -9.60], [0, 0, -8.439], [0, .026, -8.19], [0, .026, -6.06]],
+			[[-13.90, .026, -6.35], [13.90, .026, -6.35]]],
+	}
+	var counts := {}
+	var departures := paths
+	for item: Dictionary in plan.objects:
+		if not walks.has(item.id):
+			continue
+		counts[item.id] = counts.get(item.id, 0) + 1
+		var pose := Doc._render_pose(item)
+		for route: Array in walks[item.id]:
+			var steps := PackedVector3Array()
+			for local: Array in route:
+				steps.append(pose * Doc.Layout.point(local))
+			_return_trip("%s at %s" % [item.id, pose.origin], steps)
+	for model: String in walks:
+		_check(counts.has(model), "No workplace for " + model)
+	print("ISLAND_WORKPLACES ", paths - departures, " paths ", counts)
 
 
 func _station_preview(services: Array, station: String) -> void:
