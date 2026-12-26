@@ -59,6 +59,7 @@ func _run() -> void:
 	_check(_ray(Vector3(0, 3, 0), Vector3(0, -2, 0)).get("selection", {}).get("kind") == "road", "Intersection collision is pickable")
 	_check(_ray(Vector3(20.8, 24, 16.3), Vector3(20.8, -1, 16.3)).get("selection", {}) == {"kind": "object", "index": 0},
 			"Clicking the original bakehouse roof selects its document row")
+	_station_camera()
 	_walkway()
 	summary["grounded_wheels"] = _wheels()
 	if "--capture" in OS.get_cmdline_user_args():
@@ -159,6 +160,17 @@ func _wheels() -> int:
 				grounded += 1
 		_check(count == 4, "Four independent wheel mounts on %s" % row.id)
 	return grounded
+
+
+func _station_camera() -> void:
+	var opening := {"eye": [15, 5, 0], "focus": [0, 0, 0], "station": "Centro"}
+	var view := {"camera": opening}
+	_check(Document._valid_presentation(view), "A named station can frame the opening view")
+	for invalid: Variant in [false, null, "", "  ", "First\nSecond", "Line\rTwo", "Tab\tStop", "a".repeat(33)]:
+		opening.station = invalid
+		_check(not Document._valid_presentation(view), "Reject a malformed station in the opening view")
+	opening.station = "a".repeat(32)
+	_check(Document._valid_presentation(view), "Allow the full station name length")
 
 
 func _walkway() -> void:

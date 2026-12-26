@@ -175,6 +175,12 @@ func roadside_objects() -> Array[Dictionary]:
 	return result
 
 
+static func valid_station_name(value: Variant) -> bool:
+	if not value is String or value.length() > 32 or value.strip_edges().is_empty():
+		return false
+	return not value.contains("\n") and not value.contains("\r") and not value.contains("\t")
+
+
 static func instantiate_piece(id: String, course: Dictionary = {}, placement_y := 0.0,
 		scenes: Dictionary[String, PackedScene] = {}) -> Node3D:
 	if id == "drawn":
