@@ -26,7 +26,8 @@ func _run() -> void:
 		quit(int(failed))
 		return
 	if "--lineup" in OS.get_cmdline_user_args():
-		await _lineup()
+		await _lineup(false)
+		await _lineup(true)
 		quit(int(failed))
 		return
 	var menu := Room.new()
@@ -50,6 +51,11 @@ func _run() -> void:
 	await _capture("studio-dyes",41)
 	menu._open_gallery()
 	await _capture("studio-gallery",6)
+	menu._show_page(true)
+	await _capture("studio-residents",6)
+	menu._pick_resident(0)
+	menu._select_tab(0)
+	await _capture("studio-ines",48)
 	print("WARDROBE_CAPTURE ",root.size," ",RenderingServer.get_video_adapter_name()," ",not failed)
 	menu.free()
 	quit(int(failed))
@@ -63,7 +69,7 @@ func _capture(id: String, warm: int) -> void:
 		failed = true
 
 
-func _lineup() -> void:
+func _lineup(residents: bool) -> void:
 	const TILE := Vector2i(256,240)
 	var sheet := Image.create_empty(TILE.x*6,TILE.y*3,false,Image.FORMAT_RGB8)
 	sheet.fill(Color("#302822"))
@@ -91,8 +97,9 @@ func _lineup() -> void:
 	viewer.camera.fov = 16.8
 	viewer.camera.position.y += .041
 	viewer.set_process(false)
-	for id: int in Styles.ORDER:
-		var profile := Styles.fresh(id)
+	var indices := range(Styles.RESIDENTS.size()) if residents else Styles.ORDER
+	for id: int in indices:
+		var profile := Styles.resident(id) if residents else Styles.fresh(id)
 		viewer.display(profile)
 		var actor := viewer.actor
 		actor.rotation.y = .34 if id%2 else -.32
@@ -111,8 +118,9 @@ func _lineup() -> void:
 		picture.resize(TILE.x,TILE.y,Image.INTERPOLATE_LANCZOS)
 		picture.convert(Image.FORMAT_RGB8)
 		sheet.blit_rect(picture,Rect2i(Vector2i.ZERO,TILE),Vector2i(id%6,id/6)*TILE)
-	failed = sheet.save_jpg(directory+"lineup.jpg",.97) != OK
-	print("WARDROBE_LINEUP ",Styles.ORDER.size()," ",sheet.get_size()," ",not failed)
+	var filename := "residents.jpg" if residents else "lineup.jpg"
+	failed = sheet.save_jpg(directory+filename,.97) != OK or failed
+	print("WARDROBE_LINEUP ",filename," ",indices.size()," ",sheet.get_size()," ",not failed)
 	stage.free()
 
 

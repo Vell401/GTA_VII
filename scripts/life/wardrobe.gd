@@ -11,6 +11,7 @@ const UI := preload("res://scripts/life/studio_style.gd")
 const OVERLOOK := preload("res://assets/people/terrace.jpg")
 const BACKDROP := preload("res://scripts/life/studio_backdrop.gdshader")
 const THUMBNAILS := "res://assets/people/lineup.jpg"
+const LOCALS := "res://assets/people/residents.jpg"
 const TABS := ["Внешность", "Волосы", "Одежда"]
 const LIGHTS := ["Закат", "День", "Вечер"]
 const MUTED := Color("#fff1d952")
@@ -31,6 +32,7 @@ var _rows := Control.new()
 var _toolbar := Control.new()
 var _top := Control.new()
 var _gallery := Control.new()
+var _residents := false
 var _slot := 0
 var _mode := 0
 var _tab := 0
@@ -228,8 +230,13 @@ func _disc(tone: Color, marked: bool) -> StyleBoxFlat:
 
 
 func _refresh() -> void:
-	_title.text = Styles.TITLES[draft.look]
-	_number.text = "ОБРАЗ    %02d   /   %02d" % [Styles.ORDER.find(draft.look)+1,Styles.ORDER.size()]
+	var resident := Styles.resident_index(draft)
+	if resident >= 0:
+		_title.text = Styles.RESIDENTS[resident][0]
+		_number.text = "ЖИТЕЛИ    %02d   /   %02d" % [resident+1,Styles.RESIDENTS.size()]
+	else:
+		_title.text = Styles.TITLES[draft.look]
+		_number.text = "ОБРАЗ    %02d   /   %02d" % [Styles.ORDER.find(draft.look)+1,Styles.ORDER.size()]
 	for i in _tabs.size():
 		var selected := _tab == i
 		var b := _tabs[i]
@@ -269,6 +276,11 @@ func _refresh() -> void:
 
 
 func _cycle(field: String, direction: int) -> void:
+	if field == "look":
+		var resident := Styles.resident_index(draft)
+		if resident >= 0:
+			_pick_resident(posmod(resident+direction,Styles.RESIDENTS.size()))
+			return
 	var choices := Styles.options(field,draft.look)
 	var i := posmod(choices.find(draft[field])+direction,choices.size())
 	_choose(field,choices[i])
@@ -387,6 +399,8 @@ func _input(event: InputEvent) -> void:
 		_cancel()
 		return
 	if _gallery.visible:
+		if code in [KEY_TAB, KEY_LEFT, KEY_RIGHT]:
+			_show_page(not _residents)
 		return
 	match code:
 		KEY_LEFT: _cycle("look",-1)
@@ -415,24 +429,40 @@ func _pick(id: int) -> void:
 	_choose("look",id)
 
 
+func _pick_resident(id: int) -> void:
+	_show_catalog(false)
+	draft = Styles.resident(id)
+	_refresh()
+
+
 func _open_gallery() -> void:
+	_show_page(Styles.resident_index(draft) >= 0)
+
+
+func _show_page(residents: bool) -> void:
+	_residents = residents
 	for child in _gallery.get_children():
 		_gallery.remove_child(child)
 		child.queue_free()
 	var panel := Panel.new()
 	panel.add_theme_stylebox_override("panel",UI.box(Color("#15120ff7"),10,RULE))
 	UI.place(_gallery,panel,0,0,1080,668)
-	var label := _caption(_gallery,"Все образы",34,14,480,53,39)
+	var label := _caption(_gallery,"Все образы",34,14,350,53,39)
 	_serif(label)
+	_pill(_btn(_gallery,"Базовые   17",482,22,157,37,_show_page.bind(false),17),not residents)
+	_pill(_btn(_gallery,"Жители   18",650,22,157,37,_show_page.bind(true),17),residents)
 	_pill(_btn(_gallery,"Назад   Esc",898,22,148,37,_show_catalog.bind(false),17),false)
 	var sheet: Texture2D
-	if ResourceLoader.exists(THUMBNAILS):
-		sheet = load(THUMBNAILS)
-	for i in Styles.ORDER.size():
-		var id: int = Styles.ORDER[i]
-		var b := _btn(_gallery,"",30+(i%6)*171,82+(i/6)*191,160,179,_pick.bind(id))
-		var bg := UI.box(Color("#49372b"),6,UI.SUN if id==draft.look else MUTED)
-		bg.set_border_width_all(2 if id==draft.look else 1)
+	var path := LOCALS if residents else THUMBNAILS
+	if ResourceLoader.exists(path):
+		sheet = load(path)
+	var active := Styles.resident_index(draft) if residents else int(draft.look)
+	for i in (Styles.RESIDENTS.size() if residents else Styles.ORDER.size()):
+		var id: int = i if residents else Styles.ORDER[i]
+		var action := _pick_resident.bind(id) if residents else _pick.bind(id)
+		var b := _btn(_gallery,"",30+(i%6)*171,82+(i/6)*191,160,179,action)
+		var bg := UI.box(Color("#49372b"),6,UI.SUN if id==active else MUTED)
+		bg.set_border_width_all(2 if id==active else 1)
 		b.add_theme_stylebox_override("normal", bg)
 		b.add_theme_stylebox_override("hover",UI.box(UI.SUN,6))
 		if sheet:
@@ -444,11 +474,15 @@ func _open_gallery() -> void:
 			icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			UI.place(b,icon,3,3,154,144)
-		var caption := _caption(b,Styles.TITLES[id],0,146,160,31,17)
+		var title: String = Styles.RESIDENTS[id][0] if residents else Styles.TITLES[id]
+		var caption := _caption(b,title,0,146,160,31,17)
 		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		caption.add_theme_color_override("font_shadow_color",Color.TRANSPARENT)
 		b.mouse_entered.connect(func(): caption.add_theme_color_override("font_color",UI.INK))
 		b.mouse_exited.connect(func(): caption.add_theme_color_override("font_color",UI.PAPER))
+	_show_catalog(true)
+	if residents:
+		return
 	var random_pick := _btn(_gallery,"",885,464,160,179,_surprise)
 	_pill(random_pick,false)
 	var dice := _caption(random_pick,"?",0,16,160,98,79)
@@ -457,10 +491,10 @@ func _open_gallery() -> void:
 	dice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var random_text := _caption(random_pick,"Случайный",0,120,160,36)
 	random_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_show_catalog(true)
 
 
 func _surprise() -> void:
 	_show_catalog(false)
-	_cycle("look",_rng.randi_range(1,Styles.ORDER.size()-1))
+	var next := Styles.ORDER.find(draft.look) + _rng.randi_range(1,Styles.ORDER.size()-1)
+	_choose("look",Styles.ORDER[next%Styles.ORDER.size()])
 	_random()

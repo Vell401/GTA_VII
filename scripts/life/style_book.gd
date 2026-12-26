@@ -37,6 +37,29 @@ const HERO_CUTS := [Look.BAY, Look.SHORE, Look.GARAGE]
 const SYMBOLS := "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 const CODE_FIELDS := ["look","haircut","shape","detail","build","skin","hair","eyes","jacket","trousers","trim","shoes"]
 
+# These are regular editable profiles, with the same codes used by the
+# clipboard and the portable exporter. No extra meshes or per-frame work.
+const RESIDENTS := [
+	["Инес","ines","LB1-6E53-2567-98A1"],
+	["Марко","marco","LB1-7202-3644-2849"],
+	["Роза","rosa","LB1-B333-1772-418A"],
+	["Джоэл","joel","LB1-CB21-1355-6511"],
+	["Ава","ava","LB1-F730-0278-781A"],
+	["Сэм","sam","LB1-D910-3398-6299"],
+	["Джун","june","LB1-1A51-1516-6891"],
+	["Реми","remy","LB1-8620-1833-612A"],
+	["Сильвия","silvia","LB1-5933-24A4-68A9"],
+	["Чейз","chase","LB1-A512-3713-8A21"],
+	["Нора","nora","LB1-E831-2536-461A"],
+	["Гектор","hector","LB1-G052-35A4-6127"],
+	["Райан","ryan","LB1-9D41-1253-1872"],
+	["Вера","vera","LB1-3443-0885-5849"],
+	["Луис","luis","LB1-4B12-2617-3171"],
+	["Скай","sky","LB1-8753-0426-A847"],
+	["Тео","teo","LB1-2C40-1554-3519"],
+	["Элли","ellie","LB1-0F31-1398-628A"],
+]
+
 var slots: Array[Dictionary] = []
 var active := 0
 var path := FILE
@@ -124,6 +147,18 @@ static func parse_code(text: String) -> Dictionary:
 		result[CODE_FIELDS[i]] = id
 	# Reject a mismatched field, separator or out-of-range option.
 	return result if code(result) == encoded else {}
+
+
+static func resident(index: int) -> Dictionary:
+	return parse_code(RESIDENTS[index][2])
+
+
+static func resident_index(data: Dictionary) -> int:
+	var encoded := code(data)
+	for i in RESIDENTS.size():
+		if RESIDENTS[i][2] == encoded:
+			return i
+	return -1
 
 
 static func randomize_style(data: Dictionary, rng: RandomNumberGenerator) -> void:

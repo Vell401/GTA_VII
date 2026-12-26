@@ -94,6 +94,24 @@ func _play() -> void:
 	_key(KEY_TAB)
 	_check(menu._tab == 1 and not session.ui.transport_menu.visible,"Modal keyboard focus")
 	menu._open_gallery()
+	_key(KEY_TAB)
+	_check(menu._gallery.visible and menu._residents,"Second page of the catalog")
+	var codes := PackedStringArray()
+	for i in Styles.RESIDENTS.size():
+		menu._pick_resident(i)
+		var code := Styles.code(menu.draft)
+		_check(Styles.resident_index(menu.draft)==i and code not in codes and
+				not menu._gallery.visible and code==Styles.RESIDENTS[i][2],"Resident "+str(i))
+		codes.append(code)
+		menu.studio.actor.sample(.1,false)
+		_check(menu.studio.actor.person.look==menu.draft.look and
+				menu.studio.actor.person.haircut==menu.draft.haircut and
+				menu.studio.actor.near_count()==1,"Resident model "+str(i))
+	_key(KEY_RIGHT)
+	_check(Styles.resident_index(menu.draft)==0,"Next resident wraps to the first")
+	menu._open_gallery()
+	_key(KEY_LEFT)
+	_check(not menu._residents and menu._gallery.visible,"Return to the first catalog page")
 	_key(KEY_ESCAPE)
 	_check(not menu._gallery.visible and paused,"First Escape closes only catalog")
 	menu._choose("look", Look.MARKET)
