@@ -39,6 +39,18 @@ void sky() {
 		float disc = 1.0 - smoothstep(0.0047 - edge, 0.0047 + edge, radius);
 		sky_color += vec3(7.0, 5.2, 3.2) * visibility * disc;
 	}
+	// A high sheet of cirrus catches the last sunlight above the darker
+	// marine layer. Use a second latitude in the same panorama, keeping
+	// gradients continuous across its seam and in glossy reflections.
+	float grazing = 1.0 - smoothstep(0.20, 0.62, sun.y);
+	vec2 high_uv = vec2(at.x + 0.33, 0.5 + (at.y - 0.5) * 1.38);
+	vec3 high_cloud = textureGrad(panorama, high_uv, dx * vec2(1.0, 1.38), dy * vec2(1.0, 1.38)).rgb;
+	float pearl = (high_cloud.r - high_cloud.b * 0.62) / (high_cloud.r + 0.1);
+	float veil = smoothstep(0.02, 0.36, pearl) * smoothstep(0.012, 0.16, altitude)
+			* (1.0 - smoothstep(0.34, 0.62, altitude));
+	float sunlit = grazing * pow(alignment, 2.5);
+	sky_color += veil * (vec3(0.032, 0.039, 0.055) + vec3(0.32, 0.18, 0.087) * sunlit);
+	sky_color += vec3(0.36, 0.13, 0.025) * sunlit * exp(-4.6 * altitude) * (1.0 + cloud);
 	if (twilight > 0.0) {
 		vec3 dusk = twilight_sky(EYEDIR, sun, cloud, luma);
 		vec3 dark = mix(vec3(0.026, 0.038, 0.075), vec3(0.002, 0.005, 0.021), height);

@@ -853,6 +853,10 @@ static func _valid_presentation(view: Dictionary) -> bool:
 	var camera: Variant = view.get("camera", {})
 	if not camera is Dictionary:
 		return false
+	if camera.has("minutes"):
+		var minutes: Variant = camera.minutes
+		if not _number(minutes) or minutes != floorf(minutes) or minutes < 0 or minutes >= 1440:
+			return false
 	if camera.is_empty():
 		return true
 	for key in ["eye", "focus"]:

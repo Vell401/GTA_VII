@@ -70,6 +70,7 @@ func _run() -> void:
 	app.shell.mode_buttons.sun.pressed.emit()
 	_check(app.time_minutes == Clock.DAY_MINUTES and sun.global_basis.z.is_equal_approx(Clock.AFTERNOON.normalized()),
 			"Sun button restores the original daylight direction")
+	_opening_light(app)
 	slider.value = 18 * 60 + 47
 	var dusk := Clock.twilight(app.time_minutes)
 	_check(dusk > 0 and dusk < 1 and not app.doc.dirty and not app.doc.can_undo(), "Twilight without an edit")
@@ -92,3 +93,31 @@ func _run() -> void:
 	app.free()
 	print("TIME_OF_DAY_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))
 	quit(0 if errors.is_empty() else 1)
+
+
+func _opening_light(app: Editor) -> void:
+	var view := {"eye": [313, 61, 103], "focus": [141, 48, -139], "minutes": 1056}
+	var plan := Editor.Document.new()
+	plan.presentation = {"camera": view}
+	var path := "res://.godot/late-light-%d.json" % OS.get_process_id()
+	_check(plan.save_json(path) == OK, "Save an opening camera with a time")
+	app._file_result("open", path)
+	_check(app.time_minutes == 1056 and not app.doc.dirty and app.panels.time_slider.readout.text == "17:36",
+			"Opening light reaches the city and the clock together")
+	var env := app.lighting._environment
+	var late_exposure := env.tonemap_exposure
+	var late_blue := app.lighting._sun.light_color.b
+	_check(env.fog_enabled and is_zero_approx(env.fog_sky_affect) and env.fog_density < .00015,
+			"The marine layer separates distant geometry and preserves the sky")
+	app.set_time_minutes(720)
+	_check(env.tonemap_exposure < late_exposure and app.lighting._sun.light_color.b > late_blue,
+			"Protect white roofs at noon and warm the evening facades")
+	app.set_time_minutes(Clock.EVENING_MINUTES)
+	app._file_result("open", path)
+	_check(app.time_minutes == Clock.EVENING_MINUTES, "Keep the evening preset across loads")
+	app.set_time_minutes(481)
+	app._file_result("open", path)
+	_check(app.time_minutes == 481, "Keep a custom time across loads")
+	for invalid: Variant in [-1, 1440, .5, "17:36", null]:
+		view.minutes = invalid
+		_check(not Editor.Document._valid_presentation({"camera": view}), "Reject invalid opening minutes")

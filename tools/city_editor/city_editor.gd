@@ -619,6 +619,10 @@ func _file_result(id: String, path: String) -> void:
 			navigation.set_walking(false)
 			command("select")
 			var view: Dictionary = doc.presentation.get("camera", {})
+			# A plan can propose light for its opening shot. Keep an existing
+			# evening session or a time the visitor has set on the slider.
+			if view.has("minutes") and time_minutes == Lighting.Clock.DAY_MINUTES:
+				set_time_minutes(int(view.minutes))
 			if view.is_empty():
 				_frame_all()
 			else:
