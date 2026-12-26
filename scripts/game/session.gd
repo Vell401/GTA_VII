@@ -333,6 +333,7 @@ func _spawn_home() -> void:
 
 
 func _leave_transport() -> void:
+	interactions.rides.clear()
 	# Leave the seat before freeing the controller or detaching its district.
 	if player.vehicle:
 		_spawn_home()
@@ -415,7 +416,7 @@ func reset_active() -> void:
 	if outing:
 		outing.interrupt_pursuit()
 	var target := player.vehicle
-	if not target:
+	if not target or target is Interactions.Rides.Passenger:
 		return_home()
 		return
 	var pose: Transform3D = target.get_meta(&"spawn")
@@ -502,7 +503,12 @@ func _update_hud() -> void:
 	var flight := {}
 	var commands := WALK
 	var hint := _hint()
-	if player.vehicle:
+	if player.vehicle is Interactions.Rides.Passenger:
+		model = {"group": "passenger", "title": "Baylink"}
+		speed = player.vehicle.speed_kmh()
+		commands = "Выход на следующей остановке"
+		hint = ""
+	elif player.vehicle:
 		model = fleet.entries[player.vehicle.get_meta(&"model_id")]
 		speed = player.vehicle.speed_kmh()
 		commands = DRIVE if model.group == "vehicle" else _controls_hint(model.id)

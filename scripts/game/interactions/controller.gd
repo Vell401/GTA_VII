@@ -6,11 +6,13 @@ const Focus := preload("res://scripts/game/interactions/focus.gd")
 const Menu := preload("res://scripts/game/interactions/menu.gd")
 const Prompt := preload("res://scripts/game/interactions/prompt.gd")
 const Signs := preload("res://scripts/game/interactions/signs.gd")
+const Rides := preload("res://scripts/game/interactions/rides/service.gd")
 const HOLD := .35
 const SCAN := .075
 
 var menu := Menu.new()
 var prompt := Prompt.new()
+var rides := Rides.new()
 var current := {}
 var _host: Node
 var _focus: Focus
@@ -36,6 +38,7 @@ func setup(session: Node) -> void:
 	menu.choose.connect(_perform)
 	menu.browse.connect(session.ui.sounds.cue.bind("browse"))
 	register(Signs.new())
+	register(rides)
 	register(preload("res://scripts/game/interactions/neighbours/provider.gd").new())
 	register(preload("res://scripts/game/interactions/commerce/provider.gd").new())
 	register(preload("res://scripts/game/interactions/neighbours/furniture.gd").new())
@@ -115,6 +118,10 @@ func _back() -> void:
 
 func _scan() -> void:
 	_next_scan = SCAN
+	if rides.waiting:
+		_near.clear()
+		current = {}
+		return
 	_near = _focus.find(current.get("id", ""))
 	current = {} if _near.is_empty() else _near[0].target
 
@@ -201,6 +208,13 @@ func handle(event: InputEvent) -> bool:
 		return menu.navigate(key)
 	if not _host.player.enabled or _host.ports:
 		return false
+	if key == KEY_E and rides.waiting:
+		if event.pressed:
+			rides.clear()
+			cancel()
+		return true
+	if key in [KEY_F, KEY_E] and _host.player.vehicle is Rides.Passenger:
+		return true
 	if not _locked.is_empty():
 		if key == KEY_E:
 			if not event.pressed:

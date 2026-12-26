@@ -283,7 +283,9 @@ func _index(delta := 0.0, prepared: MotionStep = null) -> void:
 			_observer.at = to_local(car.global_position)
 			_observer.forward = -car.global_basis.z
 			_observer.mode = "driver"
-			_insert(_observer)
+			# A passenger moves the contact centre. The bus already has a body.
+			if not car.has_meta(&"traffic_passenger"):
+				_insert(_observer)
 		elif not _capsule or not _capsule.disabled:
 			if _observer.mode != "player":
 				_observer = Actor.new()

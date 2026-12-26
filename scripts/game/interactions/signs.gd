@@ -40,6 +40,9 @@ func setup(session, hub) -> void:
 func actions(target: Dictionary) -> Array:
 	var list := [{"id": "read", "label": target.hint}]
 	var hub = _hub.get_ref()
+	if target.kind == "Остановка":
+		list.append_array(hub.rides.options(stops.departures(target)))
+		list[0].service = list.size() > 1
 	for kind: String in ["Остановка", "Магазин", "Банкомат"]:
 		if kind == target.kind:
 			continue
@@ -59,6 +62,9 @@ func actions(target: Dictionary) -> Array:
 
 func perform(target: Dictionary, action: Dictionary, _amount: int) -> Dictionary:
 	if action.id == "read":
-		return {"title": target.get("plate", target.title), "message": target.text}
+		var title: String = target.get("plate", target.title)
+		if action.get("service", false):
+			title += "   ·   Зажмите E для поездки на автобусе"
+		return {"title": title, "message": target.text}
 	_session.ui.minimap.set_place(action.at, action.label)
 	return {"title": action.label, "message": _session.ui.minimap.waypoint_hint()}
