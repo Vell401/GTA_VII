@@ -49,6 +49,11 @@ func _family_home(car: Car) -> bool:
 	return not _session.outing or (car == _session.outing._base and _session.outing._near_base())
 
 
+func _parcel(car: Car) -> Dictionary:
+	var commerce: RefCounted = _hub.get_ref().inventory_provider()
+	return commerce.cargo_inspection(car) if commerce else {}
+
+
 func nearby(_feet: Vector3) -> Array:
 	var targets := []
 	var car := _floor_vehicle(_session.player)
@@ -62,6 +67,19 @@ func nearby(_feet: Vector3) -> Array:
 			continue
 		var target := mark.duplicate()
 		target.point = car.to_global(mark.local)
+		if mark.feature == "bed":
+			# The box rests on the bunk. Keep the existing bed mark intact
+			# for the first frame after unloading, replacement or cancellation.
+			var parcel := _parcel(car)
+			if not parcel.is_empty():
+				target.id += "." + parcel.load
+				target.feature = "parcel"
+				target.title = parcel.title
+				target.hint = "Осмотреть заказ"
+				target.quick = "inspect"
+				target.load = parcel.load
+				target.point = parcel.point
+				target.local = car.to_local(parcel.point)
 		if mark.feature == "light":
 			target.hint = "Выключить свет" if _cabin.lamps[mark.slot].visible else "Включить свет"
 		targets.append(target)
@@ -73,6 +91,8 @@ func _available(target: Dictionary) -> bool:
 			or not inside(_session.player, target.owner):
 		return false
 	if target.feature == "vault" and not _family_home(_cabin.car):
+		return false
+	if target.feature in ["bed", "parcel"] and target.get("load", "") != _parcel(_cabin.car).get("load", ""):
 		return false
 	var point := _cabin.car.to_global(target.local)
 	var delta: Vector3 = point - _session.player.global_position
@@ -102,6 +122,7 @@ func back(_target: Dictionary) -> bool:
 func subtitle(target: Dictionary) -> String:
 	match target.feature:
 		"vault": return _vault.subtitle()
+		"parcel": return _parcel(target.owner).get("recipient", "")
 		"bed": return "Сейчас %s. Выберите время подъёма." % Clock.format_time(_session.time_minutes)
 		_: return "Mesa Suntrail 27"
 
@@ -109,6 +130,7 @@ func subtitle(target: Dictionary) -> String:
 func actions(target: Dictionary) -> Array:
 	match target.feature:
 		"vault": return _vault.actions()
+		"parcel": return [{"id": "inspect", "label": target.hint, "detail": "Цветы для доставки"}]
 		"bed": return _wake_times()
 		"light":
 			var all_on := _cabin.lamps.all(func(light): return light.visible)
@@ -132,6 +154,7 @@ func perform(target: Dictionary, action: Dictionary, amount: int) -> Dictionary:
 		return {"ok": false, "message": "Вернитесь в салон припаркованного автодома."}
 	match target.feature:
 		"vault": return _vault.transfer(action, amount)
+		"parcel": return {"message": _parcel(target.owner).message, "speaker": true}
 		"bed":
 			if action.id == "hours":
 				_hours = true

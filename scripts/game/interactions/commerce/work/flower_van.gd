@@ -27,6 +27,12 @@ func attached() -> bool:
 			and _carrier.get_world_3d() == _host.player.get_world_3d()
 
 
+func box_top(car: Car) -> Vector3:
+	if not attached() or _carrier != car or not is_instance_valid(_box):
+		return Vector3.INF
+	return _box.to_global(Vector3.UP * .64)
+
+
 func release() -> void:
 	if is_instance_valid(_box):
 		_box.hide()

@@ -68,6 +68,10 @@ func cargo_action(target: Dictionary) -> Dictionary:
 	return _work.cargo_action(target)
 
 
+func cargo_inspection(car: Board.Van.Car) -> Dictionary:
+	return _work.cargo_inspection(car)
+
+
 func cargo_perform(target: Dictionary, action: Dictionary) -> Dictionary:
 	var result := _work.cargo_perform(target, action)
 	if result.get("work_changed", false):

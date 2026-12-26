@@ -45,12 +45,23 @@ func _campaign() -> void:
 	_check(box.find_children("*", "CollisionShape3D", true, false).is_empty(), "Furnishing does not obstruct the aisle")
 	game.player.spawn_at(car.to_global(Vector3(0, .74, 1.63)), box.global_position + Vector3.UP * .29)
 	await _ticks()
+	var prompt := game.interactions.prompt
+	_check(game.interactions.current.get("feature") == "parcel" and game.interactions.current.hint == "Осмотреть заказ",
+			"Inspect instead of sleeping on a loaded box")
 	await _shot("05-package")
+	_tap(KEY_E)
+	_check(not paused and prompt._message.text.contains("Цветы в порядке") and prompt._message.text.contains("снаружи")
+			and prompt._message.text.contains(commerce.cargo_inspection(car).recipient),
+			"Read condition, destination and external unload instructions")
+	await _shot("05-inspect")
 	_tap(KEY_I)
 	_check(menu._subtitle.text.contains("Коробка") and menu._subtitle.text.contains("Mesa"),
 			"Cargo and assigned vehicle visible in backpack")
 	await _shot("06-cargo")
 	_tap(KEY_ESCAPE)
+	game.player.spawn_at(car.to_global(Vector3(.48, .74, -1.24)), car.to_global(Vector3(-.4, .91, -1.59)))
+	await _ticks()
+	_check(game.interactions.current.get("feature") == "vault", "Keep access to the family safe")
 	if not await _enter(car):
 		return
 	_tap(KEY_M)
@@ -65,6 +76,14 @@ func _campaign() -> void:
 	_check(_order().tip == 5 and not commerce._work._van.impact_pending, "Normal acceleration and braking keep the tip")
 	if not await _unload(car, "08-unload"):
 		return
+	game.player.spawn_at(car.to_global(Vector3(0, .74, 1.63)), car.to_global(Vector3(0, 1.37, 2.72)))
+	await _ticks()
+	_check(game.interactions.current.get("feature") == "bed" and game.interactions.current.hint == "Отдохнуть",
+			"Unloading restores the bed")
+	_tap(KEY_E)
+	_check(menu.visible and menu._actions.any(func(row): return row.id == "hours"), "Wake-up schedule restored")
+	await _shot("08-bed")
+	_tap(KEY_ESCAPE)
 	var base: int = _order().reward
 	if not await _handover():
 		return

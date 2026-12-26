@@ -120,7 +120,12 @@ func _campaign() -> void:
 	var car := game.district.find_car("mesa_suntrail") as Car
 	_position_empty_car(car)
 	await _ticks()
-	if not await _load_box(car, -1) or not await _enter(car) or not await _drive(car) or not await _unload(car):
+	if not await _load_box(car, -1):
+		return
+	var report := commerce.cargo_inspection(car)
+	_check(report.get("message", "").contains("тряхнуло") and report.load == _order().load,
+			"Inspection keeps the original condition after reissue")
+	if not await _enter(car) or not await _drive(car) or not await _unload(car):
 		return
 	var recipient: Vector3 = _marker().approach
 	if not await _restart():

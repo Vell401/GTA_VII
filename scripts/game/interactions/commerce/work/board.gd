@@ -348,6 +348,20 @@ func cargo_action(target: Dictionary) -> Dictionary:
 	return _van.action(target, _state.active) if _state.active.get("work") == Shifts.FLOWERS else {}
 
 
+func cargo_inspection(car: Van.Car) -> Dictionary:
+	var order: Dictionary = _state.active
+	if order.get("work") != Shifts.FLOWERS or order.step != 2:
+		return {}
+	var point := _van.box_top(car)
+	if not point.is_finite():
+		return {}
+	var recipient: String = _routes.resolve(order.stops[3]).get("title", "Адрес недоступен")
+	var status := "Цветы в порядке." if order.tip else "Коробку тряхнуло. Цветы можно передать."
+	var note := "%s Везите в «%s». Для выгрузки нажмите E снаружи у заднего бампера." % [status, recipient]
+	return {"point": point, "load": order.load, "title": "Заказ №%d · Bayglass" % order.number,
+			"recipient": recipient, "message": note}
+
+
 func cargo_perform(target: Dictionary, action: Dictionary) -> Dictionary:
 	if _state.active.get("work") != Shifts.FLOWERS or _van.impact_pending:
 		return _error("Проверьте состояние заказа в рюкзаке.")
