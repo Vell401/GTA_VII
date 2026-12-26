@@ -106,10 +106,38 @@ func _exercise(ground: Ground) -> bool:
 	doc.set_transform("object", shop, Vector3(700, 0, -18), 0)
 	Terraces.refresh(ground, doc)
 	_check(not layer.has_node("West") and not layer.has_node("East"), "Clear deleted and out-of-area roofs")
+	_courts(doc, ground, layer)
 	ground._field.island.clear()
 	Terraces.refresh(ground, doc)
 	_check(not ground.has_node("CentroTerraces"), "Remove the entire layer when clearing the island")
 	return true
+
+
+func _courts(doc: Doc, ground: Ground, layer: Terraces) -> void:
+	_check(layer._blocks.is_empty(), "No decoration on vacant shopping streets")
+	for key: String in Terraces.COURTS:
+		var bounds: Rect2 = Terraces.COURTS[key][0]
+		for at in [bounds.position, bounds.get_center(), bounds.end - Vector2.ONE]:
+			_check(layer._block(at) == key, "Find the correct roof group across cells in " + key)
+		_check(layer._block(bounds.end) != key, "Exclude roofs outside " + key)
+	_check(layer._block(Vector2(941, 1661)).is_empty() and layer._block(Vector2(-1180, 1740)).is_empty(),
+			"No garden layer on the Pelago shipyard or Juniper runway")
+	var remote := doc.add_object("paper_nautilus", Vector3(-1414, .137, 133))
+	Terraces.refresh(ground, doc)
+	_check(layer.has_node("Marea") and layer._blocks.size() == 1, "Marea bookshop anchors one group")
+	if not layer.has_node("Marea"):
+		return
+	var leaves := _leaves(layer.get_node("Marea"))
+	doc.set_transform("object", remote, Vector3(921, .137, 1661), 0)
+	Terraces.refresh(ground, doc)
+	_check(not layer.has_node("Marea") and layer._blocks.is_empty(), "No floating terrace after a move")
+	doc.undo()
+	Terraces.refresh(ground, doc)
+	_check(layer.has_node("Marea") and _leaves(layer.get_node("Marea")) == leaves,
+			"Undo restores the same stems and flowers at the bookshop")
+	doc.remove("object", remote)
+	Terraces.refresh(ground, doc)
+	_check(layer._blocks.is_empty(), "Removing the last shop clears all its fittings")
 
 
 # The headless renderer retains MultiMesh counts but not instance transforms.

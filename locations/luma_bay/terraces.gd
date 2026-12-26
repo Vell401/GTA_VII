@@ -1,10 +1,43 @@
 extends Node3D
 
-## A garden layer for the shopping streets around Centro station. The batches
+## Roof gardens on the shopping streets of Luma Bay. The batches
 ## belong to the island view, outside the document, collision and export.
 const Document := preload("res://tools/city_editor/document.gd")
 const Ground := preload("res://tools/city_editor/ground.gd")
 const STREETS := Rect2(31, -216, 278, 255)
+# Shop rows around the plazas. Each borrows the planting and shade design
+# of a Centro block. No building means no roof, awning or planting here.
+const COURTS := {
+	"Marea": [Rect2(-1500, 87, 169, 113), "West"],
+	"Mercado": [Rect2(-1085, -55, 218, 122), "East"],
+	"Palmas": [Rect2(-961, 227, 144, 122), "South"],
+	"Brisa": [Rect2(-1879, 265, 185, 115), "East"],
+	"Jacaranda": [Rect2(-1890, -213, 164, 119), "West"],
+	"Arena": [Rect2(-2455, -129, 191, 148), "South"],
+	"Solana": [Rect2(-2441, 633, 152, 146), "East"],
+	"Faro": [Rect2(-2477, -545, 156, 147), "East"],
+	"Junipero": [Rect2(-1709, 531, 125, 94), "West"],
+	"Cabrillo": [Rect2(-1367, 1344, 164, 137), "South"],
+	"Cine": [Rect2(-868, 565, 123, 129), "West"],
+	"Marina": [Rect2(-529, 513, 173, 110), "South"],
+	"Caleta": [Rect2(-219, 443, 199, 124), "East"],
+	"Paseo": [Rect2(74, 443, 183, 130), "West"],
+	"Arco": [Rect2(145, 673, 167, 122), "East"],
+	"Floral": [Rect2(390, 568, 157, 120), "South"],
+	"Basin": [Rect2(2155, 376, 193, 142), "East"],
+	"Sol": [Rect2(2099, -184, 161, 128), "West"],
+	"Olas": [Rect2(2247, 640, 145, 199), "South"],
+	"Farol": [Rect2(1819, 1459, 164, 134), "East"],
+	"Azulejo": [Rect2(-1283, -1226, 123, 166), "South"],
+	"Almendra": [Rect2(1329, -1159, 142, 163), "East"],
+	"Alto": [Rect2(931, -1248, 189, 145), "West"],
+	"Mirto": [Rect2(70, -519, 154, 122), "West"],
+	"Norte": [Rect2(-783, -543, 154, 124), "South"],
+	"Libros": [Rect2(381, -524, 148, 166), "East"],
+	"Buena": [Rect2(1363, -427, 142, 120), "West"],
+	"Occidente": [Rect2(-440, -114, 164, 134), "East"],
+	"Candela": [Rect2(622, 50, 175, 136), "West"],
+}
 # Finished roof levels in the local coordinates of tools/architecture/designs.
 const ROOFS := {
 	"strand_flatiron": 64.70, "azahar_dingbat": 9.21, "mariposa_walkup": 15.865,
@@ -32,6 +65,7 @@ var _revision := -1
 var _document := 0
 var _blocks := {}
 var _gardens := {}
+var _courts_by_cell := {}
 var _timber := BoxMesh.new()
 var _leaves := ShaderMaterial.new()
 
@@ -45,6 +79,31 @@ func _init() -> void:
 	_leaves.shader = preload("res://shaders/coastal_foliage.gdshader")
 	_leaves.set_shader_parameter("canopy", preload("res://assets/landscape/live_oak_bough.png"))
 	_leaves.set_shader_parameter("wind", 0.0)
+	# Only inspect nearby shop rows during a placement or undo.
+	for key: String in COURTS:
+		var bounds: Rect2 = COURTS[key][0]
+		var start := _cell(bounds.position)
+		var end := _cell(bounds.end)
+		for x in range(start.x, end.x + 1):
+			for z in range(start.y, end.y + 1):
+				_courts_by_cell.get_or_add(Vector2i(x, z), []).append(key)
+
+
+static func _cell(at: Vector2) -> Vector2i:
+	return Vector2i((at / 256.0).floor())
+
+
+func _block(at: Vector2) -> String:
+	if STREETS.has_point(at):
+		if at.y < -90.0:
+			return "Plaza"
+		if at.y > 0.0:
+			return "South"
+		return "West" if at.x < 150.0 else "East"
+	for key: String in _courts_by_cell.get(_cell(at), []):
+		if COURTS[key][0].has_point(at):
+			return key
+	return ""
 
 
 static func refresh(ground: Ground, plan: Document) -> void:
@@ -81,14 +140,10 @@ func _sync(plan: Document) -> void:
 			if is_equal_approx(post.origin.y, .137) and post.basis.get_scale().is_equal_approx(Vector3.ONE) and post.basis.y.is_equal_approx(Vector3.UP):
 				posts[slot] = post * Vector3(0, 3.405, .47)
 			continue
-		if not STREETS.has_point(at):
+		var key := _block(at)
+		if key.is_empty():
 			continue
 		var pose := Document._render_pose(row)
-		var key := "West" if at.x < 150.0 else "East"
-		if at.y < -90.0:
-			key = "Plaza"
-		elif at.y > 0.0:
-			key = "South"
 		if not streets.has(key):
 			streets[key] = []
 		streets[key].append([row.id, pose.translated_local(Vector3.UP * ROOFS[row.id])])
@@ -105,12 +160,13 @@ func _sync(plan: Document) -> void:
 		if _blocks.has(key):
 			continue
 		var batch := Garden.new()
+		var pattern: String = COURTS[key][1] if COURTS.has(key) else key
 		for roof: Array in streets[key]:
 			# Keep the local arrays across move, scale and undo operations.
-			var style: String = key + roof[0]
+			var style: String = pattern + roof[0]
 			if not _gardens.has(style):
 				var garden := Garden.new()
-				garden.dress(roof[0], Transform3D.IDENTITY, key)
+				garden.dress(roof[0], Transform3D.IDENTITY, pattern)
 				_gardens[style] = garden
 			batch.append(_gardens[style], roof[1])
 		var block := batch.submit(_timber, _leaves)
