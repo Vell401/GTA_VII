@@ -16,6 +16,7 @@ const RESTRICT_VARIANTS := {"live_oak": [0, 2], "jacaranda": [1, 3], "fan_palm":
 var _tiles := {}
 var _templates := {}
 var _large_plan := false
+var _probes: PlacementProbes
 var count := 0
 
 
@@ -62,12 +63,14 @@ class Site:
 	var _wide: Array[int] = []
 	var _nearby := {}
 	var _planted := {}
+	var _probes: PlacementProbes
 	var _rng := RandomNumberGenerator.new()
 
 	static func kind_for(id: String) -> String:
 		return Catalog.PLANTS[id][0] if Catalog.PLANTS.has(id) else id
 
-	func _init(doc: Variant) -> void:
+	func _init(doc: Variant, probes: PlacementProbes = null) -> void:
+		_probes = probes
 		_terrain = Terrain.new(doc.layout, doc.terrain, doc.harbor_poses())
 		# Even when terrain grading is switched off, keep all streets, paths,
 		# flared junctions, canals and their sidewalks free of planting.
@@ -87,12 +90,7 @@ class Site:
 					ring.append(Paving.xz(pose * Vector3(v.x, 0, v.y)))
 				_area(ring, .6)
 			else:
-				var box: AABB = doc.local_bounds("object", i)
-				var a := box.position
-				var b := box.end
-				var building: bool = doc.catalog.entry(obj.id).group == "architecture"
-				_area(Paving._project(pose * PackedVector3Array([a, Vector3(b.x, 0, a.z), b, Vector3(a.x, 0, b.z)])),
-						1.8 if building else .35)
+				_index(_obstacle(doc.catalog, obj.id, pose, doc.local_bounds("object", i)))
 		for walk: Dictionary in doc.presentation.get("walkers", []):
 			var path := PackedVector2Array()
 			for point: Array in walk.points: path.append(Vector2(point[0], point[2]))
@@ -104,12 +102,24 @@ class Site:
 		for row: Dictionary in doc.plantings:
 			paint(row)
 
-	func _area(line: PackedVector2Array, margin: float, closed := true, lawn := {}) -> void:
+	static func _obstacle(catalog: Catalog, id: String, pose: Transform3D, box: AABB) -> Dictionary:
+		var a := box.position
+		var b := box.end
+		var line := Paving._project(pose * PackedVector3Array([a, Vector3(b.x, 0, a.z), b, Vector3(a.x, 0, b.z)]))
+		return _shape(line, 1.8 if catalog.entry(id).group == "architecture" else .35)
+
+	static func _shape(line: PackedVector2Array, margin: float, closed := true, lawn := {}) -> Dictionary:
 		var bounds := Rect2(line[0], Vector2.ZERO)
 		for p in line: bounds = bounds.expand(p)
-		bounds = bounds.grow(margin + 1.5)
+		return {"box": bounds.grow(margin + 1.5), "line": line, "margin": margin, "closed": closed, "lawn": lawn}
+
+	func _area(line: PackedVector2Array, margin: float, closed := true, lawn := {}) -> void:
+		_index(_shape(line, margin, closed, lawn))
+
+	func _index(area: Dictionary) -> void:
+		var bounds: Rect2 = area.box
 		var id := _areas.size()
-		_areas.append({"box": bounds, "line": line, "margin": margin, "closed": closed, "lawn": lawn})
+		_areas.append(area)
 		# A long diagonal trail or a coastline can span most of the map.
 		# Keep these once instead of allocating every cell of the bounding box.
 		var low := Vector2i((bounds.position / REGION).floor())
@@ -164,7 +174,7 @@ class Site:
 				return vertices[a].y * (1 - u - v) + vertices[b].y * u + vertices[c].y * v
 		return -INF
 
-	func _touches(p: Vector2, line: PackedVector2Array, radius: float, closed := false) -> bool:
+	static func _touches(p: Vector2, line: PackedVector2Array, radius: float, closed := false) -> bool:
 		if line.size() == 1: return p.distance_squared_to(line[0]) <= radius * radius
 		if closed and Geometry2D.is_point_in_polygon(p, line): return true
 		for i in range(0 if closed else 1, line.size()):
@@ -186,6 +196,8 @@ class Site:
 			var side := 1 if axis.cross(offset) > 0 else 0
 			var width := lerpf(seg[3][side], seg[4][side], t)
 			if (offset - axis * t).length() <= width + clearance: return -INF
+		if _probes:
+			_probes.record(key, p, clearance)
 		if not _nearby.has(key):
 			_nearby[key] = _tile_areas(key)
 		var y := _terrain.height_at(p.x, p.y) + Ground.LEVEL
@@ -311,8 +323,85 @@ class Site:
 		return grouped
 
 
+## Record every test against objects, including rejected seeds and slope
+## probes. If their answers don't change, no first seed can change, so the
+## sequence of neighbour checks and erasures is identical as well.
+class PlacementProbes:
+	const LIMIT := 262144
+
+	class Bucket:
+		var points := PackedVector2Array()
+		var clearance := PackedFloat64Array()
+
+	var _cells: Dictionary[Vector2i, Bucket] = {}
+	var _count := 0
+
+	func record(key: Vector2i, p: Vector2, clearance: float) -> void:
+		if _count > LIMIT:
+			return
+		_count += 1
+		if _count > LIMIT:
+			_cells.clear()
+			return
+		if not _cells.has(key):
+			_cells[key] = Bucket.new()
+		var bucket := _cells[key]
+		bucket.points.append(p)
+		bucket.clearance.append(clearance)
+
+	func _differs(area: Dictionary, other: Dictionary) -> bool:
+		if area.is_empty():
+			return false
+		var box: Rect2 = area.box
+		var low := Vector2i((box.position / Terrain.TILE).floor())
+		var high := Vector2i((box.end / Terrain.TILE).floor())
+		if (high.x - low.x + 1) * (high.y - low.y + 1) > Site.MAX_REGIONS:
+			return true
+		for x in range(low.x, high.x + 1):
+			for z in range(low.y, high.y + 1):
+				var key := Vector2i(x, z)
+				if not _cells.has(key):
+					continue
+				var tile := Rect2(Vector2(key) * Terrain.TILE, Vector2.ONE * Terrain.TILE)
+				if not tile.intersects(box):
+					continue
+				var compare := not other.is_empty() and tile.intersects(other.box)
+				var bucket := _cells[key]
+				for i in bucket.points.size():
+					var p := bucket.points[i]
+					if not box.has_point(p) or not Site._touches(p, area.line, area.margin + bucket.clearance[i], true):
+						continue
+					if not compare or not other.box.has_point(p) or not Site._touches(
+							p, other.line, other.margin + bucket.clearance[i], true):
+						return true
+		return false
+
+	func unchanged(doc: Variant, edit: Dictionary) -> bool:
+		if _count > LIMIT:
+			return false
+		var areas: Array[Dictionary] = []
+		for obj: Dictionary in [edit.before, edit.after]:
+			if obj.is_empty():
+				areas.append({})
+				continue
+			# Water changes grading. A lawn changes the height under the roots.
+			if obj.id in [Catalog.WATER_ID, Catalog.LAWN_ID]:
+				return false
+			var pose: Transform3D = obj.pose.scaled_local(Vector3.ONE * float(obj.get("scale", 1)))
+			var node: Node3D
+			if edit.index < doc.objects.size() and is_same(doc.objects[edit.index], obj):
+				node = doc.node_for("object", edit.index)
+			areas.append(Site._obstacle(doc.catalog, obj.id, pose, doc.catalog.bounds(obj.id, node)))
+		return not _differs(areas[0], areas[1]) and not _differs(areas[1], areas[0])
+
+
+func can_keep_groves(doc: Variant, edit: Dictionary) -> bool:
+	return _probes != null and _probes.unchanged(doc, edit)
+
+
 func refresh(doc: Variant, exporting := false) -> void:
-	var groups := Site.new(doc).tiles()
+	_probes = PlacementProbes.new() if not exporting and is_instance_valid(doc.preview_ground) else null
+	var groups := Site.new(doc, _probes).tiles()
 	var large: bool = not exporting and doc.layout.pieces.size() >= Street.LARGE_PLAN
 	if large != _large_plan:
 		_templates.clear()

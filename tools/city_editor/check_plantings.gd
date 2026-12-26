@@ -58,6 +58,7 @@ func _run() -> void:
 		_samples()
 		_obstacles()
 		_obstacle_index()
+		_reuse()
 		_live()
 		await _files()
 		await _editor()
@@ -209,6 +210,63 @@ func _obstacle_index() -> void:
 	_expect(not is_finite(site.height(Vector2(-48.25, 12), .31))
 			and is_finite(site.height(Vector2(-48.25, 12), .29)), "Clearance through a negative region boundary")
 	_expect(not is_finite(site.height(Vector2(1024, 1024))), "A distant part of a long path still blocks planting")
+
+
+func _matches_replay(plan: Document) -> bool:
+	var fresh := Plantings.Site.new(plan).tiles()
+	var existing := plan._planting_node._tiles
+	if fresh.size() != existing.size():
+		return false
+	for key in fresh:
+		if not existing.has(key) or existing[key].rows != fresh[key]:
+			return false
+	return true
+
+
+func _reuse() -> void:
+	var plan := Document.new()
+	var parent := Node3D.new()
+	stage.add_child(parent)
+	plan.bind_stage(parent, ground)
+	var row := _row()
+	row.points = [[0, 5], [30, 5]]
+	row.spacing = 1.65
+	row.variation = 0.0
+	plan.replace_layer("plantings", [row])
+	var layer := plan._planting_node
+	var probes := layer._probes
+	var original := Plantings.Site.new(plan).tiles()
+	var post := plan.add_object("harbor_removable_bollard", Vector3(-2, 0, 5))
+	_expect(post >= 0 and probes and layer._probes == probes and _matches_replay(plan),
+			"An obstacle in the same tile but outside all clearances keeps the probes")
+	_expect(plan.set_transform("object", post, Vector3.ZERO, 37) and plan.undo() and plan.redo()
+			and layer._probes == probes and _matches_replay(plan), "Remote move, undo and redo reuse the planting")
+	_expect(plan.set_transform("object", post, Vector3(0, 0, 5), 0)
+			and layer._probes != probes and _matches_replay(plan), "Entering a row reruns neighbour checks")
+	var displaced := Plantings.Site.new(plan).tiles()
+	_expect(original[Vector2i.ZERO][-1].position != displaced[Vector2i.ZERO][-1].position,
+			"A blocked first seed shifts the far end of the crowded row")
+	probes = layer._probes
+	_expect(plan.set_transform("object", post, Vector3(0, 1, 5), 0) and layer._probes == probes
+			and _matches_replay(plan), "Equivalent footprint preserves the current result")
+	_expect(plan.remove("object", post) and layer._probes != probes and _matches_replay(plan)
+			and original == Plantings.Site.new(plan).tiles(), "Removal restores a rejected seed")
+	_expect(plan.undo() and _matches_replay(plan) and plan.redo() and _matches_replay(plan),
+			"Removal history restores all of the affected trees")
+	probes = layer._probes
+	var pad := {"op": "flatten", "center": [15, 5], "size": [32, 16], "height": 2.25}
+	_expect(plan.replace_layer("terrain", [pad]) and layer._probes != probes and _matches_replay(plan),
+			"Grading invalidates the sampled slopes")
+	probes = layer._probes
+	_expect(plan.add_object(Document.Catalog.LAWN_ID, Vector3(12, 3, 5)) >= 0
+			and layer._probes != probes and _matches_replay(plan), "A raised lawn changes planting heights")
+	probes = layer._probes
+	probes._count = Plantings.PlacementProbes.LIMIT
+	probes.record(Vector2i.ZERO, Vector2.ZERO, 0.0)
+	_expect(probes._cells.is_empty() and plan.add_object("palisade_bench", Vector3(75, 0, 5)) >= 0
+			and layer._probes != probes and _matches_replay(plan), "An oversized brush falls back to replay")
+	plan.bind_stage(null)
+	parent.free()
 
 
 func _live() -> void:
