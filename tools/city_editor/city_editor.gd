@@ -21,6 +21,7 @@ const RoadLod := preload("res://scripts/game/session/road_lod.gd")
 const PreviewGeometry := preload("res://tools/city_editor/preview_geometry.gd")
 const START_EYE := Vector3(54, 52, 68)
 const START_FOCUS := Vector3(-16, .5, 9.6)
+const ISLAND_EXAMPLE := "res://locations/luma_bay/island.json"
 const PAVING_EXAMPLE := "res://tools/city_editor/examples/paving_court.json"
 const NORTHSPAN_EXAMPLE := "res://tools/city_editor/examples/northspan.json"
 
@@ -106,7 +107,10 @@ func _ready() -> void:
 	_make_dialogs()
 	add_child(modes)
 	_connect_editor()
-	_replace_plan("starter")
+	if "--devtool-island" in OS.get_cmdline_user_args():
+		_file_result("island_example", ISLAND_EXAMPLE)
+	else:
+		_replace_plan("starter")
 	shell.set_tool("select")
 	_update_history()
 	_show_hint()
@@ -633,7 +637,7 @@ func _file_dialog(id: String) -> void:
 
 func _file_result(id: String, path: String) -> void:
 	var error := OK
-	var opening := id in ["open", "paving_example", "northspan_example"]
+	var opening := id in ["open", "island_example", "paving_example", "northspan_example"]
 	# Direct Ctrl+S on an existing plan bypasses the modal dialog. Roll back
 	# a held brush before saving the committed document and notifying tools.
 	placement.finish_drag(false)
@@ -659,7 +663,7 @@ func _file_result(id: String, path: String) -> void:
 		if path.get_extension().is_empty(): path += ".json"
 		error = doc.save_json(path)
 	if error == OK:
-		var done: String = {"open":"Открыт план", "paving_example":"Открыт пример", "northspan_example":"Открыт пример", "save_as":"Сохранён план", "export":"Сохранена сцена"}[id]
+		var done: String = {"open":"Открыт план", "island_example":"Открыт пример", "paving_example":"Открыт пример", "northspan_example":"Открыт пример", "save_as":"Сохранён план", "export":"Сохранена сцена"}[id]
 		if not opening and _sounds:
 			_sounds.cue("save")
 		notice("%s · %s" % [done, path.get_file()])

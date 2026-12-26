@@ -4,6 +4,8 @@ param(
     [string] $ValidateJobs,
     [switch] $Editor,
     [switch] $DevTool,
+    [switch] $Island,
+    [switch] $Release,
     [switch] $Compatibility,
     [switch] $Fullscreen,
     [switch] $Evening,
@@ -24,6 +26,10 @@ $ErrorActionPreference = 'Stop'
 $project = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 if (@($Check, $ValidateJobs, $Editor, $DevTool, $Villa, $Vehicles, $Aircraft, $Architecture, $ArchitectureTour, $Streetscape, $RoadKit, $ValidatePlan).Where({ $_ }).Count -gt 1) {
     throw 'Choose one of -DevTool, -Check, -ValidateJobs, -ValidatePlan, -Editor, -Villa, -Vehicles, -Aircraft, -Architecture, -ArchitectureTour, -Streetscape or -RoadKit.'
+}
+
+if (($Island -or $Release) -and @($Check, $ValidateJobs, $Editor, $Villa, $Vehicles, $Aircraft, $Architecture, $ArchitectureTour, $Streetscape, $RoadKit, $ValidatePlan).Where({ $_ }).Count) {
+    throw 'Use -Island and -Release with the city editor.'
 }
 
 if (-not $GodotPath) {
@@ -100,6 +106,10 @@ if (-not $Editor) {
             return $false
         } |
         Select-Object -First 1
+    if ($Release -and (-not (Test-Path -LiteralPath (Join-Path $logDir 'uid_cache.bin')) -or
+            -not (Test-Path -LiteralPath (Join-Path $logDir 'global_script_class_cache.cfg')))) {
+        $needsImport = $true
+    }
     if ($needsImport) {
         $importLog = Join-Path $logDir 'library-import.log'
         & $GodotPath --headless --path $project --log-file $importLog --editor --import
@@ -110,6 +120,37 @@ if (-not $Editor) {
 }
 
 $engineArgs = @('--path', $project)
+# The Windows export template opens project.godot next to its executable.
+# It cannot take --path or a scene override. Use the same files as F5.
+if ($Release) {
+    $version = & $GodotPath --version | Select-Object -First 1
+    if ($version -notmatch '^(4\.\d+(?:\.\d+)?\.\w+)\.') {
+        throw "Cannot identify the Godot version from $version"
+    }
+    $folder = $Matches[1]
+    $roots = @((Join-Path $env:APPDATA 'Godot'))
+    $installDir = Split-Path -Parent $GodotPath
+    if ($installDir) { $roots += Join-Path $installDir 'editor_data' }
+    $template = $roots | ForEach-Object {
+        Join-Path $_ "export_templates/$folder/windows_release_x86_64.exe"
+    } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if (-not $template) {
+        Write-Warning "Godot $folder Windows release template missing. Using the editor executable."
+        $Release = $false
+    } else {
+        $digest = (Get-FileHash -LiteralPath $template -Algorithm SHA256).Hash
+        $player = Join-Path $project ("LumaBay.local." + $digest.Substring(0, 12) + '.exe')
+        if (-not (Test-Path -LiteralPath $player)) {
+            [System.IO.File]::Copy($template, $player)
+        }
+        if ((Get-FileHash -LiteralPath $player -Algorithm SHA256).Hash -ne $digest) {
+            throw "Local player differs from the installed template. Check $player."
+        }
+        $GodotPath = $player
+        $engineArgs = @()
+        Write-Output "LUMA_RUNTIME $folder release"
+    }
+}
 if ($Compatibility) { $engineArgs += @('--rendering-method', 'gl_compatibility') }
 if ($ValidatePlan) {
     $planPath = (Resolve-Path -LiteralPath $ValidatePlan).Path
@@ -265,7 +306,8 @@ if ($Editor) {
     $engineArgs += 'res://scenes/road_workshop.tscn'
     if ($Resolution -and -not $Fullscreen) { $viewArgs += "--workshop-resolution=$Resolution" }
 } else {
-    $engineArgs += 'res://scenes/city_editor.tscn'
+    if (-not $Release) { $engineArgs += 'res://scenes/city_editor.tscn' }
+    if ($Island) { $viewArgs += '--devtool-island' }
     if ($Resolution -and -not $Fullscreen) { $viewArgs += "--devtool-resolution=$Resolution" }
 }
 if ($Fullscreen) {
