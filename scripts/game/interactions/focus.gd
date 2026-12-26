@@ -8,11 +8,31 @@ const RETAIN := .13
 
 var player: Player
 var places: Array[Dictionary] = []
+var groups: Dictionary[String, StaticTargets] = {}
 var moving: Array[RefCounted] = []
 var seat: RefCounted
 var driver: RefCounted
 var _cells: Dictionary[Vector2i, Array] = {}
 var _ray := PhysicsRayQueryParameters3D.new()
+
+
+## One play copy owns the same fixed approaches for the map and dispatch.
+## Keep registration order for ties. Cars and pedestrians are sampled live.
+class StaticTargets:
+	var rows: Array[Dictionary] = []
+	var points := PackedVector3Array()
+	var fronts := PackedVector3Array()
+
+	func add(target: Dictionary) -> void:
+		rows.append(target)
+		points.append(target.get("approach", Vector3.INF))
+		if target.kind == "Магазин":
+			fronts.append(target.get("front", Vector3.ZERO))
+
+	func available(i: int) -> bool:
+		var row := rows[i]
+		return points[i].is_finite() and (not row.has("owner") or (is_instance_valid(row.owner)
+				and row.owner.is_inside_tree() and not row.owner.is_queued_for_deletion()))
 
 
 func _init(visitor: Player) -> void:
@@ -32,6 +52,9 @@ func add_target(provider: RefCounted, target: Dictionary) -> void:
 	var high := _cell(at + extent)
 	var entry := {"provider": provider, "target": target}
 	places.append(target)
+	if not groups.has(target.kind):
+		groups[target.kind] = StaticTargets.new()
+	groups[target.kind].add(target)
 	for x in range(low.x, high.x + 1):
 		for z in range(low.y, high.y + 1):
 			var key := Vector2i(x, z)

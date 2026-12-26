@@ -72,12 +72,19 @@ func inventory_provider() -> RefCounted:
 	return _inventory
 
 
+## Read-only view for map and route queries. Use targets() below for a
+## list the caller can reorder or shorten.
+func static_targets(kind: String) -> Focus.StaticTargets:
+	return _focus.groups.get(kind)
+
+
 func targets(kind := "") -> Array[Dictionary]:
-	var result: Array[Dictionary] = []
-	for target in _focus.places:
-		if kind.is_empty() or target.kind == kind:
-			result.append(target)
-	return result
+	if kind.is_empty():
+		return _focus.places.duplicate()
+	var group := static_targets(kind)
+	if group:
+		return group.rows.duplicate()
+	return []
 
 
 func can_see(point: Vector3, owner: Node3D = null) -> bool:

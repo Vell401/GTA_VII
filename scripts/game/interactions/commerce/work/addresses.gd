@@ -45,7 +45,8 @@ func _init(targets: Array[Dictionary]) -> void:
 
 func resolve(key: String) -> Dictionary:
 	var branch: Dictionary = _shops.get(_legacy.get(key, key), {})
-	if branch.is_empty() or not is_instance_valid(branch.owner) or not branch.owner.is_inside_tree():
+	if branch.is_empty() or not is_instance_valid(branch.owner) or not branch.owner.is_inside_tree() \
+			or branch.owner.is_queued_for_deletion():
 		return {}
 	if not _access.has(branch.address):
 		_access[branch.address] = _can_stand(branch)
