@@ -25,6 +25,7 @@ func _run() -> void:
 	_building(lod, Bookshop)
 	_building(lod, Courtyard)
 	_building(lod, Cinema)
+	_grain_silos(lod)
 	if ResourceLoader.exists(WINDOWS):
 		_windows(lod)
 	_street_furniture(lod)
@@ -120,6 +121,42 @@ func _building(lod: Lod, scene: PackedScene) -> void:
 	editor.free()
 
 
+func _grain_silos(lod: Lod) -> void:
+	# The six silos have curved walls made of narrow concrete strips.
+	# Each opaque skyline level must still block the view through every bin.
+	var model := preload("res://assets/architecture/gaviota_grain.glb").instantiate()
+	lod.attach(model)
+	var distant := model.find_child("DistantBuilding", true, false) as MeshInstance3D
+	_check(distant != null, "Grain terminal has a skyline mesh")
+	if distant:
+		var mesh := distant.mesh as ArrayMesh
+		var opaque := false
+		for i in mesh.get_surface_count():
+			var material := mesh.surface_get_material(i) as ShaderMaterial
+			if not material or material.shader != Lod.FACADE:
+				continue
+			opaque = true
+			var arrays := mesh.surface_get_arrays(i)
+			var points: PackedVector3Array = distant.transform * arrays[Mesh.ARRAY_VERTEX]
+			var stride := RenderingServer.mesh_surface_get_format_index_stride(mesh.surface_get_format(i), points.size())
+			var levels: Array = mesh.get("_surfaces")[i].get("lods", [])
+			for level in range(-2, levels.size(), 2):
+				var error := 0.0 if level < 0 else float(levels[level])
+				var indices := Lod.Batch._lod(arrays, levels, stride, error)
+				for k in 6:
+					var from := Vector3(-7.21 + 4.43 * k + .17, 8.6, 12.0)
+					var hit := false
+					for j in range(0, indices.size(), 3):
+						var point: Variant = Geometry3D.ray_intersects_triangle(from, Vector3.FORWARD,
+								points[indices[j]], points[indices[j + 1]], points[indices[j + 2]])
+						if point != null and point.z > 3.2 and point.z < 3.5:
+							hit = true
+							break
+					_check(hit, "Solid grain silo %d at skyline error %.2f" % [k, error])
+		_check(opaque, "Grain terminal keeps its opaque walls")
+	model.free()
+
+
 func _skyline_geometry(mesh: ArrayMesh) -> void:
 	var levels := 0
 	for i in mesh.get_surface_count():
@@ -138,18 +175,23 @@ func _skyline_geometry(mesh: ArrayMesh) -> void:
 					"Each skyline level removes work without losing the whole building")
 			var cursor := 0
 			var missing := 0
+			var lights := 0
 			for k in range(0, previous.size(), 3):
 				if cursor < coarse.size() and coarse[cursor] == previous[k] and coarse[cursor + 1] == previous[k + 1] \
 						and coarse[cursor + 2] == previous[k + 2]:
 					cursor += 3
 					continue
-				var a := points[previous[k]]
+				var point := previous[k]
+				if geometry[Mesh.ARRAY_TEX_UV][point] != Vector2.ZERO or geometry[Mesh.ARRAY_TEX_UV2][point].x != 0.0:
+					lights += 1
+				var a := points[point]
 				var b := points[previous[k + 1]]
 				var c := points[previous[k + 2]]
 				var longest := maxf(a.distance_to(b), maxf(b.distance_to(c), c.distance_to(a)))
 				if (b - a).cross(c - a).length() > 1.30 or longest > 9.1:
 					missing += 1
 			_check(cursor == coarse.size() and missing == 0, "Original winding, broad faces and long cornices")
+			_check(lights == 0, "Keep emissive details in every skyline level")
 			previous = coarse
 			levels += 1
 	_check(levels >= 2, "Additional screen-space detail levels for the skyline")

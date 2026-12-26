@@ -155,30 +155,56 @@ class Batch:
 		return mesh
 
 	func _skyline(lods: Dictionary) -> void:
-		# Use metric errors for Godot's screen-space selection. Thin parapets
-		# and cornices can run for metres even when their area is tiny. Keep
-		# these long edges, and keep every original vertex, colour and normal.
-		# Each row is (screen-space error in metres, area in m², edge in m).
-		var source := indices
-		for level: Vector3 in [Vector3(.44, .055, 3.0), Vector3(.88, .23, 5.0), Vector3(1.65, .62, 9.0)]:
-			var min_cross := 4.0 * level.y * level.y
-			var long_edge := level.z * level.z
-			var reduced := PackedInt32Array()
-			for i in range(0, source.size(), 3):
-				var a := points[source[i]]
-				var ab := points[source[i + 1]] - a
-				var ac := points[source[i + 2]] - a
-				if ab.cross(ac).length_squared() < min_cross and ab.length_squared() < long_edge \
-						and ac.length_squared() < long_edge and (ab - ac).length_squared() < long_edge:
-					continue
-				reduced.append(source[i])
-				reduced.append(source[i + 1])
-				reduced.append(source[i + 2])
-			if reduced.size() < 48:
+		# A silo or a curved roof can be tiled entirely with tiny triangles.
+		# Stop a run only after the last reference to every vertex in it.
+		# Interleaved parts stay together, so no shared edge can be split.
+		var last := PackedInt32Array()
+		last.resize(points.size())
+		for i in indices.size():
+			last[indices[i]] = i
+		const ERRORS := [.44, 1.0]
+		var levels: Array[PackedInt32Array] = [PackedInt32Array(), PackedInt32Array()]
+		var discarded: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+		var total := Vector3.ZERO
+		var area := Vector3.ZERO
+		var start := 0
+		var end := 0
+		var bounds := AABB()
+		for i in indices.size():
+			var index := indices[i]
+			bounds = AABB(points[index], Vector3.ZERO) if i == start else bounds.expand(points[index])
+			end = maxi(end, last[index])
+			if i % 3 != 2:
+				continue
+			var a := points[indices[i - 2]]
+			area += (points[indices[i - 1]] - a).cross(points[index] - a).abs()
+			if i < end:
+				continue
+			# Bound the whole part by the screen-space error, in metres.
+			# Every run belongs to one finish. Keep emissive beacons visible.
+			var luminous := uv[index] != Vector2.ZERO or uv2[index].x != 0.0
+			var size := bounds.size.length()
+			var part := indices.slice(start, i + 1)
+			for k in levels.size():
+				if luminous or size >= ERRORS[k]:
+					levels[k].append_array(part)
+				else:
+					discarded[k] += area
+			total += area
+			area = Vector3.ZERO
+			start = i + 1
+		# UV seams can split a continuous wall into disconnected pieces.
+		# Bound the cumulative projected area lost along each axis.
+		var limit := total * .10
+		var previous := indices.size()
+		for k in levels.size():
+			var reduced := levels[k]
+			var lost := discarded[k]
+			if reduced.size() < 48 or lost.x > limit.x or lost.y > limit.y or lost.z > limit.z:
 				break
-			if reduced.size() < source.size() * .90:
-				lods[level.x] = reduced
-				source = reduced
+			if reduced.size() < previous * .95:
+				lods[ERRORS[k]] = reduced
+				previous = reduced.size()
 
 	func commit(mesh: ArrayMesh, finish: Material, error := 0.0) -> void:
 		if indices.is_empty():
