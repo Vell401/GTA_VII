@@ -4,6 +4,7 @@ extends Node3D
 ## a block. Each source keeps its own walking collider and vegetation children.
 const Document := preload("res://tools/city_editor/document.gd")
 const CELL := 96.0
+const REGION_CELLS := 3
 const MIN_AREA := 2.0
 const WALL_TRIANGLES := 36
 const TOWER_TRIANGLES := 144
@@ -13,7 +14,8 @@ var _restore_culling := false
 
 func prepare(plan: Document) -> void:
 	name = "DistrictGeometry"
-	_paving(plan)
+	# Compatibility chooses lights per instance. Keep the smaller local bounds there.
+	_paving(plan, RenderingServer.get_current_rendering_method() == "forward_plus")
 	for i in plan.objects.size():
 		if plan.catalog.entry(plan.objects[i].id).get("group") == "architecture":
 			_walls(plan.node_for("object", i))
@@ -47,7 +49,7 @@ static func _paving_cell(point: Vector3) -> Vector2i:
 	return Vector2i(floori(point.x / CELL), floori(point.z / CELL))
 
 
-func _paving(plan: Document) -> void:
+func _paving(plan: Document, combine := false) -> void:
 	var blocks := {}
 	for i in plan.surfaces.size():
 		var patch := plan.node_for("surface", i) as Document.Paving.LawnSurface
@@ -55,28 +57,73 @@ func _paving(plan: Document) -> void:
 		if not patch or not patch.mesh or not _batchable(patch):
 			continue
 		blocks.get_or_add(_paving_cell(patch.position), []).append(patch)
+	var regions := {}
 	for key: Vector2i in blocks:
-		_pave_cell(key, blocks[key])
+		if not combine:
+			_pave_cell(key, blocks[key])
+			continue
+		var grid := (Vector2(key) / REGION_CELLS).floor()
+		_collect_cell(regions.get_or_add(grid, {}), key, blocks[key])
+	for region: Dictionary in regions.values():
+		_draw_paving(region)
 
 
 func _pave_cell(key: Vector2i, pieces: Array) -> void:
+	var local := {}
+	_collect_cell(local, key, pieces)
+	_draw_paving(local)
+
+
+static func _collect_cell(groups: Dictionary, key: Vector2i, pieces: Array) -> void:
 	var origin := Vector3(key.x * CELL, 0.0, key.y * CELL)
 	var materials := {}
 	for patch: MeshInstance3D in pieces:
 		materials.get_or_add(patch.get_active_material(0), []).append(patch)
 	for material: Material in materials:
 		var patches: Array = materials[material]
-		if patches.size() < 2:
-			continue
+		# Keep individual slabs in their original transform and normal encoding.
+		if patches.size() >= 2:
+			groups.get_or_add(material, {})[origin] = patches
+
+
+func _draw_paving(groups: Dictionary) -> void:
+	for material: Material in groups:
+		var cells: Dictionary = groups[material]
 		var surface := SurfaceTool.new()
-		for patch: MeshInstance3D in patches:
-			surface.append_from(patch.mesh, 0, patch.transform.translated(-origin))
+		var patches := []
+		var counts := {}
+		for origin: Vector3 in cells:
+			var count := 0
+			for patch: MeshInstance3D in cells[origin]:
+				surface.append_from(patch.mesh, 0, patch.transform.translated(-origin))
+				count += patch.mesh.surface_get_array_len(0)
+			counts[origin] = count
+			patches.append_array(cells[origin])
 		var batch := MeshInstance3D.new()
-		batch.mesh = surface.commit()
+		if cells.size() == 1:
+			batch.mesh = surface.commit()
+			batch.position = cells.keys()[0]
+		else:
+			batch.mesh = _world_mesh(surface.commit_to_arrays(), counts)
 		batch.material_override = material
-		batch.position = origin
 		add_child(batch)
 		_replace_patches(batch, patches)
+
+
+## Apply each cell translation after its local transform, just as the old draw
+## did. Direct world transforms round some shared corners differently.
+static func _world_mesh(arrays: Array, counts: Dictionary) -> ArrayMesh:
+	var local: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var world := PackedVector3Array()
+	var start := 0
+	for origin: Vector3 in counts:
+		var end: int = start + counts[origin]
+		world.append_array(Transform3D(Basis.IDENTITY, origin) * local.slice(start, end))
+		start = end
+	arrays[Mesh.ARRAY_VERTEX] = world
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
 
 
 func _batchable(patch: Document.Paving.LawnSurface) -> bool:

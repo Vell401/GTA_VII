@@ -18,6 +18,7 @@ func _check(ok: bool, label: String) -> void:
 
 func _run() -> void:
 	_occlusion_faces()
+	_paving_regions()
 	var doc := Document.new()
 	var stage := Node3D.new()
 	root.add_child(stage)
@@ -66,6 +67,55 @@ func _run() -> void:
 	_faded_lamps()
 	print("DISTRICT_GEOMETRY_CHECK ", JSON.stringify({"errors": errors}))
 	quit(0 if errors.is_empty() else 1)
+
+
+class LocalPaving extends Geometry:
+	# Leave the source meshes available for the game pass.
+	func _replace_patches(_batch: MeshInstance3D, _patches: Array) -> void:
+		pass
+
+
+func _paving_regions() -> void:
+	var doc := Document.new()
+	var stage := Node3D.new()
+	root.add_child(stage)
+	for x: float in [-180.23, -83.12, 8.781, 106.27]:
+		for i in 2:
+			var a := x + i * 4.7
+			doc.add_surface({"style": "lawn", "rect": [a, 1, a + 2.71, 3.8], "yaw": .27})
+			doc.add_surface({"style": "brick", "rect": [a, 6, a + 2.53, 8.9]})
+			doc.add_surface({"style": "stone", "rect": [a, 10, a + 2.53, 12.9]})
+		doc.add_surface({"style": "clover", "rect": [x, 15, x + 1.8, 17]})
+	_check(doc.bind_stage(stage) == OK, "Bind paving across the world origin")
+	for i in doc.surfaces.size():
+		if doc.surfaces[i].id == "stone":
+			doc.node_for("surface", i).mesh.surface_set_material(0, null)
+	var local := LocalPaving.new()
+	local._paving(doc)
+	var game := Geometry.new()
+	game.prepare(doc)
+	var combined := RenderingServer.get_current_rendering_method() == "forward_plus"
+	_check(local.get_child_count() == 12 and game.get_child_count() == (6 if combined else 12),
+			"Combine matching materials inside each Forward+ region")
+	_check(_triangles(local) == _triangles(game), "Keep exact world triangles, normals, UVs and shadows")
+	for i in doc.surfaces.size():
+		if doc.surfaces[i].id == "clover":
+			_check(doc.node_for("surface", i).mesh != null, "Keep singleton plots independent")
+	game.free()
+	local.free()
+	stage.free()
+
+
+func _triangles(geometry: Node3D) -> Dictionary:
+	var groups := {}
+	for batch: MeshInstance3D in geometry.get_children():
+		var points: Array = groups.get_or_add(batch.get_active_material(0), [])
+		var arrays := batch.mesh.surface_get_arrays(0)
+		var vertices: PackedVector3Array = batch.transform * arrays[Mesh.ARRAY_VERTEX]
+		for index: int in arrays[Mesh.ARRAY_INDEX]:
+			points.append([vertices[index], arrays[Mesh.ARRAY_NORMAL][index],
+					arrays[Mesh.ARRAY_TEX_UV][index], batch.cast_shadow])
+	return groups
 
 
 func _occlusion_faces() -> void:
