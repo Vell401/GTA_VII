@@ -266,16 +266,19 @@ func _view() -> void:
 
 func _index(delta := 0.0, prepared: MotionStep = null) -> void:
 	_grid.cells.clear()
-	for actor in _drivers:
-		var target := _drivers[actor]
-		if is_instance_valid(target) and target.is_inside_tree():
-			actor.at = to_local(target.global_position)
-			actor.forward = -target.global_basis.z
-	var occupied: Node3D = _player.get("vehicle") if _contacts and is_instance_valid(_player) else null
+	# A removed seat can leave an invalid object in the player's slot.
+	# Check the reference before casting or reserving its parking space.
+	var seat: Variant = _player.get("vehicle") if is_instance_valid(_player) else null
+	var car: Node3D
+	if is_instance_valid(seat) and seat is Node3D and seat.is_inside_tree():
+		car = seat
+	var occupied := car if _contacts else null
+	if _contacts and _observer.mode == "driver" and (not is_instance_valid(_contacts.driver)
+			or not _contacts.driver.is_inside_tree()):
+		_contacts._bodies.erase(_observer)
 	_index_group(_parked, true, occupied)
 	if is_instance_valid(_player) and _player.is_inside_tree():
-		var car := _player.get("vehicle") as Node3D
-		if is_instance_valid(car) and car.is_inside_tree():
+		if car:
 			var id := String(car.get_meta(&"model_id", ""))
 			if id != _observer.id or (_contacts and car != _contacts.driver):
 				_observer = Actor.new()
@@ -306,10 +309,30 @@ func _index_group(group: Array[Actor], parked: bool, occupied: Node3D = null) ->
 	const CLOSE_SQ := Contacts.RADIUS * Contacts.RADIUS
 	var cells := _grid.cells
 	var center := _observer.at
+	# A frozen car can be repositioned while paused. Sample its whole
+	# transform before excluding the occupied slot from the parked group.
+	var live := parked and not _drivers.is_empty()
+	var refresh_pose := live and is_inside_tree()
+	var inverse := global_transform.affine_inverse() if refresh_pose else Transform3D.IDENTITY
 	for actor in group:
 		if parked:
-			if occupied and _drivers.get(actor) == occupied:
-				continue
+			if live and _drivers.has(actor):
+				var driver := _drivers[actor]
+				if refresh_pose:
+					if not is_instance_valid(driver) or not driver.is_inside_tree():
+						# A temporary removal leaves the slot available for re-entry.
+						# Neither the old footprint nor its body can take an impact.
+						if _contacts:
+							_contacts._bodies.erase(actor)
+						continue
+					var pose := driver.global_transform
+					var local := inverse * pose.origin
+					if actor.at != local:
+						actor.at = local
+					if actor.forward != -pose.basis.z:
+						actor.forward = -pose.basis.z
+				if occupied and driver == occupied:
+					continue
 		elif not actor.active:
 			continue
 		var point := actor.at

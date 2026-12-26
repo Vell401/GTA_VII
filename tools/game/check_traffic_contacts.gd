@@ -706,7 +706,75 @@ func _index_order() -> void:
 	_check(city._grid.cells == expected.cells, "Bulk grid matches ordered inserts at both sides of cell boundaries")
 	_check(city.actors.filter(func(a): return a.physical) == contacts,
 			"Contact entry, retention and exit still respect the player radius and exclude trains")
+	# A menu transfer can move a frozen chassis between physics ticks.
+	# Its footprint must follow both a cell change and a turn on the spot.
+	root.add_child(city)
+	city.position = Vector3(25, 0, -14)
+	occupied.freeze = true
+	var lot := Node3D.new()
+	root.add_child(lot)
+	lot.add_child(occupied)
+	var linked := city._drivers.find_key(occupied) as Actor
+	city._index()
+	var old_cell := Motion.MotionStep.Grid.cell(linked.at)
+	paused = true
+	occupied.position = Vector3(55.01, .12, -14.01)
+	paused = false
+	city._index()
+	var point := city.to_local(occupied.global_position)
+	var key := Motion.MotionStep.Grid.cell(point)
+	_check(linked.at == point and old_cell != key and linked not in city._grid.cells.get(old_cell, [])
+			and city._grid.cells.get(key, []).count(linked) == 1, "Follow a frozen car moved during pause")
+	occupied.rotate_y(.7)
+	city._index()
+	_check(linked.forward == -occupied.global_basis.z and linked.at == point,
+			"Refresh the parked footprint after rotation without translation")
+	lot.rotate_y(.45)
+	city._index()
+	_check(linked.at == city.to_local(occupied.global_position) and linked.forward == -occupied.global_basis.z,
+			"Include the moving parent of a parked car")
+	key = Motion.MotionStep.Grid.cell(linked.at)
+	city._observer.at = linked.at
+	city._contacts._obstacle(city, linked, DT)
+	lot.remove_child(occupied)
+	city._index()
+	_check(linked not in city._grid.cells.get(key, []) and not city._contacts._bodies.has(linked),
+			"Drop the parked obstacle and its contact while detached")
+	lot.add_child(occupied)
+	city._index()
+	_check(city._grid.cells.get(key, []).count(linked) == 1, "Restore one footprint when the chassis returns")
+	root.remove_child(city)
+	point = linked.at
+	occupied.position = Vector3.ZERO
+	city._grid.cells.clear()
+	city._index_group(city._parked, true)
+	_check(linked.at == point, "Do not sample the world on a detached traffic controller")
+	root.add_child(city)
+	city._index()
+	key = Motion.MotionStep.Grid.cell(linked.at)
+	city._observer.at = linked.at
+	city._contacts._obstacle(city, linked, DT)
 	occupied.free()
+	city._index()
+	_check(linked not in city._grid.cells.get(key, []) and not city._contacts._bodies.has(linked),
+			"Never retain a freed car as a collision target")
+	# Deletion while driving bypasses the normal leave-seat callback.
+	var replacement := RigidBody3D.new()
+	replacement.set_meta(&"model_id", "mistral")
+	lot.add_child(replacement)
+	city._drivers[linked] = replacement
+	city._player = player
+	var previous := player.vehicle
+	player.vehicle = replacement
+	city._index()
+	var driver := city._observer
+	city._contacts._obstacle(city, driver, DT)
+	replacement.free()
+	city._index()
+	player.vehicle = previous
+	_check(city._observer.mode == "player" and not city._contacts._bodies.has(driver)
+			and not is_instance_valid(city._contacts.driver), "Release the deleted driver's contact body")
+	lot.free()
 	city.free()
 
 
