@@ -129,7 +129,14 @@ class Model:
 class Anchor extends Node3D:
 	var model: Model
 	var close: Node3D
+	var window: Node3D
+	var in_window_band := false
 	var far: MeshInstance3D
+
+	func clear_windows() -> void:
+		if window:
+			window.free()
+			window = null
 
 
 class Tile:
@@ -139,6 +146,8 @@ class Tile:
 	var count := 0
 	var priority := 0.0
 	var wanted := false
+	var windows := false
+	var urgent := false
 	var bottom := INF
 	var top := -INF
 
@@ -148,7 +157,7 @@ class Tile:
 
 
 var _models: Dictionary[String, Model] = {}
-var _bands: Dictionary[int, Dictionary] = {}
+var _bands: Dictionary[Vector2i, Dictionary] = {}
 var _active: Dictionary[Tile, bool] = {}
 var _load: Array[Tile] = []
 var _drop: Array[Tile] = []
@@ -164,6 +173,8 @@ var resident: int:
 	get:
 		var count := 0
 		for tile in _active:
+			if tile.windows:
+				continue
 			for i in tile.count:
 				if is_instance_valid(tile.objects[i]):
 					count += 1
@@ -247,7 +258,9 @@ func place(row: Dictionary, pose: Transform3D, scenes: Dictionary[String, Packed
 	if not model.prop:
 		# The evening pass of a tower can remain visible up to 850 m.
 		var lights := minf(850.0, 510.0 + 6.0 * model.mesh.get_aabb().end.y)
-		reach = maxf(lights, (Lod.DISTANT_DISTANCE + model.radius + 18.0) * factor)
+		reach = (Lod.DISTANT_DISTANCE + model.radius + 18.0) * factor
+		if _register_facade.is_valid() and lights > reach:
+			_index(anchor, pose, lights + model.offset * factor, true)
 		anchor.far = model.far_mesh(0.0)
 	else:
 		var limit := _prop_range(model, factor)
@@ -257,15 +270,22 @@ func place(row: Dictionary, pose: Transform3D, scenes: Dictionary[String, Packed
 			anchor.far = model.far_mesh(limit.x, limit.y)
 	if anchor.far:
 		anchor.add_child(anchor.far)
+	_index(anchor, pose, reach + model.offset * factor, false)
+	streamed += 1
+	return anchor
+
+
+func _index(anchor: Anchor, pose: Transform3D, reach: float, windows: bool) -> void:
 	var at := Vector2(pose.origin.x, pose.origin.z)
 	var cell := Vector2i((at / CELL).floor())
-	reach += model.offset * factor
-	var band := ceili((reach + LEAD + CELL * .71) / CELL)
+	# Separate the near and window cursors even if they share a radius.
+	var band := Vector2i(ceili((reach + LEAD + CELL * .71) / CELL), int(windows))
 	if not _bands.has(band):
 		_bands[band] = {}
 	var grid := _bands[band]
 	if not grid.has(cell):
 		var tile := Tile.new()
+		tile.windows = windows
 		tile.center = (Vector2(cell) + Vector2(.5, .5)) * CELL
 		grid[cell] = tile
 	var group: Tile = grid[cell]
@@ -273,11 +293,34 @@ func place(row: Dictionary, pose: Transform3D, scenes: Dictionary[String, Packed
 	group.bottom = minf(group.bottom, pose.origin.y)
 	group.top = maxf(group.top, pose.origin.y)
 	group.objects.append(anchor)
-	streamed += 1
-	return anchor
 
 
-func _mount(anchor: Anchor) -> void:
+## WindowLighting reads the authored panes, even on a paused clock.
+## A hidden reference supplies their transform and shared mesh. The distant
+## facade keeps drawing, without a second facade, signs or shadow caster.
+func _mount_windows(anchor: Anchor) -> void:
+	var entry := Node3D.new()
+	entry.name = "FarWindows"
+	var source := MeshInstance3D.new()
+	source.hide()
+	source.mesh = anchor.model.mesh
+	source.layers = anchor.model.layers
+	source.transform = anchor.model.mesh_pose
+	source.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	source.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	entry.add_child(source)
+	_register_facade.call(entry)
+	anchor.add_child(entry)
+	anchor.window = entry
+
+
+func _mount(anchor: Anchor, windows: bool) -> void:
+	if windows:
+		anchor.in_window_band = true
+		if not anchor.close:
+			_mount_windows(anchor)
+		return
+	anchor.clear_windows()
 	var model := anchor.model
 	var factor := anchor.basis.x.length()
 	var visual := Node3D.new()
@@ -305,11 +348,19 @@ func _mount(anchor: Anchor) -> void:
 	anchor.close = visual
 
 
-func _unmount(anchor: Anchor) -> void:
+func _unmount(anchor: Anchor, windows: bool) -> void:
+	if windows:
+		anchor.in_window_band = false
+		anchor.clear_windows()
+		return
 	if anchor.far:
 		anchor.far.show()
 	anchor.close.free()
 	anchor.close = null
+	# Both queues can be interrupted. Keep the windows until their own
+	# cursor reaches this building, even if a camera cut reverses a drop.
+	if anchor.in_window_band:
+		_mount_windows(anchor)
 
 
 func _refresh(pos: Vector3) -> void:
@@ -317,8 +368,9 @@ func _refresh(pos: Vector3) -> void:
 	_load.clear()
 	_drop.clear()
 	var center := Vector2i((Vector2(pos.x, pos.z) / CELL).floor())
-	for band in _bands:
-		var grid := _bands[band]
+	for level in _bands:
+		var band := level.x
+		var grid := _bands[level]
 		var width := band * 2 + 1
 		# A few very large placements may share a huge search radius.
 		# In that case enumerate the populated cells, not the empty square.
@@ -337,13 +389,18 @@ func _refresh(pos: Vector3) -> void:
 		tile.wanted = distance <= 0.0 or (tile.wanted and distance <= HOLD)
 		if tile.wanted and tile.count < tile.objects.size():
 			tile.priority = distance
+			tile.urgent = distance <= STEP - LEAD
 			_load.append(tile)
 		elif not tile.wanted:
 			_drop.append(tile)
 	# _active keeps insertion order. Finish evicting older cells before
 	# a new camera jump can put more recent ones ahead of them.
 	_drop.reverse()
-	_load.sort_custom(func(a: Tile, b: Tile) -> bool: return a.priority > b.priority)
+	# Mount urgent geometry first. A close model supplies its own windows.
+	_load.sort_custom(func(a: Tile, b: Tile) -> bool:
+		if a.urgent != b.urgent:
+			return b.urgent
+		return a.windows if a.windows != b.windows else a.priority > b.priority)
 
 
 func stream_at(world_position: Vector3, immediate := false) -> void:
@@ -367,7 +424,7 @@ func _process_queues(deadline: int, immediate := false) -> void:
 				return
 			tile.count -= 1
 			if is_instance_valid(tile.objects[tile.count]):
-				_unmount(tile.objects[tile.count])
+				_unmount(tile.objects[tile.count], tile.windows)
 				released += 1
 		_active.erase(tile)
 		_drop.pop_back()
@@ -377,10 +434,10 @@ func _load_until(deadline: int, immediate: bool) -> void:
 	while not _load.is_empty():
 		var tile: Tile = _load.back()
 		# Never postpone a cell if the next 16 m can expose its near band.
-		var urgent := immediate or tile.priority <= STEP - LEAD
+		var urgent := immediate or tile.urgent
 		while tile.count < tile.objects.size():
 			if is_instance_valid(tile.objects[tile.count]):
-				_mount(tile.objects[tile.count])
+				_mount(tile.objects[tile.count], tile.windows)
 			tile.count += 1
 			if not urgent and Time.get_ticks_usec() >= deadline:
 				return

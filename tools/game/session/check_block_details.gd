@@ -218,11 +218,85 @@ func _facade_template() -> void:
 	layer.free()
 
 
+func _window_band() -> void:
+	var doc := Doc.new()
+	var layer := Details.new(doc.catalog, doc._facades, Lod.new(true))
+	root.add_child(layer)
+	var scene: GDScript = District.Catalog
+	var script: GDScript = scene.get_script_constant_map().get(&"WindowLighting")
+	var scenes: Dictionary[String, PackedScene] = {}
+	var near := Vector3(48, 0, 48)
+	var mid := near + Vector3.RIGHT * 500.0
+	var shops: Array[Details.Anchor] = []
+	for i in Details.MIN_RELEASE * 2:
+		var pose := Transform3D(Basis(Vector3.UP, .24), near + Vector3.BACK * i)
+		var shop := layer.place({"id": "paper_nautilus", "facade": "clay"}, pose, scenes)
+		layer.add_child(shop)
+		shops.append(shop)
+	var first := shops[0]
+	var marker := Marker3D.new()
+	first.add_child(marker)
+	var body := first.find_children("*", "StaticBody3D", true, false)[0]
+	layer.stream_at(mid, true)
+	_check(layer.resident == 0 and first.far.is_visible_in_tree() and not first.close,
+			"Keep only the permanent skyline at 500 metres")
+	if not script:
+		_check(not first.window, "No extra proxies in a catalog without evening windows")
+		layer.free()
+		return
+	var windows: RefCounted = script.new()
+	var entry := first.window
+	if not entry:
+		_check(false, "Register the distant window source")
+		layer.free()
+		return
+	var source := entry.get_child(0) as MeshInstance3D
+	_check(source.mesh == first.model.mesh and not source.visible
+			and source.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			and source.gi_mode == GeometryInstance3D.GI_MODE_DISABLED, "Window source is shared and submits no geometry")
+	windows._dress_shop(entry)
+	windows.set_sun_height(.18, .72)
+	windows.display(entry, layer)
+	var panes := entry.get_node(^"OccupiedWindows") as Node3D
+	var expected := _facade_state(panes)
+	paused = true
+	for height: float in [.92, .18]:
+		windows.set_sun_height(height, 1.0 - height)
+		windows.display(entry, layer)
+		_check(panes.visible == (height < .5) and first.window == entry and not first.close,
+				"Scrub the paused clock without mounting any street geometry")
+	paused = false
+	root.remove_child(layer)
+	root.add_child(layer)
+	_check(_facade_state(panes) == expected, "Restore the lit facade after a flight")
+	layer.stream_at(near, true)
+	windows.display(first.close, layer)
+	_check(not is_instance_valid(entry) and not first.far.visible
+			and _facade_state(first.close.get_node(^"OccupiedWindows")) == expected,
+			"Preserve the window pass when the detailed shop replaces the proxy")
+	# Interrupt each of the near and window queues, then reverse direction.
+	for next: Vector3 in [mid, near, Vector3.UP * 3500., mid, near]:
+		layer._refresh(next)
+		layer._process_queues(0)
+		for shop in shops:
+			var distant := 0
+			for mesh: MeshInstance3D in shop.find_children("*", "MeshInstance3D", true, false):
+				if mesh.is_visible_in_tree() and mesh.mesh == shop.model.distant:
+					distant += 1
+			_check(distant == 1 and not (shop.close and shop.window)
+					and (next != mid or shop.close or shop.window), "One visible skyline through an interrupted handoff")
+	layer.stream_at(Vector3.UP * 3500., true)
+	_check(not first.window and not first.close and marker.get_parent() == first and body.is_inside_tree(),
+			"Retire both bands without disturbing attachments or physics")
+	layer.free()
+
+
 func _run() -> void:
 	_prop_ranges()
 	_static_parts()
 	_overloaded_queue()
 	_facade_template()
+	_window_band()
 	var district := District.new()
 	root.add_child(district)
 	district.add_child(district.ground)
