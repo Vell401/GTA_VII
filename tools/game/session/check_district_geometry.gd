@@ -17,6 +17,7 @@ func _check(ok: bool, label: String) -> void:
 
 
 func _run() -> void:
+	_occlusion_faces()
 	var doc := Document.new()
 	var stage := Node3D.new()
 	root.add_child(stage)
@@ -64,6 +65,38 @@ func _run() -> void:
 	_editor_lamps()
 	print("DISTRICT_GEOMETRY_CHECK ", JSON.stringify({"errors": errors}))
 	quit(0 if errors.is_empty() else 1)
+
+
+func _occlusion_faces() -> void:
+	# Many solid fins separated by real openings, plus one very large pane.
+	# The occlusion geometry must remain a subset of the solid triangles.
+	for height in [4.0, 60.0]:
+		var budget := Geometry.WALL_TRIANGLES if height < 40 else Geometry.TOWER_TRIANGLES
+		var mesh := ArrayMesh.new()
+		for glass in [false, true]:
+			var vertices := PackedVector3Array()
+			for i in range(budget + 16):
+				var x := 8.0 * i
+				var width := 7.0 if glass else 1.1 + float(i) / budget
+				var z := 10.0 if glass else 0.0
+				vertices.append_array([Vector3(x, 0, z), Vector3(x, height, z), Vector3(x + width, 0, z)])
+			var arrays := []
+			arrays.resize(Mesh.ARRAY_MAX)
+			arrays[Mesh.ARRAY_VERTEX] = vertices
+			arrays[Mesh.ARRAY_INDEX] = PackedInt32Array(range(vertices.size()))
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			var material := StandardMaterial3D.new()
+			if glass:
+				material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			mesh.surface_set_material(mesh.get_surface_count() - 1, material)
+		var faces := Geometry._opaque_faces(mesh).get_vertices()
+		_check(faces.size() == budget * 3, "Bound the occlusion cost of repeated buildings")
+		for j in range(0, faces.size(), 3):
+			var a := faces[j]
+			var b := faces[j + 1]
+			var c := faces[j + 2]
+			_check(a.x >= 8 * 16 and a.z == 0 and b == a + Vector3.UP * height and c.z == 0 and
+					c.x > a.x and c.x < a.x + 3, "Use only the original opaque faces without spanning a gap")
 
 
 func _lamps() -> void:

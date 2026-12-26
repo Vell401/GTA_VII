@@ -5,6 +5,8 @@ extends Node3D
 const Document := preload("res://tools/city_editor/document.gd")
 const CELL := 96.0
 const MIN_AREA := 2.0
+const WALL_TRIANGLES := 36
+const TOWER_TRIANGLES := 144
 var _occluders: Dictionary[ArrayMesh, ArrayOccluder3D] = {}
 var _restore_culling := false
 
@@ -107,7 +109,7 @@ static func _has_overrides(part: MeshInstance3D) -> bool:
 ## This preserves gaps below skybridges and through open arcades and glazing.
 static func _opaque_faces(source: ArrayMesh) -> ArrayOccluder3D:
 	var points := PackedVector3Array()
-	var ids := PackedInt32Array()
+	var ranked: Array[Vector2] = []
 	for i in source.get_surface_count():
 		var mat := source.surface_get_material(i) as BaseMaterial3D
 		if not mat or mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or mat.resource_name.begins_with("Sign "):
@@ -121,13 +123,33 @@ static func _opaque_faces(source: ArrayMesh) -> ArrayOccluder3D:
 			var a := vertices[indices[k]]
 			var b := vertices[indices[k + 1]]
 			var c := vertices[indices[k + 2]]
-			if (b - a).cross(c - a).length_squared() < 4.0 * MIN_AREA * MIN_AREA:
+			var cross := (b - a).cross(c - a)
+			var size_sq := cross.length_squared()
+			if size_sq < 4.0 * MIN_AREA * MIN_AREA:
 				continue
+			# Retain the largest walls, with less weight on horizontal slabs.
+			# A high-rise otherwise spends its entire budget on repeated floors.
+			ranked.append(Vector2(points.size(), size_sq - .76 * cross.y * cross.y))
 			points.append(a)
 			points.append(b)
 			points.append(c)
 	if points.is_empty():
 		return null
+	# All instances share the mesh but the CPU occlusion hierarchy still
+	# expands every face of every placement. At island scale this can stall
+	# the very first frame. Drop minor faces, never fill in an opening.
+	var budget := TOWER_TRIANGLES if source.get_aabb().size.y > 40.0 else WALL_TRIANGLES
+	if ranked.size() > budget:
+		ranked.sort_custom(func(a: Vector2, b: Vector2) -> bool:
+			return a.y > b.y if a.y != b.y else a.x < b.x)
+		var walls := PackedVector3Array()
+		walls.resize(budget * 3)
+		for i in budget:
+			var first := int(ranked[i].x)
+			for j in 3:
+				walls[i * 3 + j] = points[first + j]
+		points = walls
+	var ids := PackedInt32Array()
 	ids.resize(points.size())
 	for i in ids.size():
 		ids[i] = i
