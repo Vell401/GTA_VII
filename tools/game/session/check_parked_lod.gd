@@ -156,6 +156,14 @@ func _parked(fleet: Fleet, live: Fleet.Car, model: Dictionary) -> void:
 		var old: WeakRef = weakref(car._rig.visuals)
 		_check(car.release_parked_details() and not old.get_ref() and proxy.visibility_range_begin == 0.
 				and car.get_rid() == body and car._rig._hull == hull, model.id + " unloads only the near meshes")
+		var details := Details.new([car], null)
+		var reach := proxy.visibility_range_end
+		var focal := 540. / tan(deg_to_rad(31.))
+		var pixels := proxy.mesh.get_aabb().size * focal / maxf(1., reach)
+		_check(reach >= 900. and pixels.y <= 1.5 and maxf(pixels.x, pixels.z) <= 4.5
+				and proxy.visibility_range_end_margin > 0. and reach - proxy.visibility_range_end_margin > Details.RELEASE,
+				model.id + " keeps its parked silhouette until it occupies only a few pixels")
+		details.free()
 	car.free()
 
 
@@ -172,12 +180,19 @@ func _streaming(fleet: Fleet) -> void:
 	details.set_process(false)
 	details.update_at(Vector3.ZERO, Vector3.ZERO, true)
 	_check(not car._rig.visuals, "the initial home position leaves distant cars light")
+	var proxy := car._rig.proxy
+	var reach := proxy.visibility_range_end
+	var margin := proxy.visibility_range_end_margin
 	details.update_at(far, Vector3.ZERO, false)
 	_check(car._rig.visuals != null, "a camera cut loads the near body immediately")
+	_check(proxy.visibility_range_end == 0. and proxy.visibility_range_end_margin == 0.,
+			"an assembled body and wheels have just their normal shared switch")
 	details.update_at(Vector3.ZERO, far, false)
 	_check(car._rig.visuals != null, "a remote camera keeps the player's local cars")
 	details.update_at(Vector3.ZERO, Vector3.ZERO, false)
 	_check(not car._rig.visuals, "leaving both views releases the body")
+	_check(proxy.visibility_range_end == reach and proxy.visibility_range_end_margin == margin and reach > 0.,
+			"the parked cutoff returns after leaving both views")
 	paused = true
 	car.global_position = Vector3.RIGHT * 18
 	paused = false
@@ -191,14 +206,17 @@ func _streaming(fleet: Fleet) -> void:
 	switches.tick(0., true)
 	details.update_at(Vector3.ZERO, Vector3.ZERO, true)
 	_check(car._rig.visuals and car._rig.proxy.get_surface_override_material(0), "manual lamps stay visible")
+	_check(proxy.visibility_range_end == 0., "the parked cutoff never hides a manually lit car")
 	switches.mode = Lamps.AUTO
 	switches.tick(0., true)
 	details.update_at(Vector3.ZERO, Vector3.ZERO, true)
 	_check(not car._rig.visuals and not car._rig.proxy.get_surface_override_material(0), "AUTO permits unloading")
+	_check(proxy.visibility_range_end == reach, "automatic lights restore the parked cutoff")
 	var cargo := Node3D.new()
 	car._rig._sprung.add_child(cargo)
 	details.update_at(Vector3.ZERO, Vector3.ZERO, true)
 	_check(is_instance_valid(cargo) and cargo.is_inside_tree(), "a delivery remains attached")
+	_check(proxy.visibility_range_end == 0., "mounting cargo also restores the full range")
 	cargo.free()
 	details.update_at(Vector3.ZERO, Vector3.ZERO, true)
 	car.receive_traffic_impulse(Vector3.RIGHT * car.mass, car.global_position)
@@ -210,9 +228,16 @@ func _streaming(fleet: Fleet) -> void:
 	details.update_at(Vector3.ZERO, Vector3.ZERO, true)
 	_check(car._rig.visuals and car._audio and car._wheels[0].wheel == car._rig.wheels[0],
 			"boarding restores the occupied rig, wheel poses and audio")
+	stage.remove_child(car)
+	details.update_at(Vector3.ZERO, Vector3.ZERO, true)
+	stage.add_child(car)
+	details.update_at(Vector3.ZERO, Vector3.ZERO, true)
+	_check(car._rig.visuals and proxy.visibility_range_end == 0. and details._near.get(0) == car,
+			"an occupied car stays unrestricted when it returns to the parked grid")
 	car.set_driver(false)
 	details.update_at(Vector3.ZERO, Vector3.ZERO, true)
 	_check(not car._rig.visuals and not car._audio and not voice.get_ref(), "distant parking releases the voices")
+	_check(proxy.visibility_range_end == reach, "an empty car reverts to the same parked range")
 	car.set_driver(true)
 	_check(car._audio and car._rig.visuals and car.wheels[0].wheel == car._rig.wheels[0], "reboarding after release")
 	car.set_driver(false)

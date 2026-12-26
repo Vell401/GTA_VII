@@ -33,15 +33,32 @@ func _init(parked: Array[Node3D], camera: Camera3D) -> void:
 			_cars.append(vehicle)
 			vehicle._rig.assembled.connect(_remember.bind(slot))
 			if vehicle._rig.visuals:
-				_near[slot] = vehicle
+				_remember(slot)
+			else:
+				_limit_proxy(vehicle._rig.proxy)
 	_poses = Poses.new(_cars)
 	_keys.resize(_cars.size())
 	_listed.resize(_cars.size())
 	set_process(not _cars.is_empty())
 
 
+## At 1080p and a 62-degree camera, the distant body is about 1.5 pixels
+## tall or less at the centre of the frame. Keep extra reach for long
+## vehicles seen from above. Only an unassembled parking slot uses this.
+static func _limit_proxy(proxy: MeshInstance3D) -> void:
+	var size := proxy.mesh.get_aabb().size
+	var reach := maxf(900., maxf(600. * size.y, 200. * maxf(size.x, size.z)))
+	proxy.visibility_range_end = reach
+	proxy.visibility_range_end_margin = reach * .08
+
+
 func _remember(slot: int) -> void:
-	_near[slot] = _cars[slot] as Car
+	# Driving, manual lamps and cargo can restore a body without a camera
+	# move. The proxy now controls its children via the normal near switch.
+	var car := _cars[slot] as Car
+	car._rig.proxy.visibility_range_end = 0.
+	car._rig.proxy.visibility_range_end_margin = 0.
+	_near[slot] = car
 	_release_due = true
 
 
@@ -89,6 +106,7 @@ func update_at(camera: Vector3, focus: Vector3, immediate: bool) -> void:
 			_release_due = true
 			break
 		if car.release_parked_details():
+			_limit_proxy(car._rig.proxy)
 			_near.erase(slot)
 			released += 1
 
