@@ -87,6 +87,7 @@ func _run() -> void:
 	_promenade()
 	_background_walks(12, 240)
 	_background_walks(25, 60)
+	_walk_view_limits()
 	_traffic()
 	_passing()
 	await _drive()
@@ -260,6 +261,61 @@ func _background_walks(lines: int, ticks: int) -> void:
 		trial.free()
 	for preview in previews:
 		preview.free()
+	player.spawn_at(Vector3(0, 0, -7), Vector3.ZERO)
+
+
+func _walk_view_limits() -> void:
+	var rows := []
+	for x in [300, 434, 70, 900]:
+		rows.append({"points": [[x, 0, -32], [x, 0, 32]], "count": 1})
+	rows.append({"points": [[410, 0, 350], [410, 0, 390]], "count": 1})
+	for i in 13:
+		var x := 2000 + i * 30
+		rows.append({"points": [[x, 0, 0], [x, 0, 240]], "count": 39})
+	player.spawn_at(Vector3.ZERO, Vector3.FORWARD)
+	player.camera.global_position = Vector3(0, 20, 0)
+	var preview := Preview.new()
+	root.add_child(preview)
+	preview.refresh(rows, player, player.camera, 517, 0.0)
+	var crowd := preview._crowd
+	var schedule := crowd.distance_steps
+	for i in 4:
+		var walker := crowd.walkers[i]
+		walker.direction = 1
+		walker.place(32.)
+		walker.speed = walker.cruise
+	_start([], crowd)
+	# Move 40 m and add 39.6 m of view radius without rebuilding.
+	player.position.x = 40
+	player.camera.global_position = Vector3(40, 44, 0)
+	motion._step(DT, 0)
+	_check(schedule._eye == Vector2.ZERO and schedule._radius == 245. and crowd.walkers[0].along > 32.,
+			"The cached view covers simultaneous camera movement and zoom")
+	_check(crowd.walkers[2].physical, "Enter contact range on a background tick")
+	player.camera.global_position = Vector3(0, 230, 0)
+	motion._step(DT, 0)
+	var visits := 0
+	for slot in schedule._slots:
+		visits += int(slot.has(crowd.walkers[4]))
+	_check(visits == 1, "The far corner of the vehicle view needs only a hidden walk")
+	var previous := crowd.walkers[1].along
+	player.camera.global_position = Vector3(40, 230, 0)
+	motion._step(DT, 0)
+	_check(schedule._eye == Vector2.ZERO and crowd.walkers[1].along > previous,
+			"A walk just inside the shifted aerial radius gets every step")
+	# The observer jumps away from the aerial camera on a contact-only tick.
+	var remote := crowd.walkers[3]
+	var owed := schedule._clock - schedule._last[remote.number]
+	previous = remote.along
+	player.position.x = 880
+	motion._step(DT, 0)
+	_check(owed > 0. and remote.physical and not crowd.walkers[2].physical
+			and absf(remote.along - previous - remote.cruise * (owed + DT)) < 1e-6,
+			"Retire the old contact and catch up before the first local step")
+	player.position.x = 0
+	motion._step(DT, 0)
+	_check(not remote.physical and not motion._contacts._bodies.has(remote), "Release the remote contact")
+	preview.free()
 	player.spawn_at(Vector3(0, 0, -7), Vector3.ZERO)
 
 

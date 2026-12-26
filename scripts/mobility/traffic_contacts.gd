@@ -162,11 +162,17 @@ func index(city, occupied: Node3D, delta := 0.0, prepared: MotionStep = null) ->
 		if background:
 			_free_walk.actors.clear()
 			_free_walk.prepare(promenade, delta * 2.0)
+			if schedule:
+				# Use the same contact candidates on both halves of a
+				# walking step. All recovering actors are in this list.
+				for candidate in schedule._local:
+					candidate.physical = near(candidate)
 		for actor in roster:
 			var step := delta * 2.0
 			if schedule and background:
 				step = schedule.interval(actor.number, step)
-			actor.physical = near(actor)
+			else:
+				actor.physical = near(actor)
 			if actor.physical:
 				city._insert(actor)
 				_local_walkers.append(actor)

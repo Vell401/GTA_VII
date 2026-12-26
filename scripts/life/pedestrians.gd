@@ -21,6 +21,7 @@ const STREET_CUTS := [Cast.Look.COURIER,Cast.Look.MARKET,Cast.Look.BARISTA,Cast.
 const STREET_SCALE := [1.02,.92,.95,1.01,1.043,.97,.99,1.]
 const Steps := preload("res://scripts/game/player/footsteps.gd")
 const Sounds := preload("res://scripts/audio/sounds.gd")
+const MAX_DRAW_RADIUS := 395.0
 const CLOSE_ENTER := 29.0
 const CLOSE_EXIT := 34.0
 const SOLE_FADE := 13.0
@@ -265,7 +266,7 @@ func _exit_tree() -> void:
 
 func _draw_people(step_time: float) -> void:
 	var eye := _viewer.global_position if is_instance_valid(_viewer) else explorer.global_position
-	var radius := clampf(218.0 + (eye.y - 18.0) * 1.75, 218.0, 395.0)
+	var radius := clampf(218.0 + (eye.y - 18.0) * 1.75, 218.0, MAX_DRAW_RADIUS)
 	_begin_frame(step_time)
 	_draw_routes(eye, radius, step_time)
 	finish_walkers(eye, step_time)

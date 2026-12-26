@@ -86,7 +86,11 @@ class Walks:
 		_eye = eye
 		_center = center
 		_radius = radius
-		var zone := Rect2(eye, Vector2.ZERO).grow(radius + PAD)
+		# Camera motion and radius growth can each use SHIFT before
+		# rebuilding. The pedestrian draw radius itself never grows past
+		# its cap, even when the vehicle view extends to the next district.
+		var reach := minf(radius + PAD, crowd.MAX_DRAW_RADIUS + SHIFT)
+		var reach_sq := reach * reach
 		var contact := Rect2(center, Vector2.ZERO).grow(145.0)
 		_slots.clear()
 		_local.clear()
@@ -101,7 +105,8 @@ class Walks:
 			_slots.append(list)
 		var first := 0
 		for j in bounds.size():
-			var seen := bounds[j].intersects(zone, true)
+			var area := bounds[j]
+			var seen := eye.distance_squared_to(eye.clamp(area.position, area.end)) <= reach_sq
 			var close := bounds[j].intersects(contact, true)
 			for index in range(first, ends[j]):
 				var actor := walkers[index]
