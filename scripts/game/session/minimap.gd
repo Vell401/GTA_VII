@@ -7,6 +7,7 @@ const Data := preload("res://scripts/game/session/map_data.gd")
 const Chart := preload("res://scripts/game/session/map_chart.gd")
 const Navigation := preload("res://scripts/game/session/map_navigation.gd")
 const Directory := preload("res://scripts/game/interactions/map/directory.gd")
+const BusRoute := preload("res://scripts/game/interactions/rides/route.gd")
 const Player := preload("res://scripts/game/player/player.gd")
 const Ports := Data.Ports
 const HUD_SIZE := Vector2(224, 162)
@@ -38,6 +39,7 @@ var _session: Node
 var _shop: RefCounted
 var _work_places: Array[Dictionary] = []
 var _places := Directory.new()
+var _bus := BusRoute.new()
 var _port_id := 0
 var _patrol := Vector2.INF
 var _airborne := false
@@ -229,8 +231,11 @@ func track(player: Player, ports: Ports, delta: float) -> void:
 			if navigation.in_port:
 				navigation.set_waypoint(Vector2.INF)
 	_airborne = vehicle is Ports.Air
+	if _bus.sync(_session):
+		_pins.queue_redraw()
+		queue_redraw()
 	var mode := "car" if vehicle else "walk"
-	if ports or _airborne or vehicle is Ports.Boat or vehicle is Ports.Line.Train:
+	if ports or _airborne or vehicle is Ports.Boat or vehicle is Ports.Line.Train or vehicle is BusRoute.Service.Passenger:
 		mode = ""
 	if navigation.track(target, mode, ports != null, delta):
 		_refresh_navigation()
@@ -286,7 +291,11 @@ func _layout() -> void:
 		_zoom = _fit
 		# A harbour may be several times larger than the connected street grid.
 		# Keep islands together, but favour the playable streets in a single district.
-		if not data.ocean and data.districts.size() < 2 and data.streets.has_area() and not data.layers[Data.Layer.WATER].is_empty():
+		if _bus.leg:
+			_title.text = "Baylink → %s   ·   %d м" % [_bus.leg.destination.title, roundi(_bus.remaining)]
+			area = _bus.bounds.expand(location)
+			_zoom = maxf(_fit, _fit_area(area, 72))
+		elif not data.ocean and data.districts.size() < 2 and data.streets.has_area() and not data.layers[Data.Layer.WATER].is_empty():
 			area = data.streets.expand(location)
 			_zoom = _fit_area(area, 18)
 		_center = area.get_center()
@@ -436,9 +445,10 @@ func _show_status() -> bool:
 
 
 func _status(canvas: CanvasItem, box: Rect2) -> void:
-	if not _show_status():
+	var service := _bus.leg != null and not expanded
+	if not service and not _show_status():
 		return
-	var color := _route_color()
+	var color := _bus.color if service else _route_color()
 	var font := get_theme_default_font()
 	var pixels := 13 if box.size.x < 200 else 15
 	var line := Vector2(0, roundf((box.size.y + font.get_ascent(pixels) - font.get_descent(pixels)) * .5))
@@ -448,7 +458,9 @@ func _status(canvas: CanvasItem, box: Rect2) -> void:
 	if expanded:
 		var kind := "Дело" if navigation.mission else ("Заказ" if navigation.on_shift else "Метка")
 		name_ = kind + "  ·  " + name_
-	var m := navigation.metres
+	if service:
+		name_ = "Baylink"
+	var m := _bus.remaining if service else navigation.metres
 	var length := "%d м" % roundi(m) if m < 999.5 else ("%.1f км" % (m * .001)).replace(".", ",")
 	canvas.draw_style_box(_shortcut, box)
 	canvas.draw_circle(box.position + Vector2(11, box.size.y * .5), 3.5, color, true, -1, true)
@@ -541,6 +553,8 @@ func _draw_markers() -> void:
 	var home := project(data.home)
 	var compass := Vector2(_clip.size.x - 22, 23)
 	var occupied: Array[Rect2] = [Rect2(actor, Vector2.ZERO).grow(21), Rect2(compass, Vector2.ZERO).grow(18)]
+	if _bus.leg:
+		_bus.draw_line(_pins, Transform2D(0.0, Vector2.ONE * _zoom, 0.0, project(Vector2.ZERO)))
 	_draw_route()
 	for stop in data.stations:
 		var p := project(stop)
@@ -580,6 +594,8 @@ func _draw_markers() -> void:
 			_draw_pin(_marker_at(pin, PIN), PIN, title, occupied)
 		elif expanded:
 			_secondary(pin, PIN, title, occupied)
+	if _bus.leg:
+		_bus.draw_stop(_pins, project(_bus.landing), frame, expanded, occupied, _label)
 	if expanded:
 		occupied.append(Rect2(0, _clip.size.y - 36, 152, 36))
 		if _places.visible:

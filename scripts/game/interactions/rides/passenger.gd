@@ -4,7 +4,9 @@ extends Node3D
 ## the one visible Baylink, its itinerary, signals, braking and collisions.
 const Player := preload("res://scripts/game/player/player.gd")
 const Stops := preload("res://scripts/game/interactions/rides/stops.gd")
-const WINDOW := {"eye": Vector3(.737, 1.52, -.29), "target": Vector3(0, 1.76, -.6),
+# First right-hand chair above the wheel arch. The wide pane between the
+# front doors and the post at Z -1.284 leaves a view forward as well.
+const WINDOW := {"eye": Vector3(.737, 1.73, -1.84), "target": Vector3(0, 1.76, -.6),
 		"distance": 8.95, "height": 4.1}
 var bus: Stops.Actor
 var _motion: Stops.Motion
@@ -53,7 +55,7 @@ func drive(_controls: Dictionary, delta: float) -> void:
 	# Keep the passenger's gaze where the mouse left it through turns.
 	if _window:
 		if _turn:
-			_player.camera._orbit = -.93
+			_player.camera._orbit = -1.14
 			_turn = false
 		_player.camera._return_delay = maxf(_player.camera._return_delay, delta * 2)
 
