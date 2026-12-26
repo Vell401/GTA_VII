@@ -7,7 +7,7 @@ const Actor := preload("res://scripts/mobility/motion_actor.gd")
 const Grid := preload("res://scripts/mobility/motion_step.gd").Grid
 const MIN_ROUTES := 192
 const WORKERS := 4
-const BATCHES := WORKERS * 2
+const BATCHES := WORKERS * 4
 const MARGIN := 4.0
 const REFIT := MARGIN - .1
 
@@ -70,7 +70,12 @@ func _rebuild(routes: Array[Actor]) -> void:
 	done.resize(routes.size())
 	var cells: Dictionary[Vector2i, int] = {}
 	for i in routes.size():
-		var p := routes[i].at
+		var actor := routes[i]
+		var p := actor.at
+		# Bias the envelope towards the next positions, keeping the
+		# current one strictly inside. _valid still checks every tick.
+		if actor.speed > .5:
+			p += actor.forward.limit_length() * minf(MARGIN * .8, actor.speed * .4)
 		_origins[i] = p
 		_roots[i] = i
 		var lo := Grid.cell(p - Vector3.ONE * MARGIN)
@@ -78,19 +83,20 @@ func _rebuild(routes: Array[Actor]) -> void:
 		for x in range(lo.x, hi.x + 1):
 			for z in range(lo.y, hi.y + 1):
 				var key := Vector2i(x, z)
-				if cells.has(key):
-					_join(i, cells[key])
-				else:
+				var other: int = cells.get(key, -1)
+				if other < 0:
 					cells[key] = i
+				elif _roots[i] != _roots[other]:
+					_join(i, other)
 	for i in routes.size():
 		var extent := Vector3.ONE * (Grid.reach(routes[i], true) + MARGIN)
 		var lo := Grid.cell(_origins[i] - extent)
 		var hi := Grid.cell(_origins[i] + extent)
 		for x in range(lo.x, hi.x + 1):
 			for z in range(lo.y, hi.y + 1):
-				var key := Vector2i(x, z)
-				if cells.has(key):
-					_join(i, cells[key])
+				var other: int = cells.get(Vector2i(x, z), -1)
+				if other >= 0 and _roots[i] != _roots[other]:
+					_join(i, other)
 
 	# Pack largest components first. A component is never split.
 	var counts: Dictionary[int, int] = {}
@@ -128,13 +134,14 @@ func run(grid: Grid, routes: Array[Actor], delta: float, msec: int,
 		if actor.number != i:
 			# Hand-built previews can remove a route without re-numbering.
 			return false
+		if not steps.is_empty() and steps[i] <= 0.0:
+			done[i] = 1
+			continue
 		var root := _roots[i]
 		if actor.physical or not actor.active or (actor.finished and actor.mode != "walk" and actor.dwell <= 0.0):
 			_local[root] = 1
 		done[i] = 1 - _local[root]
-		if not steps.is_empty() and steps[i] <= 0.0:
-			done[i] = 1
-		elif done[i]:
+		if done[i]:
 			_batches[_slots[root]].routes.append(actor)
 			count += 1
 	if count < MIN_ROUTES / 2:

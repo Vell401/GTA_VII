@@ -504,6 +504,22 @@ func _catch_up_routes() -> void:
 			"Pad candidate and reader cells, keep trains' long lookahead")
 	line[1].at.x += 8.0
 	_check(not groups._valid(line), "Rebuild before a route leaves its padded area")
+	# Their projected centres move into cells 0 and 3. In the current
+	# pose the first car still reads cell 2, occupied by the second.
+	line[0].mode = "car"
+	line[0].at.x = 31.1
+	line[1].at.x = 89.9
+	line[0].forward = Vector3.LEFT
+	line[1].forward = Vector3.RIGHT
+	for i in 2:
+		line[i].speed = 11.0
+	groups._rebuild(line)
+	_check(groups._valid(line) and groups._roots[0] == groups._roots[1],
+			"Padding still protects the initial cells of cars moving apart")
+	line[1].at.x += 6.6
+	_check(groups._valid(line), "Reuse the group along the direction of travel")
+	line[0].at.x += 1.0
+	_check(not groups._valid(line), "A sudden reversal can exit the projected margin sooner")
 	if OS.get_processor_count() < 4 or OS.has_feature("web"):
 		return
 	var routes: Array[Dictionary] = []
