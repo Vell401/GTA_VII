@@ -58,12 +58,12 @@ func _campaign() -> void:
 	_tap(KEY_V)
 	var clock := d._clock
 	await _ticks(10)
-	_check(player.first_person and not d.visible and d._clock == clock
-			and car._rig._moving.get_shader_parameter("cockpit"), "V clears and suspends the driver")
+	_check(player.first_person and _arms_only() and d._clock == clock
+			and car._rig._moving.get_shader_parameter("cockpit"), "V suspends the body, leaves hands on the wheel")
 	await _shot("06-cockpit")
 	_tap(KEY_V)
 	await _ticks(3)
-	_check(not player.first_person and d.visible and d._clock > clock and not hero.visible
+	_check(not player.first_person and d._body.visible and not d._arms.visible and d._clock > clock and not hero.visible
 			and not car._rig._moving.get_shader_parameter("cockpit"), "V restores exterior seat")
 	_down(KEY_W, true)
 	await _ticks(36)
@@ -85,7 +85,7 @@ func _campaign() -> void:
 	player.toggle_view()
 	_check(player.board(car), "Enter from first person with saved style")
 	d = player._driver
-	_check(not d.visible and not d._body.multimesh, "Defer exterior posing until V")
+	_check(_arms_only(), "Entering in V leaves the cabin unobstructed")
 	player.toggle_view()
 	await _ticks(12)
 	_check(d._person.look == hero.style().look and d._person.haircut == hero.style().haircut, "Saved profile")
@@ -100,6 +100,11 @@ func _campaign() -> void:
 	_check(player.board(car), "Return to Sunline for shutdown")
 	d = player._driver
 	await _ticks(4)
+
+
+func _arms_only() -> bool:
+	return not d._body.visible and not d._hair.visible and d._arms and d._arms.is_visible_in_tree() and _contact() \
+			and d._arms.material_override.get_shader_parameter("driver_grips") == d._grips
 
 
 func _contact() -> bool:

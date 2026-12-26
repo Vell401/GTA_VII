@@ -53,6 +53,7 @@ var _pilot_keys: Dictionary[Key, bool] = {}
 
 
 func _ready() -> void:
+	Driver.Arms.prepare()
 	Reaction.NativeFall.prepare()
 	collision_layer = 4
 	collision_mask = 1 | 2
@@ -363,7 +364,7 @@ func _physics_process(delta: float) -> void:
 		}
 		vehicle.drive(controls, delta)
 		if is_instance_valid(_driver):
-			_driver.advance(delta, first_person)
+			_driver.advance(delta, first_person, camera._orbit)
 		global_position = vehicle.global_position
 		camera.ride(vehicle, first_person, delta)
 	else:

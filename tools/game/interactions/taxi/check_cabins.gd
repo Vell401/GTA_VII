@@ -51,9 +51,10 @@ func _campaign() -> void:
 		car._rig.instruments(0., false, false)
 		d.advance(0., false)
 		player.toggle_view()
-		_check(not d.visible and player.first_person, "First-person view in " + model)
+		_check(_arms_only() and player.first_person, "First-person view in " + model)
 		player.toggle_view()
-		_check(d.visible and not player.first_person, "Exterior view in " + model)
+		_check(d._body.visible and d._hair.visible and not d._arms.visible and not player.first_person,
+				"Exterior view in " + model)
 		if short_cabin:
 			await _compact(model, sidewalk, compare)
 		if not capture.is_empty() and not compare:

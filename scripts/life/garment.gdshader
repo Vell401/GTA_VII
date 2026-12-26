@@ -14,8 +14,12 @@ varying flat int grooming;
 uniform vec4 driver_wheel = vec4(0.);
 uniform vec3 driver_scale = vec3(1.);
 uniform vec4 driver_grips = vec4(0.);
+#ifdef COCKPIT_ARMS
+uniform float side_view;
+varying float sleeve_hide;
+#endif
 
-void wheel_hand(inout vec3 p, inout vec3 n, vec3 local, vec3 rest_normal, float side) {
+void wheel_hand(inout vec3 p, inout vec3 n, vec3 local, vec3 rest_normal, float side, float marker) {
 	// Boardwalk has no separate finger joints. Bend the existing rows
 	// of phalanges around the 15 mm rim, with the thumb on the near side.
 	vec2 grip = side < 0. ? driver_grips.xy : driver_grips.zw;
@@ -28,12 +32,25 @@ void wheel_hand(inout vec3 p, inout vec3 n, vec3 local, vec3 rest_normal, float 
 	float palm = .286 + shift - .018 * (1. - smoothstep(.743, .800, local.y));
 	float thickness = clamp(.033 + .78 * (abs(local.x) - palm), .0168, .052);
 	float fold = short_cut ? (local.y - .826) * 42. : (local.y - .810) * 34.;
+#ifdef COCKPIT_ARMS
+	float angle = clamp(fold, -2.48, 1.22);
+	if (fract(marker * 16.) > .5) {
+		float reach = clamp((.850 - local.y) / (short_cut ? .041 : .055), 0., 1.);
+		float center = .277 + shift - .024 * reach;
+		thickness = clamp(.027 + mix(.23, .78, smoothstep(.16, .42, reach)) * (center - abs(local.x)), .017, .043);
+		angle = 1.04 + 1.30 * reach;
+		radial = normalize(radial - tangent * (.048 + .042 * reach));
+		rest_normal.xy *= -1.;
+	}
+	float bend = 1. - smoothstep(.845, .878, local.y);
+#else
 	float thumb = smoothstep(.058, .076, -local.z) * smoothstep(.775, .800, local.y);
 	float angle = mix(clamp(fold, -2.63, 1.26), 2.43, thumb);
+	float bend = 1. - smoothstep(.838, .878, local.y);
+#endif
 	vec3 outwards = radial * cos(angle) + axis * sin(angle);
 	vec3 along = axis * cos(angle) - radial * sin(angle);
 	vec3 at = driver_wheel.xyz + radial * driver_wheel.w + outwards * thickness;
-	float bend = 1. - smoothstep(.838, .878, local.y);
 	p = mix(p, at / driver_scale, bend);
 	vec3 normal = outwards * (rest_normal.x * side) + along * rest_normal.y - tangent * rest_normal.z;
 	n = normalize(mix(n, normal * driver_scale, bend));
@@ -68,7 +85,7 @@ void vertex() {
 	} else if (driver_wheel.w > 0.) {
 		int bone = int(floor(UV2.x*16.));
 		if ((bone == 4 || bone == 6) && local.y < .878) {
-			wheel_hand(VERTEX, NORMAL, local, rest_normal, bone == 4 ? -1. : 1.);
+			wheel_hand(VERTEX, NORMAL, local, rest_normal, bone == 4 ? -1. : 1., UV2.y);
 		} else if ((design == 4 || design == 12) && bone == 1 && int(floor(UV2.y*16.)) == 1 && local.z > .089) {
 			// Rigid messenger bag, canvas pack and board. Keep the straps.
 			VERTEX = vec3(0.);
@@ -90,7 +107,14 @@ void vertex() {
 		}
 	}
 #ifdef WALKER_FADE
+#ifdef COCKPIT_ARMS
+	vec3 eye_pos = (MODELVIEW_MATRIX * vec4(VERTEX,1.)).xyz;
+	float near_eye = 1. - smoothstep(.085, .162, length(eye_pos));
+	float shoulder = smoothstep(1.127, 1.222, local.y);
+	sleeve_hide = max(max(near_eye, shoulder), side_view);
+#else
 	cover = lens_cover(INSTANCE_CUSTOM.y,VERTEX);
+#endif
 #endif
 }
 
@@ -120,7 +144,11 @@ float sail_badge(vec2 p, float aa) {
 
 void fragment() {
 #ifdef WALKER_FADE
+#ifdef COCKPIT_ARMS
+	fade_pixel(FRAGCOORD.xy, sleeve_hide);
+#else
 	fade_pixel(FRAGCOORD.xy,cover);
+#endif
 #endif
 	vec3 base = pigment;
 	vec3 p = rest_point;

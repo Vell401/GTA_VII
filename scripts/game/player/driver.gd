@@ -7,6 +7,7 @@ const Car := preload("res://scripts/game/cars/car.gd")
 const Avatar := preload("res://scripts/game/player/avatar.gd")
 const Crowd := Avatar.Crowd
 const Cast := Avatar.Cast
+const Arms := preload("res://scripts/game/player/cockpit_arms.gd")
 # The touring seat in fittings.py is 247 mm under the column. Centre
 # the hips on the front insert and keep the soles on the 357 mm drop.
 # Each validated cabin has a scale, a seated tuck and a knee drop.
@@ -29,6 +30,8 @@ const CABINS := {
 const UP := Vector3(0, .9539392, -.30)
 var _avatar: Avatar
 var _moving: ShaderMaterial
+var _arms: Arms
+var _eye: Vector3
 var _body := MultiMeshInstance3D.new()
 var _hair := MultiMeshInstance3D.new()
 var _cloth: ShaderMaterial
@@ -58,6 +61,7 @@ func mount(avatar: Avatar, car: Car, first_person: bool) -> void:
 	name = "CabDriver"
 	_avatar = avatar
 	_hub = car._rig.hub
+	_eye = car._rig.camera.eye - car._rig._sprung.position
 	_seat = _hub + Vector3(0, -.247, .2664)
 	var model := String(car.get_meta(&"model_id"))
 	_fit = CABINS[model]
@@ -120,6 +124,10 @@ func _low_cabin(model: String) -> void:
 
 
 func _dress(person: Cast.Appearance) -> void:
+	if _arms:
+		_arms.hide()
+		_arms.queue_free()
+		_arms = null
 	_person = person
 	_rig = _avatar._rig
 	# Allow the higher knots, visors and brims under the front headliner.
@@ -146,25 +154,27 @@ func _dress(person: Cast.Appearance) -> void:
 	_grips = Vector4.ZERO
 
 
-func advance(delta: float, first_person: bool) -> void:
-	visible = not first_person
-	if first_person and not _cabin:
-		return
+func advance(delta: float, first_person: bool, orbit := 0.) -> void:
+	_body.visible = not first_person
+	_hair.visible = not first_person
 	var steering = _moving.get_shader_parameter(&"turn")
 	var turn := float(steering) if steering != null else 0.
 	if _cabin and turn != _last_turn:
 		_last_turn = turn
 		_cabin.set_shader_parameter(&"wheel_turn", Vector2.from_angle(turn))
-	if first_person:
-		return
 	var wearer := _avatar._wardrobe[_avatar._outfit]
 	if wearer != _person or _avatar._rig != _rig:
 		_dress(wearer)
-	_clock += delta
 	var grips := Vector4(-cos(turn - _angle), -sin(turn - _angle), cos(turn + _angle), sin(turn + _angle))
 	if _grips != grips:
 		_grips = grips
 		_cloth.set_shader_parameter(&"driver_grips", grips)
+	if first_person:
+		_cockpit(orbit)
+		return
+	if _arms:
+		_arms.hide()
+	_clock += delta
 	var inhale := sin(_clock * 1.78)
 	var pelvis := Vector3(0, .478, 0)
 	var hips := Quaternion(Vector3.RIGHT, .105 + _recline)
@@ -184,7 +194,8 @@ func advance(delta: float, first_person: bool) -> void:
 		var mirror := Vector3(2*i-1, 1, 1)
 		_leg(mirror, 7 + 3*i, pelvis)
 		var radial := Vector3.RIGHT * grips[2*i] + UP * grips[2*i+1]
-		_arm(mirror, 3 + 2*i, chest, torso, radial)
+		var start := chest + torso * (Crowd.SHOULDER * mirror - Cast.CHEST_REST)
+		_arm(mirror, 3 + 2*i, start, radial)
 	wearer.express(_clock, .4)
 	wearer.eyes.x -= turn * .09
 	wearer.hair_lag = Vector2(.0012 * inhale, .001 * turn)
@@ -235,13 +246,34 @@ func _leg(mirror: Vector3, leg: int, pelvis: Vector3) -> void:
 	_rig.joint(0, leg+2, Crowd.ANKLE * mirror, shoe, Quaternion(Vector3.UP, toe))
 
 
-func _arm(mirror: Vector3, arm: int, chest: Vector3, torso: Quaternion, radial: Vector3) -> void:
+func _cockpit(orbit: float) -> void:
+	if not _arms:
+		_arms = Arms.new()
+		_arms.dress(_body, _person)
+		add_child(_arms)
+	_arms.follow(_grips, orbit)
+	if not _arms.visible:
+		return
+	# The cockpit eye sits lower than the full driver's head. Set the
+	# shoulders below the lens, leaving the two rim targets unchanged.
+	for i in 2:
+		var side := 2.*i - 1.
+		var radial := Vector3.RIGHT * _grips[2*i] + UP * _grips[2*i+1]
+		var shoulder := _eye + Vector3(.181 * side, -.184, .054)
+		var start := (shoulder - position) / scale
+		_arm(Vector3(side, 1, 1), 3 + 2*i, start, radial)
+	_rig._pose_texture.update(_rig._poses)
+
+
+func _arm(mirror: Vector3, arm: int, start: Vector3, radial: Vector3) -> void:
 	var side := mirror.x
 	var shoulder := Crowd.SHOULDER * mirror
 	var elbow := Crowd.ELBOW * mirror
 	var palm := _pad(side)
-	var start := chest + torso * (shoulder - Cast.CHEST_REST)
 	var end := (_hub + radial * _radius - position) / scale
+	if _arms and _arms.visible:
+		var reach := elbow.distance_to(palm) + shoulder.distance_to(elbow)
+		start = end + (start - end).limit_length(reach - .002)
 	# Close the longer segment first. Near full lock the upper arm
 	# folds back to keep even the inside palm in contact with the rim.
 	var hint := Vector3(_elbow * side, -.87, .60)

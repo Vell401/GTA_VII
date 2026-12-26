@@ -261,6 +261,7 @@ if ($Check -or $CheckInteractions) {
         'tools/game/interactions/taxi/check_driver.gd' = 'TAXI_DRIVER_CHECK'
         'tools/game/interactions/taxi/check_cabins.gd' = 'DRIVER_CABINS_CHECK'
         'tools/game/interactions/taxi/check_suntrail.gd' = 'SUNTRAIL_DRIVER_CHECK'
+        'tools/game/interactions/taxi/check_hands.gd' = 'DRIVER_HANDS_CHECK'
         'tools/game/interactions/gestures/check_gestures.gd' = 'GESTURES_CHECK'
         'tools/game/interactions/gestures/check_carry.gd' = 'CARRY_CHECK'
         'tools/game/interactions/gestures/check_grip.gd' = 'FLOWER_GRIP_CHECK'

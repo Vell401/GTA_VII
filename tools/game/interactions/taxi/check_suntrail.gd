@@ -45,10 +45,11 @@ func _campaign() -> void:
 	d = player._driver
 	var driving := room.get_active_material(0) as ShaderMaterial
 	_check(driving != original and driving.shader == original.shader and d._cabin == driving
-			and lamp.visible and not d.visible, "Private trim retains the original finish and working light")
+			and lamp.visible and _arms_only(), "Private trim retains the original finish and working light")
 	_down(KEY_D, true)
 	await _ticks(42)
-	_check(car.steering > .52 and _match_wheel(driving) and d._clock == 0., "Turn right in V without posing a body")
+	_check(car.steering > .52 and _match_wheel(driving) and d._clock == 0. and _arms_only(),
+			"Turn right in V without posing a body")
 	player.camera.turn(Vector2(0, 93), true, true)
 	await _ticks(3)
 	await _shot("01-cockpit")
@@ -79,7 +80,7 @@ func _campaign() -> void:
 	_check(d._cabin != driving and lamp.visible, "Fresh material on re-entry, light unchanged")
 	_tap(KEY_V)
 	await _ticks(3)
-	_check(not d.visible and _match_wheel(d._cabin), "Closing the session from the cockpit")
+	_check(_arms_only() and _match_wheel(d._cabin), "Closing the session from the cockpit")
 
 
 func _match_wheel(material: ShaderMaterial) -> bool:
