@@ -35,6 +35,7 @@ var _fleet: Fleet
 var _trains: Dictionary[Actor, Train] = {}
 var _parked: Array[Actor] = []
 var _drivers: Dictionary[Actor, Node3D] = {}
+var _parking_index: ParkingIndex
 var _observer := Actor.new()
 var _grid := MotionStep.Grid.new()
 var _near := _grid.near
@@ -160,6 +161,7 @@ func _clear() -> void:
 	_near.clear()
 	_parked.clear()
 	_drivers.clear()
+	_parking_index = null
 	for child in get_children():
 		child.free()
 	_fleet = null
@@ -264,6 +266,84 @@ func _view() -> void:
 	_radius = clampf(245.0 + (_eye.y - 20.0) * 1.65, 245.0, 480.0)
 
 
+## Large plans reuse parked cell membership between moves.
+class ParkingIndex:
+	const MIN_CARS := 512
+	var cells: Dictionary[Vector2i, Array] = {}
+	var _owners: Array[Actor] = []
+	var _moving: Array[Actor] = []
+	var _targets: Array[Node3D] = []
+	var _static: Array[Actor] = []
+	var _points := PackedVector3Array()
+	var _fixed := PackedVector3Array()
+	var _occupied: Node3D
+
+	func refresh(parked: Array[Actor], drivers: Dictionary[Actor, Node3D], occupied: Node3D,
+			contacts: Contacts, inverse: Transform3D) -> void:
+		# Array order and driver identity matter even when the number of
+		# entries stays fixed. The same transform can host a different car.
+		var moving := drivers.keys()
+		var targets := drivers.values()
+		var rebuild := parked != _owners or moving != _moving or targets != _targets
+		if rebuild:
+			_owners.assign(parked)
+			_moving = moving
+			_targets = targets
+			_static.clear()
+			_fixed.clear()
+			for actor in parked:
+				if not drivers.has(actor):
+					_static.append(actor)
+					_fixed.append(actor.at)
+			_points.resize(_moving.size())
+			_points.fill(Vector3.INF)
+		if _occupied != occupied:
+			_occupied = occupied
+			rebuild = true
+		for i in _static.size():
+			var point := _static[i].at
+			if point != _fixed[i]:
+				_fixed[i] = point
+				rebuild = true
+		# Poll the real pose even for frozen cars. Teleports, moving
+		# parents and steering on the spot do not require a physics step.
+		for i in _moving.size():
+			var car := _targets[i]
+			var actor := _moving[i]
+			if not is_instance_valid(car) or not car.is_inside_tree():
+				if contacts:
+					contacts._bodies.erase(actor)
+				if _points[i].is_finite():
+					_points[i] = Vector3.INF
+					rebuild = true
+				continue
+			var pose := car.global_transform
+			var point := inverse * pose.origin
+			actor.forward = -pose.basis.z
+			if actor.at != point:
+				actor.at = point
+			if _points[i] != point:
+				if not rebuild and car != occupied and (not _points[i].is_finite() or
+						MotionStep.Grid.cell(_points[i]) != MotionStep.Grid.cell(point)):
+					rebuild = true
+				_points[i] = point
+		if not rebuild:
+			return
+		# Retain the original parking order, independent of dictionary
+		# order. The occupied car is represented by the observer.
+		cells.clear()
+		for actor in parked:
+			if drivers.has(actor):
+				var car := drivers[actor]
+				if not is_instance_valid(car) or not car.is_inside_tree() or car == occupied:
+					continue
+			var key := MotionStep.Grid.cell(actor.at)
+			if cells.has(key):
+				cells[key].append(actor)
+			else:
+				cells[key] = [actor]
+
+
 func _index(delta := 0.0, prepared: MotionStep = null) -> void:
 	_grid.cells.clear()
 	# A removed seat can leave an invalid object in the player's slot.
@@ -305,6 +385,16 @@ func _index(delta := 0.0, prepared: MotionStep = null) -> void:
 ## Insert each group in its existing order. The inner loop matches Grid.cell
 ## and Grid.insert, without dispatching both functions per participant.
 func _index_group(group: Array[Actor], parked: bool, occupied: Node3D = null) -> void:
+	if parked and is_inside_tree() and group.size() >= ParkingIndex.MIN_CARS:
+		if not _parking_index:
+			_parking_index = ParkingIndex.new()
+		_parking_index.refresh(group, _drivers, occupied, _contacts, global_transform.affine_inverse())
+		# Copy the table now, but copy a row only when a live actor
+		# enters it. Admissions and the observer also go through _insert.
+		_grid.cells.assign(_parking_index.cells)
+		return
+	if parked:
+		_parking_index = null
 	const CELL := MotionStep.Grid.CELL
 	const CLOSE_SQ := Contacts.RADIUS * Contacts.RADIUS
 	var cells := _grid.cells
@@ -342,12 +432,20 @@ func _index_group(group: Array[Actor], parked: bool, occupied: Node3D = null) ->
 			actor.physical = _contacts.near(actor)
 		var key := Vector2i(floori(point.x / CELL), floori(point.z / CELL))
 		if cells.has(key):
-			cells[key].append(actor)
+			var row := cells[key]
+			if _parking_index and is_same(row, _parking_index.cells.get(key)):
+				row = row.duplicate()
+				cells[key] = row
+			row.append(actor)
 		else:
 			cells[key] = [actor]
 
 
 func _insert(actor: Actor) -> void:
+	if _parking_index:
+		var key := MotionStep.Grid.cell(actor.at)
+		if _grid.cells.has(key) and is_same(_grid.cells[key], _parking_index.cells.get(key)):
+			_grid.cells[key] = _grid.cells[key].duplicate()
 	_grid.insert(actor)
 
 

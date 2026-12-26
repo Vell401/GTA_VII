@@ -706,6 +706,12 @@ func _index_order() -> void:
 	_check(city._grid.cells == expected.cells, "Bulk grid matches ordered inserts at both sides of cell boundaries")
 	_check(city.actors.filter(func(a): return a.physical) == contacts,
 			"Contact entry, retention and exit still respect the player radius and exclude trains")
+	# Exercise the large-plan path with an initially static cell.
+	var far := Vector3(1500, 0, 1500)
+	for i in range(city._parked.size(), Motion.ParkingIndex.MIN_CARS):
+		var stationary := Actor.new()
+		stationary.at = far
+		city._parked.append(stationary)
 	# A menu transfer can move a frozen chassis between physics ticks.
 	# Its footprint must follow both a cell change and a turn on the spot.
 	root.add_child(city)
@@ -716,6 +722,15 @@ func _index_order() -> void:
 	lot.add_child(occupied)
 	var linked := city._drivers.find_key(occupied) as Actor
 	city._index()
+	var far_key := Motion.MotionStep.Grid.cell(far)
+	var before := city._grid.cells[far_key].duplicate()
+	var newcomer := Actor.new()
+	newcomer.at = far
+	city._insert(newcomer)
+	_check(city._grid.cells[far_key].back() == newcomer and city._parking_index.cells[far_key] == before,
+			"Admission cannot change the remembered parking order")
+	city._index()
+	_check(city._grid.cells[far_key] == before, "Reuse only the parked occupants on the next step")
 	var old_cell := Motion.MotionStep.Grid.cell(linked.at)
 	paused = true
 	occupied.position = Vector3(55.01, .12, -14.01)
@@ -775,6 +790,8 @@ func _index_order() -> void:
 	_check(city._observer.mode == "player" and not city._contacts._bodies.has(driver)
 			and not is_instance_valid(city._contacts.driver), "Release the deleted driver's contact body")
 	lot.free()
+	city._clear()
+	_check(not city._parking_index, "Replacing a plan releases the parked cells")
 	city.free()
 
 
