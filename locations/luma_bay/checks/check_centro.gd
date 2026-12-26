@@ -62,6 +62,8 @@ func _run() -> void:
 		_check(actors.get(mode, 0) == expected, "All scheduled participants on %s routes" % mode)
 	_island()
 	_shore(district.plan)
+	_street_counters(district.plan)
+	_bike_racks(district.plan)
 	_expansion(district.plan)
 	_caleta(district.plan)
 	_occidente()
@@ -109,13 +111,17 @@ func _island() -> void:
 
 
 ## Test the actual pose of each asset. The pole and side table leave one
-## passable lane under each parasol. Check both sides of the fruit stalls.
+## passable lane under each parasol. Walk both sides of each fruit stand
+## and all the way around the ice cream, baggage and cargo carts.
 func _shore(plan: Doc) -> void:
 	var aisles := {
 		"brisa_loungers": [[[.487, -1.87], [.487, 1.87]]],
 		"costa_board_rack": [[[-1.95, -1.52], [1.95, -1.52]]],
 		"huerta_fruit_stall": [[[-1.6, -1.92], [1.6, -1.92]],
 				[[0, 2.26], [0, .73], [1, .73]]],
+		"sol_gelato": [_circuit(1.83, 1.32)],
+		"juniper_baggage": [_circuit(2.10, 1.28)],
+		"marlin_forklift": [_circuit(1.17, 2.37)],
 	}
 	var counts := {}
 	var departures := paths
@@ -135,6 +141,56 @@ func _shore(plan: Doc) -> void:
 	for id: String in aisles:
 		_check(counts.has(id), "Missing " + id)
 	print("ISLAND_SHORE ", paths - departures, " paths ", counts)
+
+
+func _circuit(x: float, z: float) -> Array:
+	return [[-x, -z], [x, -z], [x, z], [-x, z], [-x, -z]]
+
+
+## Include the full crowd here. The placement check for a clerk also
+## excludes all scheduled paths, even when nobody is currently walking by.
+func _street_counters(plan: Doc) -> void:
+	var hosts := game.district.get_node_or_null("ShopHosts")
+	_check(hosts != null, "Street vendors")
+	if not hosts:
+		return
+	var expected := {"huerta_fruit_stall": 0, "sol_gelato": 0}
+	for item: Dictionary in plan.objects:
+		if expected.has(item.id):
+			expected[item.id] += 1
+	var found := {}
+	for cell: Array in hosts.counters.cells.values():
+		for station in cell:
+			var id: String = station.shop.model
+			if expected.has(id):
+				found[id] = found.get(id, 0) + 1
+				_check(hosts.counters._standing_room(station), "%s vendor at %s" % [id, station.feet])
+	_check(found == expected, "A vendor registered at every street counter")
+	print("ISLAND_STALLS ", found)
+
+
+## The two bicycles are parked at 25 degrees. The centre slot has to be
+## reachable from the pavement without clipping either handlebar.
+func _bike_racks(plan: Doc) -> void:
+	var space := game.player.get_world_3d().direct_space_state
+	var query := _walking_body()
+	var count := 0
+	var start_samples := samples
+	var end := Vector3(.268, 0, -.125)
+	var start := end - Vector3(.423, 0, .906) * 1.55
+	for item: Dictionary in plan.objects:
+		if item.id != "paseo_bicycles":
+			continue
+		count += 1
+		var pose: Transform3D = item.pose
+		for i in 12:
+			var point := pose * start.lerp(end, float(i) / 11)
+			if not _walkable(space, query, point):
+				_check(false, "Paseo centre bay near %s" % point)
+				break
+		_return_trip("Bike entry at %s" % pose.origin, PackedVector3Array([pose * start, pose * end]))
+	_check(count > 0, "Paseo bike parking")
+	print("BIKE_ENTRIES ", count, " samples ", samples - start_samples)
 
 
 func _station_preview(services: Array, station: String) -> void:
@@ -375,8 +431,7 @@ func _walk(label: String, points: PackedVector3Array) -> void:
 	paths += 1
 
 
-func _scan(rows: Array) -> void:
-	var space := game.player.get_world_3d().direct_space_state
+func _walking_body() -> PhysicsShapeQueryParameters3D:
 	var capsule := CapsuleShape3D.new()
 	capsule.radius = .36
 	capsule.height = 1.8
@@ -384,6 +439,21 @@ func _scan(rows: Array) -> void:
 	query.shape = capsule
 	query.collision_mask = 3
 	query.exclude = [game.player.get_rid()]
+	return query
+
+
+func _walkable(space: PhysicsDirectSpaceState3D, query: PhysicsShapeQueryParameters3D, p: Vector3) -> bool:
+	query.transform.origin = p + Vector3.UP * .941
+	var floor_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+			p + Vector3.UP * .43, p + Vector3.DOWN * 1.1, 1, query.exclude))
+	samples += 1
+	return not floor_hit.is_empty() and absf(floor_hit.position.y - p.y) <= .045 \
+			and space.intersect_shape(query, 1).is_empty()
+
+
+func _scan(rows: Array) -> void:
+	var space := game.player.get_world_3d().direct_space_state
+	var query := _walking_body()
 	for i in rows.size():
 		var row: Dictionary = rows[i]
 		var blocked := false
@@ -395,11 +465,6 @@ func _scan(rows: Array) -> void:
 			for k in steps + 1:
 				for offset in [0.0, row.lane, -row.lane]:
 					var p: Vector3 = a.lerp(b, float(k) / steps) + right * offset
-					query.transform.origin = p + Vector3.UP * .941
-					var floor_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(
-							p + Vector3.UP * .43, p + Vector3.DOWN * 1.1, 1, query.exclude))
-					samples += 1
-					if not blocked and (floor_hit.is_empty() or absf(floor_hit.position.y - p.y) > .045
-							or not space.intersect_shape(query, 1).is_empty()):
+					if not blocked and not _walkable(space, query, p):
 						blocked = true
 						_check(false, "Pedestrian corridor %d at %s" % [i, p])
