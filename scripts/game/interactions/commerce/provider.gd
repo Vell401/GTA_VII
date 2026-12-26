@@ -1,16 +1,20 @@
 extends RefCounted
 
+signal work_changed
+
 const Street := preload("res://scripts/game/interactions/street_objects.gd")
 const Frontages := preload("res://scripts/game/interactions/commerce/frontages.gd")
 const Terminal := preload("res://scripts/game/interactions/commerce/terminal.gd")
 const Banking := preload("res://scripts/game/interactions/commerce/banking.gd")
 const Equipment := preload("res://scripts/game/interactions/commerce/equipment.gd")
+const Board := preload("res://scripts/game/interactions/commerce/work/board.gd")
 const Store := preload("res://scripts/game/campaign/store.gd")
 const Goods := Store.Goods
 
 var _store: Store
 var _bank: Banking
 var _equipment: Equipment
+var _work: Board
 var _player: CharacterBody3D
 var _demo := Goods.empty_bag()
 var _demo_serial := 1
@@ -28,6 +32,15 @@ func setup(session, hub) -> void:
 	if not atm.is_empty():
 		hub.add_target(self, atm)
 	_equipment.restore(_bag())
+	_work = Board.new(session, hub.targets("Магазин"), _store)
+
+
+func work_places() -> Array[Dictionary]:
+	return _work.places()
+
+
+func nearby(feet: Vector3) -> Array:
+	return _work.nearby(feet)
 
 
 func inventory_target() -> Dictionary:
@@ -59,11 +72,17 @@ func subtitle(target: Dictionary) -> String:
 		return "Кампания недоступна. " + _store.last_error
 	if _equipment.reading:
 		return "Путеводитель · Ближайший адрес каждой лавки"
+	if target.kind == "Фотозадание":
+		return "Расположите вывеску в центре кадра."
 	var line := "При себе   %d $" % _store.balance() if _store else "Свободный план · Всё бесплатно"
 	if _player.sprint_bonus_left > 0:
 		line += "\nБег на 10%% быстрее · ещё %d с" % ceili(_player.sprint_bonus_left)
-	if target.id == "inventory" and _bag().owned.is_empty():
-		line += "\nЗдесь появятся вещи из магазинов."
+	if target.id == "inventory":
+		var note := _work.inventory_note()
+		if not note.is_empty():
+			line += "\n" + note
+		elif _bag().owned.is_empty():
+			line += "\nЗдесь появятся вещи из магазинов."
 	return line
 
 
@@ -78,7 +97,12 @@ func actions(target: Dictionary) -> Array:
 		for row: Dictionary in rows:
 			if row.id == "save":
 				row.receipt = _receipt("outfit")
+		if not in_submenu():
+			rows.append_array(_work.inventory_actions())
 		return rows
+	var shift := _work.counter_action(target)
+	if target.kind == "Фотозадание":
+		return [] if shift.is_empty() else [shift]
 	var rows := []
 	for product: String in Goods.STOCK.get(target.model, []):
 		rows.append(_offer(target.model, product, bag))
@@ -88,6 +112,11 @@ func actions(target: Dictionary) -> Array:
 			rows.append({"id": "atelier", "label": "Открыть примерочную", "detail": "Гардероб · K"})
 	if target.model == "poppy_surf":
 		rows.append({"id": "look", "label": "Посмотреть в бинокль", "detail": "Пробный осмотр на 15 секунд"})
+	if not shift.is_empty():
+		if shift.id == "work.start":
+			rows.append(shift)
+		else:
+			rows.push_front(shift)
 	return rows
 
 
@@ -119,6 +148,11 @@ func perform(target: Dictionary, action: Dictionary, amount: int) -> Dictionary:
 		return _fail("Кампания недоступна.")
 	if target.kind == "Банкомат":
 		return _bank.perform(action, amount)
+	if action.id.begins_with("work."):
+		var result := _work.perform(target, action)
+		if result.get("work_changed", false):
+			work_changed.emit()
+		return result
 	if target.id == "inventory":
 		if action.id == "save":
 			return _save_outfit(action)
