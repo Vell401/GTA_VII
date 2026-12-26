@@ -139,11 +139,11 @@ func _replace_patches(_batch: MeshInstance3D, patches: Array) -> void:
 
 
 func _walls(building: Node3D) -> void:
-	for part: MeshInstance3D in building.find_children("*", "MeshInstance3D", true, false):
+	for part: MeshInstance3D in Document.BuildingLod.source_parts(building):
 		var source := part.mesh as ArrayMesh
 		if not source or not part.visible or part.material_override or part.material_overlay:
 			continue
-		if part.get_surface_override_material_count() > 0 and _has_overrides(part):
+		if Document.BuildingLod.has_custom_overrides(part):
 			continue
 		if not _occluders.has(source):
 			_occluders[source] = _opaque_faces(source)
@@ -151,13 +151,6 @@ func _walls(building: Node3D) -> void:
 			var wall := OccluderInstance3D.new()
 			wall.occluder = _occluders[source]
 			part.add_child(wall)
-
-
-static func _has_overrides(part: MeshInstance3D) -> bool:
-	for i in part.get_surface_override_material_count():
-		if part.get_surface_override_material(i):
-			return true
-	return false
 
 
 ## Use large, truly opaque triangles, never the outer box of a building.

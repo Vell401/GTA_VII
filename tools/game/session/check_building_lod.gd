@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Lod := preload("res://scripts/game/session/building_lod.gd")
+const Geometry := preload("res://scripts/game/session/district_geometry.gd")
 const WINDOWS := "res://scripts/world/window_lighting.gd"
 const Bookshop := preload("res://assets/architecture/paper_nautilus.glb")
 const Courtyard := preload("res://assets/architecture/corte_mirto.glb")
@@ -26,6 +27,7 @@ func _run() -> void:
 	_building(lod, Courtyard)
 	_building(lod, Cinema)
 	_grain_silos(lod)
+	_late_lighting(lod)
 	if ResourceLoader.exists(WINDOWS):
 		_windows(lod)
 	_street_furniture(lod)
@@ -119,6 +121,54 @@ func _building(lod: Lod, scene: PackedScene) -> void:
 		repeated.free()
 	instance.free()
 	editor.free()
+
+
+func _late_lighting(lod: Lod) -> void:
+	# A small editor plan can already have illuminated stock and an
+	# occupied-window pass when it crosses the large-plan threshold.
+	var model := Bookshop.instantiate() as Node3D
+	var part := _original(model)
+	var source := part.mesh as ArrayMesh
+	var pane := -1
+	for i in source.get_surface_count():
+		var mat := source.surface_get_material(i) as StandardMaterial3D
+		if mat and mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED and not mat.albedo_texture:
+			pane = i
+			break
+	_check(pane >= 0, "Bookshop has a transparent display")
+	if pane < 0:
+		model.free()
+		return
+	var finish := source.surface_get_material(pane).duplicate() as Material
+	part.set_surface_override_material(pane, finish)
+	part.set_meta(&"_window_finishes", {pane: finish})
+	var rooms := MeshInstance3D.new()
+	rooms.mesh = source
+	rooms.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rooms.set_meta(&"_window_light_pass", true)
+	model.add_child(rooms)
+	var geometry := Geometry.new()
+	geometry._walls(model)
+	lod.attach(model)
+	var walls := model.find_children("*", "OccluderInstance3D", true, false)
+	var expected := Geometry._opaque_faces(source)
+	_check(walls.size() == 1 and walls[0].occluder.get_vertices() == expected.get_vertices(),
+			"Keep only the authored opaque walls around the display")
+	_check(model.find_child("DistantBuilding", true, false) and part.get_surface_override_material(pane) == finish
+			and rooms.visible and rooms.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
+			"Keep both facade detail levels and the existing illuminated window pass")
+	var custom := Bookshop.instantiate() as Node3D
+	var changed := _original(custom)
+	changed.set_meta(&"_window_finishes", {pane: finish})
+	var replacement := finish.duplicate() as Material
+	changed.set_surface_override_material(pane, replacement)
+	geometry._walls(custom)
+	lod.attach(custom)
+	_check(changed.visibility_parent.is_empty() and custom.find_children("*", "OccluderInstance3D", true, false).is_empty(),
+			"Respect user replacements of a managed shop finish")
+	custom.free()
+	geometry.free()
+	model.free()
 
 
 func _grain_silos(lod: Lod) -> void:

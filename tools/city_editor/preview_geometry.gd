@@ -40,7 +40,7 @@ func refresh(plan: Document) -> void:
 			if not building and not Catalog.Furniture.MODELS.has(row.id):
 				continue
 			# Capture only source meshes, before attaching generated levels.
-			for part: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+			for part: MeshInstance3D in BuildingLod.source_parts(model):
 				if part.mesh is ArrayMesh:
 					_placements.get_or_add(part.mesh, []).append(part)
 			if building:

@@ -258,8 +258,29 @@ func attach_prop(prop: Node3D) -> void:
 	_attach(prop, true)
 
 
-func _attach(model: Node3D, prop: bool) -> void:
+## An editor plan can grow beyond the large-plan threshold after the
+## window pass has already run. Keep its extra draws separate from the GLB.
+static func source_parts(model: Node3D) -> Array[Node]:
 	var parts := model.find_children("*", "MeshInstance3D", true, false)
+	for i in range(parts.size() - 1, -1, -1):
+		if parts[i].has_meta(&"_window_light_pass"):
+			parts.remove_at(i)
+	return parts
+
+
+static func has_custom_overrides(part: MeshInstance3D) -> bool:
+	# A copied or replaced finish belongs to the user. Match the exact
+	# instance and surface, even if the new material looks identical.
+	var managed: Dictionary = part.get_meta(&"_window_finishes", {})
+	for i in part.get_surface_override_material_count():
+		var material := part.get_surface_override_material(i)
+		if material and material != managed.get(i):
+			return true
+	return false
+
+
+func _attach(model: Node3D, prop: bool) -> void:
+	var parts := source_parts(model)
 	if parts.size() != 1:
 		return
 	var original := parts[0] as MeshInstance3D
@@ -270,9 +291,8 @@ func _attach(model: Node3D, prop: bool) -> void:
 		return
 	if not original.visible or original.visibility_range_begin > 0.0:
 		return
-	for i in original.get_surface_override_material_count():
-		if original.get_surface_override_material(i):
-			return
+	if has_custom_overrides(original):
+		return
 	if not _cache.has(source):
 		_cache[source] = _merge(source, prop)
 	var levels := _cache[source]
