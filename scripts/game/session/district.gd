@@ -50,9 +50,11 @@ class Beam:
 	var target: Node3D
 	var mount: Transform3D
 	var _scale: float
+	var _traffic: CityMotion.Contacts
 
-	func _init(car: Node3D, size: Vector3, side: int) -> void:
+	func _init(car: Node3D, size: Vector3, side: int, traffic: CityMotion.Contacts = null) -> void:
 		target = car
+		_traffic = traffic
 		var height := minf(size.y * .47, 1.12)
 		# High coach lamps hit the road more directly than the low coupé.
 		_scale = sqrt(clampf(.76 / height, .67, 1.4))
@@ -66,25 +68,59 @@ class Beam:
 		if not is_instance_valid(target) or not target.is_inside_tree():
 			return 40.0
 		ray.exclude = [target.get_rid()]
-		var start := target.to_global(Vector3(0, mount.origin.y, mount.origin.z + .08))
-		var center := _distance(ray, start)
-		if center >= 39:
-			return 40.0
-		# A wall covers the centre and at least one adjacent ray. A single
-		# post or a narrow sign must not extinguish both headlights.
-		var across := target.global_basis.x * .58
-		if absf(_distance(ray, start + across) - center) > 1.65 and \
-				absf(_distance(ray, start - across) - center) > 1.65:
-			return 40.0
-		return center + clampf(.14 * center, .56, 1.0)
+		var sensor := Vector3(0, mount.origin.y, mount.origin.z + .08)
+		var gap := _obstacle(ray, target.to_global(sensor))
+		# Route cars have no physics nodes. The contact pass has already
+		# culled the traffic to the player's immediate surroundings.
+		if _traffic and not _traffic._local.is_empty():
+			var local := target.global_transform.affine_inverse() * _traffic._world
+			for body in _traffic._local:
+				if body.pedestrian or not body.actor.active:
+					continue
+				var car := body.actor
+				var offset := local * car.at - sensor
+				if offset.z >= 0.0 or offset.y > .1 or offset.y < -car.height:
+					continue
+				var axis := (local.basis * car.forward).abs()
+				var rear := -offset.z - car.half_length * axis.z - car.half_width * axis.x
+				var side := absf(offset.x) - car.half_length * axis.x - car.half_width * axis.z
+				if rear >= 0.0 and side <= minf(.58 + .09 * rear, 1.5):
+					gap = minf(gap, rear)
+		# Keep the obstacle in the soft end of the spot, leaving the road
+		# in front of it lit. A free lane retains the full 40 metre throw.
+		return minf(40.0, gap + minf(.08 * gap + .10, 1.0))
 
-	func _distance(ray: PhysicsRayQueryParameters3D, at: Vector3) -> float:
+	func _obstacle(ray: PhysicsRayQueryParameters3D, start: Vector3) -> float:
+		var center := _distance(ray, start)
+		if center >= 39.0:
+			# A vehicle just off-axis may still catch the core of one beam.
+			return minf(_distance(ray, start, .58, .09), _distance(ray, start, -.58, -.09))
+		# Require two hits for walls. Looking past a signpost must not
+		# switch the pair off, or suddenly relight a wall behind the post.
+		var right := _distance(ray, start, .58)
+		if absf(right - center) <= 1.65:
+			return center
+		var left := _distance(ray, start, -.58)
+		if absf(left - center) <= 1.65:
+			return center
+		return minf(left, right) if absf(left - right) <= 1.65 else 40.0
+
+	func _distance(ray: PhysicsRayQueryParameters3D, start: Vector3, side := 0.0, spread := 0.0) -> float:
+		var at := start + target.global_basis.x * side
 		ray.from = at
-		ray.to = at - target.global_basis.z * 40.0
+		ray.to = at + (target.global_basis.x * spread - target.global_basis.z) * 40.0
 		var hit := target.get_world_3d().direct_space_state.intersect_ray(ray)
 		if hit.is_empty() or hit.normal.y > .55:
 			return 40.0 # The uphill road ahead is not an obstruction.
-		return at.distance_to(hit.position)
+		if spread != 0.0 and not hit.collider is RigidBody3D:
+			return 40.0
+		# Use the nearest face of the oriented footprint. As the beam crosses
+		# a bumper, a ladder or a recessed door, its range stays continuous.
+		var car := hit.collider as Fleet.Car
+		if car:
+			var edge := car.to_local(start).abs() - car._rig.half_size
+			return Vector2(maxf(edge.x, 0), maxf(edge.z, 0)).length() + .10
+		return (at - hit.position).dot(target.global_basis.z)
 
 	func headlight_pose() -> Transform3D:
 		if is_instance_valid(target) and target.is_inside_tree():
@@ -217,7 +253,7 @@ func headlight_candidates(eye: Vector3, focus: Vector3, distance: float, limit: 
 		cars.append(_player.vehicle)
 	for car: Fleet.Car in cars:
 		var size: Vector3 = _fleet.entries[car.get_meta(&"model_id")].bounds.size
-		lights.append(Beam.new(car, size, -1))
+		lights.append(Beam.new(car, size, -1, motion._contacts if motion else null))
 		if lights.size() == limit:
 			return lights
 		lights.append(Beam.new(car, size, 1))

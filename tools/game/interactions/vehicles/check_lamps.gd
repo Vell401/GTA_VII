@@ -129,6 +129,7 @@ func _switches(car: Car, twin: Car) -> void:
 
 func _obstructions(car: Car) -> void:
 	var light := game.lighting._headlights[0]
+	var full_power := light.light_energy
 	var barrier := StaticBody3D.new()
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()
@@ -140,27 +141,105 @@ func _obstructions(car: Car) -> void:
 	await _ticks(4)
 	_active()
 	var stopped := light.spot_range
-	if game.lighting._forward_plus:
-		_check(light.shadow_enabled and is_equal_approx(stopped, 40) and not game.lighting._beam_probe,
-				"Forward+ keeps its shadows and does not create physical probes")
-	else:
-		_check(not light.shadow_enabled and stopped > 8 and stopped < 9.5 and
-				is_equal_approx(stopped, game.lighting._headlights[1].spot_range),
-				"A solid wall truncates both Compatibility beams")
-		box.size = Vector3(.16, 2, .16)
-		await _ticks(3)
-		_active()
-		_check(light.spot_range > stopped and light.spot_range < 40, "Reopen gradually after the wall")
-		await _ticks(35)
-		_active()
-		_check(is_equal_approx(light.spot_range, 40), "Do not switch off the pair for a thin post")
-		box.size = Vector3(7, .12, 6)
-		barrier.rotation.x = .18
-		barrier.position.y = .65
-		await _ticks(8)
-		_active()
-		_check(is_equal_approx(light.spot_range, 40), "Ignore the surface of an uphill ramp")
+	_check(light.shadow_enabled == game.lighting._forward_plus and stopped > 8 and stopped < 9.5 and
+			is_equal_approx(stopped, game.lighting._headlights[1].spot_range),
+			"A wall limits both beams without changing the renderer's shadow budget")
+	_check(is_equal_approx(light.light_energy, full_power) and light.light_specular < .1,
+			"Keep the road lit while reducing reflections on an obstacle")
+	barrier.position.z = -4.55
+	await _ticks(3)
+	_active()
+	var close := light.spot_range
+	_check(close > 2 and close < 2.5 and light.light_energy < full_power * .25,
+			"Reduce power at parking distances")
+	box.size = Vector3(.16, 2, .16)
+	await _ticks(4)
+	_active()
+	_check(light.spot_range > close and light.spot_range < stopped, "Reopen gradually after the wall")
+	await _ticks(42)
+	_active()
+	_check(is_equal_approx(light.spot_range, 40) and is_equal_approx(light.light_energy, full_power)
+			and is_equal_approx(light.light_specular, .30), "Restore the open road profile past a thin post")
+	var mesa := game.district.parked[3] as Car
+	var origin := mesa.global_transform
+	mesa.reset_at(car.global_transform.translated_local(Vector3(0, 0, -13.2)))
+	await _ticks(4)
+	_active()
+	var behind := light.spot_range
+	_check(behind > 7 and behind < 8 and is_equal_approx(light.light_energy, full_power),
+			"A signpost in front of the white Mesa does not trigger a glare flash")
+	barrier.position.x = 8
+	mesa.reset_at(car.global_transform.translated_local(Vector3(.9, 0, -13.2)))
+	await _ticks(3)
+	_active()
+	_check(absf(light.spot_range - behind) < .02, "Keep a steady range across the rear ladder and coachwork")
+	mesa.reset_at(car.global_transform.translated_local(Vector3(1.7, 0, -13.2)))
+	await _ticks(10)
+	_active()
+	_check(light.spot_range > 7 and light.spot_range < 8, "Catch a parked vehicle as it leaves the centre")
+	mesa.reset_at(origin)
+	var coupe := game.district.parked[5] as Car
+	origin = coupe.global_transform
+	var crossing := car.global_transform * Transform3D(Basis(Vector3.UP, PI / 2), Vector3(0, 0, -10.04))
+	coupe.reset_at(crossing)
+	await _ticks(4)
+	_active()
+	var broadside := light.spot_range
+	coupe.reset_at(crossing.translated_local(Vector3(0, 0, .9)))
+	await _ticks(4)
+	_active()
+	_check(broadside > 7 and broadside < 8 and absf(light.spot_range - broadside) < .02,
+			"Use the width of a transverse Arcflash without pulsing across the doors")
+	coupe.reset_at(origin)
+	box.size = Vector3(7, .12, 6)
+	barrier.position = Vector3(0, .65, -10.7)
+	barrier.rotation.x = .18
+	await _ticks(42)
+	_active()
+	_check(is_equal_approx(light.spot_range, 40), "Ignore the surface of an uphill ramp")
 	barrier.free()
+	_passing_traffic(car, light)
+
+
+func _passing_traffic(car: Car, light: SpotLight3D) -> void:
+	const Motion := Session.District.CityMotion
+	var contacts := Motion.Contacts.new()
+	contacts._world = car.global_transform
+	var van := Motion.Actor.new()
+	van.vehicle_size("mesa_suntrail")
+	van.active = true
+	van.mode = "car"
+	van.at = Vector3(0, 0, -13.2)
+	contacts._local.append(Motion.Contacts.Body.new(van, null))
+	var lighting := game.lighting
+	var emitter := lighting._headlight_cars[0] as Session.District.Beam
+	emitter._traffic = contacts
+	lighting._physics_process(1.0 / 60)
+	var following := lighting._beam_reach
+	_check(following > 7 and following < 8, "Use a nearby route car even without a physics body")
+	van.at.z -= .35
+	lighting._physics_process(1.0 / 60)
+	_check(lighting._beam_reach > following and lighting._beam_reach < following + .5,
+			"Track a car driving away without lag")
+	following = lighting._beam_reach
+	van.at.x = 3.5
+	lighting._physics_process(1.0 / 60)
+	_check(is_equal_approx(lighting._beam_reach, following), "Ignore a single missed contact")
+	for i in 40:
+		lighting._physics_process(1.0 / 60)
+	_check(is_equal_approx(lighting._beam_reach, 40), "Restore full range when overtaking")
+	van.at = Vector3(0, 5, -12)
+	lighting._physics_process(1.0 / 60)
+	_check(is_equal_approx(lighting._beam_reach, 40), "Ignore traffic on an elevated road")
+	van.at.y = 0
+	lighting._physics_process(1.0 / 60)
+	lighting._update_headlights()
+	lighting._headlight_cars = [PassingCar.new()]
+	lighting._physics_process(1.0 / 60)
+	lighting._update_headlights()
+	_check(is_equal_approx(light.spot_range, 34) and is_equal_approx(light.light_specular, .30),
+			"Restore the traffic spot even after a close obstruction")
+	_active()
 
 
 func _pool() -> void:

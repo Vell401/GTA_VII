@@ -32,6 +32,7 @@ var _headlight_cars: Array = []
 var _day_headlights := false
 var _beam_car: Node3D
 var _beam_reach := 40.0
+var _beam_opening := 0.0
 var _beam_probe: PhysicsRayQueryParameters3D
 var _forward_plus := false
 var _until_update := 0.0
@@ -413,11 +414,8 @@ func _lamp_at(index: int) -> SpotLight3D:
 
 
 func _physics_process(delta: float) -> void:
-	# In Compatibility a shadow pass per headlight can add the contribution
-	# of the street lamps again on shared road sections. Limit the nearest
-	# controllable pair together using one to three physical probes.
-	if _forward_plus:
-		return
+	# Shadow maps hide the light behind an obstacle but leave the rear of
+	# a pale car washed out. Probe once for the nearest playable pair.
 	if _headlight_cars.is_empty() or not _headlight_cars[0].has_method(&"road_limit"):
 		_beam_car = null
 		return
@@ -429,8 +427,14 @@ func _physics_process(delta: float) -> void:
 		_beam_probe.collision_mask = 1 | 2
 		_beam_probe.hit_from_inside = true
 	var clear: float = emitter.road_limit(_beam_probe)
-	# Cut at a wall immediately, then reopen over roughly half a second.
-	_beam_reach = minf(clear, _beam_reach + delta * 68.0) if _beam_car == emitter.target else clear
+	# Track a car moving away, but ease into a newly clear lane. A gap
+	# between collision shapes for a single tick should not cause a flash.
+	if _beam_car == emitter.target and clear > _beam_reach + 1.5:
+		_beam_opening += delta
+		_beam_reach = minf(clear, _beam_reach + delta * 68.0 * smoothstep(.04, .20, _beam_opening))
+	else:
+		_beam_opening = 0.0
+		_beam_reach = clear
 	_beam_car = emitter.target
 
 
@@ -460,11 +464,15 @@ func _update_headlights() -> void:
 		if light.shadow_enabled != shadows:
 			light.shadow_enabled = shadows
 		var reach := 40.0 if controlled else 34.0
-		if soften and index < 2:
+		var paired := controlled and index < 2
+		if paired:
 			# Do not flash through a wall during the first frame of a new pair.
 			reach = _beam_reach if emitter.target == _beam_car else .25
 		if not is_equal_approx(light.spot_range, reach):
 			light.spot_range = reach
+		var specular := lerpf(.06, .30, smoothstep(26.0, 40.0, reach)) if paired else .30
+		if not is_equal_approx(light.light_specular, specular):
+			light.light_specular = specular
 		var falloff := (.56 if soften else .62) if controlled else .92
 		if not is_equal_approx(light.spot_attenuation, falloff):
 			light.spot_attenuation = falloff
@@ -473,6 +481,10 @@ func _update_headlights() -> void:
 		var power := 2.45
 		if controlled:
 			power = (9.2 if _forward_plus else 7.035) * emitter.beam_scale()
+			# Preserve the road pool at normal following distances. Only
+			# reduce its power right up against a wall or a bumper.
+			if paired:
+				power *= lerpf(.14, 1.0, smoothstep(3.0, 7.3, reach))
 		light.light_energy = power * (1.0 - smoothstep(45.0, HEADLIGHT_DISTANCE, eye.distance_to(light.global_position)))
 		light.show()
 	for index in range(_headlight_cars.size(), _headlights.size()):
