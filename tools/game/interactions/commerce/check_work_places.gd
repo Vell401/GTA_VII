@@ -9,6 +9,15 @@ var checks := 0
 var errors: Array[String] = []
 
 
+class CountedAddresses extends Addresses:
+	var searches := 0
+
+	func _nearest(models: Array, from: Vector3) -> Array:
+		if models == Shifts.CUSTOMERS:
+			searches += 1
+		return super._nearest(models, from)
+
+
 func _initialize() -> void:
 	_run.call_deferred()
 
@@ -41,6 +50,7 @@ func _run() -> void:
 	_sparse(shops, home)
 	stage.free()
 	await _decks()
+	await _delivery_options()
 	print("WORK_PLACES_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))
 	quit(0 if errors.is_empty() else 1)
 
@@ -126,4 +136,41 @@ func _decks() -> void:
 	_check(routes.resolve("paper_nautilus_1800_-1300").is_empty(), "Do not guess an ambiguous old address")
 	_check(Addresses.new([shops[0]]).resolve("paper_nautilus_1800_-1300").owner == shops[0].owner,
 			"Recognise a unique old ground-floor address")
+	shops.reverse()
+	var tied := Addresses.new(shops)._nearest(Shifts.PUBLISHERS, Vector3(18, 3.5, -13))
+	_check(tied.size() == 3 and tied[0].address == ground.address and tied[1].address == upper.address,
+			"Break equal-distance ties by address, independent of insertion order")
+	stage.free()
+
+
+func _delivery_options() -> void:
+	var stage := Node3D.new()
+	root.add_child(stage)
+	for y in [0, 7]:
+		var floor_body := StaticBody3D.new()
+		var slab := CollisionShape3D.new()
+		slab.shape = BoxShape3D.new()
+		slab.shape.size = Vector3(120, .2, 40)
+		floor_body.add_child(slab)
+		floor_body.position = Vector3(10, y - .1, 0)
+		stage.add_child(floor_body)
+	var shops: Array[Dictionary] = []
+	for item in [["citrus_market", Vector3.ZERO], ["citrus_market", Vector3(-20, 0, 0)],
+			["redwood_corner", Vector3(16, 0, 0)], ["redwood_corner", Vector3(40, 0, 0)],
+			["sienna_tailor", Vector3(16, 7, 2)]]:
+		var node := Node3D.new()
+		node.position = item[1]
+		stage.add_child(node)
+		shops.append(Frontages.shop({"id": item[0], "key": str(shops.size()), "pose": node.global_transform,
+				"owner": node}))
+	await physics_frame
+	var routes := CountedAddresses.new(shops)
+	var customer: Node3D = shops[-1].owner
+	stage.remove_child(customer)
+	_check(routes.offers(Vector3.ZERO, Shifts.fresh()).is_empty() and routes.searches == 1,
+			"Do not repeat a failed customer search at every market")
+	stage.add_child(customer)
+	var orders := routes.offers(Vector3.ZERO, Shifts.fresh())
+	_check(orders.size() == 1 and orders[0].stops[1] == routes.at_target(shops[3].id).address,
+			"Recheck the customer and use the farther bakery when the nearer one is directly below")
 	stage.free()
