@@ -57,6 +57,7 @@ func _run() -> void:
 		_validation()
 		_samples()
 		_obstacles()
+		_obstacle_index()
 		_live()
 		await _files()
 		await _editor()
@@ -185,6 +186,29 @@ func _obstacles() -> void:
 	_expect(is_equal_approx(site.height(Vector2(95, 0)), 1.0) and is_equal_approx(site.height(Vector2(50, 25)), 2.0),
 			"Rotated lot and tilted lawn use their visible tops")
 	doc.new_empty()
+
+
+func _obstacle_index() -> void:
+	var site := Plantings.Site.new(Document.new())
+	# Footprints on either side of the origin, exactly touching an edge
+	# and reaching across it only by the allowed 1.5 m clearance.
+	for x in [-96.0, -48.0, 0.0, 48.0, 96.0]:
+		site._area(PackedVector2Array([Vector2(x - 1.5, -12)]), 0.0, false)
+		site._area(PackedVector2Array([Vector2(x + .25, 12)]), .2, false)
+	var before := site._regions.size()
+	site._area(PackedVector2Array([Vector2(-12999, -12999), Vector2(12999, 12999)]), .8, false)
+	_expect(site._regions.size() == before and site._wide.size() == 1, "Bound storage for long diagonal paths")
+	site._area(PackedVector2Array([Vector2(-72, -24), Vector2(72, -24)]), 2.0, false)
+	for x in range(-6, 6):
+		for z in range(-3, 3):
+			var key := Vector2i(x, z)
+			var side := Plantings.Terrain.TILE
+			var tile := Rect2(Vector2(key) * side, Vector2.ONE * side)
+			var expected := site._areas.filter(func(a: Dictionary) -> bool: return tile.intersects(a.box))
+			_expect(site._tile_areas(key) == expected, "Match ordered obstacle scan for tile %s" % key)
+	_expect(not is_finite(site.height(Vector2(-48.25, 12), .31))
+			and is_finite(site.height(Vector2(-48.25, 12), .29)), "Clearance through a negative region boundary")
+	_expect(not is_finite(site.height(Vector2(1024, 1024))), "A distant part of a long path still blocks planting")
 
 
 func _live() -> void:

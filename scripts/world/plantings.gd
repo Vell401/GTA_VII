@@ -52,10 +52,14 @@ static func validate(row: Dictionary) -> bool:
 class Site:
 	# Trunk neighbours and terrain profiles have different useful cell sizes.
 	const CELL := 8.0
+	const REGION := Terrain.TILE * 2
+	const MAX_REGIONS := 64
 	const SPACE := {"italian_cypress": .62, "shrub": .4, "agave": .35, "dune_grass": .16}
 	var _terrain: Terrain
 	var _roads := Terrain.RoadGrade.new(Terrain.TILE, {})
 	var _areas: Array[Dictionary] = []
+	var _regions: Dictionary[Vector2i, Array] = {}
+	var _wide: Array[int] = []
 	var _nearby := {}
 	var _planted := {}
 	var _rng := RandomNumberGenerator.new()
@@ -103,7 +107,33 @@ class Site:
 	func _area(line: PackedVector2Array, margin: float, closed := true, lawn := {}) -> void:
 		var bounds := Rect2(line[0], Vector2.ZERO)
 		for p in line: bounds = bounds.expand(p)
-		_areas.append({"box": bounds.grow(margin + 1.5), "line": line, "margin": margin, "closed": closed, "lawn": lawn})
+		bounds = bounds.grow(margin + 1.5)
+		var id := _areas.size()
+		_areas.append({"box": bounds, "line": line, "margin": margin, "closed": closed, "lawn": lawn})
+		# A long diagonal trail or a coastline can span most of the map.
+		# Keep these once instead of allocating every cell of the bounding box.
+		var low := Vector2i((bounds.position / REGION).floor())
+		var high := Vector2i((bounds.end / REGION).floor())
+		if (high.x - low.x + 1) * (high.y - low.y + 1) > MAX_REGIONS:
+			_wide.append(id)
+			return
+		for x in range(low.x, high.x + 1):
+			for z in range(low.y, high.y + 1):
+				_regions.get_or_add(Vector2i(x, z), []).append(id)
+
+	func _tile_areas(key: Vector2i) -> Array[Dictionary]:
+		var tile := Rect2(Vector2(key) * Terrain.TILE, Vector2.ONE * Terrain.TILE)
+		var region := Vector2i((tile.position / REGION).floor())
+		var ids: Array = _regions.get(region, [])
+		if not _wide.is_empty():
+			# Preserve document order while merging the two sources.
+			ids = ids + _wide
+			ids.sort()
+		var result: Array[Dictionary] = []
+		for id: int in ids:
+			if tile.intersects(_areas[id].box):
+				result.append(_areas[id])
+		return result
 
 	func _patch(row: Dictionary) -> void:
 		var vertices: PackedVector3Array = row.pose * row.ring
@@ -157,8 +187,7 @@ class Site:
 			var width := lerpf(seg[3][side], seg[4][side], t)
 			if (offset - axis * t).length() <= width + clearance: return -INF
 		if not _nearby.has(key):
-			var tile := Rect2(Vector2(key) * Terrain.TILE, Vector2.ONE * Terrain.TILE)
-			_nearby[key] = _areas.filter(func(a: Dictionary) -> bool: return tile.intersects(a.box))
+			_nearby[key] = _tile_areas(key)
 		var y := _terrain.height_at(p.x, p.y) + Ground.LEVEL
 		for area: Dictionary in _nearby[key]:
 			if not area.box.has_point(p): continue
