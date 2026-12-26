@@ -1,0 +1,166 @@
+extends RefCounted
+
+## Only locally playable cars have a physics hull on layer two. Probe the
+## player's immediate surroundings, never enumerate the entire fleet.
+const Car := preload("res://scripts/game/cars/car.gd")
+const Horn := preload("res://scripts/game/interactions/vehicles/horn.gd")
+const REACH := 2.10
+var _host: Node
+var _near := PhysicsShapeQueryParameters3D.new()
+var _driver: Car
+var _parked: Car
+var _tip := 0.0
+var _cooldown := 0.0
+
+
+func setup(session, _hub) -> void:
+	_host = session
+	var box := BoxShape3D.new()
+	box.size = Vector3(2 * REACH + .48, 1.82, 2 * REACH + .48)
+	_near.shape = box
+	_near.collision_mask = 2
+	Horn.clip()
+
+
+func advance(delta: float) -> void:
+	_tip = maxf(0, _tip - delta)
+	_cooldown = maxf(0, _cooldown - delta)
+	var driving := _host.player.vehicle as Car
+	if _driver != driving:
+		_parked = _driver if _valid(_driver) else null
+		_driver = driving
+		_tip = 3.2 if driving else 0.0
+
+
+func _valid(car) -> bool:
+	return is_instance_valid(car) and car.is_inside_tree() and not car.is_queued_for_deletion() and \
+			car.get_world_3d() == _host.player.get_world_3d()
+
+
+func driver_target(car: Car) -> Dictionary:
+	var target := _target(car, car.global_position, true, car.can_toggle_door())
+	target.screen_pin = true
+	target.brief = _tip > 0
+	return target
+
+
+func nearby(feet: Vector3) -> Array:
+	var options := []
+	var seen := {}
+	_near.transform = Transform3D(Basis.IDENTITY, feet + Vector3.UP * .91)
+	var space: PhysicsDirectSpaceState3D = _host.player.get_world_3d().direct_space_state
+	for hit in space.intersect_shape(_near, 24):
+		var car := hit.collider as Car
+		if not car or seen.has(car) or not _valid(car):
+			continue
+		seen[car] = true
+		if car._occupied or car.speed_kmh() > .5 or not car.can_exit():
+			continue
+		var local := car.to_local(feet)
+		var size: Vector3 = _record(car).bounds.size
+		var half := size * .5
+		if absf(local.y) > .47 or (absf(local.x) < half.x and absf(local.z) < half.z):
+			continue
+		var panel := local.clamp(-half, half)
+		panel.y = minf(1.11, size.y * .67)
+		var door: bool = car.has_door() and _host.player._can_operate(car, 0) and \
+				local.distance_to(car.access_points()[0]) <= 1.8
+		options.append(_target(car, car.to_global(panel), false, door))
+	return options
+
+
+func _record(car: Car) -> Dictionary:
+	return _host.fleet.entries[car.get_meta(&"model_id")]
+
+
+func _target(car: Car, point: Vector3, driving: bool, door: bool) -> Dictionary:
+	var target := {"id": ("cab." if driving else "car.") + str(car.get_instance_id()),
+			"kind": "За рулём" if driving else "На стоянке", "title": _record(car).title,
+			"point": point, "owner": car, "reach": REACH, "driving": driving, "hint": "Осмотреть машину"}
+	if door:
+		target.hint = "Закрыть дверь" if car._rig.door.target > 0 else "Открыть дверь"
+		target.quick = "door"
+	elif driving:
+		target.hint = "Посигналить"
+		target.quick = "horn"
+	return target
+
+
+func subtitle(target: Dictionary) -> String:
+	var car: Car = target.owner
+	var engine := "Электромобиль" if car.handling.electric else "Двигатель внутреннего сгорания"
+	return "%s   ·   %s" % [_record(car).kind, engine]
+
+
+func actions(target: Dictionary) -> Array:
+	var car: Car = target.owner
+	var rows := []
+	if target.get("quick") == "door":
+		rows.append({"id": "door", "label": target.hint})
+	if target.driving:
+		rows.append({"id": "horn", "label": "Посигналить", "detail": "Короткий сигнал"})
+	var remember := {"id": "remember", "label": "Запомнить парковку",
+			"detail": "Найти машину через I после выхода"}
+	if car.speed_kmh() > .5 or not car.can_exit():
+		remember.disabled = "Сначала остановитесь"
+	rows.append(remember)
+	rows.append({"id": "specs", "label": "Характеристики", "detail": "Размеры, масса и привод"})
+	return rows
+
+
+func inventory_actions() -> Array:
+	if not _valid(_parked) or _parked._occupied:
+		return []
+	var at := _parked.global_position
+	var gap: float = _host.player.global_position.distance_to(at)
+	var pin: Vector2 = _host.ui.minimap.navigation.manual()
+	var action := {"id": "vehicle.find", "label": "Найти машину", "car": _parked,
+			"detail": "%s   ·   %d м по прямой" % [_record(_parked).title, roundi(gap)]}
+	if pin.is_finite() and pin.distance_squared_to(Vector2(at.x, at.z)) > .01:
+		action.confirm = "Заменить вашу метку на карте?"
+	return [action]
+
+
+func _locate(action: Dictionary) -> Dictionary:
+	if not _valid(_parked) or action.car != _parked or _parked._occupied:
+		return {"ok": false, "message": "Машины уже нет на стоянке."}
+	var at := _parked.global_position
+	var map = _host.ui.minimap
+	map.set_waypoint(Vector2(at.x, at.z))
+	var text := "Машина отмечена на карте. Нажмите M, чтобы увидеть путь."
+	if map.navigation.mission:
+		text = "Машина отмечена. Путь появится после текущего дела."
+	return {"title": _record(_parked).title, "message": text}
+
+
+func perform(target: Dictionary, action: Dictionary, _amount: int) -> Dictionary:
+	if action.id == "vehicle.find":
+		return _locate(action)
+	var car: Car = target.owner
+	if not _valid(car) or target.driving != (_host.player.vehicle == car):
+		return {"ok": false, "message": "Машина недоступна."}
+	match action.id:
+		"door":
+			if car.can_toggle_door() and (target.driving or _host.player.door_in_reach()):
+				car.toggle_door()
+				return {"silent": true}
+		"horn":
+			if target.driving:
+				if _cooldown <= 0.0:
+					_cooldown = .48
+					Horn.play(car, _record(car).bounds.size, _host.district.motion)
+				return {"silent": true}
+		"remember":
+			if car.speed_kmh() <= .5 and car.can_exit():
+				_parked = car
+				return {"message": "Парковку запомнили. Пешком откройте рюкзак клавишей I и выберите «Найти машину»."}
+		"specs":
+			var size: Vector3 = _record(car).bounds.size
+			var drive := "Полный привод"
+			if car.handling.front_drive == 1:
+				drive = "Передний привод"
+			elif car.handling.front_drive == 0:
+				drive = "Задний привод"
+			var specs := "%s   ·   %d кг\nДлина %.2f м, ширина %.2f м, высота %.2f м"
+			return {"message": (specs % [drive, roundi(car.mass), size.z, size.x, size.y]).replace(".", ",")}
+	return {"ok": false, "message": "Действие недоступно."}

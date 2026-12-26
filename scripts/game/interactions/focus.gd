@@ -10,6 +10,7 @@ var player: Player
 var places: Array[Dictionary] = []
 var moving: Array[RefCounted] = []
 var seat: RefCounted
+var driver: RefCounted
 var _cells: Dictionary[Vector2i, Array] = {}
 var _ray := PhysicsRayQueryParameters3D.new()
 
@@ -89,8 +90,16 @@ func _consider(result: Array[Dictionary], provider: RefCounted, target: Dictiona
 	result.append({"provider": provider, "target": target, "score": score})
 
 
+func available() -> bool:
+	return player.can_interact() or (driver and player.vehicle is Player.View.Car)
+
+
 func find(keep: String = "") -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
+	if player.vehicle:
+		if driver and player.vehicle is Player.View.Car:
+			result.append({"provider": driver, "target": driver.driver_target(player.vehicle)})
+		return result
 	# Standing up must be possible even when looking away from the bench.
 	# Only an occupied seat takes precedence over the normal sight tests.
 	if seat:

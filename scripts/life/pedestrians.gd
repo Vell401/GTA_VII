@@ -121,6 +121,7 @@ var _frame := 0
 var _foot_ray := PhysicsRayQueryParameters3D.new()
 var _ignored := RID()
 var _glancing: Walker
+var _heard_car := false
 var _glance_aim := Vector2.ZERO
 var _next_glance := 0.0
 
@@ -353,6 +354,40 @@ func _notice_player(player: Vector3) -> void:
 		break
 
 
+## A short glance towards a passing horn, independent of route steering.
+## Reuse the normal gaze animation and sample only the local walking batch.
+func notice_horn(at: Vector3, source: RID) -> bool:
+	if _glancing or _time < _next_glance:
+		return false
+	var origin := to_local(at)
+	var best := 9.5 * 9.5
+	var witness: Walker
+	for person in _nearby:
+		if person.attention or person.reaction or person.idle or person.seated or \
+				person.look in [Cast.Look.LEA, Cast.Look.NIKO] or _time - person.last_glance < 3.0:
+			continue
+		var delta := origin - person.at
+		var gap := delta.length_squared()
+		if absf(delta.y) <= 1.6 and delta.dot(person.heading) > -.18 and gap < best:
+			witness = person
+			best = gap
+	if not witness:
+		return false
+	var head := witness.at + Vector3.UP * 1.58 * witness.scale
+	var sight := PhysicsRayQueryParameters3D.create(to_global(head), at, 3, [source])
+	if not get_world_3d().direct_space_state.intersect_ray(sight).is_empty():
+		return false
+	var offset := origin - head
+	var side := offset.dot(witness.heading.cross(Vector3.UP))
+	var yaw := atan2(-side, offset.dot(witness.heading))
+	_glance_aim = Vector2(clampf(yaw, -1.32, 1.32), clampf(atan2(offset.y, sqrt(best)), -.36, .20))
+	_glancing = witness
+	_heard_car = true
+	witness.last_glance = _time
+	_next_glance = _time + 2.5
+	return true
+
+
 func finish_walkers(eye: Vector3, step_time: float) -> void:
 	_choose_portraits()
 	var space := get_world_3d().direct_space_state
@@ -365,8 +400,9 @@ func finish_walkers(eye: Vector3, step_time: float) -> void:
 	var playable := player and explorer.has_method(&"board")
 	var on_foot := player and (not playable or explorer.get("vehicle") == null)
 	var audible := playable and on_foot
-	if not on_foot or (_glancing and _time-_glancing.last_glance > 1.35):
+	if (not on_foot and not _heard_car) or (_glancing and _time-_glancing.last_glance > 1.35):
 		_glancing = null
+		_heard_car = false
 	if on_foot and _time >= _next_glance and not _portraits.is_empty():
 		_notice_player(to_local(explorer.global_position))
 	var budget := 3
@@ -580,7 +616,7 @@ func _head_turn(person: Walker, clock: float, counter: float, roll: float,
 	var yaw := glance + .20*counter
 	var pitch := -.022 + .013*breath - .015*bounce*person.gait
 	var bank := .20*roll + .021*breath
-	if person == _glancing and not person.reaction and not person.idle:
+	if person == _glancing and not person.reaction and not person.idle and not person.attention:
 		var t := _time - person.last_glance
 		# The eyes lead the turn. Compensate for neck rotation in head space,
 		# then return to the path before resuming the ambient glances.
@@ -595,8 +631,9 @@ func _head_turn(person: Walker, clock: float, counter: float, roll: float,
 			person.eyes = person.eyes.lerp(residual.limit_length(.32), focus)
 			person.brow += .18*focus
 			person.inner_brow -= .11*focus
-			person.smile += .155*follow
-			person.corner += .23*follow*signf(_glance_aim.x)
+			if not _heard_car:
+				person.smile += .155*follow
+				person.corner += .23*follow*signf(_glance_aim.x)
 			person.squint += .175*follow
 	elif person.idle:
 		if person.close_up:

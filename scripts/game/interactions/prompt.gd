@@ -100,7 +100,8 @@ func track(camera: Camera3D, target: Dictionary, progress: float, help: bool, de
 		else:
 			_place(reply, project * camera.unproject_position(target.point), 72)
 		reply.modulate.a = smoothstep(0, .28, _time)
-	if target.is_empty() or (reply.visible and target.id == _reply_id and progress <= 0):
+	if target.is_empty() or (progress <= 0 and ((reply.visible and target.id == _reply_id)
+			or not target.get("brief", true))):
 		marker.hide()
 		_bar.hide()
 		return
@@ -111,6 +112,9 @@ func track(camera: Camera3D, target: Dictionary, progress: float, help: bool, de
 		return
 	var hint: String = target.hint
 	var more := "%s    ·    Удерживайте E для выбора" % target.title
+	if target.get("driving", false):
+		help = true
+		more = "Удерживайте E для выбора"
 	if hint != _hint.text or _more.text != more or _more.visible != help:
 		_hint.text = hint
 		_more.text = more

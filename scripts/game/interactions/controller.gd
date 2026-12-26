@@ -17,6 +17,7 @@ var _focus: Focus
 var _providers: Array[RefCounted] = []
 var _active: Array[RefCounted] = []
 var _inventory: RefCounted
+var _extras: Array[RefCounted] = []
 var _near: Array[Dictionary] = []
 var _index := 0
 var _held := 0.0
@@ -38,6 +39,7 @@ func setup(session: Node) -> void:
 	register(preload("res://scripts/game/interactions/neighbours/provider.gd").new())
 	register(preload("res://scripts/game/interactions/commerce/provider.gd").new())
 	register(preload("res://scripts/game/interactions/neighbours/furniture.gd").new())
+	register(preload("res://scripts/game/interactions/vehicles/provider.gd").new())
 
 
 func register(provider: RefCounted) -> void:
@@ -46,10 +48,14 @@ func register(provider: RefCounted) -> void:
 		_focus.moving.append(provider)
 	if provider.has_method(&"seated_target"):
 		_focus.seat = provider
+	if provider.has_method(&"driver_target"):
+		_focus.driver = provider
 	if provider.has_method(&"advance"):
 		_active.append(provider)
 	if provider.has_method(&"inventory_target"):
 		_inventory = provider
+	if provider.has_method(&"inventory_actions"):
+		_extras.append(provider)
 	provider.setup(_host, self)
 
 
@@ -112,10 +118,10 @@ func _scan() -> void:
 
 
 func _reachable(entry: Dictionary) -> bool:
-	if not _host.player.can_interact() or _host.ports:
+	if not _focus.available() or _host.ports:
 		return false
 	if entry.provider == _inventory and not entry.target.has("point"):
-		return true
+		return not _host.player.vehicle
 	if not menu.visible:
 		_scan()
 	# Revalidate without changing the order of the open target picker.
@@ -139,7 +145,7 @@ func advance(delta: float) -> void:
 	if not _host.ports:
 		for provider in _active:
 			provider.advance(delta)
-	if _host.ports or not _host.player.can_interact():
+	if _host.ports or not _focus.available():
 		if not current.is_empty() or not _locked.is_empty() or prompt.reply.visible:
 			cancel()
 		return
@@ -180,7 +186,7 @@ func handle(event: InputEvent) -> bool:
 		if key in [KEY_M, KEY_TAB] or (key == KEY_J and _host.outing):
 			_close()
 			return false # Let the normal session shortcut open its own page.
-		if key == KEY_I and _inventory:
+		if key == KEY_I and _inventory and not _host.player.vehicle:
 			# The inventory is the last tab and can be reached directly from a shop.
 			if _locked.target.has("point"):
 				_shift(_near.size() - 1 - _index)
@@ -197,14 +203,13 @@ func handle(event: InputEvent) -> bool:
 			return true
 		if event.pressed and key in [KEY_F, KEY_Q, KEY_R, KEY_I]:
 			cancel()
-	if not event.pressed or key not in [KEY_E, KEY_I] or not _host.player.can_interact():
+	if not event.pressed or key not in [KEY_E, KEY_I] or not _focus.available():
 		return false
-	if key == KEY_I and not _inventory:
+	if key == KEY_I and (not _inventory or _host.player.vehicle):
 		return false
 	_scan()
-	# Leave the transport's original E shortcut alone, even with no other
-	# targets nearby when holding E would normally open the backpack.
-	if key == KEY_E and not current.get("screen_pin", false) and _host.player.door_in_reach():
+	# When looking away from a nearby door, keep its original E shortcut.
+	if key == KEY_E and _near.is_empty() and _host.player.door_in_reach():
 		return false
 	if key == KEY_I or _near.is_empty():
 		if not _inventory:
@@ -234,7 +239,7 @@ func _tap() -> void:
 
 
 func _open() -> void:
-	if _inventory:
+	if _inventory and not _host.player.vehicle:
 		var bag := _locked if not _locked.target.has("point") else {
 				"provider": _inventory, "target": _inventory.inventory_target()}
 		_near.append(bag)
@@ -274,7 +279,13 @@ func _present(reply := {}) -> void:
 	var subtitle := ""
 	if provider.has_method(&"subtitle"):
 		subtitle = provider.subtitle(target)
-	menu.present(target, _index, _near.size(), provider.actions(target), subtitle, reply)
+	var actions: Array = provider.actions(target)
+	if provider == _inventory and not target.has("point") and not (provider.has_method(&"in_submenu") and provider.in_submenu()):
+		for source in _extras:
+			for action: Dictionary in source.inventory_actions():
+				action._source = source
+				actions.append(action)
+	menu.present(target, _index, _near.size(), actions, subtitle, reply)
 
 
 func _perform(action: Dictionary, amount: int) -> void:
@@ -283,8 +294,10 @@ func _perform(action: Dictionary, amount: int) -> void:
 		_close()
 		return
 	var target: Dictionary = _locked.target
-	var result: Dictionary = _locked.provider.perform(target, action, amount)
-	_host.ui.sounds.cue("accept" if result.get("ok", true) else "undo")
+	var source: RefCounted = action.get("_source", _locked.provider)
+	var result: Dictionary = source.perform(target, action, amount)
+	if not result.get("silent", false):
+		_host.ui.sounds.cue("accept" if result.get("ok", true) else "undo")
 	if choosing and result.get("stay", false):
 		_present(result)
 		return
