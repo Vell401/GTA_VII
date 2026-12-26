@@ -49,8 +49,18 @@ void sky() {
 	float veil = smoothstep(0.02, 0.36, pearl) * smoothstep(0.012, 0.16, altitude)
 			* (1.0 - smoothstep(0.34, 0.62, altitude));
 	float sunlit = grazing * pow(alignment, 2.5);
-	sky_color += veil * (vec3(0.032, 0.039, 0.055) + vec3(0.32, 0.18, 0.087) * sunlit);
-	sky_color += vec3(0.36, 0.13, 0.025) * sunlit * exp(-4.6 * altitude) * (1.0 + cloud);
+	// Keep the ochre marine layer close to the horizon. Higher up,
+	// the cool sky shows through between the last illuminated wisps.
+	float upper = smoothstep(0.0, mix(0.092, 0.175, alignment), altitude)
+			* (1.0 - smoothstep(0.28, 0.81, altitude));
+	float halo = 1.0 - smoothstep(0.83, 0.97, alignment);
+	float scattering = halo * pow(alignment, 2.84) * (1.0 - smoothstep(0.162, 0.293, altitude));
+	vec3 transmission = vec3(0.57, 0.69, 0.79) - vec3(0.46, 0.167, -0.164) * scattering;
+	sky_color *= mix(vec3(1.0), transmission, halo * upper * mix(0.37, 1.0, grazing));
+	sky_color += vec3(0.104, 0.145, 0.153) * sunlit * smoothstep(0.181, 0.31, altitude)
+			* (1.0 - smoothstep(0.31, 0.76, altitude));
+	sky_color += veil * (vec3(0.032, 0.039, 0.055) + vec3(0.104, 0.112, 0.138) * sunlit);
+	sky_color += vec3(0.182, 0.11, 0.041) * sunlit * exp(-6.8 * altitude) * (1.0 + cloud);
 	if (twilight > 0.0) {
 		vec3 dusk = twilight_sky(EYEDIR, sun, cloud, luma);
 		vec3 dark = mix(vec3(0.026, 0.038, 0.075), vec3(0.002, 0.005, 0.021), height);
