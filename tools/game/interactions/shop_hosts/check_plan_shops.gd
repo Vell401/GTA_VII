@@ -26,6 +26,25 @@ func _baseline() -> void:
 		_check(_target(id).is_empty(), "No extra campaign branch for " + id)
 	_check(not commerce.has_mug(), "No mug in the empty slot")
 	await _brew(false)
+	var store := game.outing.store
+	if not await _take(Shifts.BREAKFAST) or not await _open(_marker(Shifts.BREAKFAST)):
+		return
+	_check(menu._title.text == "Manta Diner" and menu._actions[menu.cursor].id == "work.collect",
+			"Picking up breakfast takes priority over new goods")
+	_tap(KEY_ENTER)
+	if not await _finish(Shifts.BREAKFAST) or not await _visit("manta_diner"):
+		return
+	var mug := _choose("mug")
+	_check(mug.price == 10 and store.balance() == 18, "The first shift covers the Lirio mug")
+	await _shot("manta-mug")
+	_tap(KEY_ENTER)
+	_tap(KEY_ESCAPE)
+	_check(not commerce.has_mug() and store.balance() == 18, "Cancel before paying")
+	_tap(KEY_ENTER)
+	_tap(KEY_ENTER)
+	_check(not paused and commerce.has_mug() and store.balance() == 8 and store.vault() == 0,
+			"Take the mug home with the rest of the breakfast pay")
+	await _brew(true)
 
 
 func _custom_shops() -> void:
@@ -166,7 +185,7 @@ func _brew(mug: bool) -> void:
 	var tea := _choose("tea")
 	_check(tea.label.contains("Lirio") == mug, "Kettle reflects current ownership")
 	if mug:
-		await _shot("mesa-tea")
+		await _shot("mesa-tea-marea" if game.outing else "mesa-tea")
 	_tap(KEY_ENTER)
 	_check(not paused and player.sprint_bonus_left == (30. if mug else 20.), "Tea duration follows the mug")
 	player.sprint_bonus_left = 46.

@@ -10,7 +10,7 @@ const STOCK := {
 	"citrus_market": ["sample", "juice", "fruit"],
 	"side_b_records": ["single", "guide"],
 	"redwood_corner": ["sample", "croissant", "roll"],
-	"manta_diner": ["sample", "coffee", "cherry_pie", "shake"],
+	"manta_diner": ["sample", "coffee", "cherry_pie", "shake", "mug"],
 	"paper_nautilus": ["guide", "single"],
 	"bayglass_florist": ["bouquet"],
 	"seafoam_cycles": ["water", "energy_bar", "guide"],

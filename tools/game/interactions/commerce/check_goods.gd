@@ -107,7 +107,7 @@ func _ceramics() -> void:
 			and store.vault() == 10 and store.bag().owned.has("mug"), "One mug paid in cash")
 	_check(store.open("ceramics", "solo", folder) == OK and store.bag().owned.has("mug")
 			and store.purchase("sale", "lirio_atelier", "mug") == OK
-			and store.purchase("copy", "lirio_atelier", "mug") != OK
+			and store.purchase("copy", "manta_diner", "mug") != OK
 			and store.balance() == 12 and store.vault() == 10, "Reopen without a second mug or charge")
 
 
