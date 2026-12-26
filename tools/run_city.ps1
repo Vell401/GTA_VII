@@ -216,6 +216,7 @@ if ($Check -or $CheckInteractions) {
         'tools/game/session/check_building_lod.gd' = 'BUILDING_LOD_CHECK'
         'tools/city_editor/check_facade_finishes.gd' = 'FACADE_FINISHES_CHECK'
         'tools/game/session/check_parked_lod.gd' = 'PARKED_LOD_CHECK'
+        'tools/game/check_parking_poses.gd' = 'PARKING_POSES_CHECK'
         'tools/game/session/check_road_lod.gd' = 'ROAD_LOD'
         'tools/game/session/check_road_editor_lod.gd' = 'ROAD_EDITOR_LOD'
         'tools/city_editor/check_preview_geometry.gd' = 'PREVIEW_GEOMETRY_CHECK'

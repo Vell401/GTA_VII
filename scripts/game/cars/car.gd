@@ -1,5 +1,7 @@
 extends RigidBody3D
 
+signal parking_pose_changed(parent_changed: bool)
+
 ## Car-local coordinates are identical to the vehicle catalogue: origin on the
 ## road, +X right, -Z forward. Inputs never directly rotate or translate the car.
 const Catalogue := preload("res://scripts/vehicles/vehicle_catalog.gd")
@@ -72,6 +74,13 @@ var _local_speed := Vector3.ZERO
 var _still_time := 0.0
 var _impact := HullContact.new()
 var _sweep: PhysicsShapeQueryParameters3D
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_LOCAL_TRANSFORM_CHANGED or what == NOTIFICATION_TRANSFORM_CHANGED:
+		parking_pose_changed.emit(false)
+	elif what == NOTIFICATION_ENTER_TREE or what == NOTIFICATION_EXIT_TREE:
+		parking_pose_changed.emit(true)
 
 
 func configure(model_id: String) -> void:
@@ -362,6 +371,8 @@ func _catch_spin(state: PhysicsDirectBodyState3D, support: float) -> void:
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	if freeze:
 		return
+	# Physics can commit a new pose with transform notifications suppressed.
+	parking_pose_changed.emit(false)
 	if _wheels.is_empty():
 		_prepare_axles()
 	var against_wall := _impact.resolve(self, state, _steer_input)

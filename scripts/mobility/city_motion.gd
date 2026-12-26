@@ -268,6 +268,8 @@ func _view() -> void:
 
 ## Large plans reuse parked cell membership between moves.
 class ParkingIndex:
+	const Poses := preload("res://scripts/mobility/parking_poses.gd")
+	var _poses: Poses
 	const MIN_CARS := 512
 	var cells: Dictionary[Vector2i, Array] = {}
 	var _owners: Array[Actor] = []
@@ -284,11 +286,12 @@ class ParkingIndex:
 		# entries stays fixed. The same transform can host a different car.
 		var moving := drivers.keys()
 		var targets := drivers.values()
-		var rebuild := parked != _owners or moving != _moving or targets != _targets
+		var rebuild := not _poses or parked != _owners or moving != _moving or targets != _targets
 		if rebuild:
 			_owners.assign(parked)
 			_moving = moving
 			_targets = targets
+			_poses = Poses.new(_targets)
 			_static.clear()
 			_fixed.clear()
 			for actor in parked:
@@ -305,9 +308,8 @@ class ParkingIndex:
 			if point != _fixed[i]:
 				_fixed[i] = point
 				rebuild = true
-		# Poll the real pose even for frozen cars. Teleports, moving
-		# parents and steering on the spot do not require a physics step.
-		for i in _moving.size():
+		# Pose updates include a frozen chassis moved while paused.
+		for i: int in _poses.changed(_targets, inverse):
 			var car := _targets[i]
 			var actor := _moving[i]
 			if not is_instance_valid(car) or not car.is_inside_tree():
