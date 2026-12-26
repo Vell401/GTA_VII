@@ -269,14 +269,24 @@ func _game() -> bool:
 
 func _views(game: Session) -> bool:
 	_district = game.district
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	root.focus_exited.disconnect(game._focus_lost)
+	# A long direct start can lose focus before the first four frames
+	# settle. Resume that startup pause only in the automated session.
+	if paused and game.ui.pause_menu.visible:
+		game.resume()
+		print("ISLAND_RESUMED true")
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if paused or not game.player.enabled or not _district.can_process():
+		push_error("Island simulation is inactive before the first sample")
+		return false
 	game.set_process_input(false)
 	game.player.set_process_unhandled_input(false)
 	game.player.set_physics_process(false)
 	var camera := game.player.camera
 	await _measure("start")
 	for view in VIEWS:
+		if not _valid:
+			return false
 		camera.global_position = view[1]
 		camera.look_at(view[2])
 		await _measure(view[0])
@@ -442,6 +452,10 @@ func _measure(label: String, target: Viewport = root, launch_at := 0, poses: Dri
 	var last := start
 	var previous_ticks := _ticks
 	var first_render := _renders
+	# SceneTree.physics_frame also fires while gameplay is paused. Check
+	# the live solver independently so a frozen street cannot pass as FPS.
+	var live := is_instance_valid(_district)
+	var first_step := _district.motion._contacts._frame if live else 0
 	_physics_start = 0
 	var duration := SAMPLE_US * (3 if "--long" in OS.get_cmdline_user_args() else 1)
 	if launch_at:
@@ -520,6 +534,11 @@ func _measure(label: String, target: Viewport = root, launch_at := 0, poses: Dri
 	if not valid:
 		_valid = false
 		push_error("Incomplete rendering in %s (%d draws for %d frames)" % [label, rendered, times.size()])
+	var solved := _district.motion._contacts._frame - first_step if live else 0
+	if live and (paused or not _district.can_process() or solved <= 0 or solved != physics_ticks):
+		push_error("Incomplete simulation in %s (%d traffic steps for %d physics ticks)" % [label, solved, physics_ticks])
+		valid = false
+		_valid = false
 	if _trace:
 		_resident(label)
 	print("ISLAND_VIEW ", JSON.stringify({
@@ -530,6 +549,7 @@ func _measure(label: String, target: Viewport = root, launch_at := 0, poses: Dri
 		"target_fps": TARGET_FPS, "over_budget": late, "over_60hz": over_16,
 		"physics_frames": physics_frames, "late_with_physics": late_with_physics,
 		"physics_ticks": physics_ticks, "catchup_frames": catchup_frames, "max_ticks": max_ticks,
+		"traffic_steps": solved if live else null,
 		"ticks_per_second": snappedf(physics_ticks * 1.0e6 / (last - start), .1),
 		"physics_ms_per_tick": snappedf(physics_us * .001 / physics_ticks, .001) if _trace and physics_ticks else null,
 		"fps": snappedf(rendered * 1.0e6 / (last - start), .1),
