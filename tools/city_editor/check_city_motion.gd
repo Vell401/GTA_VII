@@ -593,6 +593,7 @@ func _distance_walks() -> void:
 	for i in 17:
 		var x := 900 + i * 640
 		rows.append({"points": [[x, 0, 0], [x, 0, 260]], "count": 30})
+	rows[2].points = [[900, 0, 0], [900, 0, 200], [960, 0, 200]]
 	var saved := camera.position
 	camera.position = Vector3.UP * 1.8
 	var preview := Preview.new()
@@ -615,6 +616,13 @@ func _distance_walks() -> void:
 	far.direction = 1
 	far.place(130.0)
 	far.speed = far.cruise
+	var corner := crowd.walkers[PERIOD]
+	corner.direction = 1
+	corner.place(199.91)
+	corner.speed = corner.cruise
+	var reference := Motion.MotionStep._clone(corner)
+	for i in PERIOD:
+		reference.advance(1.0 / 30.0, 0, [])
 	var visits := PackedInt32Array()
 	var elapsed := PackedFloat64Array()
 	visits.resize(crowd.walkers.size())
@@ -625,6 +633,8 @@ func _distance_walks() -> void:
 			_expect(visits[0] == PERIOD and visits[1] == PERIOD and visits.count(1) == visits.size() - 2,
 					"Update both visible walks each time and each distant walker once per period")
 			_expect(turn.direction == -1 and turn.along < turn.last, "A nearby walker completes the turn")
+			_expect(corner.at == reference.at and corner.metres == reference.metres,
+					"Keep stride distance through a hidden right-angle bend")
 			paused = true
 			await physics_frame
 			await physics_frame

@@ -59,7 +59,11 @@ class Promenade extends Crowd:
 			# Preserve normal acceleration, stopping and the exact tick of a turn.
 			var end := actor.last - actor.along if actor.direction > 0 else actor.along - actor.first
 			# The fastest step covers .4 m with another .72 m for braking.
-			if actor.finished or end < 1.12 or actor.speed + actor._power * _step < actor._pace() or elapsed > .2 + 1e-8:
+			# Crossing a path point in one chord shortens the odometer
+			# and shifts the stride phase after a sharp bend.
+			var knots := actor.path._metres
+			if actor.finished or end < 1.12 or actor.speed + actor._power * _step < actor._pace() or elapsed > .2 + 1e-8 \
+					or knots.bsearch(actor.along) != knots.bsearch(actor.along + actor.speed * elapsed * actor.direction):
 				var first := _history.size() - 1
 				var left := elapsed - _step
 				while first > 0 and left > 1e-8:
