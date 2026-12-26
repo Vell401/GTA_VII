@@ -112,7 +112,10 @@ func _guide(line: PackedVector3Array, patch := -1) -> Dictionary:
 
 func _sync_guides() -> void:
 	if _surface_revision != _doc.surface_revision:
-		_rebuild_patches()
+		var edit := _doc.surface_change
+		if _surface_revision < 0 or _surface_revision + 1 != _doc.surface_revision \
+				or edit.is_empty() or not _update_patch(edit):
+			_rebuild_patches()
 		_surface_revision = _doc.surface_revision
 	if _road_revision != _doc.road_revision:
 		_rebuild_streets()
@@ -122,13 +125,47 @@ func _sync_guides() -> void:
 func _rebuild_patches() -> void:
 	_patches = SnapGrid.new()
 	for i in _doc.surfaces.size():
-		var row: Dictionary = _doc.surfaces[i]
-		if row.id == Paving.Styles.TRAIL: continue
-		var pose: Transform3D = row.pose
-		var boundary: PackedVector3Array = pose * row.ring
-		boundary.append(boundary[0])
-		var guide := _guide(boundary, i)
-		_patches.insert(guide, guide.bounds)
+		_add_patch(i)
+
+
+func _add_patch(index: int, ordered := false) -> void:
+	var row := _doc.surfaces[index]
+	if row.id == Paving.Styles.TRAIL:
+		return
+	var boundary: PackedVector3Array = row.pose * row.ring
+	boundary.append(boundary[0])
+	var guide := _guide(boundary, index)
+	_patches.insert(guide, guide.bounds, _earlier if ordered else Callable())
+
+
+static func _earlier(a: Dictionary, b: Dictionary) -> bool:
+	return a.patch < b.patch
+
+
+func _update_patch(edit: Dictionary) -> bool:
+	var index: int = edit.index
+	var before: Dictionary = edit.before
+	# A middle insertion/deletion renumbers every later guide.
+	if edit.removed and index != _doc.surfaces.size():
+		return false
+	if before.is_empty() and index != _doc.surfaces.size() - 1:
+		return false
+	if not before.is_empty() and before.id != Paving.Styles.TRAIL:
+		if not edit.removed:
+			var after := _doc.surfaces[index]
+			if after.id != Paving.Styles.TRAIL and before.pose == after.pose and before.ring == after.ring:
+				return true
+		# The old first vertex is inside its padded guide, even for a concave outline.
+		var previous := {}
+		for guide in _patches.near(before.pose * before.ring[0]):
+			if guide.patch == index:
+				previous = guide
+				break
+		if previous.is_empty() or not _patches.remove(previous, previous.bounds):
+			return false
+	if not edit.removed:
+		_add_patch(index, index < _doc.surfaces.size() - 1)
+	return true
 
 
 func _rebuild_streets() -> void:

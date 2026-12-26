@@ -130,6 +130,27 @@ func _snap_index() -> void:
 	_check(tool.snap_point(probe, 1).z == 0.0, "Ignore the edited patch itself")
 	tool.clear()
 	_check(is_equal_approx(tool.snap_point(probe, 1).z, .3), "Restore guides when editing ends")
+	var indexed := tool._patches
+	var guide := indexed.near(probe)[0]
+	_check(doc.set_surface_style(patch, "brick") and is_same(guide, tool._patches.near(probe)[0]),
+			"Keep the original snap contour when only the finish changes")
+	var second := doc.add_surface({"style": "brick", "rect": [1, -.30, 5, -4]})
+	_check(second == 1 and tool._patches == indexed and indexed.near(probe).size() == 2,
+			"Append a nearby surface without rebuilding the other guides")
+	var other_cell := Vector3(-130, .15, 135)
+	_check(doc.set_transform("surface", patch, other_cell, 36) and tool._patches == indexed
+			and indexed.near(probe).size() == 1 and indexed.near(other_cell)[0].patch == patch,
+			"Moving across several cells drops the old guide")
+	_check(doc.undo() and indexed.near(other_cell).is_empty() and indexed.near(probe)[0].patch == patch
+			and indexed.near(probe)[1].patch == second, "Undo preserves patch priority on a shared boundary")
+	_check(doc.remove("surface", patch) and tool._patches.near(probe)[0].patch == 0
+			and doc.undo() and tool._patches.near(probe)[1].patch == 1, "Renumber later contours on deletion and insertion")
+	indexed = tool._patches
+	_check(doc.remove("surface", second) and tool._patches == indexed and indexed.near(probe).size() == 1,
+			"Drop the last patch without resetting earlier guides")
+	var trail := doc.add_surface({"style": "worn_path", "strip": [[-5, 0], [8, 0]], "width": 1.0})
+	_check(trail == 1 and indexed.near(probe).size() == 1 and doc.undo() and tool._patches == indexed,
+			"Trail edits do not insert snap guides")
 	var grid := Frontage.SnapGrid.new()
 	grid.insert({"index": 1}, AABB(Vector3(-65, 0, -1), Vector3(1, 1, 2)))
 	grid.insert({"index": 2}, AABB(-Vector3.ONE * 1.0e6, Vector3.ONE * 2.0e6))
