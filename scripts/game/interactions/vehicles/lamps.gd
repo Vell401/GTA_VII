@@ -18,19 +18,24 @@ class Switches:
 	var phase := 0.0
 	var _occupied := false
 	var _parked: ShaderMaterial
+	var _distant: ShaderMaterial
 	static var _palette: Dictionary[String, Vector4] = {}
 
 	func _init(vehicle: Car) -> void:
 		car = vehicle
 
-	func _lenses() -> Vector4:
+	func _lenses(proxy: MeshInstance3D = null) -> Vector4:
 		# The coach also has amber lettering and roof markers. Restrict the
 		# palette search to the same corner regions used by signal_lenses.
 		var id: String = car.get_meta(&"model_id")
+		# A distance mesh can omit the amber inserts. Survey its own
+		# front and rear lenses without replacing the near palette.
+		if proxy:
+			id += ".distant"
 		if _palette.has(id):
 			return _palette[id]
 		var rig := car._rig
-		var arrays := rig._body.mesh.surface_get_arrays(rig._trim)
+		var arrays := proxy.mesh.surface_get_arrays(0) if proxy else rig._body.mesh.surface_get_arrays(rig._trim)
 		var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
 		var zone := Vector4(rig.half_size.x * .41, rig.half_size.z * .59, 7, 8)
@@ -49,9 +54,24 @@ class Switches:
 		_palette[id] = zone
 		return zone
 
-	func _apply(material: ShaderMaterial) -> void:
+	func _apply(material: ShaderMaterial, proxy: MeshInstance3D = null) -> void:
 		material.set_shader_parameter("manual_lamps", mode)
-		material.set_shader_parameter("flash_lenses", _lenses() if flash else Vector4.ZERO)
+		material.set_shader_parameter("flash_lenses", _lenses(proxy) if flash else Vector4.ZERO)
+
+	func _proxy_lamps(active: bool) -> void:
+		var proxy := car.get_node_or_null(^"Distant") as MeshInstance3D
+		if not proxy:
+			return
+		# Its single surface also draws paint, tyres and opaque glass.
+		# Keep its own shader and never modify the shared fleet material.
+		if active:
+			if not _distant:
+				_distant = proxy.mesh.surface_get_material(0).duplicate()
+				proxy.set_surface_override_material(0, _distant)
+			_apply(_distant, proxy)
+		elif _distant:
+			proxy.set_surface_override_material(0, null)
+			_distant = null
 
 	func tick(delta: float, changed := false) -> bool:
 		ping = maxf(0.0, ping - delta)
@@ -64,6 +84,7 @@ class Switches:
 			_occupied = car._occupied
 			var rig := car._rig
 			_apply(rig._moving)
+			_proxy_lamps(active)
 			if not _occupied:
 				if active:
 					if not _parked:

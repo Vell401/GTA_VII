@@ -1,5 +1,6 @@
 extends SceneTree
 
+const Lamps := preload("res://scripts/game/interactions/vehicles/lamps.gd")
 const Fleet := preload("res://scripts/game/session/fleet.gd")
 const Parked := preload("res://tools/city_editor/parked_vehicle.gd")
 const Catalog := preload("res://tools/city_editor/catalog.gd")
@@ -31,6 +32,8 @@ func _run() -> void:
 		_verify(live, model)
 		_check(live.get_node("Distant").mesh == editor.find_child("Distant", true, false).mesh,
 				spec.id + " shares the authored distance mesh between modes")
+		if spec.id in ["juniper", "mesa_suntrail"]:
+			_switches(live, fleet)
 		live.free()
 		editor.free()
 	print("PARKED_LOD_CHECK ", JSON.stringify({"checks": checks, "errors": errors}))
@@ -57,6 +60,47 @@ func _verify(car: Node3D, model: Dictionary) -> void:
 		if part.mesh == model.body:
 			bodies += 1
 	_check(wheels == 4 and bodies == 1, model.id + " one near car")
+
+
+func _switches(car: Fleet.Car, fleet: Fleet) -> void:
+	var id := String(car.get_meta(&"model_id"))
+	var twin := fleet.create(id, car.transform.translated(Vector3.RIGHT * 18.0)) as Fleet.Car
+	Parked.attach_distance(twin, id)
+	root.add_child(twin)
+	var far := car.get_node(^"Distant") as MeshInstance3D
+	var other := twin.get_node(^"Distant") as MeshInstance3D
+	var shared := far.get_active_material(0) as ShaderMaterial
+	var rig := car._rig
+	var state := Lamps.Switches.new(car)
+	state.mode = Lamps.ON
+	state.hazards = true
+	state.tick(0.0, true)
+	var lit := far.get_active_material(0) as ShaderMaterial
+	_check(lit != shared and lit.shader == shared.shader and lit.get_shader_parameter("manual_lamps") == Lamps.ON
+			and other.get_active_material(0) == shared and not other.get_surface_override_material(0),
+			id + " switches a single distance model and retains its paint and glass shader")
+	var lens: Variant = lit.get_shader_parameter("flash_lenses")
+	_check(lens is Vector4 and lens != Vector4.ZERO and (id != "juniper" or (lens.z == 7 and lens.w == 8)),
+			id + " flashes the lenses present on the proxy")
+	state.tick(.4)
+	_check(far.get_active_material(0) == lit and lit.get_shader_parameter("flash_lenses") == Vector4.ZERO
+			and lit.get_shader_parameter("manual_lamps") == Lamps.ON, id + " retains the beam between pulses")
+	car.set_driver(true)
+	car.set_first_person(true)
+	state.tick(.4)
+	_check(rig._body.get_active_material(rig._trim) == rig._moving and far.get_active_material(0) == lit
+			and lit.get_shader_parameter("flash_lenses") == lens, id + " keeps both levels in sync while driving")
+	car.set_driver(false)
+	state.tick(0.0)
+	state.mode = Lamps.AUTO
+	state.hazards = false
+	_check(not state.tick(0.0, true) and far.get_active_material(0) == shared and not far.get_surface_override_material(0)
+			and not rig._body.get_surface_override_material(rig._trim) and other.get_active_material(0) == shared,
+			id + " restores both shared materials on auto")
+	for i in rig._body.mesh.get_surface_count():
+		_check(rig._body.get_active_material(i) == twin._rig._body.get_active_material(i),
+				id + " leaves near paint, trim and cockpit glass unchanged")
+	twin.free()
 
 
 func _check(ok: bool, label: String) -> void:
