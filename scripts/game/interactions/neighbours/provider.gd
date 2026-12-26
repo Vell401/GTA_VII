@@ -58,9 +58,50 @@ func setup(session, hub) -> void:
 		for actor in promenade.walkers:
 			_people[actor] = promenade._people[actor.number]
 	if not _people.is_empty():
+		for crowd: Crowd in [_motion._crowd, promenade]:
+			if crowd:
+				crowd._batches.prepare_camera()
+				crowd.camera_fade = _camera_fade
 		Bouquet.prepare()
 		if session.outing:
 			_remember(session.outing.store.bouquet_recipients())
+
+
+## Only the two live street crowds use this test. Their pose rows, contacts
+## and hand followers must still advance when a walker crosses the lens.
+func _camera_fade(person: Crowd.Walker, eye: Vector3, pose: Transform3D, rig: Cast) -> float:
+	var player = _session.player
+	if not player.enabled or _session.ports or player.street_action or not player.camera.current:
+		return -1.
+	var toward := _motion.to_local(player.global_position) + Vector3.UP * 1.35 - eye
+	if toward.length_squared() > 14.:
+		return -1.
+	var selected: Actor = _hub.get_ref().current.get("actor")
+	if selected and _people.get(selected) == person:
+		return -1.
+	if _speaker:
+		toward = _speaker.at + Vector3.UP * 1.53 * _people[_speaker].scale - eye
+	# Only the beginning of the shoulder boom leads into the lens.
+	# A face alongside the player stays visible in first person.
+	var tip := eye + toward.limit_length(.68)
+	if player.first_person:
+		var camera: Camera3D = player.camera
+		tip = _motion.to_local(camera.global_position - camera.global_basis.z * camera.near)
+	var size := person.scale * maxf(1., person.width)
+	var head := pose * rig.posed_point(2, Vector3(0, 1.60, -.025))
+	var shoulders := pose * rig.posed_point(1, Vector3(0, 1.30, 0))
+	var face := Geometry3D.get_closest_point_to_segment(head, eye, tip)
+	var body := Geometry3D.get_closest_points_between_segments(eye, tip, pose.origin, shoulders)
+	var gap := minf(head.distance_to(face) / size, body[0].distance_to(body[1]) / size - .045)
+	if player.first_person:
+		return 1. - smoothstep(.16, .27, gap) if gap < .40 else -1.
+	# Start the fade before a peripheral face fills a side of the screen.
+	# The wider outer band readies the cached variant while still opaque.
+	var chest := Geometry3D.get_closest_point_to_segment(eye, pose.origin, shoulders)
+	var lens := minf(eye.distance_to(head), eye.distance_to(chest)) / size
+	if lens > 1.30 and gap > .56:
+		return -1.
+	return 1. - minf(smoothstep(.15, .39, gap), smoothstep(.36, .86, lens))
 
 
 static func _recipient(actor: Actor) -> String:

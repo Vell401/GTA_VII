@@ -93,6 +93,7 @@ func _exchange(actor: Actor) -> void:
 	var facing := (game.player.global_position - actor.at).slide(Vector3.UP).normalized()
 	_check(person.attention != null and person._facing.dot(facing) > .85 and person.jaw > .01,
 			"Turn and speak even to somebody arriving from behind")
+	_check(person.camera_fade < 0., "Never mask the active speaker")
 	await _ticks(215)
 	_check(not paused and not person.attention and actor.metres > 0 and actor.at.distance_to(origin) > .3,
 			"Resume gait without another key")
@@ -115,6 +116,7 @@ func _mixed() -> void:
 		return
 	var actor := city.actors[0]
 	var upper := city._contacts.promenade.walkers[0]
+	await _cross_camera(actor, upper)
 	await _exchange(actor)
 	var high := upper.at
 	_check(neighbours.nearby(high).any(func(t): return t.actor == upper), "The upper deck walker is active")
@@ -129,6 +131,40 @@ func _mixed() -> void:
 	_check(not paused and not FileAccess.file_exists(game.campaign_directory.path_join("slot-marea.json")),
 			"Free-play exchanges never open a campaign")
 	game.free()
+
+
+## Place the shoulder camera in the path of a real walker without changing
+## their route. A second route runs overhead at the same address.
+func _cross_camera(actor: Actor, upper: Actor) -> void:
+	var city := game.district.motion
+	var group := city._crowd
+	var visitor := game.player
+	var person := neighbours._people[actor]
+	var forward := Vector3.RIGHT if actor.at.x < 16. else Vector3.LEFT
+	var right := forward.cross(Vector3.UP)
+	var boom := visitor.camera.WALK_BOOM
+	var eye := forward + Vector3.UP * (visitor.camera.EYE + .45 * (1.-person.scale))
+	for side: float in [.56, 0.]:
+		var feet := city.to_global(actor.at) + forward*boom.z + right*(side-boom.x)
+		visitor.spawn_at(feet, feet + eye)
+		await _ticks(3)
+		if side > 0.:
+			_check(person.camera_fade > 0. and person.camera_fade < 1., "Gradual coverage alongside the lens")
+	var row := group._nearby.find(person)
+	var body := group._batches._close_body[person.look]
+	var hair := group._batches._close_hair[person.haircut]
+	_check(row >= 0 and group._batches._poses.get_pixel(1, row).a == 0. and body.applied and hair.applied,
+			"Hair and clothing share the covered pose at the lens")
+	_check(neighbours._people[upper].camera_fade < 0., "Leave the upper deck visible")
+	_key(KEY_I)
+	await _ticks(4)
+	_check(paused and game.interactions.menu.visible and person.camera_fade == 1., "Freeze coverage in the inventory")
+	_key(KEY_ESCAPE)
+	visitor.toggle_view()
+	await _ticks(3)
+	_check(not paused and person.camera_fade < 0. and not body.applied and not hair.applied,
+			"Restore the normal street materials on switching to first person")
+	visitor.toggle_view()
 
 
 func _directions(actor: Actor) -> void:

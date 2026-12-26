@@ -34,9 +34,15 @@ void vertex() {
 		}
 	}
 	BINORMAL = cross(NORMAL,TANGENT);
+#ifdef WALKER_FADE
+	cover = lens_cover(INSTANCE_CUSTOM.y,VERTEX);
+#endif
 }
 
 void fragment() {
+#ifdef WALKER_FADE
+	fade_pixel(FRAGCOORD.xy,cover);
+#endif
 	vec3 p = rest_point;
 	bool hair = surface == 7 || surface == 26 || surface == 27;
 	vec3 hue = pigment;

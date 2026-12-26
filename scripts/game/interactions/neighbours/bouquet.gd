@@ -113,6 +113,7 @@ func _physics_process(delta: float) -> void:
 	if not _offer and _age < .46:
 		return
 	transform = Transform3D(hold, hand - hold * GRIP)
+	cast_shadow = SHADOW_CASTING_SETTING_SHADOWS_ONLY if _walker.camera_fade >= 1. else SHADOW_CASTING_SETTING_ON
 	show()
 
 

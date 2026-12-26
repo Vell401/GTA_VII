@@ -11,6 +11,26 @@ varying vec3 pigment;
 varying flat int surface;
 varying flat float identity;
 
+#ifdef WALKER_FADE
+varying flat float cover;
+
+// The same screen pixel must survive or disappear on every overlapping
+// part, including both sides of a curl. Leave light-space geometry intact.
+float lens_cover(float row, inout vec3 point) {
+	if (IN_SHADOW_PASS) return 0.;
+	float amount = 1. - texelFetch(joint_poses, ivec2(1,int(row+.5)),0).a;
+	if (amount >= 1.) point = vec3(0.);
+	return amount;
+}
+
+void fade_pixel(vec2 pixel, float amount) {
+	if (amount > 0.) {
+		float grain = fract(52.982 * fract(dot(floor(pixel),vec2(.06711056,.00583715))));
+		if (grain < amount) discard;
+	}
+}
+#endif
+
 vec3 turn_quat(vec4 q, vec3 point) {
 	return point + 2.0 * cross(q.xyz, cross(q.xyz, point) + q.w * point);
 }

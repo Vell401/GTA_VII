@@ -75,6 +75,9 @@ class Appearance:
 	var activity: int
 	var seated: bool
 	var close_up := false
+	# Negative outside the lens area. Zero readies a material before
+	# the first partially covered frame, one preserves just the shadow.
+	var camera_fade := -1.
 	var eyes := Vector2.ZERO
 	var blink := 0.0
 	var brow := 0.0
@@ -186,6 +189,11 @@ class Distant:
 
 class Batch:
 	var mesh: MultiMesh
+	var node: MultiMeshInstance3D
+	var original: ShaderMaterial
+	var foreground: ShaderMaterial
+	var requested := false
+	var applied := false
 	var used := 0
 	var anchors: AABB
 	var region: AABB
@@ -197,6 +205,9 @@ class Batch:
 		used += 1
 
 	func finish(fixed: bool) -> void:
+		if requested != applied:
+			applied = requested
+			node.material_override = foreground if applied else original
 		var changed := mesh.visible_instance_count != used
 		if not fixed and used and (changed or not region.encloses(anchors)):
 			# Four metres of travel before the next tree update. Keep a
@@ -207,6 +218,7 @@ class Batch:
 			mesh.visible_instance_count = used
 
 
+static var _foreground: Dictionary[Shader, Shader] = {}
 var near_count := 0
 var _all: Array[Batch] = []
 var _close_body: Array[Batch] = []
@@ -275,6 +287,23 @@ func setup(parent: Node3D, people: Array, fixed_bounds := AABB(), max_poses := P
 	catalog.free()
 
 
+## Compile once on entering play. Only the two street crowds need these
+## materials. The original opaque shaders keep their normal depth prepass.
+func prepare_camera() -> void:
+	if _foreground.is_empty():
+		for source: Shader in [CLOTHING, HAIR, STREET_HAIR]:
+			var shader := Shader.new()
+			shader.code = "#define WALKER_FADE\n" + source.code
+			shader.get_shader_uniform_list()
+			_foreground[source] = shader
+	for group in _all:
+		var material := group.original
+		if group == _contact or material.get_shader_parameter("distant") or group.foreground:
+			continue
+		group.foreground = material.duplicate(false)
+		group.foreground.shader = _foreground[material.shader]
+
+
 ## Colour and facial variations are shared across the three distance tiers.
 ## Alpha is data: three bits for the head profile and two for skin detail.
 static func _dyes(people: Array) -> Image:
@@ -325,6 +354,8 @@ func _add_batch(parent: Node3D, title: String, mesh: Mesh, material: ShaderMater
 	node.name = title
 	node.multimesh = group.mesh
 	node.material_override = material
+	group.node = node
+	group.original = material
 	if not casts:
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
@@ -388,6 +419,7 @@ func begin() -> void:
 	near_count = 0
 	for group in _all:
 		group.used = 0
+		group.requested = false
 
 
 func joint(row: int, id: int, rest: Vector3, at: Vector3, rotation: Quaternion) -> void:
@@ -451,6 +483,23 @@ func draw(person: Appearance, at: Transform3D, phase: float, gait: float, close:
 		person.draw_distant(distant, at, phase, gait, show_bag)
 		return
 	var data := person.instance_data(near_count, phase, gait)
+	var body := _close_body[person.look] if person.close_up else _mid_body[person.look]
+	var hair: Batch
+	if person.close_up:
+		hair = _close_hair[person.haircut]
+	elif person.look < Look.BARISTA:
+		hair = _mid_hair[person.haircut]
+	var bag := _bags[person.bag - 1] if person.bag > 0 and not person.workwear else null
+	var prop := _handheld[person.prop] if person.prop >= 0 else null
+	if person.camera_fade >= 0.:
+		# All parts sample the same pose row. joint() resets the unused
+		# W lane of the root translation to 1 every time a row is reused.
+		var shift := _poses.get_pixel(1, near_count)
+		shift.a = 1. - person.camera_fade
+		_poses.set_pixel(1, near_count, shift)
+		for part: Batch in [body, hair, bag, prop]:
+			if part:
+				part.requested = true
 	if person.close_up:
 		# Only distant geometry uses custom.zw for the stride. Use those
 		# lanes for blink and brow lift. Both expression texels share the pose upload.
@@ -458,20 +507,18 @@ func draw(person: Appearance, at: Transform3D, phase: float, gait: float, close:
 		data.a = person.brow
 		_poses.set_pixel(FACE, near_count, Color(person.eyes.x, person.eyes.y, person.smile, person.jaw))
 		_poses.set_pixel(EXPRESSION, near_count, Color(person.corner, person.purse, person.inner_brow, person.squint))
-		_close_body[person.look].put(at, data)
+	body.put(at, data)
+	if person.close_up:
 		# Hair has its own existing draw. Two unused lanes carry local
 		# movement of the free ends without another bone or texture.
 		data.b = person.hair_lag.x
 		data.a = person.hair_lag.y
-		_close_hair[person.haircut].put(at, data)
-	else:
-		_mid_body[person.look].put(at, data)
-		if person.look < Look.BARISTA:
-			_mid_hair[person.haircut].put(at, data)
-	if person.bag > 0 and not person.workwear:
-		_bags[person.bag - 1].put(at, data)
-	if person.prop >= 0:
-		_handheld[person.prop].put(at, data)
+	if hair:
+		hair.put(at, data)
+	if bag:
+		bag.put(at, data)
+	if prop:
+		prop.put(at, data)
 	near_count += 1
 
 

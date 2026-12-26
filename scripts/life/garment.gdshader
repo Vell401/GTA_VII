@@ -50,6 +50,9 @@ void vertex() {
 			UV = eye.xy+ray.xy*((eye.z-z)/max(.26,-ray.z));
 		}
 	}
+#ifdef WALKER_FADE
+	cover = lens_cover(INSTANCE_CUSTOM.y,VERTEX);
+#endif
 }
 
 float seam(float x, float half_width, float aa) {
@@ -77,6 +80,9 @@ float sail_badge(vec2 p, float aa) {
 }
 
 void fragment() {
+#ifdef WALKER_FADE
+	fade_pixel(FRAGCOORD.xy,cover);
+#endif
 	vec3 base = pigment;
 	vec3 p = rest_point;
 	float aa = max(.0002,max(fwidth(p.x),fwidth(p.y)));

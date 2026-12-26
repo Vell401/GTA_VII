@@ -143,6 +143,7 @@ var _next_glance := 0.0
 
 
 var surface_height: Callable
+var camera_fade: Callable
 
 
 func setup(routes: Array[Dictionary], player: CharacterBody3D, ground_height := Callable(),
@@ -462,6 +463,7 @@ func finish_walkers(eye: Vector3, step_time: float) -> void:
 	var playable := player and explorer.has_method(&"board")
 	var on_foot := player and (not playable or explorer.get("vehicle") == null)
 	var audible := playable and on_foot
+	var check_view := playable and on_foot and camera_fade.is_valid()
 	if (not on_foot and not _heard_car) or (_glancing and _time-_glancing.last_glance > 1.35):
 		_glancing = null
 		_heard_car = false
@@ -524,6 +526,9 @@ func finish_walkers(eye: Vector3, step_time: float) -> void:
 			person.reaction.pose(_batches, global_transform * pose, space, pose, person.eye_distance_sq)
 		elif person.attention:
 			person.attention.pose(_batches, person)
+		person.camera_fade = -1.
+		if check_view and person.eye_distance_sq < 9.0 and not person.attention and not person.reaction:
+			person.camera_fade = camera_fade.call(person, eye, pose, _batches)
 		_batches.draw(person, pose, person.stride_phase, person.gait, true, true)
 	if not _pending:
 		_batches.finish()
