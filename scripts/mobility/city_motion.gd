@@ -271,10 +271,82 @@ func _view() -> void:
 	_radius = clampf(245.0 + (_eye.y - 20.0) * 1.65, 245.0, 480.0)
 
 
+## The live solver reads parking, the observer and local walkers, then
+## moving routes in document order. Only rebuild a row when a route
+## changes cell. Transient contacts and admissions last one tick.
+class RouteCells:
+	var cells: Dictionary[Vector2i, Array] = {}
+	var _saved: Dictionary[Vector2i, Variant] = {}
+	var _owners: Array[Actor] = []
+	var _order: Dictionary[Actor, int] = {}
+	var _keys: Array[Vector2i] = []
+	var _active := PackedByteArray()
+
+	func temporary(key: Vector2i) -> Array:
+		if not _saved.has(key):
+			_saved[key] = cells.get(key)
+			cells[key] = cells[key].duplicate() if cells.has(key) else []
+		return cells[key]
+
+	func refresh(routes: Array[Actor], parked: Dictionary[Vector2i, Array],
+			extras: Dictionary[Vector2i, Array], contacts: Contacts, center: Vector3) -> void:
+		const CELL := MotionStep.Grid.CELL
+		const CLOSE_SQ := Contacts.RADIUS * Contacts.RADIUS
+		if _owners.is_empty() or _owners != routes:
+			_owners.assign(routes)
+			_order.clear()
+			for i in routes.size():
+				_order[routes[i]] = i
+			_keys.resize(routes.size())
+			_active.resize(routes.size())
+			_active.fill(0)
+			cells.assign(parked)
+		else:
+			for key: Vector2i in _saved:
+				if _saved[key] == null:
+					cells.erase(key)
+				else:
+					cells[key] = _saved[key]
+		_saved.clear()
+		for i in routes.size():
+			var actor := routes[i]
+			var point := actor.at
+			if actor.active and contacts and (actor.physical or point.distance_squared_to(center) <= CLOSE_SQ):
+				actor.physical = contacts.near(actor)
+			var key := Vector2i(floori(point.x / CELL), floori(point.z / CELL))
+			if _active[i]:
+				var old := _keys[i]
+				if actor.active and old == key:
+					continue
+				cells[old].erase(actor)
+				if cells[old].is_empty():
+					cells.erase(old)
+			_active[i] = int(actor.active)
+			if not actor.active:
+				continue
+			_keys[i] = key
+			if not cells.has(key):
+				cells[key] = []
+			elif is_same(cells[key], parked.get(key)):
+				cells[key] = cells[key].duplicate()
+			var row := cells[key]
+			var slot := row.size()
+			while slot > 0 and _order.get(row[slot - 1], -1) > i:
+				slot -= 1
+			row.insert(slot, actor)
+		for key: Vector2i in extras:
+			var row := temporary(key)
+			var slot := parked[key].size() if parked.has(key) else 0
+			for actor: Actor in extras[key]:
+				row.insert(slot, actor)
+				slot += 1
+
+
 ## Large plans reuse parked cell membership between moves.
 class ParkingIndex:
 	const Poses := preload("res://scripts/mobility/parking_poses.gd")
 	var _poses: Poses
+	var routes: RouteCells
 	const MIN_CARS := 512
 	var cells: Dictionary[Vector2i, Array] = {}
 	var _owners: Array[Actor] = []
@@ -337,6 +409,7 @@ class ParkingIndex:
 				_points[i] = point
 		if not rebuild:
 			return
+		routes = null
 		# Retain the original parking order, independent of dictionary
 		# order. The occupied car is represented by the observer.
 		cells.clear()
@@ -353,7 +426,11 @@ class ParkingIndex:
 
 
 func _index(delta := 0.0, prepared: MotionStep = null) -> void:
-	_grid.cells.clear()
+	# Start with a separate table for the observer and contact candidates.
+	if _parking_index and _parking_index.routes:
+		_grid.cells = {}
+	else:
+		_grid.cells.clear()
 	# A removed seat can leave an invalid object in the player's slot.
 	# Check the reference before casting or reserving its parking space.
 	var seat: Variant = _player.get("vehicle") if is_instance_valid(_player) else null
@@ -364,7 +441,13 @@ func _index(delta := 0.0, prepared: MotionStep = null) -> void:
 	if _contacts and _observer.mode == "driver" and (not is_instance_valid(_contacts.driver)
 			or not _contacts.driver.is_inside_tree()):
 		_contacts._bodies.erase(_observer)
-	_index_group(_parked, true, occupied)
+	var cached := _distance and not prepared and is_inside_tree() and _parked.size() >= ParkingIndex.MIN_CARS
+	if cached:
+		_refresh_parking(_parked, occupied)
+		if not _parking_index.routes:
+			_parking_index.routes = RouteCells.new()
+	else:
+		_index_group(_parked, true, occupied)
 	if is_instance_valid(_player) and _player.is_inside_tree():
 		if car:
 			var id := String(car.get_meta(&"model_id", ""))
@@ -387,16 +470,25 @@ func _index(delta := 0.0, prepared: MotionStep = null) -> void:
 		_contacts.index(self, occupied, delta, prepared)
 		if prepared:
 			prepared.check_obstacles(_grid, actors)
-	_index_group(actors, false)
+	if cached:
+		_parking_index.routes.refresh(actors, _parking_index.cells, _grid.cells, _contacts, _observer.at)
+		_grid.cells = _parking_index.routes.cells
+	else:
+		_index_group(actors, false)
+
+
+func _refresh_parking(group: Array[Actor], occupied: Node3D) -> void:
+	if not _parking_index:
+		_parking_index = ParkingIndex.new()
+	_parking_index.refresh(group, _drivers, occupied, _contacts, global_transform.affine_inverse())
 
 
 ## Insert each group in its existing order. The inner loop matches Grid.cell
 ## and Grid.insert, without dispatching both functions per participant.
 func _index_group(group: Array[Actor], parked: bool, occupied: Node3D = null) -> void:
 	if parked and is_inside_tree() and group.size() >= ParkingIndex.MIN_CARS:
-		if not _parking_index:
-			_parking_index = ParkingIndex.new()
-		_parking_index.refresh(group, _drivers, occupied, _contacts, global_transform.affine_inverse())
+		_refresh_parking(group, occupied)
+		_parking_index.routes = null
 		# Copy the table now, but copy a row only when a live actor
 		# enters it. Admissions and the observer also go through _insert.
 		_grid.cells.assign(_parking_index.cells)
@@ -452,6 +544,9 @@ func _index_group(group: Array[Actor], parked: bool, occupied: Node3D = null) ->
 func _insert(actor: Actor) -> void:
 	if _parking_index:
 		var key := MotionStep.Grid.cell(actor.at)
+		if _parking_index.routes and is_same(_grid.cells, _parking_index.routes.cells):
+			_parking_index.routes.temporary(key).append(actor)
+			return
 		if _grid.cells.has(key) and is_same(_grid.cells[key], _parking_index.cells.get(key)):
 			_grid.cells[key] = _grid.cells[key].duplicate()
 	_grid.insert(actor)

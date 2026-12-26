@@ -98,6 +98,7 @@ func _run() -> void:
 	_contact_batches()
 	_shared_readers()
 	_index_order()
+	_route_cells()
 	_distance_schedule()
 	_distant_signals()
 	_island_schedule()
@@ -836,6 +837,86 @@ func _index_order() -> void:
 	lot.free()
 	city._clear()
 	_check(not city._parking_index, "Replacing a plan releases the parked cells")
+	city.free()
+
+
+func _same_route_cells(city: Motion, label: String) -> void:
+	city._index(DT)
+	var expected := Motion.MotionStep.Grid.new()
+	for actor in city._parked:
+		if city._drivers.has(actor):
+			var car := city._drivers[actor]
+			if not is_instance_valid(car) or not car.is_inside_tree() or (city._contacts and car == player.vehicle):
+				continue
+		expected.insert(actor)
+	if city._player:
+		expected.insert(city._observer)
+	for actor in city.actors:
+		if actor.active:
+			expected.insert(actor)
+	_check(city._parking_index.routes and city._grid.cells == expected.cells, label)
+
+
+func _route_cells() -> void:
+	var city := LiveProbe.new()
+	root.add_child(city)
+	city._distance = Motion.DistanceSteps.new()
+	for i in Motion.ParkingIndex.MIN_CARS:
+		var actor := Actor.new()
+		actor.at = Vector3.RIGHT * i * 4.0
+		city._parked.append(actor)
+	for i in Motion.DistanceSteps.MIN_ROUTES:
+		var actor := Actor.new()
+		actor.number = i
+		actor.mode = "car"
+		actor.active = i % 4 != 0
+		actor.at = Vector3.RIGHT * i * 2.0
+		city.actors.append(actor)
+	_same_route_cells(city, "Seed the shared parking and route grid without contacts")
+	_same_route_cells(city, "Keep unchanged routes and parking in their original order")
+	city.actors[2].at = city.actors[70].at
+	city.actors[30].at = Vector3(-30.1, 0, 0)
+	city.actors[69].active = false
+	city.actors[4].active = true
+	_same_route_cells(city, "Cross cells, vacate and admit between earlier and later slots")
+	var guest := Actor.new()
+	guest.at = city.actors[2].at
+	city._insert(guest)
+	_check(city._grid.cells[Motion.MotionStep.Grid.cell(guest.at)].back() == guest,
+			"Late arrivals are visible to later readers")
+	guest.at = Vector3.FORWARD * 700.0
+	city._insert(guest)
+	_same_route_cells(city, "Discard transient occupants in existing and previously empty cells")
+	city.actors.reverse()
+	_same_route_cells(city, "Respect a replacement order even with the same route count")
+	city.actors.reverse()
+	var car := RigidBody3D.new()
+	car.freeze = true
+	car.set_meta(&"model_id", "mistral")
+	root.add_child(car)
+	city._drivers[city._parked[0]] = car
+	city.enable_contacts()
+	var previous := player.vehicle
+	player.vehicle = car
+	city._player = player
+	_same_route_cells(city, "The occupied car yields its parking slot to the observer")
+	_check(city.actors[1].physical, "Check contact entry on a retained route")
+	car.position = Vector3(245, 0, 0)
+	_same_route_cells(city, "Move the occupied seat to a new route cell")
+	_check(not city.actors[1].physical and city.actors[121].physical,
+			"Refresh contacts even when both actors stay in their cells")
+	player.vehicle = null
+	city._player = null
+	_same_route_cells(city, "Restore a vacated parking slot among moving cars")
+	car.position = Vector3(-241, 0, 0)
+	_same_route_cells(city, "Keep a teleported parked car outside its old cell")
+	root.remove_child(car)
+	_same_route_cells(city, "Drop an unparented chassis before using the merged grid")
+	root.add_child(car)
+	_same_route_cells(city, "Restore a reattached chassis once")
+	car.free()
+	_same_route_cells(city, "Remove a freed chassis while retaining route order")
+	player.vehicle = previous
 	city.free()
 
 
