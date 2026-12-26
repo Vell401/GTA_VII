@@ -185,9 +185,12 @@ func handle(event: InputEvent) -> bool:
 	if menu.visible:
 		if not event.pressed:
 			return false
-		if key in [KEY_M, KEY_TAB] or (key == KEY_J and _host.outing):
-			_close()
-			return false # Let the normal session shortcut open its own page.
+		if key in [KEY_M, KEY_TAB] or (key == KEY_J and _host.outing and not _host.ports):
+			# Release the provider now. Session opens the next menu while
+			# keeping the district, physics and world audio paused.
+			_host.ui.sounds.cue("close")
+			cancel()
+			return false
 		if key == KEY_I and _inventory and not _host.player.vehicle:
 			# The inventory is the last tab and can be reached directly from a shop.
 			if _locked.target.has("point"):

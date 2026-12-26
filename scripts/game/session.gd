@@ -146,6 +146,7 @@ func request_return() -> void:
 func _input(event: InputEvent) -> void:
 	if not _playing or not ui:
 		return
+	var from_actions := interactions.menu.visible
 	if interactions.handle(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -181,7 +182,7 @@ func _input(event: InputEvent) -> void:
 			return
 	elif key == KEY_L:
 		toggle_evening()
-	elif not player.enabled:
+	elif not player.enabled and not from_actions:
 		return
 	elif outing and not ports and key == KEY_J:
 		if outing.open_book():
@@ -189,6 +190,8 @@ func _input(event: InputEvent) -> void:
 			_pause()
 			ui.hud.hide()
 			ui.minimap.hide()
+		elif from_actions:
+			resume() # The campaign is unavailable and no menu took over.
 	elif outing and not ports and key == KEY_Q:
 		outing.interact()
 	elif key == KEY_K:
@@ -197,6 +200,7 @@ func _input(event: InputEvent) -> void:
 		ui.sounds.cue("open")
 		ui.minimap.track(player, ports, 0.0)
 		_pause()
+		ui.minimap.show()
 		ui.open_map()
 	elif key == KEY_R:
 		reset_active()

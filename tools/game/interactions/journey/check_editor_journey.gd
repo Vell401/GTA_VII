@@ -6,6 +6,21 @@ const Editor := preload("res://tools/city_editor/city_editor.gd")
 const SCENE := preload("res://scenes/city_editor.tscn")
 const PAPER := Vector3(166, 0, 37)
 const EVENING := 20 * 60 + 17
+const Sounds := preload("res://scripts/audio/sounds.gd")
+
+
+class PauseProbe extends Node:
+	var resumed := 0
+	var cues: Array[AudioStream] = []
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_UNPAUSED:
+			resumed += 1
+
+	func heard(voice: Node) -> void:
+		if voice is AudioStreamPlayer:
+			cues.append(voice.stream)
+
 
 var editor: Editor
 var objects: Array[Dictionary]
@@ -42,6 +57,16 @@ func _round_trip() -> bool:
 	_check(game.interactions.targets("Магазин").is_empty() and game.interactions.targets("Банкомат").is_empty(),
 			"No phantom shops or terminals on a blank plan")
 	_no_orders()
+	_tap(KEY_K)
+	await _settle()
+	_tap(KEY_M)
+	_tap(KEY_J)
+	_tap(KEY_TAB)
+	_check(paused and is_instance_valid(game._wardrobe) and not game.ui.minimap.expanded
+			and not game.ui.transport_menu.visible, "Wardrobe keeps its own controls")
+	_tap(KEY_ESCAPE)
+	await _settle()
+	_check(not paused and game.player.enabled, "Leave the wardrobe normally")
 	if not await _return_to_editor():
 		return false
 	_check(not DirAccess.dir_exists_absolute(folder), "An empty plan creates no slot")
@@ -64,7 +89,10 @@ func _round_trip() -> bool:
 	if not await _visit(_shop("citrus_market")):
 		return false
 	_check(not _has("work.start"), "No breakfast order without a recipient")
-	_tap(KEY_ESCAPE)
+	_tap(KEY_J)
+	_tap(KEY_K)
+	_check(menu.visible and paused and not is_instance_valid(game._wardrobe), "No journal or wardrobe over a shop")
+	_handoff(KEY_TAB)
 	if not await _return_to_editor():
 		return false
 	var partial := doc.objects.duplicate(true)
@@ -195,6 +223,8 @@ func _visit(target: Dictionary) -> bool:
 
 
 func _start_campaign() -> bool:
+	_tap(KEY_I)
+	_handoff(KEY_J)
 	_tap(KEY_Q)
 	if not await _visit(_shop("citrus_market")) or not _select("sample"):
 		return false
@@ -229,7 +259,28 @@ func _no_orders() -> void:
 	_check(menu.visible and game.interactions.inventory_provider().work_places().is_empty()
 			and not menu._actions.any(func(row): return row.id.begins_with("work.")),
 			"No offers, directions or work markers without real destinations")
+	_handoff(KEY_M)
+
+
+func _handoff(key: Key) -> void:
+	# A final paused state alone would miss a resume/pause pair in one event.
+	var probe := PauseProbe.new()
+	game.player.add_child(probe)
+	game.ui.sounds.child_entered_tree.connect(probe.heard)
+	_tap(key)
+	var opened := false
+	match key:
+		KEY_M: opened = game.ui.minimap.expanded and game.ui.minimap.is_visible_in_tree()
+		KEY_J: opened = game.outing.book.is_visible_in_tree()
+		KEY_TAB: opened = game.ui.transport_menu.is_visible_in_tree()
+	var name := OS.get_keycode_string(key)
+	_check(opened and not menu.visible and paused and not game.player.enabled and probe.resumed == 0,
+			"Switch to %s without waking the world" % name)
+	_check(probe.cues == [Sounds.clip("ui_close"), Sounds.clip("ui_open")], "Preserve the two cues for " + name)
 	_tap(KEY_ESCAPE)
+	_check(not paused and game.player.enabled and probe.resumed == 1 and not game.ui.pause_menu.visible,
+			"Esc resumes exactly once after " + name)
+	probe.free()
 
 
 func _rehearsal() -> bool:
