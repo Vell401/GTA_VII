@@ -59,6 +59,7 @@ func _run() -> void:
 			if route.mode == mode:
 				expected += int(route.get("count", 1))
 		_check(actors.get(mode, 0) == expected, "All scheduled participants on %s routes" % mode)
+	_island()
 	_expansion(district.plan)
 	_caleta(district.plan)
 	_occidente()
@@ -76,9 +77,53 @@ func _run() -> void:
 	_scan(doc.presentation.walkers)
 	_check(game.select_vehicle("juniper") and game.player.vehicle != null
 			and game.player.vehicle.global_position.distance_to(start) < 80, "Drive from the avenue near the bank")
+	_station_preview(motion.rail_services, doc.presentation.camera.station)
 	print("CENTRO_CHECK ", JSON.stringify({"actors": actors, "walks": paths, "samples": samples, "errors": errors}))
 	game.free()
 	quit(0 if errors.is_empty() else 1)
+
+
+func _island() -> void:
+	var trips: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://locations/luma_bay/checks/island_walks.json"))
+	if not trips is Array or trips.is_empty():
+		_check(false, "Missing island walks")
+		return
+	var sectors := {}
+	var departures := paths
+	var names := {}
+	for trip: Dictionary in trips:
+		_check(not names.has(trip.name), "Repeated island walk " + trip.name)
+		names[trip.name] = true
+		var points := PackedVector3Array()
+		for p: Array in trip.points:
+			points.append(Doc.Layout.point(p) if p.size() == 3 else _at(p[0], p[1]))
+		if not sectors.has(trip.sector):
+			print("ISLAND_SECTOR ", trip.sector, " routes ", paths)
+			sectors[trip.sector] = true
+		_return_trip(trip.name, points)
+	_check(paths - departures == trips.size() * 2, "All island walks pass in both directions")
+	for name: String in ["hill", "north", "brisa", "airport", "port", "sol", "garza", "core", "seams"]:
+		_check(sectors.has(name), name + " needs walking coverage")
+
+
+func _station_preview(services: Array, station: String) -> void:
+	var editor := preload("res://tools/city_editor/city_editor.gd")
+	editor._preview_arrivals(services, station)
+	for train in services:
+		var path = train.path
+		var stop: int = path.station_names.find(station)
+		_check(stop >= 0, "Opening station belongs to the line")
+		if stop < 0:
+			continue
+		var location: float = path.stations[stop]
+		var distance := fposmod(location - train.along, path.length)
+		_check(distance > 52.0 and distance < 96.0 and train.speed > 0.0, "Clear the canopy before arrival")
+		for tick in 240:
+			train.advance(.1, tick * 100, [])
+			if train.dwell > 0.0:
+				break
+		_check(absf(train.along - location) < .01 and is_zero_approx(train.speed) and train.dwell > 0.0,
+				"Stop at the real platform after the opening approach")
 
 
 func _at(x: float, z: float) -> Vector3:
