@@ -9,7 +9,7 @@ const Look := Styles.Look
 
 var errors: Array[String] = []
 var count := 0
-var prefs := "user://test-boardwalk-%d.json" % OS.get_process_id()
+var prefs := "res://.godot/test-boardwalk-%d-%d.json" % [OS.get_process_id(), Time.get_ticks_usec()]
 var session: Game
 
 
@@ -62,6 +62,20 @@ func _run() -> void:
 	var restored := Styles.new()
 	_check(restored.restore(prefs) == sample and restored.active == 3,"Selected slot and all colours round-trip")
 	_check(book.save(0,Styles.DEFAULT) == OK,"Replace save on disk")
+	# The second window was opened before slot zero changed.
+	_check(restored.save(2,sample) == OK and restored.slots[0] == Styles.DEFAULT,
+			"Merge concurrent changes to separate slots")
+	var bytes := FileAccess.get_file_as_bytes(prefs)
+	var guard := prefs + ".writing"
+	var guarded := DirAccess.make_dir_absolute(guard) == OK
+	_check(guarded and book.save(1, sample) == ERR_ALREADY_IN_USE
+			and FileAccess.get_file_as_bytes(prefs) == bytes, "Leave the book intact while another writer owns it")
+	if guarded:
+		DirAccess.remove_absolute(guard)
+	_check(book.save(2,Styles.DEFAULT) == ERR_BUSY and FileAccess.get_file_as_bytes(prefs) == bytes,
+			"Reject a stale write to the same slot")
+	_check(book.save(2,sample) == OK and book.save(0,Styles.DEFAULT) == OK and book.slots[2] == sample,
+			"Accept identical concurrent edits and preserve the other slots")
 	if await _start():
 		await _play()
 	session.free()
@@ -69,6 +83,12 @@ func _run() -> void:
 	for i in 2:
 		await process_frame
 	if FileAccess.file_exists(prefs):
+		var damaged := FileAccess.open(prefs,FileAccess.WRITE)
+		if damaged:
+			damaged.store_string("{")
+			damaged.close()
+		_check(damaged != null and book.save(0,Styles.DEFAULT) == ERR_FILE_CORRUPT
+				and FileAccess.get_file_as_string(prefs) == "{", "Never replace an unreadable book")
 		DirAccess.remove_absolute(prefs)
 	for i in 8:
 		OS.delay_msec(12)

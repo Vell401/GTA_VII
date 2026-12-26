@@ -347,8 +347,8 @@ func _cancel() -> void:
 	elif in_game:
 		closed.emit()
 	else:
-		_slot = book.active
 		draft = book.restore(file_path)
+		_slot = book.active
 		_refresh()
 		_note.text = "Изменения отменены"
 
@@ -356,7 +356,11 @@ func _cancel() -> void:
 func _accept() -> void:
 	var error := book.save(_slot,draft)
 	if error:
-		_note.text = "Сохранение не удалось  ·  "+error_string(error)
+		match error:
+			ERR_BUSY: _note.text = "Слот изменился. Откройте гардероб заново."
+			ERR_ALREADY_IN_USE: _note.text = "Идёт запись в другом окне. Повторите попытку позже."
+			ERR_FILE_CORRUPT: _note.text = "Файл образов повреждён. Запись отменена."
+			_: _note.text = "Сохранение не удалось  ·  "+error_string(error)
 		return
 	_refresh()
 	_note.text = "Образ сохранён в слоте %d" % (_slot+1)

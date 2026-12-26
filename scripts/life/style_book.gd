@@ -203,30 +203,82 @@ static func original_color(model: int, field: String) -> Color:
 	return Cast._palette(person)[slot]
 
 
+static func _contents(filename: String) -> Variant:
+	return FileAccess.get_file_as_string(filename) if FileAccess.file_exists(filename) else null
+
+
+# Display may recover individual fields from an old or damaged book.
+# A write must not replace slots which could not be decoded completely.
+static func _read(contents: Variant, into: Array[Dictionary], strict: bool) -> int:
+	into.clear()
+	for i in SLOTS:
+		into.append({})
+	if contents == null:
+		return 0
+	var parsed := JSON.new()
+	if parsed.parse(contents) != OK or not parsed.data is Dictionary:
+		return -1
+	var doc: Dictionary = parsed.data
+	if doc.get("version") != 1 or not doc.get("slots") is Array:
+		return -1
+	var selected := _integer(doc.get("active"), -1)
+	if strict and (doc.slots.size() != SLOTS or selected < 0 or selected >= SLOTS):
+		return -1
+	for i in mini(SLOTS, doc.slots.size()):
+		var raw: Variant = doc.slots[i]
+		if not raw is Dictionary:
+			if strict:
+				return -1
+			continue
+		if raw.is_empty():
+			continue
+		var clean := validated(raw)
+		if strict:
+			if raw.size() != clean.size():
+				return -1
+			for field: String in clean:
+				if _integer(raw.get(field), -1) != clean[field]:
+					return -1
+		into[i] = clean
+	return clampi(selected, 0, SLOTS - 1)
+
+
 func restore(filename := FILE) -> Dictionary:
 	path = filename
-	active = 0
-	for i in SLOTS:
-		slots[i] = {}
-	if FileAccess.file_exists(path):
-		var parsed := JSON.new()
-		if parsed.parse(FileAccess.get_file_as_string(path)) == OK and parsed.data is Dictionary:
-			var doc: Dictionary = parsed.data
-			if doc.get("version") == 1 and doc.get("slots") is Array:
-				for i in mini(SLOTS,doc.slots.size()):
-					var raw: Variant = doc.slots[i]
-					if raw is Dictionary and not raw.is_empty():
-						slots[i] = validated(raw)
-				active = clampi(_integer(doc.get("active"),0),0,SLOTS-1)
+	active = maxi(0, _read(_contents(path), slots, false))
 	return DEFAULT.duplicate() if slots[active].is_empty() else slots[active].duplicate()
 
 
 func save(slot: int, data: Dictionary) -> Error:
 	if slot < 0 or slot >= SLOTS:
 		return ERR_INVALID_PARAMETER
-	var next := slots.duplicate(true)
-	next[slot] = validated(data)
-	var temp := path + ".tmp"
+	# Keep the guard empty. A crash can leave it on disk.
+	var guard := path + ".writing"
+	var locked := DirAccess.make_dir_absolute(guard)
+	if locked == ERR_ALREADY_EXISTS:
+		var changed := FileAccess.get_modified_time(guard)
+		if DirAccess.dir_exists_absolute(guard) and changed > 0 and Time.get_unix_time_from_system() - changed > 60.0:
+			DirAccess.remove_absolute(guard)
+		locked = DirAccess.make_dir_absolute(guard)
+	if locked != OK:
+		return ERR_ALREADY_IN_USE if locked == ERR_ALREADY_EXISTS else locked
+	var result := _save(slot, data)
+	DirAccess.remove_absolute(guard)
+	return result
+
+
+func _save(slot: int, data: Dictionary) -> Error:
+	# Merge untouched slots from disk. Compare the chosen slot with
+	# the one the editor actually showed before accepting a replacement.
+	var next: Array[Dictionary] = []
+	var original: Variant = _contents(path)
+	if _read(original, next, true) < 0:
+		return ERR_FILE_CORRUPT
+	var chosen := validated(data)
+	if next[slot] != slots[slot] and next[slot] != chosen:
+		return ERR_BUSY
+	next[slot] = chosen
+	var temp := "%s.%d.%d.tmp" % [path, OS.get_process_id(), Time.get_ticks_usec()]
 	var file := FileAccess.open(temp, FileAccess.WRITE)
 	if not file:
 		return FileAccess.get_open_error()
@@ -234,9 +286,13 @@ func save(slot: int, data: Dictionary) -> Error:
 	file.flush()
 	var error := file.get_error()
 	file.close()
+	if error == OK and _contents(path) != original:
+		error = ERR_BUSY
 	if error == OK:
 		error = DirAccess.rename_absolute(temp, path)
 	if error == OK:
 		active = slot
-		slots[slot] = next[slot]
+		slots = next
+	elif FileAccess.file_exists(temp):
+		DirAccess.remove_absolute(temp)
 	return error

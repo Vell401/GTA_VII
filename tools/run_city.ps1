@@ -152,6 +152,7 @@ if ($Check) {
         'tools/game/check_traffic_contacts.gd' = 'TRAFFIC_CONTACTS'
         'tools/game/check_traffic_recovery.gd' = 'TRAFFIC_RECOVERY'
         'tools/game/player/check_player.gd' = 'GAME_PLAYER_CHECK'
+        'tools/game/player/check_wardrobe.gd' = 'WARDROBE_CHECK'
         'tools/game/player/check_drive_presentation.gd' = 'DRIVE_PRESENTATION_CHECK'
         'tools/game/session/check_drive_hud.gd' = 'DRIVE_HUD_CHECK'
         'tools/game/player/check_pilot.gd' = 'PILOT_INPUT_CHECK'
