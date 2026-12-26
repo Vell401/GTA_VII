@@ -113,9 +113,12 @@ func advice() -> String:
 
 
 func _process(delta: float) -> void:
+	var hub = _host.interactions
 	if not _host.player.enabled or _host.ports or _host.player.vehicle \
+			or hub.prompt.reply.visible or (not hub.current.is_empty() and hub.current.get("custom_prompt") != self) \
 			or _host.player.global_position.distance_squared_to(_site.approach) > 81:
 		hide()
+		_next = 0.0
 		return
 	_next -= delta
 	if _next > 0:
@@ -123,6 +126,9 @@ func _process(delta: float) -> void:
 	_next = .08
 	var hint := advice()
 	_ready_to_shoot = hint.is_empty()
+	if _ready_to_shoot and hub.current.is_empty():
+		hide()
+		return
 	_note.text = "E   Снять вывеску" if _ready_to_shoot else hint
 	_note.reset_size()
 	_note.position = Vector2((size.x - _note.size.x) * .5, size.y * .76).round()

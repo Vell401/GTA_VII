@@ -163,6 +163,14 @@ func _replies() -> void:
 					"Keep the entire reply visible after changing targets and cameras")
 		prompt.clear()
 		_check(not prompt.reply.visible, "Hide the previous reply")
+	var next := counter.target.duplicate()
+	next.screen_pin = true
+	prompt.answer({"message": LONG}, {"id": "old", "title": "Прохожий"})
+	prompt.track(game.player.camera, next, 0, true, .016)
+	_check(prompt.marker.visible and prompt.reply.visible and
+			not prompt.marker.get_rect().intersects(prompt.reply.get_rect()),
+			"Keep a lower prompt clear of a reply to the previous target")
+	prompt.clear()
 
 
 func _signs() -> void:

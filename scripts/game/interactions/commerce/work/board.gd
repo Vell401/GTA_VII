@@ -65,6 +65,7 @@ func _refresh() -> void:
 		_host.ui._root.add_child(_camera)
 		_photo_target = {"id": "photo." + order.id, "kind": "Фотозадание", "title": next.title,
 				"hint": "Снять вывеску", "quick": "work.photo", "point": frame.point, "owner": next.owner,
+				"custom_prompt": _camera, "preferred": true,
 				"reach": 6.7, "front": frame.front, "approach": frame.approach}
 		marker.approach = frame.approach
 		marker.point = frame.aim
@@ -188,10 +189,10 @@ func perform(target: Dictionary, action: Dictionary) -> Dictionary:
 		if offer.is_empty() or offer.stops != action.get("stops"):
 			return _error("Адрес изменился. Проверьте предложение ещё раз.")
 		return _commit(Shifts.start(action.order, offer.work, offer.stops))
-	if action.id == "work.photo":
-		var hint := _camera.advice()
-		if not hint.is_empty():
-			return _error(hint)
+	if action.id == "work.photo" and not _camera.advice().is_empty():
+		# The live viewfinder is already showing this advice. Never leave a
+		# second, stale instruction on screen when the player corrects aim.
+		return {"ok": false}
 	if order.step == 1:
 		return _commit(Shifts.visit(order.id, order.stops[1]))
 	return _commit(Shifts.payment(order))

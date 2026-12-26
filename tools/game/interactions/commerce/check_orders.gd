@@ -167,15 +167,23 @@ func _shoot() -> bool:
 	_tap(KEY_E)
 	_check(not menu.visible and _marker(Shifts.PRESS).point == at,
 			"Aim matters, standing at the destination is insufficient")
+	for tick in 6:
+		await physics_frame
+	var prompt := game.interactions.prompt
+	var finder := game.ui._root.get_node_or_null("PressPhoto")
+	_check(finder and finder.visible and not finder.advice().is_empty() and
+			finder._note.text == finder.advice() and not prompt.reply.visible and not prompt.marker.visible,
+			"Only live framing advice remains after missing the shot")
 	var camera := game.player.camera
 	var pitch := asin(camera.global_position.direction_to(at).y)
 	camera.turn(Vector2(0, -pitch / camera.SENSITIVITY), false, true)
 	for tick in 15:
 		await physics_frame
-	var finder := game.ui._root.get_node_or_null("PressPhoto")
 	if not _check(finder and finder.visible and finder.advice().is_empty(),
 			"All five sight lines reach the sign from the sidewalk"):
 		return false
+	_check(finder._note.text == "E   Снять вывеску" and not prompt.reply.visible and not prompt.marker.visible,
+			"Correct aim immediately replaces the old advice with a single shutter shortcut")
 	await _shot("work-06-photo")
 	_tap(KEY_E)
 	await physics_frame

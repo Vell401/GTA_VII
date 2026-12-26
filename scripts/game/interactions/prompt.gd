@@ -100,7 +100,8 @@ func track(camera: Camera3D, target: Dictionary, progress: float, help: bool, de
 		else:
 			_place(reply, project * camera.unproject_position(target.point), 72)
 		reply.modulate.a = smoothstep(0, .28, _time)
-	if target.is_empty() or (progress <= 0 and ((reply.visible and target.id == _reply_id)
+	if target.is_empty() or is_instance_valid(target.get("custom_prompt")) or \
+			(progress <= 0 and ((reply.visible and target.id == _reply_id)
 			or not target.get("brief", true))):
 		marker.hide()
 		_bar.hide()
@@ -122,6 +123,10 @@ func track(camera: Camera3D, target: Dictionary, progress: float, help: bool, de
 		marker.reset_size()
 	marker.show()
 	_place(marker, at, 48)
+	# A reply to a previous target can still be visible as the player
+	# approaches a lower sign, a bench or a new vehicle.
+	if reply.visible and marker.get_rect().grow(8).intersects(reply.get_rect()):
+		marker.position.y = maxf(18, reply.position.y - marker.size.y - 8)
 	_bar.visible = progress > 0
 	if _bar.visible:
 		_bar.position = marker.position + Vector2(3, marker.size.y - 3)
