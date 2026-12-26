@@ -412,6 +412,14 @@ func _resident(label: String) -> void:
 	var blocks := _district.plan.details
 	var cars := _district.get_node_or_null(^"ParkedDetails") as Session.District.ParkedDetails
 	var plants := _district.plan._planting_node
+	var window_sources := 0
+	if blocks:
+		for cell in blocks._active:
+			if cell.windows:
+				for i in cell.count:
+					var anchor := cell.objects[i]
+					if is_instance_valid(anchor) and anchor.window:
+						window_sources += 1
 	var trees := 0
 	var grass := 0
 	if plants:
@@ -421,6 +429,7 @@ func _resident(label: String) -> void:
 	print("ISLAND_RESIDENT ", JSON.stringify({
 		"view": label, "nodes": get_node_count(),
 		"objects": blocks.streamed if blocks else 0, "close": blocks.resident if blocks else 0,
+		"window_sources": window_sources,
 		"loading_cells": blocks._load.size() if blocks else 0, "retiring_cells": blocks._drop.size() if blocks else 0,
 		"parked_close": cars._near.size() if cars else 0, "trees": trees, "grass": grass,
 	}))
