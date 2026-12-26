@@ -68,7 +68,7 @@ func _knees() -> bool:
 		var point := Quaternion(q.r,q.g,q.b,q.a) * knee + Vector3(t.r,t.g,t.b)
 		var offset := d.transform * point - car._rig.hub
 		var axis := Vector3(0,.30,.9539392)
-		var distance := Vector2(offset.slide(axis).length()-Driver.RADIUS, offset.dot(axis)).length()
+		var distance := Vector2(offset.slide(axis).length()-d._radius, offset.dot(axis)).length()
 		if distance < .09:
 			return false
 	return true

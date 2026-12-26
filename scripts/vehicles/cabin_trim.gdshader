@@ -9,12 +9,34 @@ varying vec3 panel;
 varying vec3 face;
 varying flat int slot;
 varying flat vec3 finish_pbr;
+uniform vec2 wheel_turn = vec2(1., 0.);
 
 void vertex() {
 	panel = VERTEX;
 	face = abs(NORMAL);
 	slot = int(floor(UV.x * 32.0));
 	finish_pbr = vehicle_finish(slot, UV2);
+	// Only the driver's private Interior material rotates this wheel.
+	// Hub and column axis follow mesa_suntrail.py and fittings._steering.
+	if (wheel_turn.y != 0. && (slot == 3 || slot == 10)) {
+		vec3 hub = vec3(-.76, 1.535, -3.166);
+		vec3 axis = vec3(0., .30, .9539392);
+		vec3 p = VERTEX - hub;
+		float depth = dot(p, axis);
+		float radius = length(p - axis * depth);
+		// The separate column sits under the leather centre. Select whole
+		// trim elements so no triangle bridges the shaft and rotating pad.
+		vec3 pad = (p - vec3(0., -.001416, .008832)) / vec3(.061, .044, .026);
+		bool spoke = slot == 3 && abs(depth) < .001;
+		bool rim = slot == 10 && radius > .181 && abs(depth) < .016;
+		bool centre = slot == 10 && abs(dot(pad, pad) - 1.) < .012;
+		if (radius < .219 && (spoke || rim || centre)) {
+			float c = wheel_turn.x;
+			float s = wheel_turn.y;
+			VERTEX = hub + c * p + s * cross(axis, p) + (1. - c) * depth * axis;
+			NORMAL = c * NORMAL + s * cross(axis, NORMAL) + (1. - c) * dot(axis, NORMAL) * axis;
+		}
+	}
 }
 
 vec2 panel_uv() {

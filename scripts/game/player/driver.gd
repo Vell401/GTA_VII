@@ -17,9 +17,8 @@ const CABINS := {
 	"saltmarsh": Vector3(.850, .065, .119),
 	"belltower": Vector3(.850, .065, .119),
 	"breakwater_pickup": Vector3(.850, .045, .119),
+	"mesa_suntrail": Vector3(.926, 0., 0.),
 }
-const RADIUS := .164
-const ANGLE := .56
 const UP := Vector3(0, .9539392, -.30)
 var _avatar: Avatar
 var _moving: ShaderMaterial
@@ -32,6 +31,13 @@ var _hub: Vector3
 var _seat: Vector3
 var _fit: Vector3
 var _pedals := false
+var _radius := .164
+var _angle := .56
+var _recline := 0.
+var _coach: MeshInstance3D
+var _original: Material
+var _cabin: ShaderMaterial
+var _last_turn := 0.
 var _clock := 0.
 var _tall := 0.
 var _grips := Vector4.ZERO
@@ -45,6 +51,8 @@ func mount(avatar: Avatar, car: Car, first_person: bool) -> void:
 	var model := String(car.get_meta(&"model_id"))
 	_fit = CABINS[model]
 	_pedals = model == "sunline_taxi"
+	if model == "mesa_suntrail":
+		_suntrail(car)
 	_moving = car._rig._moving
 	_moving.set_shader_parameter(&"avatar_driver", true)
 	add_child(_body)
@@ -56,8 +64,24 @@ func mount(avatar: Avatar, car: Car, first_person: bool) -> void:
 
 func release() -> void:
 	_moving.set_shader_parameter(&"avatar_driver", false)
+	if is_instance_valid(_coach) and _coach.get_surface_override_material(0) == _cabin:
+		_coach.set_surface_override_material(0, _original)
 	hide()
 	queue_free()
+
+
+func _suntrail(car: Car) -> void:
+	# The furnished coach has a separate upholstered cabin. Its wheel
+	# belongs to Interior, not the trim surface animated on the body.
+	_seat = _hub + Vector3(0, -.3295, .278)
+	_radius = .201
+	_angle = .832
+	_recline = -.037
+	_coach = car.find_child("Interior", true, false)
+	_original = _coach.get_surface_override_material(0)
+	_cabin = _coach.get_active_material(0).duplicate(false)
+	_cabin.set_shader_parameter(&"wheel_turn", Vector2.RIGHT)
+	_coach.set_surface_override_material(0, _cabin)
 
 
 func _dress(person: Cast.Appearance) -> void:
@@ -65,6 +89,8 @@ func _dress(person: Cast.Appearance) -> void:
 	_rig = _avatar._rig
 	# Allow the higher knots, visors and brims under the front headliner.
 	_tall = 1. if person.haircut in [7, 10, 13] else .46 if person.haircut in [11, 14, 15] else 0.
+	if _cabin:
+		_tall = 0.
 	scale = (_fit.x - .024 * _tall) * _avatar.scale
 	position = _seat - Vector3.UP * (.354 * scale.y + .23 * _fit.y)
 	var clothes := _rig._close_body[person.look]
@@ -75,7 +101,7 @@ func _dress(person: Cast.Appearance) -> void:
 	_cloth = clothes.original.duplicate(false)
 	_body.material_override = _cloth
 	var center := _hub - position
-	_cloth.set_shader_parameter(&"driver_wheel", Vector4(center.x, center.y, center.z, RADIUS))
+	_cloth.set_shader_parameter(&"driver_wheel", Vector4(center.x, center.y, center.z, _radius))
 	_cloth.set_shader_parameter(&"driver_scale", scale)
 	if person.look == Cast.Look.MARKET:
 		_cloth.set_shader_parameter(&"stow_basket", true)
@@ -84,24 +110,29 @@ func _dress(person: Cast.Appearance) -> void:
 
 func advance(delta: float, first_person: bool) -> void:
 	visible = not first_person
+	if first_person and not _cabin:
+		return
+	var steering = _moving.get_shader_parameter(&"turn")
+	var turn := float(steering) if steering != null else 0.
+	if _cabin and turn != _last_turn:
+		_last_turn = turn
+		_cabin.set_shader_parameter(&"wheel_turn", Vector2.from_angle(turn))
 	if first_person:
 		return
 	var wearer := _avatar._wardrobe[_avatar._outfit]
 	if wearer != _person or _avatar._rig != _rig:
 		_dress(wearer)
 	_clock += delta
-	var steering = _moving.get_shader_parameter(&"turn")
-	var turn := float(steering) if steering != null else 0.
-	var grips := Vector4(-cos(turn - ANGLE), -sin(turn - ANGLE), cos(turn + ANGLE), sin(turn + ANGLE))
+	var grips := Vector4(-cos(turn - _angle), -sin(turn - _angle), cos(turn + _angle), sin(turn + _angle))
 	if _grips != grips:
 		_grips = grips
 		_cloth.set_shader_parameter(&"driver_grips", grips)
 	var inhale := sin(_clock * 1.78)
 	var pelvis := Vector3(0, .478, 0)
-	var hips := Quaternion(Vector3.RIGHT, .105)
+	var hips := Quaternion(Vector3.RIGHT, .105 + _recline)
 	var chest := pelvis + hips * (Cast.CHEST_REST - Cast.HIP_REST)
 	chest += Vector3(.009 * turn, .003 * inhale - .015 * _tall - .405 * _fit.y, .0035 * inhale)
-	var torso := Quaternion.from_euler(Vector3(.083 + .008 * inhale, .080 * turn, -.031 * turn))
+	var torso := Quaternion.from_euler(Vector3(.083 + _recline + .008 * inhale, .080 * turn, -.031 * turn))
 	var neck := chest + torso * (Cast.HEAD_REST - Cast.CHEST_REST)
 	neck.y -= .012 * _tall + .405 * _fit.y
 	var gaze := Quaternion.from_euler(Vector3(-.084 + .012 * inhale, .225 * turn + .022 * sin(.89*_clock), -.024 * turn))
@@ -130,7 +161,14 @@ func _leg(mirror: Vector3, leg: int, pelvis: Vector3) -> void:
 	var knee: Vector3
 	var shoe := Vector3(.140 * side, .100 + (_seat.y - .357 - position.y) / scale.y, 0.)
 	var toe := -.055 * side
-	if _pedals:
+	if _cabin:
+		# Both feet fit below the pedals, between the seat and dash.
+		root.x *= .83
+		shoe = Vector3(.085 * side, .100 + (_seat.y - .470 - position.y) / scale.y,
+				(-.360 if side < 0 else -.367) / scale.z)
+		var hint := Vector3((.375 - .38 * width) * side, 0., -1.)
+		knee = Cast.bend(root, shoe, hint, .407, .397)
+	elif _pedals:
 		# The taxi's wheel well extends into the driver's footwell.
 		# Rest the left boot inboard, beside the forward right foot.
 		shoe.x = -.012 if side < 0 else .165
@@ -155,10 +193,10 @@ func _arm(mirror: Vector3, arm: int, chest: Vector3, torso: Quaternion, radial: 
 	var elbow := Crowd.ELBOW * mirror
 	var palm := _pad(side)
 	var start := chest + torso * (shoulder - Cast.CHEST_REST)
-	var end := (_hub + radial * RADIUS - position) / scale
+	var end := (_hub + radial * _radius - position) / scale
 	# Close the longer segment first. Near full lock the upper arm
 	# folds back to keep even the inside palm in contact with the rim.
-	var hint := Vector3(.294 * side, -.87, .60)
+	var hint := Vector3((.352 if _cabin else .294) * side, -.87, .60)
 	var joint := Cast.bend(end, start, hint, elbow.distance_to(palm), shoulder.distance_to(elbow))
 	_avatar._segment(arm, shoulder, elbow, start, joint)
 	var axis := joint.direction_to(end)

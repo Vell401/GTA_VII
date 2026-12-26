@@ -362,8 +362,8 @@ func _physics_process(delta: float) -> void:
 			"brake": Input.is_physical_key_pressed(KEY_SPACE),
 		}
 		vehicle.drive(controls, delta)
-		if is_instance_valid(_driver) and not first_person:
-			_driver.advance(delta, false)
+		if is_instance_valid(_driver):
+			_driver.advance(delta, first_person)
 		global_position = vehicle.global_position
 		camera.ride(vehicle, first_person, delta)
 	else:

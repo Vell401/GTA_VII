@@ -111,8 +111,8 @@ func _contact() -> bool:
 		var offset := poses.get_pixel(j*2+1, 0)
 		var side := 2.*i - 1.
 		var at := Quaternion(q.r, q.g, q.b, q.a) * d._pad(side) + Vector3(offset.r, offset.g, offset.b)
-		var radial := Vector3.RIGHT * side * cos(Driver.ANGLE) + Driver.UP * sin(Driver.ANGLE)
-		var rim := car._rig.hub + radial.rotated(Vector3(0, .30, .9539392), turn) * Driver.RADIUS
+		var radial := Vector3.RIGHT * side * cos(d._angle) + Driver.UP * sin(d._angle)
+		var rim := car._rig.hub + radial.rotated(Vector3(0, .30, .9539392), turn) * d._radius
 		if (d.transform * at).distance_to(rim) > .001:
 			return false
 	return true
