@@ -16,7 +16,8 @@ const Clock := preload("res://scripts/world/time_of_day.gd")
 const Overlay := preload("res://scripts/game/session/overlay.gd")
 const Soundscape := preload("res://scripts/audio/soundscape.gd")
 const AudioWarmup := preload("res://scripts/game/session/audio_warmup.gd")
-const WALK := "WASD • ходьба    Shift • бег    Пробел • прыжок    C • сменить одежду"
+const StyleBook := preload("res://scripts/life/style_book.gd")
+const WALK := "WASD • шаг   Shift • бег   Пробел • прыжок   C • образ   K • гардероб"
 const DRIVE := "W/S • газ / тормоз    A/D • руль    Пробел • ручник"
 
 var player: Player
@@ -25,6 +26,8 @@ var outing: JobController
 var interactions: Interactions
 var campaign_directory := "user://campaigns"
 var drive_prefs_path := Overlay.DriveHud.PREFS
+var wardrobe_path := StyleBook.FILE
+var _wardrobe: CanvasLayer
 var lighting: Lighting
 var time_minutes: int:
 	get:
@@ -68,6 +71,8 @@ func start(plan: Document, evening: bool, fps_counter: Overlay.FpsCounter = null
 	player.name = "Player"
 	player.piloting_changed.connect(lighting.set_flight_shadows)
 	_world.add_child(player)
+	if FileAccess.file_exists(wardrobe_path):
+		player._avatar.apply_style(StyleBook.new().restore(wardrobe_path))
 	district = District.new()
 	_world.add_child(district)
 	var error := district.build(plan, fleet, player)
@@ -146,6 +151,8 @@ func _input(event: InputEvent) -> void:
 	if interactions.menu.visible or not event is InputEventKey or not event.pressed or event.echo:
 		return
 	var key: Key = event.physical_keycode if event.physical_keycode else event.keycode
+	if is_instance_valid(_wardrobe):
+		return
 	if outing and outing.book.visible:
 		if key in [KEY_J, KEY_ESCAPE]:
 			_close_book(false)
@@ -183,6 +190,8 @@ func _input(event: InputEvent) -> void:
 			ui.minimap.hide()
 	elif outing and not ports and key == KEY_Q:
 		outing.interact()
+	elif key == KEY_K:
+		open_wardrobe()
 	elif key == KEY_M:
 		ui.sounds.cue("open")
 		ui.minimap.track(player, ports, 0.0)
@@ -270,6 +279,36 @@ func resume(confirmed := false) -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	ui.minimap.track(player, ports, 0.0)
 	_update_hud()
+
+
+func open_wardrobe() -> void:
+	if not player.enabled or ports or player.vehicle or not player.is_on_floor() \
+			or player._reaction.locked or is_instance_valid(_wardrobe):
+		return
+	ui.sounds.cue("open")
+	_pause()
+	_wardrobe = CanvasLayer.new()
+	_wardrobe.name = "Wardrobe"
+	_wardrobe.layer = 90
+	add_child(_wardrobe)
+	var room := preload("res://scripts/life/wardrobe.gd").new()
+	room.in_game = true
+	room.file_path = wardrobe_path
+	room.equipped = player._avatar.style()
+	room.closed.connect(_close_wardrobe)
+	room.applied.connect(_close_wardrobe)
+	_wardrobe.add_child(room)
+	room.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+
+func _close_wardrobe(data := {}) -> void:
+	if not data.is_empty():
+		player._avatar.apply_style(data)
+	_wardrobe.hide()
+	_wardrobe.queue_free()
+	_wardrobe = null
+	ui.sounds.cue("close" if data.is_empty() else "accept")
+	resume()
 
 
 func set_time_minutes(minutes: int) -> void:

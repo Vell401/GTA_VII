@@ -4,12 +4,18 @@ const Crowd := preload("res://scripts/life/pedestrians.gd")
 const Cast := preload("res://scripts/life/walker_batches.gd")
 const Reaction := preload("res://scripts/life/reaction.gd")
 const Footsteps := preload("res://scripts/game/player/footsteps.gd")
+const Styles := preload("res://scripts/life/style_book.gd")
 const RUN_STRIDE := 3.14
 const RUN_STANCE := .285
 const LEG_REACH := .800
 
 var _wardrobe: Array[Crowd.Walker] = []
-var _outfit := 0
+var _outfit := 0:
+	set(value):
+		_outfit = value
+		if value >= 0 and value < _wardrobe.size():
+			_update_build()
+var _style := Styles.DEFAULT.duplicate()
 var _rig := Cast.new()
 var _parts: Array[MultiMeshInstance3D] = []
 var _steps := Footsteps.new()
@@ -35,16 +41,62 @@ var street_pose: RefCounted
 
 func _ready() -> void:
 	_foot_ray.collision_mask = 3
-	for cut: int in [Cast.Look.BAY, Cast.Look.SHORE, Cast.Look.GARAGE]:
-		var look := Crowd.Walker.new()
-		look.index = _wardrobe.size()
-		look.wear(cut)
-		_wardrobe.append(look)
-	scale = Vector3(1.02, 1.018, 1.025)
-	_rig.setup(self, _wardrobe, AABB(Vector3(-1.1, -0.5, -1.1), Vector3(2.2, 2.6, 2.2)), 1)
-	_parts.assign(get_children())
+	_dress(_style)
 	add_child(_steps)
 	visibility_changed.connect(_steps.reset)
+
+
+func style() -> Dictionary:
+	var current := _wardrobe[_outfit].look
+	if current not in Styles.HERO_CUTS or _style.look in Styles.HERO_CUTS:
+		var data := _style.duplicate()
+		data.look = current
+		return data
+	return Styles.fresh(current)
+
+
+func apply_style(data: Dictionary) -> void:
+	# Wardrobe changes never reset contact phase, movement or view mode.
+	var shadow := _shadow_only
+	_shadow_only = false
+	for part in _parts:
+		part.free()
+	_parts.clear()
+	_wardrobe.clear()
+	_rig = Cast.new()
+	_dress(Styles.validated(data))
+	shadows_only(shadow)
+
+
+func _dress(data: Dictionary) -> void:
+	_style = data.duplicate()
+	var cuts := Styles.HERO_CUTS.duplicate()
+	if data.look not in cuts:
+		# The three quick-change slots are also used by inventory and
+		# campaign saves. A resident becomes the city outfit, index zero.
+		cuts[0] = data.look
+	for cut: int in cuts:
+		var look := Crowd.Walker.new()
+		look.index = _wardrobe.size()
+		if cut == data.look or data.look in Styles.HERO_CUTS:
+			var outfit := data.duplicate()
+			outfit.look = cut
+			Styles.dress(look,outfit)
+		else:
+			Styles.dress(look,Styles.fresh(cut))
+		look.close_up = true
+		_wardrobe.append(look)
+	_outfit = cuts.find(data.look)
+	_rig.setup(self, _wardrobe, AABB(Vector3(-1.1, -0.5, -1.1), Vector3(2.2, 2.6, 2.2)), 1, true)
+	for part in get_children():
+		if part is MultiMeshInstance3D:
+			_parts.append(part)
+
+
+func _update_build() -> void:
+	var custom: bool = _wardrobe[_outfit].look == _style.look or _style.look in Styles.HERO_CUTS
+	var width: float = Styles.WIDTH[_style.build] if custom else 1.
+	scale = Vector3(1.02*width, 1.018, 1.025)
 
 
 func next_outfit() -> void:
@@ -307,6 +359,14 @@ func _arm(i: int, chest: Vector3, torso: Quaternion, gait: float, rest: float, a
 	var lag := -side * cos(_phase - .49)
 	arm.y += (.005+.008*_run)*gait*absf(swing) + (.003*side*settle+.003*sin(1.76*_clock))*rest
 	arm.z += (.011+.009*_run)*gait*swing
+	var look := _wardrobe[_outfit].look
+	if look == Cast.Look.COURIER and i == 1:
+		# Keep the hand on the shoulder strap throughout a turn or jump.
+		var grip := chest + torso * Vector3(.14,.126+.004*settle,-.14)
+		var bend := Cast.bend(arm,grip,torso*Vector3(.49,-1.,.03),.2566,.2476)
+		_segment(5,shoulder,elbow,arm,bend)
+		_segment(6,elbow,wrist,bend,grip,-.3)
+		return
 	var upper := (-.13 - .23 * _run - (.39 + .32 * _run) * swing) * gait
 	var fore := (.30 + .86 * _run - (.46 + .24 * _run) * lag) * gait
 	upper -= (.18 + .09 * side + .044 * settle) * rest
@@ -316,6 +376,17 @@ func _arm(i: int, chest: Vector3, torso: Quaternion, gait: float, rest: float, a
 	var flare := .044 + .077 * airborne + .038 * load + rest * (.006 - .011 * side)
 	var inward := gait * (.035 + .050 * _run) * (1.0 - lag) * .5
 	var reach := rest * (.012 - .023 * side) + .018 * gait - inward - .043 * tuck
+	var basket := look == Cast.Look.MARKET and i == 0
+	if look in [Cast.Look.VISITOR,Cast.Look.CREW,Cast.Look.MARKET]:
+		flare += .022
+		reach += .015
+	if basket:
+		# The basket is bound to the lower arm. Counter the forward lean
+		# and restrict its swing so the handle stays below the hip.
+		upper = -.07-.15*gait*swing-.1*tuck
+		fore = -.062-.08*lag*gait+.05*airborne
+		flare = .067+.014*airborne
+		reach = .037
 	var middle := arm + _arm_vector(side * flare, upper, .2566)
 	var hand := middle + _arm_vector(side * reach, fore, .2476)
 	_segment(3 + i * 2, shoulder, elbow, arm, middle)
@@ -323,6 +394,8 @@ func _arm(i: int, chest: Vector3, torso: Quaternion, gait: float, rest: float, a
 	# forward swing without changing wrist position or adding a hand bone.
 	var pronation := .17 + rest * (.07 + .11 * side) + .17 * tuck
 	pronation += (.10 + .18 * _run) * gait * (1.0 - lag) * .5
+	if basket:
+		pronation = .08
 	_segment(4 + i * 2, elbow, wrist, middle, hand, -side * pronation)
 
 
