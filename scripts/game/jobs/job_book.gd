@@ -64,6 +64,7 @@ var _close: Button
 
 var _balance: Label
 var _vault: Label
+var _account: Label
 var _deposit: Button
 var _withdraw: Button
 var _amount := LineEdit.new()
@@ -177,7 +178,9 @@ func _build_wallet() -> void:
 	_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_feedback.max_lines_visible = 2
 	_feedback.size.y = 44
-	_line("ПОСЛЕДНИЕ ОПЕРАЦИИ", 650, 375, 414, 15, MUTED)
+	_line("ПОСЛЕДНИЕ ОПЕРАЦИИ", 650, 375, 210, 15, MUTED)
+	_account = _line("", 860, 375, 204, 15, MUTED)
+	_account.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	S.rule(_page, 650, 405, 414, 1, DIVIDER)
 	for i in 4:
 		_entries.append(_line("", 650, 416 + 31 * i, 283, 16, S.SALT))
@@ -276,7 +279,8 @@ func _alternate() -> void:
 func _wallet() -> void:
 	_balance.text = "%d $" % _store.balance()
 	_vault.text = "%d $" % _store.vault()
-	var recent := _store.history()
+	_account.text = "Личный счёт   %d $" % _store.bank_balance()
+	var recent := _store.history(true)
 	for i in _entries.size():
 		var label := _entries[i]
 		var delta := _changes[i]
@@ -285,12 +289,16 @@ func _wallet() -> void:
 			delta.text = ""
 			continue
 		var row: Dictionary = recent[i]
-		if row.kind == "reward":
-			label.text = "Дело «%s»" % TITLES.get(row.id, row.id)
-		else:
-			label.text = "В семейный сейф" if row.kind == "deposit" else "Из семейного сейфа"
-		delta.text = ("−" if row.kind == "deposit" else "+") + "%d $" % row.amount
-		delta.add_theme_color_override("font_color", S.SALT if row.kind == "deposit" else S.SUN)
+		match row.kind:
+			"reward": label.text = "Дело «%s»" % TITLES.get(row.id, row.id)
+			"shift": label.text = "Подработка"
+			"deposit": label.text = "В семейный сейф"
+			"withdraw": label.text = "Из семейного сейфа"
+			"bank_in": label.text = "На личный счёт"
+			"bank_out": label.text = "С личного счёта"
+		var debit: bool = row.kind in ["deposit", "bank_in"]
+		delta.text = ("−" if debit else "+") + "%d $" % row.amount
+		delta.add_theme_color_override("font_color", S.SALT if debit else S.SUN)
 	_deposit.disabled = not _near or _store.balance() == 0
 	_withdraw.disabled = not _near or _store.vault() == 0
 	_amount.editable = _near and _available() > 0

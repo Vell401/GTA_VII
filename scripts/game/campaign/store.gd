@@ -78,6 +78,10 @@ func balance() -> int:
 	return _book.wallets.get(_member, 0) if ready else 0
 
 
+func bank_balance() -> int:
+	return _book.accounts.get(_member, 0) if ready else 0
+
+
 func vault() -> int:
 	return _book.vault if ready else 0
 
@@ -94,22 +98,43 @@ func checkpoint() -> Dictionary:
 	return _book.checkpoint.duplicate(true) if ready else {}
 
 
-func history() -> Array:
-	if not ready:
-		return []
-	var recent: Array = _book.events.slice(-HISTORY_SIZE).duplicate(true)
-	recent.reverse()
-	return recent
+func history(personal_only := false) -> Array[Dictionary]:
+	return _recent(personal_only, false)
 
 
-## Use one ID per action. Retries reuse it, even after a restart.
-func next_transaction_id() -> String:
+func bank_history() -> Array[Dictionary]:
+	return _recent(true, true)
+
+
+func _recent(personal_only: bool, bank_only: bool) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
 	if not ready:
+		return result
+	for i in range(_book.events.size() - 1, -1, -1):
+		var item: Dictionary = _book.events[i]
+		if personal_only and item.member != _member:
+			continue
+		if bank_only and item.kind not in ["bank_in", "bank_out"]:
+			continue
+		result.append(item.duplicate(true))
+		if result.size() == HISTORY_SIZE:
+			break
+	return result
+
+
+func has_transaction(transaction_id: String) -> bool:
+	return ready and _book.operations.has(transaction_id)
+
+
+## Capture one ID when offering an action. A shift may span many other
+## payments, so give it a distinct prefix and reuse its ID on delivery.
+func next_transaction_id(prefix := "vault") -> String:
+	if not ready or not _id(prefix) or prefix.length() > 48:
 		return ""
 	var serial: int = _book.events.size() + 1
-	while _book.transfers.has("vault_%d" % serial):
+	while has_transaction("%s_%d" % [prefix, serial]):
 		serial += 1
-	return "vault_%d" % serial
+	return "%s_%d" % [prefix, serial]
 
 
 func save_checkpoint(data: Dictionary) -> Error:
@@ -125,17 +150,33 @@ func complete_job(job_id: String, reward: Variant, contact_id := "") -> Error:
 
 
 func transfer(transaction_id: String, amount: Variant, to_vault: bool) -> Error:
+	return _move_cash(transaction_id, amount, "deposit" if to_vault else "withdraw")
+
+
+func bank_transfer(transaction_id: String, amount: Variant, to_bank: bool) -> Error:
+	return _move_cash(transaction_id, amount, "bank_in" if to_bank else "bank_out")
+
+
+func _move_cash(transaction_id: String, amount: Variant, kind: String) -> Error:
 	if not _id(transaction_id) or not amount is int:
 		return _error(ERR_INVALID_PARAMETER, "Для перевода нужна целая сумма и номер операции.")
-	return _commit(checkpoint(), {"kind": "deposit" if to_vault else "withdraw",
-			"id": transaction_id, "member": _member, "amount": amount})
+	return _commit(checkpoint(), {"kind": kind, "id": transaction_id, "member": _member, "amount": amount})
+
+
+func pay_shift(transaction_id: String, work_id: String, reward: Variant) -> Error:
+	if not _id(transaction_id) or not _id(work_id) or not reward is int:
+		return _error(ERR_INVALID_PARAMETER, "Проверьте подработку, номер смены и оплату.")
+	return _commit(checkpoint(), {"kind": "shift", "id": transaction_id, "work": work_id,
+			"member": _member, "amount": reward})
 
 
 ## Validate the full ledger including intermediate balances, rejecting
 ## duplicated receipts and withdrawals from an empty account.
 static func _replay(events: Array, point: Dictionary) -> Dictionary:
-	var book := {"wallets": {}, "vault": 0, "events": events, "jobs": {}, "contacts": {},
-			"transfers": {}, "checkpoint": point}
+	# Original version 1 slots contain only rewards and vault transfers.
+	# Replay starts personal accounts at zero without rewriting the old file.
+	var book := {"wallets": {}, "accounts": {}, "vault": 0, "events": events, "jobs": {},
+			"contacts": {}, "operations": {}, "checkpoint": point}
 	for item: Variant in events:
 		if not item is Dictionary or not _id(item.get("id")) or not _id(item.get("member")):
 			return {}
@@ -144,22 +185,35 @@ static func _replay(events: Array, point: Dictionary) -> Dictionary:
 			return {}
 		item.amount = int(n)
 		var wallet: int = book.wallets.get(item.member, 0)
+		if not item.get("kind") is String:
+			return {}
+		# Story receipts use a job ID. All other operations share one ID space.
+		var known: Dictionary = book.jobs if item.kind == "reward" else book.operations
+		if known.has(item.id):
+			return {}
+		known[item.id] = item
 		match item.get("kind"):
 			"reward":
 				var contact: Variant = item.get("contact")
-				if book.jobs.has(item.id) or not contact is String or (contact != "" and not _id(contact)):
+				if not contact is String or (contact != "" and not _id(contact)):
 					return {}
 				if not contact.is_empty():
 					book.contacts[contact] = true
-				book.jobs[item.id] = item
 				wallet += item.amount
-			"deposit", "withdraw":
-				if book.transfers.has(item.id):
+			"shift":
+				if not _id(item.get("work")):
 					return {}
-				book.transfers[item.id] = item
-				var delta: int = item.amount if item.kind == "deposit" else -item.amount
+				wallet += item.amount
+			"deposit", "withdraw", "bank_in", "bank_out":
+				var delta: int = item.amount if item.kind in ["deposit", "bank_in"] else -item.amount
 				wallet -= delta
-				book.vault += delta
+				if item.kind in ["deposit", "withdraw"]:
+					book.vault += delta
+				else:
+					var account: int = book.accounts.get(item.member, 0) + delta
+					if account < 0 or account > LIMIT:
+						return {}
+					book.accounts[item.member] = account
 			_:
 				return {}
 		if wallet < 0 or wallet > LIMIT or book.vault < 0 or book.vault > LIMIT:
@@ -176,7 +230,7 @@ func _commit(point: Dictionary, event := {}) -> Error:
 		return _error(ERR_BUSY, "Сохранение изменилось. Откройте кампанию заново.")
 	var events: Array = _book.events.duplicate()
 	if not event.is_empty():
-		var known: Dictionary = _book.jobs if event.kind == "reward" else _book.transfers
+		var known: Dictionary = _book.jobs if event.kind == "reward" else _book.operations
 		if known.has(event.id):
 			# Earlier rewards must not clear a newer task on retry.
 			if known[event.id] == event:
