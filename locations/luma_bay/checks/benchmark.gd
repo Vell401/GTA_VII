@@ -91,6 +91,7 @@ func _run() -> void:
 		"renderer": "headless" if headless else RenderingServer.get_current_rendering_method(),
 		"driver": RenderingServer.get_current_rendering_driver_name(),
 		"worker_limit": ProjectSettings.get_setting("threading/worker_pool/max_threads"),
+		"physics_hz": Engine.physics_ticks_per_second, "max_steps": Engine.max_physics_steps_per_frame,
 		"gpu": RenderingServer.get_video_adapter_name(), "size": str(root.size),
 		"vsync": DisplayServer.window_get_vsync_mode(), "max_fps": Engine.max_fps,
 	}))
@@ -121,6 +122,15 @@ func _ready_to_measure(plan: Document, motion: Document.CityMotion) -> bool:
 	if not plan or not plan.layout or plan.layout.pieces.is_empty() or not motion or motion.rail_services.size() != 2:
 		push_error("Island roads or rail services missing. Check the Godot import log.")
 		return false
+	var crowd := motion._contacts.promenade if motion._contacts else null
+	if not crowd and is_instance_valid(motion._editor_walkers):
+		crowd = motion._editor_walkers._crowd
+	print("ISLAND_PLAN ", JSON.stringify({
+		"mode": "play" if motion._contacts else "editor", "pieces": plan.layout.pieces.size(),
+		"objects": plan.objects.size(), "surfaces": plan.surfaces.size(), "strokes": plan.plantings.size(),
+		"route_actors": motion.actors.size(), "parked": motion._parked.size(),
+		"walkers": crowd.walkers.size() if crowd else 0,
+	}))
 	return true
 
 
@@ -391,12 +401,21 @@ func _measure(label: String, target: Viewport = root, launch_at := 0, poses: Dri
 	var late := 0
 	var late_with_physics := 0
 	var physics_frames := 0
+	var physics_ticks := 0
+	var physics_us := 0
+	var catchup_frames := 0
+	var max_ticks := 0
 	var over_16 := 0
 	var launch_max_ms := 0.0
 	for i in times.size():
 		if i < launch_frames:
 			launch_max_ms = maxf(launch_max_ms, times[i])
 		physics_frames += int(steps[i] > 0)
+		physics_ticks += steps[i]
+		catchup_frames += int(steps[i] > 1)
+		max_ticks = maxi(max_ticks, steps[i])
+		if _trace:
+			physics_us += spans[4*i+3]
 		if times[i] > BUDGET_MS:
 			late += 1
 			late_with_physics += int(steps[i] > 0)
@@ -434,6 +453,9 @@ func _measure(label: String, target: Viewport = root, launch_at := 0, poses: Dri
 		"rendered": rendered, "valid": valid,
 		"target_fps": TARGET_FPS, "over_budget": late, "over_60hz": over_16,
 		"physics_frames": physics_frames, "late_with_physics": late_with_physics,
+		"physics_ticks": physics_ticks, "catchup_frames": catchup_frames, "max_ticks": max_ticks,
+		"ticks_per_second": snappedf(physics_ticks * 1.0e6 / (last - start), .1),
+		"physics_ms_per_tick": snappedf(physics_us * .001 / physics_ticks, .001) if _trace and physics_ticks else null,
 		"fps": snappedf(rendered * 1.0e6 / (last - start), .1),
 		"median_ms": times[ceili(.5 * times.size()) - 1], "p95_ms": times[ceili(.95 * times.size()) - 1],
 		"p99_ms": times[ceili(.99 * times.size()) - 1], "max_ms": times[-1],
