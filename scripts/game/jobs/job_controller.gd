@@ -84,7 +84,8 @@ func _near_base() -> bool:
 
 
 func _can_use() -> bool:
-	return not _player.vehicle and _player.is_on_floor() and jobs.can_interact(_player.global_position)
+	return _player.can_interact() and _player.is_on_floor() and not _player.street_action \
+			and jobs.can_interact(_player.global_position)
 
 
 func open_book() -> bool:

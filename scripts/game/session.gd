@@ -211,7 +211,7 @@ func _input(event: InputEvent) -> void:
 				_notice = hint
 				_notice_left = 1.7
 			return
-		if not player.hint().is_empty() or ports:
+		if not _can_transfer(player.hint()):
 			return
 		var id := district.transfer_at(player.global_position)
 		if id.is_empty():
@@ -220,6 +220,11 @@ func _input(event: InputEvent) -> void:
 	else:
 		return
 	get_viewport().set_input_as_handled()
+
+
+func _can_transfer(hint: String) -> bool:
+	# Let the player's regular F handler stand up from a bench first.
+	return not ports and hint.is_empty() and player.can_interact() and not player.street_action
 
 
 func _focus_lost() -> void:
@@ -489,7 +494,7 @@ func _hint() -> String:
 			if player.vehicle is Fleet.Train:
 				return "Дождитесь открытия дверей на станции"
 		return hint
-	if not ports and hint.is_empty():
+	if _can_transfer(hint):
 		var id := district.transfer_at(player.global_position)
 		if not id.is_empty():
 			return "F  Перейти к управлению · %s" % fleet.entries[id].title

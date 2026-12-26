@@ -161,6 +161,10 @@ func _custom() -> void:
 	doc.add_object("paseo_refill", Vector3(-15, 0, 13), -33.)
 	doc.set_object_scale(4, .94)
 	doc.add_road("street_taxi_bay", Vector3(20, 0, 21), 17.)
+	# A scaled display car uses the session's F transfer beside the first bench.
+	var frame: Transform3D = doc.objects[0].pose
+	var display := doc.add_object("juniper", frame * Vector3(2.8, 0, 0), 53.)
+	doc.set_object_scale(display, 1.5)
 	if not _start(doc):
 		return
 	var seats := game.interactions.targets("Скамья")
@@ -200,6 +204,28 @@ func _custom() -> void:
 		_key(KEY_V)
 	if await _sit(bench):
 		await _rise(KEY_W)
+	if await _sit(bench):
+		_check(game.district.transfer_at(game.player.global_position) == "juniper" and game._hint().is_empty(),
+				"The first F belongs to the occupied bench")
+		await _rise(KEY_F)
+		_key(KEY_SPACE)
+		await _ticks(6)
+		_key(KEY_F)
+		await _ticks(2)
+		_check(not game.player.is_on_floor() and not game.player.vehicle and game._hint().is_empty(),
+				"No transfer in midair")
+		await _ticks(38)
+		game.player.receive_traffic_impulse(bench.front * 4.1)
+		_key(KEY_F)
+		await _ticks(2)
+		_check(game.player._reaction.locked and not game.player.vehicle and game._hint().is_empty(),
+				"No transfer during a fall")
+		await _ticks(110)
+		_key(KEY_F)
+		await _ticks(4)
+		_check(game.player.vehicle and game.player.vehicle.get_meta(&"model_id") == "juniper",
+				"F transfers to the car after standing up")
+		game.return_home()
 	if await _sit(bench):
 		game.player.receive_traffic_impulse(Vector3.RIGHT * .85)
 		_check(not game.player.street_action and game.player._reaction.active, "A collision interrupts the pose")
