@@ -6,6 +6,7 @@ const STOCK := {
 	"alameda_mercado": ["sample", "fruit", "juice", "guide"],
 	"arena_surf_club": ["binoculars", "water"],
 	"lirio_atelier": ["mug", "guide"],
+	"rivet_toolroom": ["wardrobe", "guide"],
 	"rosal_courtyard": ["sample", "roll", "coffee", "croissant"],
 	"citrus_market": ["sample", "juice", "fruit"],
 	"side_b_records": ["single", "guide"],

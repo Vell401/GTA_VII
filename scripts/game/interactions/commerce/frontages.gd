@@ -8,6 +8,7 @@ const DOORS := {
 	"alameda_mercado": ["Mercado Alameda", Vector3(-2.08, 1.25, -2.54), Vector3.RIGHT, .054],
 	"arena_surf_club": ["Прокат Arena Surf Club", Vector3(.17, 1.21, -1.45), Vector3.FORWARD, .088],
 	"lirio_atelier": ["Галерея керамики Lirio", Vector3(.87, 1.19, 5.32), Vector3.FORWARD, .09],
+	"rivet_toolroom": ["Спецодежда Rivet", Vector3(-.2, 1.24, 1.42), Vector3.FORWARD, .04],
 	"rosal_courtyard": ["Пекарня Rosal", Vector3(-5.65, 1.38, -6.31)],
 	"citrus_market": ["Citrus Corner", Vector3(5.73, 1.38, -3.48), CORNER],
 	"side_b_records": ["Side B Records", Vector3(3.59, 1.38, -4.64), CORNER],

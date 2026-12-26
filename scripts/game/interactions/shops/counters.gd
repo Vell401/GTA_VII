@@ -30,6 +30,7 @@ const MARKS := {
 	"alameda_mercado": [Vector3(-3.48, .054, -2.35), Look.CLUB, "467662", 1.03],
 	"arena_surf_club": [Vector3(.30, .088, .50), Look.RUNNER, "d85b45", 1.015],
 	"lirio_atelier": [Vector3(1.65, .09, 5.85), Look.CLUB, "cd8140", .99],
+	"rivet_toolroom": [Vector3(-.2, .04, 2.92), Look.CREW, "b56636", 1.02],
 	"rosal_courtyard": [Vector3(-5.72, .09, -3.78), Look.BARISTA, "9e4351", 1.],
 }
 const LIMIT := 4

@@ -6,7 +6,7 @@ const Street := preload("res://scripts/game/interactions/street_objects.gd")
 const Marea := preload("res://scripts/game/session/marea.gd")
 const Document := Marea.Document
 const PLAN_SHOPS := ["alameda_mercado", "arena_surf_club", "lirio_atelier", "rosal_courtyard",
-		"huerta_fruit_stall", "sol_gelato"]
+		"huerta_fruit_stall", "sol_gelato", "rivet_toolroom"]
 var errors: Array[String] = []
 var checks := 0
 

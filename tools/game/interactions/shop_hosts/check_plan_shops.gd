@@ -8,6 +8,7 @@ const SHOPS := {
 	"lirio_atelier": Vector4(-16, 1.64, 17, 26.9),
 	"rosal_courtyard": Vector4(16, .14, 18, -64.7),
 	"huerta_fruit_stall": Vector4(-48, .14, -12, 31.7),
+	"rivet_toolroom": Vector4(45, .14, -18, 19.5),
 	"sol_gelato": Vector4(48, .14, 16, -43.2),
 }
 const WALKS := {
@@ -17,6 +18,7 @@ const WALKS := {
 			Vector3(-1.07, .09, -3.1), Vector3(-1.07, .09, 2.15)],
 	"rosal_courtyard": [Vector3(-5.65, 0, -9.05)],
 	"huerta_fruit_stall": [Vector3(.06, 0, -5.15)],
+	"rivet_toolroom": [Vector3(0, 0, -6.05), Vector3(0, .04, -3.64)],
 	"sol_gelato": [Vector3(-.09, 0, -4.7)],
 }
 
@@ -75,6 +77,14 @@ func _custom_shops() -> void:
 				var fruit: bool = model == "huerta_fruit_stall"
 				_buy("strawberry" if fruit else "gelato_double")
 				_check(game.player.sprint_bonus_left == (55. if fruit else 70.), "Food at " + model)
+			"rivet_toolroom":
+				_buy("wardrobe")
+				_check(commerce._bag().owned.has("wardrobe"), "Garment bag from the workwear counter")
+				if await _visit(model):
+					var outfit := game.player.get_outfit()
+					_choose("fit")
+					_tap(KEY_ENTER)
+					_check(game.player.get_outfit() != outfit, "Try on a different set of clothes in Rivet")
 			"alameda_mercado", "rosal_courtyard":
 				_buy("sample")
 				_check(game.player.sprint_bonus_left == 15., "Free tasting at " + model)

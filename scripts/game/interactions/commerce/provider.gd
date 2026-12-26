@@ -172,7 +172,7 @@ func actions(target: Dictionary) -> Array:
 	var rows := []
 	for product: String in Goods.STOCK.get(target.model, []):
 		rows.append(_offer(target.model, product, bag))
-	if target.model in ["sienna_tailor", "sunset_laundrette"]:
+	if Goods.sold_by(target.model, "wardrobe"):
 		rows.append({"id": "fit", "label": "Примерить другой комплект", "detail": "Бесплатно · C сменить одежду"})
 		if _store and _equipment.has_fitting_room():
 			rows.append({"id": "atelier", "label": "Открыть примерочную", "detail": "Гардероб · K"})
@@ -226,7 +226,7 @@ func perform(target: Dictionary, action: Dictionary, amount: int) -> Dictionary:
 		if action.id == "save":
 			return _save_outfit(action)
 		return _equipment.use(action, _bag())
-	if target.model in ["sienna_tailor", "sunset_laundrette"]:
+	if Goods.sold_by(target.model, "wardrobe"):
 		if _store and action.id == "atelier" and _equipment.has_fitting_room():
 			return _equipment.open_fitting_room()
 		if action.id == "fit":
