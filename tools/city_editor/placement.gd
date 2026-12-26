@@ -272,6 +272,7 @@ func rotate_piece() -> void:
 		_yaw = wrapf(_yaw + 15.0, -180.0, 180.0)
 		_ghost.rotation.y = deg_to_rad(_yaw)
 	elif not doc.selection.is_empty():
+		finish_drag(false)
 		var s := doc.selection
 		var item := doc.entry(s.kind, s.index)
 		doc.set_transform(s.kind, s.index, item.position, item.yaw + 15.0)
@@ -289,6 +290,10 @@ func _begin_drag(cursor: Vector2, axis: int) -> void:
 	_drag = {"kind": s.kind, "index": s.index, "node": node, "initial": node.transform,
 			"position": item.position, "yaw": item.yaw, "cursor": cursor, "axis": axis,
 			"plane": _plane_hit(cursor, item.position.y), "next": item.position, "angle": item.yaw}
+	if ground and s.kind == "object":
+		var terraces := ground.get_node_or_null(^"CentroTerraces")
+		if terraces:
+			_drag.terrace = terraces.preview_drag(doc.objects[s.index], node)
 	# Only free drags of an object already resting on the ground follow the hill.
 	# An explicit axis, a raised deck and a road keep their construction level.
 	if mode == "move" and axis < 0 and s.kind == "object" and ground and not doc.terrain.is_empty():
@@ -370,6 +375,8 @@ func finish_drag(commit: bool) -> void:
 		return
 	var edit := _drag
 	_drag = {}
+	if is_instance_valid(edit.get("terrace")):
+		edit.terrace.free()
 	if not is_instance_valid(edit.node):
 		return
 	edit.node.transform = edit.initial

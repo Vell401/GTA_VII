@@ -159,20 +159,52 @@ func _sync(plan: Document) -> void:
 	for key: String in streets:
 		if _blocks.has(key):
 			continue
-		var batch := Garden.new()
-		var pattern: String = COURTS[key][1] if COURTS.has(key) else key
-		for roof: Array in streets[key]:
-			# Keep the local arrays across move, scale and undo operations.
-			var style: String = pattern + roof[0]
-			if not _gardens.has(style):
-				var garden := Garden.new()
-				garden.dress(roof[0], Transform3D.IDENTITY, pattern)
-				_gardens[style] = garden
-			batch.append(_gardens[style], roof[1])
-		var block := batch.submit(_timber, _leaves)
+		var block := _batch(key, streets[key])
 		block.name = key
 		add_child(block)
 		_blocks[key] = {"node": block, "roofs": streets[key]}
+
+
+func _batch(key: String, roofs: Array) -> Node3D:
+	var batch := Garden.new()
+	var pattern: String = COURTS[key][1] if COURTS.has(key) else key
+	for roof: Array in roofs:
+		# Keep the local arrays across move, scale and undo operations.
+		var style: String = pattern + roof[0]
+		if not _gardens.has(style):
+			var garden := Garden.new()
+			garden.dress(roof[0], Transform3D.IDENTITY, pattern)
+			_gardens[style] = garden
+		batch.append(_gardens[style], roof[1])
+	return batch.submit(_timber, _leaves)
+
+
+## Separate just the moving roof. Its parent supplies the live transform
+## while the document and its original block stay unchanged until release.
+func preview_drag(row: Dictionary, building: Node3D) -> Node3D:
+	if not ROOFS.has(row.id):
+		return null
+	var pose := Document._render_pose(row)
+	var key := _block(Vector2(pose.origin.x, pose.origin.z))
+	if not _blocks.has(key):
+		return null
+	var height := Vector3.UP * float(ROOFS[row.id])
+	var other: Array = _blocks[key].roofs.duplicate()
+	var slot := other.find([row.id, pose.translated_local(height)])
+	if slot < 0:
+		return null
+	other.remove_at(slot)
+	var original: Node3D = _blocks[key].node
+	var remaining := _batch(key, other) if not other.is_empty() else null
+	var moving := _batch(key, [[row.id, Transform3D(Basis.IDENTITY, height)]])
+	original.hide()
+	building.add_child(moving)
+	moving.tree_exiting.connect(original.show, CONNECT_ONE_SHOT)
+	original.tree_exiting.connect(moving.queue_free, CONNECT_ONE_SHOT)
+	if remaining:
+		add_child(remaining)
+		moving.tree_exiting.connect(remaining.free, CONNECT_ONE_SHOT)
+	return moving
 
 
 func _lights(posts: Dictionary) -> void:

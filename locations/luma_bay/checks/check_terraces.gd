@@ -2,6 +2,7 @@ extends SceneTree
 
 ## Exercise real editor edits without building the island, roads or actors.
 const Terraces := preload("res://locations/luma_bay/terraces.gd")
+const Placement := preload("res://tools/city_editor/placement.gd")
 const Doc := preload("res://tools/city_editor/document.gd")
 const Ground := preload("res://tools/city_editor/ground.gd")
 var errors: Array[String] = []
@@ -13,6 +14,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	_canopies()
+	_drag()
 	var ground := Ground.new()
 	_check(_exercise(ground), "Complete the terrace edit sequence")
 	ground.free()
@@ -24,6 +26,66 @@ func _check(ok: bool, message: String) -> void:
 	if not ok:
 		errors.append(message)
 		push_error(message)
+
+
+func _drag() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var ground := Ground.new()
+	world.add_child(ground)
+	ground._field = Ground.Terrain.new()
+	ground._field.island = PackedVector2Array([Vector2.ZERO, Vector2.RIGHT, Vector2.UP])
+	var doc := Doc.new()
+	doc.presentation = {"districts": [{"name": "Сентро"}]}
+	var home := Vector3(-1414.5455, .135, 133.71797)
+	var index := doc.add_object("paper_nautilus", home, 107)
+	doc.set_object_scale(index, 1.03)
+	doc.add_object("sienna_tailor", home + Vector3.BACK * 20.0)
+	_check(doc.bind_stage(world, ground) == OK, "Bind two Marea neighbours")
+	Terraces.refresh(ground, doc)
+	var layer := ground.get_node("CentroTerraces")
+	var block := layer.get_node("Marea") as Node3D
+	var leaves := _leaves(block)
+	var building := doc.node_for("object", index)
+	var tool := Placement.new()
+	tool.doc = doc
+	tool.ground = ground
+	tool.mode = "move"
+	tool.overlay = Placement.Outline.new()
+	tool.camera = Camera3D.new()
+	tool.road = Placement.RoadTool.new()
+	world.add_child(tool.road)
+	world.add_child(tool.overlay)
+	world.add_child(tool.camera)
+	tool.overlay.size = root.get_visible_rect().size
+	tool.camera.position = home + Vector3(0, 40, 35)
+	tool.camera.look_at(home)
+	doc.select("object", index)
+	var children := building.get_child_count()
+	var cursor := tool.overlay.size * .5
+	tool._begin_drag(cursor, -1)
+	tool._update_drag(cursor + Vector2(70, 0))
+	var moving := building.get_child(children) as Node3D if building.get_child_count() > children else null
+	_check(moving and not block.visible and layer.get_child_count() == 2, "Detach exactly one roof while dragging")
+	if moving and layer.get_child_count() == 2:
+		var other := layer.get_child(1)
+		var points := _leaves(moving)
+		_check(points.size() + _leaves(other).size() == leaves.size(), "Keep the neighbour and no duplicate foliage")
+		var delta := building.transform * Doc._render_pose(doc.objects[index]).affine_inverse()
+		_check(not building.position.is_equal_approx(home) and not points.is_empty()
+				and moving.to_global(points[0]).distance_to(delta * leaves[0]) < .002,
+				"Foliage follows the scaled building before commit")
+	tool.finish_drag(false)
+	_check(block.visible and layer.get_child_count() == 1 and not is_instance_valid(moving) and building.position == home,
+			"Cancel restores the original batch and removes the drag preview")
+	tool._begin_drag(cursor, -1)
+	tool._update_drag(cursor + Vector2(70, 0))
+	tool.rotate_piece()
+	Terraces.refresh(ground, doc)
+	tool.finish_drag(false)
+	_check(building.transform.is_equal_approx(Doc._render_pose(doc.objects[index])) and layer.get_child_count() == 1,
+			"Rotation shortcut cannot leave a stale transform after cancellation")
+	world.free()
 
 
 func _canopies() -> void:
