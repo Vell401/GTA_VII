@@ -200,6 +200,7 @@ func build(source: Document, fleet: Fleet, player: Player) -> Error:
 	ground.material.set_shader_parameter("show_grid", false)
 	ground.material.set_shader_parameter("coastal_ground", plan.presentation.get("coastal_ground", true))
 	var basins := plan.harbor_poses()
+	preload("res://locations/luma_bay/quay_paint.gd").refresh(ground, plan)
 	ground.set_estates(plan.estate_poses())
 	ground.refresh(plan.layout, basins, plan.terrain, source.preview_ground if source else null)
 	# Ground assigns its shape after entering the tree. Empty plans need it

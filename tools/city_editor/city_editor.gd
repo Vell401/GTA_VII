@@ -213,6 +213,7 @@ func _refresh_preview() -> bool:
 	var basins := doc.harbor_poses()
 	if _road_revision != doc.road_revision:
 		_road_lod.refresh(doc)
+	preload("res://locations/luma_bay/quay_paint.gd").refresh(ground, doc)
 	if is_instance_valid(_geometry):
 		_geometry.refresh(doc)
 	elif doc.layout.pieces.size() >= RoadLod.LARGE_PLAN:

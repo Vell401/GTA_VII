@@ -981,6 +981,8 @@ func load_json(path: String, as_template := false) -> Error:
 
 
 static func _valid_presentation(view: Dictionary) -> bool:
+	if not view.get("quay_markings", false) is bool:
+		return false
 	if not view.get("coastal_ground", false) is bool:
 		return false
 	var views: Variant = view.get("views", [])
@@ -1101,6 +1103,7 @@ func export_scene(path: String) -> Error:
 	root.name = "LumaBayDistrict"
 	root.set_meta(&"district_name", title)
 	Ground.export_terrain(root, layout, harbor_poses(), terrain, estate_poses())
+	preload("res://locations/luma_bay/quay_paint.gd").export_paint(root, self)
 	var placements := Node3D.new()
 	placements.name = "Objects"
 	root.add_child(placements)
