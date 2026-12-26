@@ -6,6 +6,7 @@ render_mode diffuse_burley, specular_schlick_ggx;
 global uniform float city_twilight;
 uniform sampler2D club_prints : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2D face_fibres : filter_linear_mipmap, repeat_enable;
+uniform bool stow_basket = false;
 varying flat int grooming;
 
 void vertex() {
@@ -29,6 +30,11 @@ void vertex() {
 	}
 	vec3 local = VERTEX;
 	pose_walker(VERTEX,NORMAL,UV2,INSTANCE_CUSTOM,options & 7);
+	// Look5 has a woven basket sewn into the same draw as the hand.
+	// Collapse only its triangles when this wearer needs both hands.
+	if (stow_basket && int(floor(UV2.x*16.)) == 4 && local.y < .84 && surface != 0) {
+		VERTEX = vec3(0.);
+	}
 	if (portrait && (surface == 3 || (design == 7 && local.y > 1.465 &&
 			(surface == 0 || surface == 28 || surface == 2 || surface == 5)))) {
 		// Both corneas see a common light direction. Interpolate the

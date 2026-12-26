@@ -56,6 +56,7 @@ func _refresh() -> void:
 			return
 		_state = _store.shift_state()
 	var order: Dictionary = _state.active
+	_sync_box(order)
 	if order.is_empty():
 		var offers := _routes.offers(_host.district.home.origin, _state)
 		var flowers := _roads.offer(_state)
@@ -86,6 +87,22 @@ func _refresh() -> void:
 		marker.approach = frame.approach
 		marker.point = frame.aim
 	_places.append(marker)
+
+
+## Derive possession from the saved step. A missing vehicle on step two
+## requires reissue even after a restart. No attachment can change a receipt.
+func _sync_box(order: Dictionary) -> void:
+	var avatar: Node3D = _host.player._avatar
+	if order.get("work") == Shifts.FLOWERS and order.step in [1, 3]:
+		if avatar.hands.box and avatar.hands.box.get_meta(&"delivery_order") == order.id:
+			return
+		var box := Van.Box.new()
+		box.name = "BayglassDelivery"
+		box.set_meta(&"delivery_order", order.id)
+		box.pack_flowers(order.number)
+		avatar.hands.carry(avatar, box)
+	elif avatar.hands.box:
+		avatar.hands.carry(avatar, null)
 
 
 func _flower_marker(order: Dictionary) -> void:
@@ -148,6 +165,8 @@ func _destination() -> String:
 
 func inventory_note() -> String:
 	if not _state.active.is_empty():
+		if _state.active.work == Shifts.FLOWERS and _state.active.step in [1, 3]:
+			return "Коробка №%d у вас. %s" % [_state.active.number, _destination()]
 		return _destination()
 	if not _places.is_empty():
 		return "Подработки без взноса" if _store else "Пробные подработки"

@@ -58,6 +58,10 @@ func mount(car: RigidBody3D, number: int) -> void:
 	else:
 		# Closed boots carry the receipt, without rendering through the lid.
 		return
+	pack_flowers(number)
+
+
+func pack_flowers(number: int) -> void:
 	_prepare()
 	var carton := MeshInstance3D.new()
 	carton.mesh = _carton

@@ -5,6 +5,7 @@ const Cast := preload("res://scripts/life/walker_batches.gd")
 const Reaction := preload("res://scripts/life/reaction.gd")
 const Footsteps := preload("res://scripts/game/player/footsteps.gd")
 const Styles := preload("res://scripts/life/style_book.gd")
+const HandPose := preload("res://scripts/game/player/hand_pose.gd")
 const RUN_STRIDE := 3.14
 const RUN_STANCE := .285
 const LEG_REACH := .800
@@ -37,6 +38,7 @@ var _ankles: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _shoes: Array[Quaternion] = [Quaternion.IDENTITY, Quaternion.IDENTITY]
 var _foot_ray := PhysicsRayQueryParameters3D.new()
 var street_pose: RefCounted
+var hands := HandPose.new()
 
 
 func _ready() -> void:
@@ -91,6 +93,7 @@ func _dress(data: Dictionary) -> void:
 	for part in get_children():
 		if part is MultiMeshInstance3D:
 			_parts.append(part)
+	hands.dress(self)
 
 
 func _update_build() -> void:
@@ -107,6 +110,7 @@ func shadows_only(value: bool) -> void:
 	if value == _shadow_only:
 		return
 	_shadow_only = value
+	hands.visibility(value)
 	for part in _parts:
 		if part.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
 			part.visible = not value
@@ -135,6 +139,8 @@ func reset(yaw: float) -> void:
 
 func animate(motion: Vector3, grounded: bool, delta: float, reaction: Reaction = null) -> void:
 	_clock += delta
+	if hands.box:
+		hands.advance(self, delta, reaction and reaction.active)
 	var speed := Vector2(motion.x, motion.z).length()
 	var falling := reaction and reaction.locked
 	if falling:
@@ -237,6 +243,10 @@ func _pose(stride: float, grounded: bool, reaction: Reaction = null) -> void:
 	twist += (.087 + .021 * sin(_clock * .64)) * rest + .16 * _lead * tuck
 	var lean := (.054 + .143 * _run) * gait + .13 * _drive + .17 * load + .19 * tuck
 	lean += (.036 - .014 * breath) * rest
+	if hands.carrying:
+		# Brace the upper body while the pelvis and foot clocks stay free.
+		twist *= .43
+		lean = .52 * lean - .025
 	var torso := Quaternion(Vector3.UP, twist + .135 * _turn)
 	torso *= Quaternion(Vector3.FORWARD, -.74 * roll - .155 * _turn)
 	torso *= Quaternion(Vector3.RIGHT, -lean)
@@ -257,7 +267,10 @@ func _pose(stride: float, grounded: bool, reaction: Reaction = null) -> void:
 		_segment(7 + i * 3, hip, knee, start, bend)
 		_segment(8 + i * 3, knee, ankle, bend, _ankles[i])
 		_rig.joint(0, 9 + i * 3, ankle, _ankles[i], _shoes[i])
-		_arm(i, chest, torso, gait, rest, airborne, tuck, load, settle)
+		if not hands.carrying:
+			_arm(i, chest, torso, gait, rest, airborne, tuck, load, settle)
+	if hands.carrying:
+		hands.support(self, chest, torso, gait, airborne, load)
 	if street_pose and street_pose.weight > 0.0:
 		street_pose.pose(self)
 	if reaction and reaction.active:
