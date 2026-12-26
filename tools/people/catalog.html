@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file:; base-uri 'none'; form-action 'none'">
+<title>Boardwalk · Каталог персонажей Luma Bay</title>
+<style>
+:root {
+  color-scheme: dark;
+  --ink: #171310;
+  --panel: #28211d;
+  --line: #51463c;
+  --paper: #fff4df;
+  --muted: #cbbeb0;
+  --sun: #ffb653;
+  --gap: clamp(12px, 1.15vw, 22px);
+  --margin: clamp(16px, 3.2vw, 72px);
+  font: 15px/1.35 "Segoe UI", system-ui, sans-serif;
+  color: var(--paper);
+  background: var(--ink);
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0; padding: 0 var(--margin) 36px }
+body:has(dialog[open]) { overflow: hidden }
+h1, h2, p, dl, dd { margin: 0 }
+button, input, a { color: inherit; font: inherit; border: 0; background: none; padding: 0; min-width: 0 }
+a, button { cursor: pointer; text-decoration: none; touch-action: manipulation }
+button, a, .search { display: inline-flex; align-items: center; justify-content: center; gap: .55em }
+button, a { border-radius: 6px; font-weight: 600 }
+button:hover, a:hover { background-color: #443931; color: var(--paper) }
+:focus-visible { outline: 3px solid var(--sun); outline-offset: 3px }
+svg { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round }
+.mast, .tools, .actions, .stats, .paging { display: flex; align-items: center }
+.mast { gap: 20px; padding: 24px 0 20px; border-bottom: 1px solid var(--line) }
+.brand { display: flex; align-items: center; gap: 13px; font: 36px/1 Georgia, "Times New Roman", serif }
+.brand svg { width: 54px; height: 54px; color: var(--sun) }
+.eyebrow { display: block; color: var(--sun); font: 700 11px/1.5 "Segoe UI", system-ui, sans-serif; letter-spacing: .2em; text-transform: uppercase }
+h1 { color: var(--muted); font-size: 17px; font-weight: 400; border-left: 1px solid var(--line); padding: 6px 0 6px 20px }
+.search { margin-left: auto; width: min(32vw, 360px); background: #221d19; border: 1px solid var(--line); border-radius: 8px; padding: 0 13px; height: 42px; color: var(--muted) }
+.search:focus-within { border-color: var(--sun) }
+.search input { flex: 1; color: var(--paper); outline: none }
+.search input::placeholder { color: #b6a99b }
+kbd { border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; font: 13px/1.35 monospace }
+.tools { justify-content: space-between; gap: 8px; position: sticky; top: 0; z-index: 1; background: var(--ink); padding: 16px 0 }
+.groups, .angles { display: flex; align-items: center; gap: 4px; color: var(--muted) }
+.groups button, .angles button { min-height: 38px; padding: 0 15px; font-size: 14px }
+.groups span { font-variant-numeric: tabular-nums; font-weight: 400; opacity: .86 }
+.groups button[aria-pressed=true], .download:hover { background: var(--sun); color: var(--ink) }
+.angles { background: #211c18; border-radius: 8px; padding: 3px; border: 1px solid #423831 }
+.angles button { padding: 0 12px; min-height: 32px; font-weight: 500 }
+.angles button[aria-pressed=true] { color: var(--paper); background: #524337 }
+#grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(clamp(182px, 10.6vw, 320px), 1fr)); gap: var(--gap) }
+article { position: relative; min-width: 0; border-radius: 10px; background: var(--panel); border: 1px solid #483d34 }
+article:hover, article:focus-within { border-color: #a58966 }
+body[data-view=portraits] { --base: url("sheets/portable-portraits.jpg"); --residents: url("sheets/residents-portraits.jpg") }
+body[data-view=bodies] { --base: url("sheets/portable-bodies.jpg"); --residents: url("sheets/residents-bodies.jpg") }
+body[data-view=back] { --base: url("sheets/portable-back.jpg"); --residents: url("sheets/residents-back.jpg") }
+.sprite {
+  display: block;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 394 / 536;
+  border-radius: 9px 9px 0 0;
+  background-color: #b4bfc5;
+  background-image: var(--sheet);
+  background-size: 600% 300%;
+  background-position: var(--tile);
+  background-repeat: no-repeat;
+}
+button.sprite { cursor: zoom-in }
+body[data-view=game] .sprite {
+  background-color: #9c9186;
+  background-image: var(--portrait), radial-gradient(ellipse at 70% 34%,#f0d7b6,transparent 58%),linear-gradient(150deg,#62787c,#c5ab95);
+  background-size: cover;
+  background-position: center;
+}
+.sprite svg { position: absolute; right: 8px; top: 8px; padding: 6px; width: 30px; height: 30px; color: white; background: #171310b8; border-radius: 5px; opacity: 0 }
+.sprite:is(:hover, :focus-visible) svg { opacity: 1 }
+.info { padding: 11px 12px 12px }
+article h2 { font-size: 18px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere }
+.stats { gap: 9px; margin: 4px 0 12px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums }
+.stats span + span::before { content: "·"; margin-right: 9px; color: var(--sun) }
+.actions { gap: 7px }
+.actions > * { flex: 1; min-height: 35px; border: 1px solid #615347; font-size: 14px }
+.download { border-color: #8e6538; color: #ffc574; background: #412f1e }
+.copy svg, .download svg { width: 16px; height: 16px }
+.code { width: 100%; color: var(--paper); border: 1px solid var(--line); background: var(--ink); padding: 9px 7px; border-radius: 5px; font: 13px/1.3 Consolas, monospace; text-align: center; margin-top: 10px }
+.notice { display: block; color: var(--sun); font-size: 13px; margin-top: 7px }
+.notice:empty { display: none }
+article .code[hidden] + .notice { position: absolute; top: 0; left: 7px; padding: 6px 10px; background: var(--ink); border-radius: 5px }
+#empty { text-align: center; margin: 12vh auto }
+#empty h2 { font: 32px Georgia, serif }
+#empty button { margin: 18px auto; padding: 10px 16px; border: 1px solid var(--line); color: var(--sun) }
+dialog { padding: 0; background: var(--panel); color: var(--paper); border: 1px solid #756454; border-radius: 12px; width: min(760px, 94vw); max-height: 94dvh }
+dialog::backdrop { background: #0e0b09dc }
+.detail { display: grid; grid-template-columns: minmax(0, 394px) 1fr; align-items: center; background: #b4bfc5 }
+dialog .sprite { border-radius: 0 }
+.details { padding: 23px; min-width: 328px; align-self: stretch; background: var(--panel) }
+.paging { gap: 4px; margin-bottom: 22px }
+.paging span { margin-right: auto; color: var(--muted); font-variant-numeric: tabular-nums }
+.paging button { width: 36px; height: 36px; border: 1px solid var(--line) }
+dialog h2 { font: 34px/1.12 Georgia, "Times New Roman", serif; margin: 3px 0 17px }
+dialog .angles button { flex: 1 1 auto; padding: 0 6px }
+dialog .angles svg { display: none }
+dl { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin: 20px 0 14px; font-size: 14px }
+dt, samp { color: var(--muted) }
+dd { text-align: right; font-variant-numeric: tabular-nums }
+samp { font: 13px Consolas, monospace; overflow-wrap: anywhere }
+dialog .code { margin-bottom: 12px; font-size: 15px }
+dialog .actions > * { min-height: 41px }
+dialog .download { background: var(--sun); color: var(--ink) }
+dialog .download:hover { background: #ffd08e }
+details { margin-top: 16px; border-top: 1px solid var(--line); font-size: 14px }
+summary { cursor: pointer; padding: 12px 0 2px; font-weight: 600 }
+summary::marker, summary:hover { color: var(--sun) }
+table { width: 100%; margin-top: 6px; border-spacing: 0 4px; font-variant-numeric: tabular-nums }
+th, td { padding: 0; text-align: right }
+th { font-weight: 400; color: var(--muted); font-size: 13px }
+th:first-child, td:first-child { text-align: left }
+@media (max-width: 860px) {
+  :root { --margin: 16px }
+  h1 { font-size: 15px; padding-left: 12px }
+  .mast { gap: 12px }
+  kbd { display: none }
+  .groups button, .angles button { padding: 0 9px }
+  #grid { grid-template-columns: repeat(auto-fill, minmax(174px, 1fr)) }
+  article h2 { font-size: 16px }
+  .info { padding: 10px }
+  .code { font-size: 12px }
+  .angles svg { display: none }
+}
+@media (max-width: 690px) {
+  .mast { flex-wrap: wrap; padding: 16px 0 12px }
+  .brand { font-size: 29px; gap: 8px }
+  .brand svg { width: 44px; height: 44px }
+  h1 { max-width: 110px; font-size: 14px; padding-top: 0; padding-bottom: 0 }
+  .search { width: 100%; font-size: 16px }
+  .tools { display: grid; grid-template-columns: 1fr; padding: 10px 0 12px }
+  .groups button, .angles button { flex: 1 1 auto }
+  .groups button { min-height: 35px }
+  .detail { grid-template-columns: minmax(0, 1fr) }
+  dialog { width: min(394px, 94vw) }
+  dialog .sprite { width: min(100%, 34dvh); margin: 0 auto }
+  .details { padding: 14px; min-width: 0 }
+  .paging { margin-bottom: 9px }
+  dialog h2 { font-size: 27px; margin-bottom: 10px }
+  dl { gap: 2px; margin: 10px 0 }
+}
+@media (max-width: 520px) {
+  :root { --margin: 10px; --gap: 10px }
+  #grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .groups button, .angles button { padding: 0 4px; font-size: 13px }
+  .info { padding: 9px 8px }
+  .actions { gap: 5px }
+  .actions > * { gap: 5px; font-size: 13px; min-height: 38px }
+  .stats { font-size: 12px; gap: 5px }
+  .stats span + span::before { margin-right: 5px }
+  article .code { font-size: clamp(10px, 2.95vw, 13px); padding: 8px 2px }
+}
+@media (max-width: 360px) {
+  .angles svg { display: none }
+  .stats { font-size: 11px }
+  article h2 { font-size: 14px }
+}
+</style>
+</head>
+<body data-view="game">
+<header class="mast">
+  <div class="brand">
+    <svg viewBox="0 0 56 56" aria-hidden="true">
+      <path fill="currentColor" stroke="none" d="M5 30a23 23 0 0 1 46 0c-6-3-13-3-20 0s-13 4-26 0Z"/>
+      <path stroke-width="3.2" d="M3 36q12 6 25 0t25 0M8 44q10 4 20 0t20-1M17 51q5 1 12-1t10-2"/>
+    </svg>
+    <div><span class="eyebrow">Luma Bay</span>Boardwalk</div>
+  </div>
+  <h1>Каталог персонажей</h1>
+  <label class="search">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+    <input type="search" id="query" placeholder="Поиск по имени или коду" aria-label="Поиск по имени или коду" autocomplete="off" spellcheck="false">
+    <kbd aria-hidden="true">/</kbd>
+  </label>
+</header>
+<main>
+  <div class="tools">
+    <div class="groups" role="group" aria-label="Группа персонажей">
+      <button data-group="all" aria-pressed="true">Все <span></span></button>
+      <button data-group="base" aria-pressed="false">Базовые <span></span></button>
+      <button data-group="residents" aria-pressed="false">Жители <span></span></button>
+    </div>
+    <div class="angles" role="group" aria-label="Ракурс">
+      <button data-angle="game" aria-pressed="true" title="Портрет из игровой студии">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4.25"/><path d="M4 21a8 7 0 0 1 16 0"/></svg>Студия
+      </button>
+      <button data-angle="portraits" aria-pressed="false" title="Портрет после импорта GLB">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 6 9-4 9 4v12l-9 4-9-4zM3 6l9 5 9-5M12 11v11"/></svg>Лицо GLB
+      </button>
+      <button data-angle="bodies" aria-pressed="false" title="Модель GLB в полный рост">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="4" r="2"/><path d="M6 14l2-5h8l2 5m-8-4v5l-1 7m5-12v5l1 7"/></svg>Фигура
+      </button>
+      <button data-angle="back" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v6h6M3 11a9 9 0 1 1 2 7"/></svg>Сзади
+      </button>
+    </div>
+  </div>
+  <div id="grid"></div>
+  <div id="empty" hidden>
+    <h2>Нет совпадений</h2>
+    <button>Сбросить фильтры</button>
+  </div>
+</main>
+<template id="card">
+  <article>
+    <button class="sprite" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M9 20H4v-5m11 5h5v-5"/></svg>
+    </button>
+    <div class="info">
+      <h2></h2>
+      <p class="stats"><span></span><span></span></p>
+    </div>
+  </article>
+</template>
+<template id="actions">
+  <div class="actions">
+    <a class="download" download>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>GLB
+    </a>
+    <button class="copy">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H4v12h1"/></svg>Код
+    </button>
+  </div>
+  <input class="code" readonly aria-label="Код гардероба" hidden>
+  <output class="notice" role="status"></output>
+</template>
+<dialog aria-labelledby="name">
+  <div class="detail">
+    <div class="sprite" role="img"></div>
+    <div class="details">
+      <div class="paging">
+        <span></span>
+        <button id="prev" aria-label="Предыдущий образ" title="Предыдущий образ (←)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+        </button>
+        <button id="next" aria-label="Следующий образ" title="Следующий образ (→)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+        </button>
+        <button id="close" aria-label="Закрыть" title="Закрыть (Esc)" autofocus>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14m0-14L5 19"/></svg>
+        </button>
+      </div>
+      <p class="eyebrow" id="group"></p>
+      <h2 id="name"></h2>
+      <dl>
+        <dt>Модель</dt><dd id="model"></dd>
+        <dt>Причёска</dt><dd id="cut"></dd>
+        <dt>Треугольники</dt><dd id="triangles"></dd>
+        <dt>Размер файла</dt><dd id="size"></dd>
+      </dl>
+      <samp></samp>
+      <div id="files"></div>
+      <details hidden>
+        <summary>Анимации</summary>
+        <table aria-label="Анимации модели">
+          <thead><tr><th>Клип</th><th>Кадров</th><th>Время, с</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </details>
+    </div>
+  </div>
+</dialog>
+<script>
+"use strict";
+const data = __BOARDWALK_DATA__;
+const find = (selector, root = document) => root.querySelector(selector);
+const grid = find("#grid"), query = find("#query"), dialog = find("dialog");
+const groups = document.querySelectorAll("[data-group]");
+const number = n => n.toLocaleString("ru-RU");
+const size = n => (n / 1e6).toLocaleString("ru-RU", {minimumFractionDigits: 2, maximumFractionDigits: 2}) + " МБ";
+const normalize = s => s.toLowerCase().replaceAll("ё", "е").trim();
+let active = "all", visible = [], index = 0;
+
+function picture(element, item) {
+  // CSS percentages refer to the free space after scaling the 6 × 3 sheet.
+  const column = item.id % 6, row = Math.floor(item.id / 6);
+  element.style.setProperty("--sheet", "var(--" + item.group + ")");
+  element.style.setProperty("--portrait", 'url("' + item.portrait + '")');
+  element.style.setProperty("--tile", column * 20 + "% " + row * 50 + "%");
+  element.setAttribute("aria-label", element.tagName === "BUTTON" ? "Рассмотреть образ " + item.name : item.name);
+}
+
+function actions(item, expanded = false) {
+  const fragment = find("#actions").content.cloneNode(true);
+  const link = find("a", fragment), copy = find("button", fragment);
+  const field = find("input", fragment), notice = find("output", fragment);
+  link.href = item.path;
+  link.download = item.path.split("/").pop();
+  link.title = "Скачать " + link.download;
+  link.setAttribute("aria-label", "Скачать GLB — " + item.name);
+  copy.title = "Скопировать код " + item.code;
+  copy.setAttribute("aria-label", "Скопировать код — " + item.name);
+  field.value = item.code;
+  field.onclick = () => field.select();
+  if (expanded) {
+    field.hidden = false;
+    fragment.prepend(field);
+    if (item.portrait) {
+      const png = document.createElement("a");
+      png.href = item.portrait;
+      png.download = item.portrait.split("/").pop();
+      png.title = "Прозрачный портрет 720 × 900";
+      png.setAttribute("aria-label", "Скачать портрет PNG — " + item.name);
+      png.textContent = "PNG";
+      link.after(png);
+    }
+  }
+  let timer;
+  copy.onclick = async () => {
+    clearTimeout(timer);
+    try {
+      await navigator.clipboard.writeText(item.code);
+      notice.textContent = "Код скопирован";
+      timer = setTimeout(() => { notice.textContent = ""; }, 1900);
+    } catch {
+      field.hidden = false;
+      field.focus();
+      field.select();
+      field.setSelectionRange(0, field.value.length);
+      notice.textContent = "Код выделен. Скопируйте его вручную.";
+    }
+  };
+  return fragment;
+}
+
+// Lead with the cast from the boardwalk instead of sorting by asset IDs.
+const order = [6, 7, 8, 11, 12, 13, 14, 15, 16, 3, 4, 5, 9, 10, 0, 1, 2];
+const rank = item => item.group === "base" ? order.indexOf(item.id) : order.length + item.id;
+const cards = [...data].sort((a,b) => rank(a)-rank(b)).map(item => {
+  const card = find("#card").content.firstElementChild.cloneNode(true);
+  const preview = find(".sprite", card);
+  picture(preview, item);
+  preview.onclick = () => {
+    show(visible.indexOf(item));
+    dialog.showModal();
+  };
+  find("h2", card).textContent = item.name;
+  find(".stats span", card).textContent = number(item.triangles) + " трис";
+  find(".stats span + span", card).textContent = size(item.size);
+  find(".info", card).append(actions(item));
+  grid.append(card);
+  return {item, card, key: normalize(item.name + " " + item.code)};
+});
+
+function filter() {
+  const text = normalize(query.value);
+  const counts = {all: 0, base: 0, residents: 0};
+  visible = [];
+  for (const {item, card, key} of cards) {
+    const match = key.includes(text);
+    if (match) { counts.all++; counts[item.group]++; }
+    card.hidden = !match || (active !== "all" && active !== item.group);
+    if (!card.hidden) visible.push(item);
+  }
+  for (const button of groups) {
+    const group = button.dataset.group;
+    button.setAttribute("aria-pressed", active === group);
+    find("span", button).textContent = counts[group];
+  }
+  find("#empty").hidden = visible.length > 0;
+}
+
+find("#name").after(find(".angles").cloneNode(true));
+const angles = document.querySelectorAll("[data-angle]");
+for (const button of angles) button.onclick = () => {
+  document.body.dataset.view = button.dataset.angle;
+  for (const other of angles) other.setAttribute("aria-pressed", other.dataset.angle === button.dataset.angle);
+};
+
+function show(position) {
+  index = (position + visible.length) % visible.length;
+  const item = visible[index];
+  picture(find(".sprite", dialog), item);
+  find(".paging span").textContent = (index + 1) + " из " + visible.length;
+  find("#prev").hidden = find("#next").hidden = visible.length === 1;
+  find("#group").textContent = item.group === "base" ? "Базовый образ" : "Жители";
+  find("#name").textContent = item.name;
+  find("#model").textContent = "Look" + item.model;
+  find("#cut").textContent = "Hair" + item.cut;
+  find("#triangles").textContent = number(item.triangles);
+  find("#size").textContent = size(item.size);
+  find("samp").textContent = item.path;
+  find("#files").replaceChildren(actions(item, true));
+  const clips = Object.entries(item.clips || {});
+  find("details").hidden = !clips.length;
+  find("summary").textContent = "Анимации · " + clips.length;
+  const table = find("tbody");
+  table.replaceChildren();
+  for (const [name, clip] of clips) {
+    const row = document.createElement("tr");
+    for (const value of [name, number(clip.samples), number(clip.seconds)]) {
+      const cell = document.createElement("td");
+      cell.textContent = value;
+      row.append(cell);
+    }
+    table.append(row);
+  }
+}
+find("#prev").onclick = () => show(index - 1);
+find("#next").onclick = () => show(index + 1);
+find("#close").onclick = () => dialog.close();
+dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
+for (const button of groups) button.onclick = () => {
+  active = button.dataset.group;
+  filter();
+  window.scrollTo(0, 0);
+};
+query.oninput = filter;
+find("#empty button").onclick = () => {
+  active = "all";
+  query.value = "";
+  filter();
+  query.focus();
+};
+document.addEventListener("keydown", event => {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.target.tagName === "INPUT") return;
+  if (dialog.open) {
+    if (event.key === "ArrowLeft") show(index - 1);
+    if (event.key === "ArrowRight") show(index + 1);
+  } else if (event.key === "/") {
+    event.preventDefault();
+    query.focus();
+  }
+});
+filter();
+</script>
+</body>
+</html>
