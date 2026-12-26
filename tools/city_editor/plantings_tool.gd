@@ -161,7 +161,9 @@ func _pick(id: String) -> void:
 
 
 func _sync() -> void:
-	_site = null
+	var layer: Plantings = _editor.doc._planting_node
+	if not layer or _history_revision == _editor.doc.planting_revision or not layer.owns_brush(_site):
+		_site = null
 	cancel()
 	_invalidate()
 	if _history_revision == _editor.doc.planting_revision:
@@ -244,7 +246,7 @@ func _show_preview() -> void:
 	if not _too_dense:
 		if not _site:
 			var layer: Plantings = _editor.doc._planting_node
-			_site = layer.preview_site(_editor.doc) if layer else Plantings.Site.new(_editor.doc)
+			_site = layer.preview_site(_editor.doc, true) if layer else Plantings.Site.new(_editor.doc)
 		_preview = _site.paint(row, false)
 	_last_preview = Time.get_ticks_msec()
 	_preview_at = _cursor

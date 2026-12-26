@@ -19,6 +19,8 @@ var _templates := {}
 var _large_plan := false
 var _probes: PlacementProbes
 var _neighbors := {}
+var _strokes: Array[Dictionary] = []
+var _brush: WeakRef
 var count := 0
 
 
@@ -226,16 +228,49 @@ class Site:
 		if _shared and commit:
 			_planted = _planted.duplicate(true)
 			_shared = false
+		return _paint(row, commit, false)
+
+	# Previous brush previews can still inspect their old cells. Tree
+	# records never change here, so copy only the lists we write to.
+	func append_stroke(row: Dictionary, probes: PlacementProbes) -> Dictionary:
+		_planted = _planted.duplicate()
+		_shared = false
+		_probes = probes
+		_paint(row, true, true)
+		_probes = null
+		var groups := tiles()
+		_shared = true
+		return groups
+
+	func _paint(row: Dictionary, commit: bool, copy_cells: bool) -> Array[Dictionary]:
 		var result: Array[Dictionary] = []
 		if row.get("erase", false):
 			var line := PackedVector2Array()
 			for pair: Array in row.points: line.append(Terrain._xz(pair))
+			if line.is_empty():
+				return result
+			# Keep the original iteration order. Include edge cells on both
+			# sides of the brush before doing exact distance tests.
+			var bounds := Rect2(line[0], Vector2.ZERO)
+			for p in line:
+				bounds = bounds.expand(p)
+			bounds = bounds.grow(row.radius)
+			var low := Vector2i((bounds.position / CELL).floor()) - Vector2i.ONE
+			var high := Vector2i((bounds.end / CELL).floor()) + Vector2i.ONE
 			for key: Vector2i in _planted.keys():
+				if key.x < low.x or key.x > high.x or key.y < low.y or key.y > high.y:
+					continue
 				var cell: Array = _planted[key]
+				var detach := copy_cells
 				for i in range(cell.size() - 1, -1, -1):
 					if _touches(Paving.xz(cell[i].position), line, row.radius):
 						result.append(cell[i].duplicate() if _shared else cell[i])
-						if commit: cell.remove_at(i)
+						if commit:
+							if detach:
+								cell = cell.duplicate()
+								_planted[key] = cell
+								detach = false
+							cell.remove_at(i)
 				if commit and cell.is_empty(): _planted.erase(key)
 			return result
 		var staged := {}
@@ -271,6 +306,7 @@ class Site:
 		if commit:
 			for key: Vector2i in staged:
 				if not _planted.has(key): _planted[key] = []
+				elif copy_cells: _planted[key] = _planted[key].duplicate()
 				_planted[key].append_array(staged[key])
 		return result
 
@@ -422,12 +458,47 @@ class PlacementProbes:
 		return not _differs(areas[0], areas[1]) and not _differs(areas[1], areas[0])
 
 
+func apply_edit(doc: Variant, edit: Dictionary, forward: bool) -> bool:
+	var site: Site = _brush.get_ref() if _brush else null
+	_brush = null
+	if edit.kind != "plantings":
+		return can_keep_groves(doc, edit)
+	# An appended stroke reads the complete result of the previous strokes.
+	# Compare the values too, since the document exposes mutable dictionaries.
+	if not forward or _neighbors.is_empty() or not _probes or _probes._count > PlacementProbes.LIMIT \
+			or doc.plantings.size() != _strokes.size() + 1 or edit.before.size() != _strokes.size():
+		return false
+	for i in _strokes.size():
+		if doc.plantings[i] != _strokes[i]:
+			return false
+	if not site or not site._shared or not is_same(site._planted, _neighbors):
+		site = Site.new(doc, null, _neighbors)
+	var stroke: Dictionary = doc.plantings[-1]
+	var groups := site.append_stroke(stroke, _probes)
+	_neighbors = site._planted if _probes._count <= PlacementProbes.LIMIT else {}
+	if _neighbors.is_empty():
+		_strokes.clear()
+	else:
+		_strokes.append(stroke.duplicate(true))
+		_brush = weakref(site)
+	_refresh_tiles(groups, _large_plan)
+	return true
+
+
 func can_keep_groves(doc: Variant, edit: Dictionary) -> bool:
 	return _probes != null and _probes.unchanged(doc, edit)
 
 
-func preview_site(doc: Variant) -> Site:
-	return Site.new(doc, null, _neighbors)
+func preview_site(doc: Variant, active := false) -> Site:
+	var site := Site.new(doc, null, _neighbors)
+	if active:
+		# Only the open brush owns the terrain and obstacle index.
+		_brush = weakref(site)
+	return site
+
+
+func owns_brush(site: Site) -> bool:
+	return site and _brush and _brush.get_ref() == site
 
 
 ## Play starts from the same brushes and obstacles as the suspended editor.
@@ -450,12 +521,19 @@ func play_copy():
 
 
 func refresh(doc: Variant, exporting := false) -> void:
+	_brush = null
 	_probes = PlacementProbes.new() if not exporting and is_instance_valid(doc.preview_ground) else null
 	var site := Site.new(doc, _probes)
 	var groups := site.tiles()
 	_neighbors = site._planted if _probes and _probes._count <= PlacementProbes.LIMIT else {}
 	site = null
-	var large: bool = not exporting and doc.layout.pieces.size() >= Street.LARGE_PLAN
+	_strokes.clear()
+	if not _neighbors.is_empty():
+		_strokes = doc.plantings.duplicate(true)
+	_refresh_tiles(groups, not exporting and doc.layout.pieces.size() >= Street.LARGE_PLAN)
+
+
+func _refresh_tiles(groups: Dictionary, large: bool) -> void:
 	if large != _large_plan:
 		_templates.clear()
 	count = 0

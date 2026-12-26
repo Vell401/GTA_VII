@@ -60,6 +60,7 @@ func _run() -> void:
 		_obstacle_index()
 		_reuse()
 		_surface_reuse()
+		_append_strokes()
 		_live()
 		await _files()
 		await _editor()
@@ -163,6 +164,8 @@ func _samples() -> void:
 		return p.kind == "tree" and p.variant in [1, 3] and is_equal_approx(p.scale, .8)
 	), "A single species retains only its own variants")
 	_expect(site.paint(row, false).is_empty(), "Repeated stroke does not stack duplicate trunks")
+	_expect(site.paint({"erase": true, "points": [], "radius": 4.0}, false).is_empty(),
+			"An empty eraser preview selects nothing")
 	var erase := {"erase": true, "points": [[5, 5], [35, 50]], "radius": 11.1}
 	_expect(site.paint(erase).size() == single.size() and site.tiles().is_empty() and site.paint(row) == single,
 			"Erase only previous rows and permit replanting")
@@ -280,6 +283,51 @@ func _reuse() -> void:
 	probes.record(Vector2i.ZERO, Vector2.ZERO, 0.0)
 	_expect(probes._cells.is_empty() and plan.add_object("palisade_bench", Vector3(75, 0, 5)) >= 0
 			and layer._probes != probes and _matches_replay(plan), "An oversized brush falls back to replay")
+	plan.bind_stage(null)
+	parent.free()
+
+
+func _append_strokes() -> void:
+	var plan := Document.new()
+	var parent := Node3D.new()
+	stage.add_child(parent)
+	plan.bind_stage(parent, ground)
+	var first := _row()
+	plan.replace_layer("plantings", [first])
+	var layer := plan._planting_node
+	var probes := layer._probes
+	var saved := layer.preview_site(plan)
+	var original := saved.tiles()
+	var copy := layer.play_copy() as Plantings
+	var brush := layer.preview_site(plan, true)
+	var erase := {"erase": true, "points": [[5, 5], [12, 5]], "radius": 1.0}
+	_expect(plan.replace_layer("plantings", [first, erase]) and layer._probes == probes and layer.owns_brush(brush)
+			and brush.tiles() == Plantings.Site.new(plan).tiles() and _matches_replay(plan), "Extend the live eraser")
+	_expect(saved.tiles() == original and copy._tiles[Vector2i.ZERO].rows == original[Vector2i.ZERO]
+			and not copy._probes, "Older previews and the playable copy keep their original plants")
+	copy.free()
+	var slab := plan.add_surface({"style": "concrete", "rect": [4, 17, 6, 19]})
+	brush = layer.preview_site(plan, true)
+	var next := _row()
+	next.points = [[5, 18], [35, 18]]
+	var old := brush.paint(next, false)
+	_expect(plan.set_transform("surface", slab, Vector3(25, .15, 18), 0)
+			and layer._probes == probes and not layer.owns_brush(brush), "Discard obsolete obstacles even when the previous grove stays")
+	brush = layer.preview_site(plan, true)
+	var expected := brush.paint(next, false)
+	var samples := probes._count
+	_expect(old != expected and plan.replace_layer("plantings", [first, erase, next]) and layer._probes == probes
+			and probes._count > samples and layer.owns_brush(brush) and _matches_replay(plan),
+			"The next stroke uses the moved pavement and adds its rejected samples")
+	_expect(plan.remove("surface", slab) and layer._probes != probes and _matches_replay(plan),
+			"Removing the obstacle restores rejected samples from the new stroke")
+	probes = layer._probes
+	_expect(plan.undo() and plan.undo() and layer._probes != probes and _matches_replay(plan)
+			and plan.redo() and _matches_replay(plan), "Undo and redo match a full replay")
+	probes = layer._probes
+	plan.plantings[0].points[0][0] = 4
+	_expect(plan.replace_layer("plantings", plan.plantings + [erase]) and layer._probes != probes
+			and _matches_replay(plan), "A direct change to a previous stroke requires a full replay")
 	plan.bind_stage(null)
 	parent.free()
 
@@ -418,7 +466,9 @@ func _editor() -> void:
 	_expect(doc.undo() and not doc.can_undo() and doc.plantings.is_empty() and doc.redo(), "One stroke, one undo")
 	brush._buttons.erase.pressed.emit()
 	brush.click(a, true)
+	var site := brush._site
 	brush.finish()
+	_expect(site and site == brush._site and site._shared and site._probes == null, "Keep the open brush on the updated planting")
 	_expect(doc.plantings.size() == 2 and doc._planting_node.count == 3, "Enter commits an eraser dab")
 	brush._history.select(1)
 	brush.click(b, true)
