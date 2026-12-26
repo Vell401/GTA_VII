@@ -22,6 +22,7 @@ var _photo_target := {}
 var _roads: FlowerRoutes
 var _van: Van
 var _cargo_serial := 0
+var _impact_retry := 0.0
 
 
 func _init(session: Node, shops: Array[Dictionary], campaign: Store) -> void:
@@ -291,10 +292,10 @@ func _commit(event: Dictionary, vehicle: Van.Car = null) -> Dictionary:
 		return _error("Не удалось продолжить заказ.")
 	if event.kind == Shifts.LOAD:
 		_van.load_vehicle(vehicle, before)
-	elif event.kind == Shifts.IMPACT:
-		_van.impact_pending = false
 	elif event.kind in [Shifts.UNLOAD, Shifts.RETURN, Shifts.CANCEL]:
 		_van.release()
+	if event.kind in [Shifts.IMPACT, Shifts.CANCEL]:
+		_van.impact_receipt = {}
 	_refresh()
 	var title: String
 	var text: String
@@ -366,11 +367,20 @@ func advance(delta: float) -> Dictionary:
 				"work_changed": true}
 	if event == Shifts.IMPACT:
 		if not _store:
-			_van.impact_pending = false
 			_state.active.tip = 0
 			return {"title": "Сильный удар", "message": "Можно продолжить пробную доставку."}
-		return _commit(Shifts.cargo(event, _cargo_id(), _state.active, _state.active.vehicle))
-	return {}
+		_van.impact_receipt = Shifts.cargo(event, _cargo_id(), _state.active, _state.active.vehicle)
+	elif _van.impact_pending:
+		_impact_retry -= delta
+		if _impact_retry > 0.0:
+			return {}
+	else:
+		return {}
+	# Reuse one receipt after a failed save. Do not retry every physics
+	# tick or keep replacing the original notice while storage is busy.
+	_impact_retry = 1.0
+	var result := _commit(_van.impact_receipt)
+	return result if event == Shifts.IMPACT or result.ok else {}
 
 
 static func _error(message: String) -> Dictionary:

@@ -77,9 +77,26 @@ func _campaign() -> void:
 	van.receive_traffic_impulse(heading * van.mass * .35, van.global_position)
 	await _ticks(3)
 	_check(_order().tip == 5, "A light nudge does not affect the tip")
+	# A directory cannot be replaced by a file. Force one real write
+	# failure using our disposable campaign folder, then restore its slot.
+	var store := game.outing.store
+	var slot := store._path
+	var stamp := store._stamp
+	var reward: int = _order().reward
+	var receipt := store.next_transaction_id("box")
+	store._path = folder
+	store._stamp = Provider.Store._fingerprint(folder)
 	van.receive_traffic_impulse(heading * van.mass * 3.3, van.global_position)
 	await _ticks(5)
-	var store := game.outing.store
+	store._path = slot
+	store._stamp = stamp
+	_check(not store.last_error.is_empty() and not store.has_transaction(receipt)
+			and commerce._work._van.impact_pending and _order().tip == 5,
+			"A failed write leaves one pending impact and the original saved order")
+	await _ticks(65)
+	_check(store.has_transaction(receipt) and not commerce._work._van.impact_pending
+			and _order().reward == reward and _order().id == first_order,
+			"Retry the same receipt and keep the original order and base reward")
 	_check(_order().tip == 0 and store.balance() == 0 and _marker().tip == 0
 			and game.interactions.prompt._message.text.contains("без чаевых"),
 			"Strong impulse triggers a single clear notice and no fine")
@@ -113,7 +130,7 @@ func _campaign() -> void:
 	var base: int = _order().reward
 	if await _handover():
 		store = game.outing.store
-		_check(store.balance() == base and store.history()[0].tip == 0 and store.shift_state().number == 1,
+		_check(store.balance() == base and base == reward and store.history()[0].tip == 0 and store.shift_state().number == 1,
 				"Pay exactly the base after recovery, once")
 
 

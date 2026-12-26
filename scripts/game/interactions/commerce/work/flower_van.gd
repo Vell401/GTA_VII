@@ -12,7 +12,10 @@ var _box: Box
 var _last_at := Vector3.INF
 var _last_speed := 0.0
 var _metres := 0.0
-var impact_pending := false
+# A failed impact receipt belongs to the order, even after losing its car.
+var impact_receipt := {}
+var impact_pending: bool:
+	get: return not impact_receipt.is_empty()
 
 
 func _init(session: Node) -> void:
@@ -32,7 +35,6 @@ func release() -> void:
 	_carrier = null
 	_metres = 0.0
 	_last_speed = 0.0
-	impact_pending = false
 
 
 func load_vehicle(vehicle: Car, order: Dictionary) -> void:
@@ -71,7 +73,6 @@ func advance(delta: float, order: Dictionary) -> String:
 		# HullContact reports solver contact and traffic impulses. Braking,
 		# high speed and suspension movement do not by themselves affect tips.
 		if order.tip > 0 and not impact_pending and _carrier.impact_recovery > STRONG_IMPACT:
-			impact_pending = true
 			return Shifts.IMPACT
 	return ""
 
