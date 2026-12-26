@@ -11,6 +11,7 @@ const DistanceSteps := preload("res://scripts/mobility/distance_steps.gd")
 class Promenade extends Crowd:
 	const NO_NEIGHBOURS := []
 	const GROUP_SIZE := 64
+	const PAUSE_THRESHOLD := 6.0
 
 	# Both the editor and live free walks use the same job. The worker
 	# reads only phase and pause on each person, never any scene nodes.
@@ -123,7 +124,7 @@ class Promenade extends Crowd:
 	static func rate(actor: Actor, person: Walker, variation: float, clock: float) -> float:
 		if actor.finished:
 			return 1.0 - variation * .28 * person.pause / 25.0
-		if person.pause < 6.0 * variation:
+		if person.pause < PAUSE_THRESHOLD * variation:
 			# A few strollers linger, each on a different schedule.
 			var cycle := fposmod(clock + person.phase * 4.0, 25.0 + person.pause)
 			return 1.0 - smoothstep(9.55, 10.0, cycle) * (1.0 - smoothstep(12.0, 12.55, cycle))
@@ -153,6 +154,7 @@ class Promenade extends Crowd:
 		var radius_sq := radius * radius
 		var center := Vector2(eye.x, eye.z)
 		var distant := _batches.distant
+		var pause_limit := PAUSE_THRESHOLD * variation
 		# After a prepared step, only visible walkers still need a pace for the animation.
 		var advance_here := not _controlled and prepared_frame != _frame and step_time > 0.0
 		var grouped := advance_here and (distance_steps != null or (walkers.size() >= GROUP_SIZE * 3 and _workers > 0))
@@ -173,14 +175,15 @@ class Promenade extends Crowd:
 			var at := actor.at
 			if Vector2(at.x, at.z).distance_squared_to(center) > radius_sq:
 				continue
+			var person := _people[actor.number]
 			if grouped:
 				pace = _step.pace[actor.number]
-			elif not advance_here:
-				pace = pace_at(actor, _time)
+			elif not advance_here and (actor.finished or person.pause < pause_limit):
+				pace = rate(actor, person, variation, _time)
 			var heading := actor.walk_heading() if _controlled else actor.forward
 			if actor.finished:
 				heading = heading.rotated(Vector3.UP, PI * (1.0 - smoothstep(0.0, .5, actor.dwell)))
-			_people[actor.number].submit(at, heading, actor.metres, actor.speed * pace,
+			person.submit(at, heading, actor.metres, actor.speed * pace,
 					at.distance_squared_to(eye), _nearby, distant, actor.reaction, true, _pending)
 
 	func _make_room(person: Walker, at: Vector3, right: Vector3, player: Vector3,
