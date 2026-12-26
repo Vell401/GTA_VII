@@ -6,6 +6,7 @@ const S := preload("res://scripts/game/session/style.gd")
 const Data := preload("res://scripts/game/session/map_data.gd")
 const Chart := preload("res://scripts/game/session/map_chart.gd")
 const Navigation := preload("res://scripts/game/session/map_navigation.gd")
+const Directory := preload("res://scripts/game/interactions/map/directory.gd")
 const Player := preload("res://scripts/game/player/player.gd")
 const Ports := Data.Ports
 const HUD_SIZE := Vector2(224, 162)
@@ -13,7 +14,7 @@ const INK := Color("#12191c")
 const KEY := Color("#131917e8")
 const PIN := Color("#69d7ff")
 const MISSION := Color("#ffb75a")
-const SHIFT := Color("#74edb5")
+const SHIFT := Directory.Icons.WORK
 
 var data: Data
 var navigation: Navigation
@@ -25,6 +26,10 @@ var expanded := false:
 			expanded = value
 			mouse_filter = MOUSE_FILTER_STOP if expanded else MOUSE_FILTER_IGNORE
 			_dragging = false
+			if expanded and navigation:
+				_places.open(_session, navigation, _work_places)
+			else:
+				_places.close()
 			_layout()
 
 var _city: Data
@@ -32,6 +37,7 @@ var _catalog: Data.Catalog
 var _session: Node
 var _shop: RefCounted
 var _work_places: Array[Dictionary] = []
+var _places := Directory.new()
 var _port_id := 0
 var _patrol := Vector2.INF
 var _airborne := false
@@ -44,6 +50,7 @@ var _zoom := 1.0
 var _fit := 1.0
 var _span := 240.0
 var _dragging := false
+var _press := Vector2.INF
 var _border := S.box(INK, 6, Color("#f3debcba"))
 var _shortcut := S.box(KEY, 3, Color("#f3debc99"))
 
@@ -56,6 +63,9 @@ func _init() -> void:
 	add_child(_clip)
 	_clip.add_child(_chart)
 	_clip.add_child(_pins)
+	add_child(_places)
+	_places.preview.connect(_preview)
+	_places.pin.connect(set_place)
 	_title = S.label(self, "", 20, S.SALT)
 	_title.mouse_filter = MOUSE_FILTER_IGNORE
 	_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -126,6 +136,9 @@ func _sync_work() -> void:
 			caption = place.caption
 			break
 	navigation.set_shift(at, caption)
+	if expanded:
+		_places.open(_session, navigation, _work_places)
+		_layout()
 	_refresh_navigation()
 
 
@@ -189,6 +202,8 @@ func clear_patrol() -> void:
 
 func _refresh_navigation() -> void:
 	set_process(navigation.pending())
+	if _places.visible:
+		_places.queue_redraw()
 	_pins.queue_redraw()
 	queue_redraw()
 
@@ -243,6 +258,11 @@ func track(player: Player, ports: Ports, delta: float) -> void:
 	location = at
 	heading = course
 	_span = span
+	if expanded:
+		if changed:
+			_places.open(_session, navigation, _work_places)
+			_layout()
+		return
 	_follow()
 
 
@@ -250,6 +270,10 @@ func _layout() -> void:
 	if not data or not size.x or not size.y:
 		return
 	var rect := Rect2(0, 66, size.x, size.y - 122) if expanded else hud_rect().grow(-3.0)
+	if _places.visible:
+		rect.size.x -= Directory.WIDTH
+		_places.position = Vector2(rect.end.x, rect.position.y)
+		_places.size = Vector2(Directory.WIDTH, rect.size.y)
 	_clip.position = rect.position
 	_clip.size = rect.size
 	_title.visible = expanded
@@ -292,18 +316,34 @@ func center_on_player() -> void:
 	_present()
 
 
+func _preview(at: Vector3) -> void:
+	var area := Rect2(location, Vector2.ZERO).expand(Data.xz(at))
+	_center = area.get_center()
+	_zoom = maxf(_fit, _fit_area(area, 76))
+	_present()
+
+
 func _gui_input(event: InputEvent) -> void:
 	if not expanded:
 		return
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				_press = event.position
+			elif _dragging and _places.visible and _press.distance_to(event.position) <= 3:
+				if _places.pick_marker(event.position - _clip.position):
+					_dragging = false
+					accept_event()
+					return
 			_dragging = event.pressed and _clip.get_rect().has_point(event.position)
 		elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
 			if not _clip.get_rect().has_point(event.position):
 				return
 			var cursor: Vector2 = event.position - _clip.position
 			var waypoint := navigation.manual()
-			if waypoint.is_finite() and project(waypoint).distance_to(cursor) <= 12.0:
+			if waypoint.is_finite() and (project(waypoint).distance_to(cursor) <= 12.0 or (
+					not navigation.mission and not navigation.on_shift
+					and _clear_actor(project(waypoint)).distance_to(cursor) <= 12.0)):
 				clear_waypoint()
 			else:
 				set_waypoint(_center + (cursor - _clip.size * .5) / _zoom)
@@ -323,6 +363,8 @@ func _gui_input(event: InputEvent) -> void:
 		if not event.button_mask & MOUSE_BUTTON_MASK_LEFT:
 			_dragging = false
 			return
+		if _press.distance_to(event.position) > 3:
+			_press = Vector2.INF
 		_center -= event.relative / _zoom
 	else:
 		return
@@ -382,6 +424,12 @@ func _route_color() -> Color:
 func _status(canvas: CanvasItem, box: Rect2) -> void:
 	if not navigation.destination.is_finite():
 		return
+	if not expanded and navigation.mode == "walk":
+		# Keep the lower corner of the press viewfinder clear in its 9 m
+		# capture zone. The pin and the directions on M remain available.
+		if navigation.metres < 1.5 or (navigation.on_shift and not _work_places.is_empty()
+				and _work_places[0].work == "press" and navigation.origin.distance_squared_to(navigation.shift) <= 81):
+			return
 	var color := _route_color()
 	var font := get_theme_default_font()
 	var pixels := 13 if box.size.x < 200 else 15
@@ -389,6 +437,9 @@ func _status(canvas: CanvasItem, box: Rect2) -> void:
 	var name_ := "Пешком" if navigation.mode == "walk" else "На машине"
 	if navigation.points.is_empty():
 		name_ = "Поиск" if navigation.pending() and not navigation.in_port and not navigation.mode.is_empty() else "По прямой"
+	if expanded:
+		var kind := "Дело" if navigation.mission else ("Заказ" if navigation.on_shift else "Метка")
+		name_ = kind + "  ·  " + name_
 	var m := navigation.metres
 	var length := "%d м" % roundi(m) if m < 999.5 else ("%.1f км" % (m * .001)).replace(".", ",")
 	canvas.draw_style_box(_shortcut, box)
@@ -415,6 +466,17 @@ func _draw_route() -> void:
 		_pins.draw_dashed_line(line[-1], end, color, 2.0, 4.0, true, true)
 
 
+func _clear_actor(point: Vector2) -> Vector2:
+	var actor := project(location)
+	var delta := point - actor
+	var gap := 33.0 if expanded else 24.0
+	if delta.length_squared() >= gap * gap:
+		return point
+	var direction := Vector2.UP if delta.is_zero_approx() else delta.normalized()
+	var shifted := actor + direction * gap
+	return shifted if Rect2(Vector2.ZERO, _clip.size).grow(-14).has_point(shifted) else point
+
+
 ## Outside the viewport, keep the bearing visible and move the pin a
 ## further ten pixels inwards to make room for its directional chevron.
 func _marker_at(at: Vector2, color: Color) -> Vector2:
@@ -431,6 +493,12 @@ func _marker_at(at: Vector2, color: Color) -> Vector2:
 		_pins.draw_polyline(arrow, INK, 5, true)
 		_pins.draw_polyline(arrow, color, 2.8, true)
 		point = tip - dir * 11
+	else:
+		var shifted := _clear_actor(point)
+		if shifted != point:
+			_pins.draw_line(point, shifted, INK, 4, true)
+			_pins.draw_line(point, shifted, color, 1.8, true)
+			point = shifted
 	return point
 
 
@@ -479,8 +547,9 @@ func _draw_markers() -> void:
 		if frame.has_point(home):
 			_flag(_pins, home)
 			occupied.append(Rect2(home, Vector2.ZERO).grow(13))
+	var status := Rect2(10, 10, 264, 29)
 	if expanded and navigation.destination.is_finite():
-		occupied.append(Rect2(10, 10, 224, 29))
+		occupied.append(status)
 	if _patrol.is_finite() and not _port_id:
 		var beacon := _marker_at(_patrol, Color("#ff7668"))
 		_pins.draw_circle(beacon, 9.0, INK, true, -1, true)
@@ -505,6 +574,9 @@ func _draw_markers() -> void:
 			_secondary(pin, PIN, title, occupied)
 	if expanded:
 		occupied.append(Rect2(0, _clip.size.y - 36, 152, 36))
+		if _places.visible:
+			var projection := Transform2D(0.0, Vector2.ONE * _zoom, 0.0, project(Vector2.ZERO))
+			_places.draw_markers(_pins, projection, frame, occupied, _label)
 		for runway: Data.Feature in data.layers[Data.Layer.RUNWAY]:
 			var middle := Vector2(runway.bounds.position.x, runway.bounds.get_center().y)
 			_label(occupied, project(middle) - Vector2(66, 0), runway.label, 14, S.PAPER)
@@ -514,8 +586,9 @@ func _draw_markers() -> void:
 			_label(occupied, project(at) - Vector2(0, 23), data.stations[at], 14, S.TEAL)
 		# A town may reuse the same prefab several times in one block.
 		var shown := {}
+		var threshold := 76 if _places.visible else 42
 		for roof: Data.Feature in data.layers[Data.Layer.ROOF]:
-			if roof.bounds.size.length() * _zoom <= 42 or shown.has(roof.label):
+			if roof.bounds.size.length() * _zoom <= threshold or shown.has(roof.label):
 				continue
 			if _label(occupied, project(roof.bounds.get_center()), roof.label, 14, S.SALT, 32):
 				shown[roof.label] = true
@@ -523,12 +596,21 @@ func _draw_markers() -> void:
 	_compass(compass)
 	_ruler()
 	if expanded:
-		_status(_pins, Rect2(10, 10, 224, 29))
+		_status(_pins, status)
 	elif _airborne:
 		_status(_pins, Rect2(5, 5, 161, 24))
 	if not expanded:
 		var key := frame.end - Vector2(30, 26)
-		_pins.draw_style_box(_shortcut, Rect2(key, Vector2(23, 19)))
+		var cap := Rect2(key, Vector2(23, 19))
+		var offers: bool = not _port_id and not _airborne and not navigation.destination.is_finite() \
+				and not _work_places.is_empty() and is_instance_valid(_session) and _session.outing \
+				and _session.outing.store.balance() == 0
+		if offers:
+			cap = cap.grow_side(SIDE_LEFT, 86)
+		_pins.draw_style_box(_shortcut, cap)
+		if offers:
+			_pins.draw_string(get_theme_default_font(), cap.position + Vector2(6, 14), "Подработки",
+					HORIZONTAL_ALIGNMENT_LEFT, 80, 13, SHIFT)
 		_pins.draw_string(get_theme_default_font(), key + Vector2(0, 14), "M", HORIZONTAL_ALIGNMENT_CENTER, 23, 13, S.PAPER)
 
 

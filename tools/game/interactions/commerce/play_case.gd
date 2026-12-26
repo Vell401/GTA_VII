@@ -14,6 +14,7 @@ var checks := 0
 var errors: Array[String] = []
 var capture := ""
 var evening := false
+var _tag := "shop"
 
 
 func _check(ok: bool, message: String) -> bool:
@@ -24,7 +25,8 @@ func _check(ok: bool, message: String) -> bool:
 	return ok
 
 
-func _run(campaign: Callable, plan: Callable, suite: String) -> void:
+func _run(campaign: Callable, plan: Callable, suite: String, tag := "shop") -> void:
+	_tag = tag
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
 	var headless := DisplayServer.get_name() == "headless"
 	if headless:
@@ -33,10 +35,10 @@ func _run(campaign: Callable, plan: Callable, suite: String) -> void:
 	evening = "--evening" in args
 	if "--capture" in args and not headless:
 		var renderer := RenderingServer.get_current_rendering_method()
-		capture = "res://.godot/interactions-26/capture/shop-%s-%s-%dx%d" % [
-				"evening" if evening else "day", renderer, root.size.x, root.size.y]
+		capture = "res://.godot/interactions-26/capture/%s-%s-%s-%dx%d" % [
+				_tag, "evening" if evening else "day", renderer, root.size.x, root.size.y]
 		DirAccess.make_dir_recursive_absolute(capture)
-		print("SHOP_CAMERA ", renderer, " ", root.size, " ", RenderingServer.get_video_adapter_name(),
+		print(_tag.to_upper(), "_CAMERA ", renderer, " ", root.size, " ", RenderingServer.get_video_adapter_name(),
 				" warmup_frames=", WARMUP, " folder=", ProjectSettings.globalize_path(capture))
 	if _start(null):
 		await campaign.call()
@@ -57,7 +59,7 @@ func _run(campaign: Callable, plan: Callable, suite: String) -> void:
 	quit(0 if errors.is_empty() else 1)
 
 
-func _start(plan: Session.Document) -> bool:
+func _start(plan: Session.Document, expect_bank := true) -> bool:
 	game = Session.new()
 	game.drive_prefs_path = ""
 	game.campaign_directory = folder
@@ -70,7 +72,8 @@ func _start(plan: Session.Document) -> bool:
 	root.focus_exited.disconnect(game._focus_lost)
 	commerce = game.interactions.inventory_provider()
 	menu = game.interactions.menu
-	if _check(commerce != null and game.interactions.targets("Банкомат").size() == 1, "One bank in play copy"):
+	if _check(commerce != null and game.interactions.targets("Банкомат").size() == int(expect_bank),
+			"Expected bank count in play copy"):
 		return true
 	game.free()
 	return false
@@ -93,7 +96,7 @@ func _shot(id: String) -> void:
 	await RenderingServer.frame_post_draw
 	var frame := root.get_texture().get_image()
 	_check(frame and frame.save_png(capture.path_join(id + ".png")) == OK, "Save " + id)
-	print("SHOP_SHOT ", id, " eye=", game.player.camera.global_position, " feet=", game.player.global_position)
+	print(_tag.to_upper(), "_SHOT ", id, " eye=", game.player.camera.global_position, " feet=", game.player.global_position)
 
 
 func _target(model: String) -> Dictionary:
