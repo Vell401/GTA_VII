@@ -3,6 +3,7 @@ extends Node3D
 const Crowd := preload("res://scripts/life/pedestrians.gd")
 const Plan := preload("res://scripts/mobility/traffic_plan.gd")
 const Actor := Plan.Actor
+const DistanceSteps := preload("res://scripts/mobility/distance_steps.gd")
 
 
 ## Marea and Juniper supply their own pavement centrelines. Reuse the
@@ -16,13 +17,14 @@ class Promenade extends Crowd:
 	class Advance:
 		var walkers: Array[Actor] = []
 		var pace := PackedFloat64Array()
-		var delta: float
+		var intervals := PackedFloat64Array()
 
 		func run(batch: int) -> void:
 			var first := batch * GROUP_SIZE
 			for i in range(first, mini(walkers.size(), first + GROUP_SIZE)):
-				if pace[i] > 0.0:
-					walkers[i].advance(delta * pace[i], 0, NO_NEIGHBOURS)
+				var id := walkers[i].number
+				if pace[id] > 0.0:
+					walkers[i].advance(intervals[id] * pace[id], 0, NO_NEIGHBOURS)
 
 	var walkers: Array[Actor] = []
 	var variation: float
@@ -34,18 +36,25 @@ class Promenade extends Crowd:
 	var _window := Rect2()
 	var _candidates := PackedInt32Array()
 	var _step := Advance.new()
+	var distance_steps: DistanceSteps.Walks
 	var _workers := 0 if OS.has_feature("web") or OS.get_processor_count() < 4 else mini(4, OS.get_processor_count() - 1)
 
-	func _advance_group(step_time: float) -> void:
-		_step.walkers = walkers
-		_step.delta = step_time
-		# Keep the pace evaluated before the step, including an about-turn.
+	func _advance_group(eye: Vector3, radius: float, step_time: float) -> void:
+		_step.walkers = distance_steps.roster(self, eye, eye, radius, step_time) if distance_steps else walkers
+		# Store by actor ID. The visible list can differ from this step's roster.
 		_step.pace.resize(walkers.size())
-		for i in walkers.size():
-			_step.pace[i] = pace_at(walkers[i], _time)
-		var count := ceili(float(walkers.size()) / GROUP_SIZE)
-		var task := WorkerThreadPool.add_group_task(_step.run, count, mini(_workers, count))
-		WorkerThreadPool.wait_for_group_task_completion(task)
+		_step.intervals.resize(walkers.size())
+		for actor in _step.walkers:
+			var id := actor.number
+			_step.pace[id] = pace_at(actor, _time)
+			_step.intervals[id] = distance_steps.interval(id, step_time) if distance_steps else step_time
+		var count := ceili(float(_step.walkers.size()) / GROUP_SIZE)
+		if _workers > 0 and count > 1:
+			var task := WorkerThreadPool.add_group_task(_step.run, count, mini(_workers, count))
+			WorkerThreadPool.wait_for_group_task_completion(task)
+		else:
+			for i in count:
+				_step.run(i)
 
 	func pace_for(actor: Actor) -> float:
 		return pace_at(actor, _time)
@@ -86,9 +95,9 @@ class Promenade extends Crowd:
 		var distant := _batches.distant
 		# After a prepared step, only visible walkers still need a pace for the animation.
 		var advance_here := not _controlled and prepared_frame != _frame and step_time > 0.0
-		var grouped := advance_here and walkers.size() >= GROUP_SIZE * 3 and _workers > 0
+		var grouped := advance_here and (distance_steps != null or (walkers.size() >= GROUP_SIZE * 3 and _workers > 0))
 		if grouped:
-			_advance_group(step_time)
+			_advance_group(eye, radius, step_time)
 		# Cull only presentation work. A serial fallback also advances walkers
 		# outside the camera, so it must visit every route.
 		var filter := (not advance_here or grouped) and walkers.size() >= 128 and not route_bounds.is_empty()
@@ -186,6 +195,8 @@ func refresh(specification: Array, walker: CharacterBody3D, camera: Camera3D,
 		_crowd.route_ends.append(_crowd.walkers.size())
 		routes.append({"curve": null, "length": path.length, "count": count,
 				"lane": lane, "workwear": item.get("workwear", false)})
+	if keys.size() >= DistanceSteps.MIN_WALKERS:
+		_crowd.distance_steps = DistanceSteps.Walks.new()
 	_crowd.offsets.resize(keys.size())
 	add_child(_crowd)
 	_crowd.setup(routes, walker, Callable(), camera, seed_value, keys)

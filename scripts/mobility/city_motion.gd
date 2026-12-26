@@ -9,6 +9,7 @@ const Crowd := preload("res://scripts/life/pedestrians.gd")
 const Contacts := preload("res://scripts/mobility/traffic_contacts.gd")
 const PreviewWalkers := preload("res://tools/city_editor/preview_walkers.gd")
 const MotionStep := preload("res://scripts/mobility/motion_step.gd")
+const DistanceSteps := preload("res://scripts/mobility/distance_steps.gd")
 const RouteBatches := preload("res://scripts/mobility/route_batches.gd")
 const Fleet := preload("res://scripts/mobility/traffic_fleet.gd")
 const TrafficModels := preload("res://scripts/mobility/traffic_models.gd")
@@ -43,6 +44,7 @@ var _contacts: Contacts
 var _editor_walkers: PreviewWalkers
 var _prediction: MotionStep
 var _batches: RouteBatches
+var _distance: DistanceSteps
 var _prepare_delta := 0.0
 var _prepare_camera := 0
 
@@ -57,10 +59,16 @@ func enable_editor_preview(walkers: PreviewWalkers) -> void:
 
 
 func _can_prepare() -> bool:
+	# The prediction describes one uniform tick, not pending intervals.
+	if _distance:
+		return false
 	if _contacts:
+		if _contacts.promenade and _contacts.promenade.distance_steps:
+			return false
 		# A dense local crowd still needs the real physics space.
 		return _contacts._parallel and actors.size() - _contacts._local.size() >= PREVIEW_MIN_ACTORS
 	return is_instance_valid(_editor_walkers) and _editor_walkers.is_inside_tree() \
+			and (not _editor_walkers._crowd or not _editor_walkers._crowd.distance_steps) \
 			and actors.size() >= PREVIEW_MIN_ACTORS \
 			and is_instance_valid(_capsule) and _capsule.disabled \
 			and not _contacts and _drivers.is_empty()
@@ -139,6 +147,7 @@ func _read_plan(doc, resolved: Array[Dictionary] = []) -> bool:
 func _clear() -> void:
 	_stop_preview()
 	_batches = null
+	_distance = null
 	set_process(false)
 	set_physics_process(false)
 	for actor in actors:
@@ -215,6 +224,8 @@ func _start(doc = null) -> void:
 				add_child(train)
 				train.follow(actor)
 				_trains[actor] = train
+	if actors.size() >= DistanceSteps.MIN_ROUTES:
+		_distance = DistanceSteps.new()
 	if _fleet:
 		_fleet.prepare()
 	if not walker_keys.is_empty():
@@ -401,6 +412,10 @@ func _step(delta: float, msec: int) -> void:
 func _advance(delta: float, msec: int, prepared: MotionStep = null) -> void:
 	_view()
 	_index(delta, prepared)
+	var steps := PackedFloat64Array()
+	if _distance and not prepared and delta > 0.0 and is_instance_valid(_camera):
+		_distance.prepare(actors, _eye, _radius, _observer.at if _contacts else _eye, delta)
+		steps = _distance.steps
 	var batched := false
 	if prepared:
 		prepared.check_contacts(actors)
@@ -408,9 +423,12 @@ func _advance(delta: float, msec: int, prepared: MotionStep = null) -> void:
 			and (not _contacts or _contacts._parallel):
 		if not _batches:
 			_batches = RouteBatches.new()
-		batched = _batches.run(_grid, actors, delta, msec)
+		batched = _batches.run(_grid, actors, delta, msec, steps)
 	for actor in actors:
 		if batched and _batches.done[actor.number]:
+			continue
+		var step := delta if steps.is_empty() else steps[actor.number]
+		if step <= 0.0 and not steps.is_empty():
 			continue
 		if not actor.active:
 			if not _in_view(actor):
@@ -435,7 +453,7 @@ func _advance(delta: float, msec: int, prepared: MotionStep = null) -> void:
 		if local:
 			_contacts.advance(actor, delta, msec, _near)
 		else:
-			actor.advance(delta, msec, _near)
+			actor.advance(step, msec, _near)
 		if prepared:
 			prepared.mark_after(actors, actor, indexed_at)
 	if _contacts:

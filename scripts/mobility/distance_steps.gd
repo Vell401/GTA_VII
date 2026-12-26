@@ -1,0 +1,114 @@
+extends RefCounted
+
+## Scheduling for large live plans. Nearby actors use their normal step.
+## Hidden actors keep their places in the traffic grid and take turns
+## consuming accumulated simulation time. Never slow the player or trains.
+const Actor := preload("res://scripts/mobility/motion_actor.gd")
+const MIN_ROUTES := 384
+const MIN_WALKERS := 512
+const PERIOD := 5
+const ROUTE_PAD := 170.0
+# Stop deferring *before* another tick at the current rate would exceed
+# this interval. A rate change can still flush a longer, already owed step.
+const DEFER_LIMIT := .10
+
+var _phase := 0
+var _carry := PackedFloat64Array()
+var steps := PackedFloat64Array()
+
+
+func prepare(routes: Array[Actor], eye: Vector3, radius: float, observer: Vector3, delta: float) -> void:
+	if _carry.size() != routes.size():
+		_carry.clear()
+		_carry.resize(routes.size())
+		steps.resize(routes.size())
+	_phase = (_phase + 1) % PERIOD
+	var full := (radius + ROUTE_PAD) * (radius + ROUTE_PAD)
+	for i in routes.size():
+		var actor := routes[i]
+		if actor.number != i:
+			# Hand-built previews sometimes remove individual slots.
+			steps.clear()
+			_carry.clear()
+			return
+		var step := delta
+		# A camera cut between physics ticks can already have drawn the
+		# old pose. Never apply the hidden interval to a visible car.
+		if actor.active and not actor.physical and not actor.presented and actor.mode != "rail":
+			step += _carry[i]
+			if i % PERIOD != _phase and step + delta <= DEFER_LIMIT and not actor.finished \
+					and actor.dwell <= 0.0 and actor.at.distance_squared_to(eye) > full \
+					and actor.at.distance_squared_to(observer) > 100.0 * 100.0:
+				_carry[i] = step
+				steps[i] = 0.0
+				continue
+		# A teleport must not turn a remote interval into a long local
+		# collision sweep or transfer time to a newly admitted actor.
+		_carry[i] = 0.0
+		steps[i] = step
+
+
+## Pavement walks are independent outside physical contact. Select whole
+## routes so a person can enter the frame from either end. The contact
+## area follows the observer even if the camera is far from the player.
+class Walks:
+	const PAD := 100.0
+	const SHIFT := 40.0
+	var _eye := Vector2.INF
+	var _center := Vector2.INF
+	var _radius := 0.0
+	var _phase := 0
+	var _clock := 0.0
+	var _last := PackedFloat64Array()
+	var _local: Array[Actor] = []
+	var _slots: Array[Array] = []
+
+	func _rebuild(crowd, eye: Vector2, center: Vector2, radius: float) -> void:
+		_eye = eye
+		_center = center
+		_radius = radius
+		var zone := Rect2(eye, Vector2.ZERO).grow(radius + PAD)
+		var contact := Rect2(center, Vector2.ZERO).grow(145.0)
+		_slots.clear()
+		_local.clear()
+		var walkers: Array[Actor] = crowd.walkers
+		var bounds: Array[Rect2] = crowd.route_bounds
+		var ends: PackedInt32Array = crowd.route_ends
+		if _last.size() != walkers.size():
+			_last.resize(walkers.size())
+			_last.fill(_clock)
+		for i in PERIOD:
+			var list: Array[Actor] = []
+			_slots.append(list)
+		var first := 0
+		for j in bounds.size():
+			var seen := bounds[j].intersects(zone, true)
+			var close := bounds[j].intersects(contact, true)
+			for index in range(first, ends[j]):
+				var actor := walkers[index]
+				# A collision may have displaced a walker off the pavement.
+				if actor.physical or close:
+					_local.append(actor)
+				if seen or actor.physical or close:
+					for slot in _slots:
+						slot.append(actor)
+				else:
+					_slots[index % PERIOD].append(actor)
+			first = ends[j]
+
+	func roster(crowd, eye: Vector3, observer: Vector3, radius: float, step: float) -> Array[Actor]:
+		var pos := Vector2(eye.x, eye.z)
+		var center := Vector2(observer.x, observer.z)
+		if pos.distance_squared_to(_eye) > SHIFT * SHIFT or center.distance_squared_to(_center) > SHIFT * SHIFT \
+				or radius > _radius + SHIFT or radius < _radius - PAD or _last.size() != crowd.walkers.size():
+			_rebuild(crowd, pos, center, radius)
+		if step <= 0.0:
+			return _local
+		_clock += step
+		_phase = (_phase + 1) % PERIOD
+		return _slots[_phase] if step * PERIOD <= .20 else crowd.walkers
+
+	func interval(index: int, step: float) -> float:
+		var passed := _clock - _last[index]
+		_last[index] = _clock
+		return step if absf(passed - step) < 1e-8 else passed

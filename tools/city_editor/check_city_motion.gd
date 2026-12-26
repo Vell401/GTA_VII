@@ -79,6 +79,7 @@ func _run() -> void:
 	_fleet_visibility()
 	_diverging_slots()
 	_empty()
+	await _distance_walks()
 	await _editor_preview()
 	print("CITY_MOTION checks=%d failed=%d" % [checks, failed])
 	quit(1 if failed else 0)
@@ -582,6 +583,80 @@ func _dense_promenade() -> void:
 	camera.position = saved
 	serial.free()
 	grouped.free()
+
+
+func _distance_walks() -> void:
+	const PERIOD := Preview.DistanceSteps.PERIOD
+	# Both endpoints of the second walk lie well outside the camera.
+	var rows := [{"points": [[0, 0, 6], [90, 0, 6]], "count": 1},
+			{"points": [[-900, 0, 190], [900, 0, 190]], "count": 1}]
+	for i in 17:
+		var x := 900 + i * 640
+		rows.append({"points": [[x, 0, 0], [x, 0, 260]], "count": 30})
+	var saved := camera.position
+	camera.position = Vector3.UP * 1.8
+	var preview := Preview.new()
+	root.add_child(preview)
+	preview.refresh(rows, player, camera, 517, 0.0)
+	var crowd := preview._crowd
+	var schedule := crowd.distance_steps
+	_expect(schedule != null, "Enable distance scheduling for a real 512-person preview")
+	if not schedule:
+		preview.free()
+		camera.position = saved
+		return
+	var turn := crowd.walkers[0]
+	turn.direction = 1
+	turn.place(turn.last)
+	turn.finished = true
+	turn.dwell = .01
+	crowd.walkers[1].place(900.0)
+	var far := crowd.walkers[2]
+	far.direction = 1
+	far.place(130.0)
+	far.speed = far.cruise
+	var visits := PackedInt32Array()
+	var elapsed := PackedFloat64Array()
+	visits.resize(crowd.walkers.size())
+	elapsed.resize(crowd.walkers.size())
+	var time := 0.0
+	for tick in PERIOD + 2:
+		if tick == PERIOD:
+			_expect(visits[0] == PERIOD and visits[1] == PERIOD and visits.count(1) == visits.size() - 2,
+					"Update both visible walks each time and each distant walker once per period")
+			_expect(turn.direction == -1 and turn.along < turn.last, "A nearby walker completes the turn")
+			paused = true
+			await physics_frame
+			await physics_frame
+			paused = false
+			_expect(is_equal_approx(crowd._time, time) and schedule._clock == time, "Pausing accrues no walker time")
+			var displaced := crowd.walkers[-1]
+			displaced.physical = true
+			var local := schedule.roster(crowd, camera.position, far.at, 218.0, 0.0)
+			_expect(local.has(far) and local.has(displaced) and not local.has(turn),
+					"Follow the observer and recovering walkers independently of the camera")
+			displaced.physical = false
+			camera.position = far.at + Vector3.UP * 1.8
+		# A slow final frame forces every pending interval to be consumed.
+		var step := .1 if tick == PERIOD + 1 else 1.0 / 30.0
+		crowd._physics_process(step * .5)
+		crowd._physics_process(step * .5)
+		time += step
+		for actor in crowd._step.walkers:
+			visits[actor.number] += 1
+			elapsed[actor.number] += crowd._step.intervals[actor.number]
+		if tick == PERIOD:
+			_expect(crowd._nearby.has(crowd._people[2]) and absf(far.along - 130.0 - far.cruise * time) < 1e-6,
+					"Camera cut shows the caught-up position immediately")
+	var correct := true
+	for seconds in elapsed:
+		correct = correct and absf(seconds - time) < 1e-8
+	_expect(correct, "No lost or repeated time on a full update")
+	preview.refresh(rows, player, camera, 518, 0.0)
+	_expect(not is_instance_valid(crowd) and preview._crowd.distance_steps != schedule
+			and preview._crowd.distance_steps._clock == 0.0, "A replacement crowd starts with no pending time")
+	preview.free()
+	camera.position = saved
 
 
 func _editor_preview() -> void:

@@ -94,6 +94,8 @@ func _run() -> void:
 	await _route_turnover()
 	await _stationary_queue()
 	_catch_up_routes()
+	_distance_schedule()
+	await _distant_camera()
 	_reader_cells()
 	await _single_local_step()
 	if "--bench" in OS.get_cmdline_user_args():
@@ -552,6 +554,126 @@ func _catch_up_routes() -> void:
 	_check(not live._batches, "Release old groups when replacing a plan")
 	serial.free()
 	live.free()
+
+
+func _distance_schedule() -> void:
+	var schedule := Motion.DistanceSteps.new()
+	var routes: Array[Actor] = []
+	var far := Vector3.RIGHT * 900.0
+	var observer := Vector3.RIGHT * 1200.0
+	for i in 15:
+		var actor := Actor.new()
+		actor.number = i
+		actor.mode = "car"
+		actor.active = true
+		actor.at = far
+		routes.append(actor)
+	routes[10].mode = "rail"
+	routes[11].at.x = 300.0 # Hidden but within the camera's safety margin.
+	routes[12].at.x = observer.x - 100.0
+	routes[13].dwell = .8
+	routes[14].finished = true
+	var visits := PackedInt32Array()
+	var paid := PackedFloat64Array()
+	visits.resize(10)
+	paid.resize(10)
+	var elapsed := 0.0
+	var balanced := true
+	var immediate := true
+	for tick in Motion.DistanceSteps.PERIOD:
+		var dt := DT if tick % 2 == 0 else DT * .5
+		schedule.prepare(routes, Vector3.ZERO, 245.0, observer, dt)
+		elapsed += dt
+		var due := 0
+		for i in 10:
+			if schedule.steps[i] > 0.0:
+				visits[i] += 1
+				due += 1
+				paid[i] += schedule.steps[i]
+		balanced = balanced and due == 2
+		for i in range(10, routes.size()):
+			immediate = immediate and schedule.steps[i] == dt
+	_check(balanced and visits.count(1) == 10, "Spread ten hidden cars evenly over the cycle")
+	_check(immediate, "Keep trains, camera and observer margins, dwell and retirement on every tick")
+	# Slots 2 and 3 still owe time. The old trip must not pass that time
+	# to the contact solver or to a car that re-enters the same slot.
+	_check(schedule._carry[2] > 0.0 and schedule._carry[3] > 0.0, "Defer both cars before handover")
+	routes[2].physical = true
+	routes[3].active = false
+	schedule.prepare(routes, Vector3.ZERO, 245.0, observer, DT)
+	_check(schedule.steps[2] == DT and schedule.steps[3] == DT, "Start local and vacant slots with one step")
+	for i in 10:
+		paid[i] += schedule.steps[i]
+	routes[2].physical = false
+	routes[3].active = true
+	var slow := DT * 4.0
+	schedule.prepare(routes, Vector3.ZERO, 245.0, observer, slow)
+	var conserved := true
+	for i in 10:
+		var expected := slow if i in [2, 3] else elapsed + DT + slow - paid[i]
+		conserved = conserved and absf(schedule.steps[i] - expected) < 1e-8
+	_check(conserved, "A longer tick flushes exactly the outstanding intervals, excluding handovers")
+	routes[5].number = 0
+	schedule.prepare(routes, Vector3.ZERO, 245.0, observer, DT)
+	_check(schedule.steps.is_empty() and schedule._carry.is_empty(), "Fall back safely for reordered slots")
+
+
+func _distant_camera() -> void:
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	var city := LiveProbe.new()
+	root.add_child(city)
+	city.enable_contacts()
+	var routes: Array[Dictionary] = []
+	# Include a few visible rows so there is enough work for route batches.
+	for i in range(0, Motion.DistanceSteps.MIN_ROUTES, 8):
+		var center := Vector3.RIGHT * (700 + i * 40)
+		if i >= Motion.DistanceSteps.MIN_ROUTES - 32:
+			center = Vector3.BACK * (100 + Motion.DistanceSteps.MIN_ROUTES - i)
+		routes.append(_line("car", Vector3.RIGHT, center, 8))
+	var doc := Document.new()
+	doc.traffic_variation = 0.0
+	city.refresh(doc, camera, player, routes)
+	var car := city.actors[0]
+	var start := car.at
+	var early := city.actors[2]
+	var origin := early.at
+	# Car 9 must stop behind car 10 even on a tick that skips car 10.
+	var follower := city.actors[9]
+	var lead := city.actors[10]
+	lead.speed = 0.0
+	follower.place(lead.along - lead.half_length - follower.half_length - .1)
+	var queued := follower.at
+	for tick in Motion.DistanceSteps.PERIOD - 1:
+		city.tick(DT)
+		city.submit()
+	_check(city._distance and not city._prediction and not car.presented and car.at == start,
+			"Keep the hidden pose until the scheduled step without submitting a full prediction")
+	_check(early.speed > 0.0 and absf(early.at.distance_to(origin) - early.speed * DT * 2.0) < .001,
+			"A hidden car consumes both ticks when its slot comes up")
+	_check(follower.speed == 0.0 and follower.at == queued, "Deferred cars remain in the traffic grid")
+	paused = true
+	await process_frame
+	paused = false
+	camera.position = start + Vector3(0, 2, 8)
+	city.submit()
+	_check(car.presented and car.at == start, "A camera cut reveals the last pose without advancing")
+	var saved := player.global_position
+	var local := city.actors[16]
+	player.global_position = local.at + Vector3.BACK * 15.0
+	city.tick(DT)
+	city.submit()
+	_check(car.speed > 0.0 and absf(car.at.distance_to(start) - car.speed * DT) < .001,
+			"The first visible move after a pause and camera cut covers exactly one tick")
+	_check(local.physical and city._distance and city._distance.steps[16] == DT and city._distance._carry[16] == 0.0,
+			"Entering contact range far from the camera discards the hidden interval")
+	_check(not city.actors[19].physical and city._distance and city._distance.steps[19] == DT,
+			"Resume normal ticks near the observer before contact range")
+	player.global_position = saved
+	city._clear()
+	_check(not city._distance, "Replacing a large plan releases its deferred steps")
+	city.free()
+	camera.free()
 
 
 func _reader_cells() -> void:

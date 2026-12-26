@@ -16,10 +16,10 @@ class Batch:
 	var routes: Array[Actor] = []
 	var grid := Grid.new()
 
-	func advance(delta: float, msec: int) -> void:
+	func advance(delta: float, msec: int, steps: PackedFloat64Array) -> void:
 		for actor in routes:
 			grid.nearby(actor)
-			actor.advance(delta, msec, grid.near)
+			actor.advance(delta if steps.is_empty() else steps[actor.number], msec, grid.near)
 
 
 var done := PackedByteArray()
@@ -111,7 +111,8 @@ func _rebuild(routes: Array[Actor]) -> void:
 		sizes[slot] += counts[root]
 
 
-func run(grid: Grid, routes: Array[Actor], delta: float, msec: int) -> bool:
+func run(grid: Grid, routes: Array[Actor], delta: float, msec: int,
+		steps := PackedFloat64Array()) -> bool:
 	if not _valid(routes):
 		_rebuild(routes)
 	for batch in _batches:
@@ -131,7 +132,9 @@ func run(grid: Grid, routes: Array[Actor], delta: float, msec: int) -> bool:
 		if actor.physical or not actor.active or (actor.finished and actor.mode != "walk" and actor.dwell <= 0.0):
 			_local[root] = 1
 		done[i] = 1 - _local[root]
-		if done[i]:
+		if not steps.is_empty() and steps[i] <= 0.0:
+			done[i] = 1
+		elif done[i]:
 			_batches[_slots[root]].routes.append(actor)
 			count += 1
 	if count < MIN_ROUTES / 2:
@@ -139,7 +142,7 @@ func run(grid: Grid, routes: Array[Actor], delta: float, msec: int) -> bool:
 	for batch in _batches:
 		if batch.routes.size() * 4 > count * 3:
 			return false
-	var solve := func(i: int) -> void: _batches[i].advance(delta, msec)
+	var solve := func(i: int) -> void: _batches[i].advance(delta, msec, steps)
 	var task := WorkerThreadPool.add_group_task(solve, BATCHES, WORKERS, true)
 	WorkerThreadPool.wait_for_group_task_completion(task)
 	return true

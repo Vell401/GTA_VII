@@ -170,7 +170,14 @@ func index(city, occupied: Node3D, delta := 0.0, prepared: MotionStep = null) ->
 		if background:
 			_free_walk.actors.clear()
 			_free_walk.steps.resize(promenade.walkers.size())
-		for actor in promenade.walkers:
+		var roster := promenade.walkers
+		var schedule := promenade.distance_steps
+		if schedule:
+			roster = schedule.roster(promenade, city._eye, _center, city._radius, delta * 2.0 if background else 0.0)
+		for actor in roster:
+			var step := delta * 2.0
+			if schedule and background:
+				step = schedule.interval(actor.number, step)
 			actor.physical = near(actor)
 			if actor.physical:
 				city._insert(actor)
@@ -178,7 +185,7 @@ func index(city, occupied: Node3D, delta := 0.0, prepared: MotionStep = null) ->
 			elif background and (not prepared or not prepared.publish_walker(actor)):
 				var pace := promenade.pace_for(actor)
 				if pace > 0.0:
-					_free_walk.steps[_free_walk.actors.size()] = 2.0 * delta * pace
+					_free_walk.steps[_free_walk.actors.size()] = step * pace
 					_free_walk.actors.append(actor)
 		if background and not _free_walk.actors.is_empty():
 			var pending := _free_walk.actors.size()
