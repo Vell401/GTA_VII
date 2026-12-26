@@ -71,7 +71,7 @@ func _campaign() -> void:
 	_down(KEY_SPACE, true)
 	await _ticks(75)
 	_down(KEY_SPACE, false)
-	_check(initial.origin.distance_to(car.global_position) > .5 and is_equal_approx(d.position.z, d.SEAT_Z)
+	_check(initial.origin.distance_to(car.global_position) > .5 and absf(d.position.z + .488) < .001
 			and _contact(), "Driver stays seated in motion")
 	car.reset_at(initial)
 	await _ticks(10)
@@ -131,7 +131,7 @@ func _outfits() -> void:
 	for style: Dictionary in styles:
 		hero.apply_style(style)
 		d.advance(0., false)
-		var valid := d._person == hero._wardrobe[hero._outfit] and hero.style() == style
+		var valid := d._person == hero._wardrobe[hero._outfit] and hero.style() == style and _boot()
 		for ratio: float in [-1., -.66, 0., .66, 1.]:
 			car._rig.instruments(ratio * car.handling.steering_lock, false, false)
 			d.advance(.016, false)
@@ -145,6 +145,26 @@ func _outfits() -> void:
 			await _angle("09-%s-back" % style.look, Vector3(-.004,1.58,.43), Vector3(-.402,1.34,-.458), 44.)
 			await _angle("10-%s-front" % style.look, Vector3(.139,1.525,-.837), Vector3(-.397,1.308,-.46), 56.)
 	car._rig.instruments(0., false, false)
+
+
+func _boot() -> bool:
+	# Check actual shoe vertices on the floor, including the longer boots.
+	var poses := d._rig._poses
+	var q := poses.get_pixel(18, 0)
+	var t := poses.get_pixel(19, 0)
+	var left := d.transform * Transform3D(Basis(Quaternion(q.r, q.g, q.b, q.a)), Vector3(t.r, t.g, t.b))
+	var data := d._body.multimesh.mesh.surface_get_arrays(0)
+	var points: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
+	var weights: PackedVector2Array = data[Mesh.ARRAY_TEX_UV2]
+	var floor_y := INF
+	for i in points.size():
+		if floori(weights[i].x * 16.) != 9:
+			continue
+		var at := left * points[i]
+		if at.x < -.480 and at.z < -1.019:
+			return false
+		floor_y = minf(floor_y, at.y)
+	return absf(floor_y - .415) < .003
 
 
 func _angle(id: String, eye: Vector3, aim: Vector3, lens: float) -> void:

@@ -7,10 +7,17 @@ const Car := preload("res://scripts/game/cars/car.gd")
 const Avatar := preload("res://scripts/game/player/avatar.gd")
 const Crowd := Avatar.Crowd
 const Cast := Avatar.Cast
-# Sunline, measured on the stock trim. The column matches fittings.py.
-const SEAT_Z := -.488
-const CUSHION := .772
-const FLOOR := .415
+# The touring seat in fittings.py is 247 mm under the column. Centre
+# the hips on the front insert and keep the soles on the 357 mm drop.
+# Each validated cabin has a scale, a seated tuck and a knee drop.
+const TALL := Vector3(.923, 0., .094)
+const CABINS := {
+	"sunline_taxi": TALL, "cannery": TALL, "tideline": TALL, "tidepool": TALL, "wickline": TALL,
+	"headland_crossover": Vector3(.850, .053, .119),
+	"saltmarsh": Vector3(.850, .065, .119),
+	"belltower": Vector3(.850, .065, .119),
+	"breakwater_pickup": Vector3(.850, .045, .119),
+}
 const RADIUS := .164
 const ANGLE := .56
 const UP := Vector3(0, .9539392, -.30)
@@ -22,6 +29,9 @@ var _cloth: ShaderMaterial
 var _person: Cast.Appearance
 var _rig: Cast
 var _hub: Vector3
+var _seat: Vector3
+var _fit: Vector3
+var _pedals := false
 var _clock := 0.
 var _tall := 0.
 var _grips := Vector4.ZERO
@@ -31,6 +41,10 @@ func mount(avatar: Avatar, car: Car, first_person: bool) -> void:
 	name = "CabDriver"
 	_avatar = avatar
 	_hub = car._rig.hub
+	_seat = _hub + Vector3(0, -.247, .2664)
+	var model := String(car.get_meta(&"model_id"))
+	_fit = CABINS[model]
+	_pedals = model == "sunline_taxi"
 	_moving = car._rig._moving
 	_moving.set_shader_parameter(&"avatar_driver", true)
 	add_child(_body)
@@ -51,8 +65,8 @@ func _dress(person: Cast.Appearance) -> void:
 	_rig = _avatar._rig
 	# Allow the higher knots, visors and brims under the front headliner.
 	_tall = 1. if person.haircut in [7, 10, 13] else .46 if person.haircut in [11, 14, 15] else 0.
-	scale = (.923 - .024 * _tall) * _avatar.scale
-	position = Vector3(_hub.x, CUSHION - .354 * scale.y, SEAT_Z)
+	scale = (_fit.x - .024 * _tall) * _avatar.scale
+	position = _seat - Vector3.UP * (.354 * scale.y + .23 * _fit.y)
 	var clothes := _rig._close_body[person.look]
 	var hair := _rig._close_hair[person.haircut]
 	_hair.multimesh = hair.mesh
@@ -86,10 +100,10 @@ func advance(delta: float, first_person: bool) -> void:
 	var pelvis := Vector3(0, .478, 0)
 	var hips := Quaternion(Vector3.RIGHT, .105)
 	var chest := pelvis + hips * (Cast.CHEST_REST - Cast.HIP_REST)
-	chest += Vector3(.009 * turn, .003 * inhale - .015 * _tall, .0035 * inhale)
+	chest += Vector3(.009 * turn, .003 * inhale - .015 * _tall - .405 * _fit.y, .0035 * inhale)
 	var torso := Quaternion.from_euler(Vector3(.083 + .008 * inhale, .080 * turn, -.031 * turn))
 	var neck := chest + torso * (Cast.HEAD_REST - Cast.CHEST_REST)
-	neck.y -= .012 * _tall
+	neck.y -= .012 * _tall + .405 * _fit.y
 	var gaze := Quaternion.from_euler(Vector3(-.084 + .012 * inhale, .225 * turn + .022 * sin(.89*_clock), -.024 * turn))
 	_rig.begin()
 	_rig.joint(0, 0, Cast.HIP_REST, pelvis, hips)
@@ -113,14 +127,26 @@ func _leg(mirror: Vector3, leg: int, pelvis: Vector3) -> void:
 	var side := mirror.x
 	var width := _avatar.scale.x/1.02 - 1.
 	var root := pelvis + Vector3((.123 - .10*width)*side, 0., .015)
-	var dx := .145 * (1.-width)
-	var knee := root + Vector3(dx * side, -.094, -sqrt(.407*.407 - dx*dx - .094*.094))
-	var shoe := Vector3(.140 * side, .100 + (FLOOR - position.y) / scale.y, knee.z)
-	shoe.z -= sqrt(maxf(0., .397 * .397 - shoe.distance_squared_to(knee)))
+	var knee: Vector3
+	var shoe := Vector3(.140 * side, .100 + (_seat.y - .357 - position.y) / scale.y, 0.)
+	var toe := -.055 * side
+	if _pedals:
+		# The taxi's wheel well extends into the driver's footwell.
+		# Rest the left boot inboard, beside the forward right foot.
+		shoe.x = -.012 if side < 0 else .165
+		shoe.z = (-.437 if side < 0 else -.611) / scale.z
+		toe = -.16 if side < 0 else toe
+		var hint := Vector3((.675 - .8 * width) * side, 0, -1.)
+		knee = Cast.bend(root, shoe, hint, .407, .397)
+	else:
+		var dx := .145 * (1.-width)
+		knee = root + Vector3(dx * side, -_fit.z, -sqrt(.407*.407 - dx*dx - _fit.z*_fit.z))
+		shoe.z = knee.z
+		shoe.z -= sqrt(maxf(0., .397 * .397 - shoe.distance_squared_to(knee)))
 	var twist := .74 if _person.look == Cast.Look.BARISTA else -.27
 	_avatar._segment(leg, Crowd.HIP * mirror, Crowd.KNEE * mirror, root, knee, twist * side)
 	_avatar._segment(leg+1, Crowd.KNEE * mirror, Crowd.ANKLE * mirror, knee, shoe)
-	_rig.joint(0, leg+2, Crowd.ANKLE * mirror, shoe, Quaternion(Vector3.UP, -.055 * side))
+	_rig.joint(0, leg+2, Crowd.ANKLE * mirror, shoe, Quaternion(Vector3.UP, toe))
 
 
 func _arm(mirror: Vector3, arm: int, chest: Vector3, torso: Quaternion, radial: Vector3) -> void:

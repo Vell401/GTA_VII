@@ -112,7 +112,7 @@ func board(target: Node3D) -> bool:
 	_rotorcraft = _piloting and vehicle.flight_info().rotorcraft
 	vehicle.set_driver(true)
 	vehicle.set_first_person(first_person)
-	if target is View.Car and target.get_meta(&"model_id", "") == "sunline_taxi":
+	if target is View.Car and target.get_meta(&"model_id", "") in Driver.CABINS:
 		_driver = Driver.new()
 		_driver.mount(_avatar, target, first_person)
 	global_position = vehicle.global_position
