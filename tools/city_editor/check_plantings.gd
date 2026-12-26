@@ -523,6 +523,10 @@ func _streaming() -> void:
 
 
 func _replay_cache(plan: Document, expected: Dictionary) -> void:
+	var direct := Plantings.Replay.location(["--devtool-play-island", "--trace"])
+	_expect(direct == Plantings.Replay.CACHE and Plantings.Replay.location([]) != direct
+			and Plantings.Replay.location(["--devtool-island"]) != direct,
+			"Partial plans and editor visits preserve the direct island snapshot")
 	if not Plantings.Replay.available():
 		return
 	var path := output.path_join("replay-%d-%d.bin" % [OS.get_process_id(), Time.get_ticks_usec()])

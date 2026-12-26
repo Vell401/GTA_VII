@@ -683,9 +683,15 @@ class PlantTile:
 ## raw arrays (three float32, two float64 and one style byte per plant).
 class Replay:
 	const CACHE := "res://.godot/luma-bay-plantings-v1.bin"
+	const PREVIEW_CACHE := "res://.godot/luma-bay-plantings-preview-v1.bin"
 	const LIMIT := 16 * 1024 * 1024
 	const HEADER := 32
 	var tiles: Dictionary[Vector2i, PlantTile] = {}
+
+	# Opening a district or running a partial route test must not evict
+	# the launcher’s whole island. Keep at most one snapshot per mode.
+	static func location(options: PackedStringArray) -> String:
+		return CACHE if "--devtool-play-island" in options else PREVIEW_CACHE
 
 	# Both the editor executable and the local release template can run
 	# project.godot directly. Packaged games have a binary project instead.
@@ -812,30 +818,30 @@ func _placements(doc: Variant, preview: Variant) -> Replay:
 			result.tiles[key] = PlantTile.new(preview._tiles[key].rows)
 		return result
 	var site := Site.new(doc, null, {}, false)
-	# Only a large, in-project game can read or publish the binary cache.
-	# Opening a unique sibling first also handles read-only project folders.
-	var temporary := ""
-	var output: FileAccess
+	var path := Replay.location(OS.get_cmdline_user_args())
 	var inputs := PackedByteArray()
-	var restored := false
 	if doc.plantings.size() >= 512 and doc.layout.pieces.size() >= Street.LARGE_PLAN \
 			and not doc.preview_ground and Replay.available():
-		temporary = "%s.%d.%d.tmp" % [Replay.CACHE, OS.get_process_id(), Time.get_ticks_usec()]
-		output = FileAccess.open(temporary, FileAccess.WRITE)
-		if output:
-			inputs = Replay.signature(doc, site, get_script())
-			if not inputs.is_empty() and FileAccess.file_exists(Replay.CACHE):
-				var file := FileAccess.open(Replay.CACHE, FileAccess.READ)
-				if file:
-					restored = result.restore(file, inputs)
-					file.close()
-	if not restored:
-		site.replay(doc.plantings)
-		result.capture(site.tiles())
+		inputs = Replay.signature(doc, site, get_script())
+		if not inputs.is_empty() and FileAccess.file_exists(path):
+			var file := FileAccess.open(path, FileAccess.READ)
+			if file:
+				var restored := result.restore(file, inputs)
+				file.close()
+				if restored:
+					return result
+	site.replay(doc.plantings)
+	result.capture(site.tiles())
+	if inputs.is_empty():
+		return result
+	# A cache hit needs no write access. Publish a miss only after a
+	# complete write, even if another instance is starting at the same time.
+	var temporary := "%s.%d.%d.tmp" % [path, OS.get_process_id(), Time.get_ticks_usec()]
+	var output := FileAccess.open(temporary, FileAccess.WRITE)
 	if output:
-		var saved := not restored and not inputs.is_empty() and result.write(output, inputs)
+		var saved := result.write(output, inputs)
 		output.close()
-		if not saved or DirAccess.rename_absolute(temporary, Replay.CACHE) != OK:
+		if not saved or DirAccess.rename_absolute(temporary, path) != OK:
 			DirAccess.remove_absolute(temporary)
 	return result
 
