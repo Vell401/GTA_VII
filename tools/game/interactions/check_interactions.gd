@@ -124,6 +124,7 @@ func _run() -> void:
 		return
 	hub = game.interactions
 	hub.register(counter)
+	await _replies()
 	await _signs()
 	await _visibility()
 	await _choices()
@@ -136,6 +137,32 @@ func _run() -> void:
 		await process_frame
 	print("GAME_INTERACTIONS_CHECK ", JSON.stringify({"checks": checks, "errors": failures}))
 	quit(0 if failures.is_empty() else 1)
+
+
+func _replies() -> void:
+	const LONG := "Спасибо за букет! До книжной лавки идите вдоль витрин, а у сквера поверните направо. " + \
+			"Под синим навесом будет вход. Если увидите остановку, вы уже прошли поворот."
+	var prompt := hub.prompt
+	for i in 4:
+		var mark := counter.target if i % 2 == 0 else hub.targets("Указатель")[0]
+		var at: Vector3 = mark.point
+		game.player.spawn_at(Vector3(at.x, .02, at.z + 1.65), at)
+		await _settle()
+		var line := LONG if i % 2 == 0 else "Здравствуйте!"
+		prompt.answer({"speaker": i != 2, "message": line}, mark)
+		for view in 2:
+			game.player.toggle_view()
+			await _settle(5)
+			var bounds := prompt.reply.get_global_rect()
+			_check(prompt.reply.is_visible_in_tree() and prompt._message.text == line and
+					prompt.reply.size.y < (188 if line == LONG else 85) and
+					prompt.get_global_rect().encloses(bounds) and
+					bounds.encloses(prompt._name.get_global_rect()) and
+					bounds.encloses(prompt._message.get_global_rect()) and
+					prompt._message.get_visible_line_count() == prompt._message.get_line_count(),
+					"Keep the entire reply visible after changing targets and cameras")
+		prompt.clear()
+		_check(not prompt.reply.visible, "Hide the previous reply")
 
 
 func _signs() -> void:

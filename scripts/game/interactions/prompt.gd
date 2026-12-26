@@ -34,6 +34,7 @@ func _init() -> void:
 	_bar.color = S.SUN
 	add_child(_bar)
 	reply = S.panel(self, Color("#18130ff2"), 15, 10, 5, Color("#ffe4bf73"))
+	reply.minimum_size_changed.connect(reply.reset_size)
 	var body := S.column(reply, 2)
 	_name = S.label(body, "", 15, S.SUN, true)
 	_message = S.label(body, "", 17)
@@ -60,12 +61,15 @@ func answer(result: Dictionary, target: Dictionary) -> void:
 	_reply_id = target.id
 	_name.text = result.get("title", target.title)
 	_name.add_theme_color_override("font_color", S.SUN if result.get("ok", true) else ALARM)
-	_message.text = message
 	var face := _message.get_theme_font("font")
 	var width := 176.0
 	for line in message.split("\n"):
 		width = maxf(width, face.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x + 4)
 	_message.custom_minimum_size.x = minf(428, ceilf(width))
+	# Resolve width before shaping a hidden label. Otherwise the very first
+	# reply can be measured at zero width, with a line for every glyph.
+	_message.size.x = _message.custom_minimum_size.x
+	_message.text = message
 	_time = clampf(message.length() * .052, 3.2, 8.0)
 	reply.modulate.a = 1.0
 	reply.show()
