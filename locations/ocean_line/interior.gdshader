@@ -31,11 +31,17 @@ void fragment() {
 	float span = max(pixel.x, pixel.y);
 	vec3 dye = COLOR.rgb;
 	if (slot == 17) {
-		// The distant shell has no saloon. Match its darker upper tint
-		// and the row of ceiling diffusers visible through the near glass.
+		// Keep the lit saloon behind the tinted panes on the single-piece
+		// train. Diffusers are on during service even in daylight. As the
+		// beam recedes, filter the strip to its average instead of blinking.
 		float upper = smoothstep(2.36, 2.87, local.y);
-		dye *= mix(0.39, 0.21, upper);
-		EMISSION = vehicle_output(vec3(0.85, 0.53, 0.26)) * (0.09 + 0.43 * upper) * city_twilight;
+		float saloon = 1.0 - smoothstep(13.0, 13.47, abs(local.z));
+		float diffuser = 1.0 - smoothstep(0.06, 0.23, abs(local.y - 2.59));
+		diffuser = mix(diffuser, 0.26, smoothstep(0.10, 0.49, pixel.y));
+		float warm = saloon * (0.042 + 0.23 * diffuser + 0.08 * upper);
+		warm += (0.06 + 0.30 * upper) * city_twilight;
+		dye *= mix(0.51, 0.24, upper);
+		EMISSION = vehicle_output(vec3(0.96, 0.54, 0.20) * warm);
 	} else if (slot == 19) {
 		float grain = p.y * 144.0 + 1.4 * sin(p.x * 9.0 + p.y * 24.0);
 		dye *= 1.0 + (0.12 * sin(grain) + 0.06 * sin(grain * 3.2)) *
@@ -56,7 +62,8 @@ void fragment() {
 	ROUGHNESS = finish_pbr.y;
 	SPECULAR = finish_pbr.z;
 	if (slot == 23 || slot == 24 || slot == 25 || slot == 26) {
-		ALBEDO = vehicle_paint_output(dye);
+		// Ocean Line's enamel has a light turquoise undercoat.
+		ALBEDO = vehicle_paint_output(slot == 23 ? dye * vec3(1.0, 1.38, 1.47) : dye);
 		CLEARCOAT = ENAMEL_COAT;
 		CLEARCOAT_ROUGHNESS = ENAMEL_COAT_ROUGHNESS;
 	}

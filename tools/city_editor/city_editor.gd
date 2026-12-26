@@ -690,7 +690,7 @@ func _file_result(id: String, path: String) -> void:
 				navigation.frame_from(Vector3(view.eye[0], view.eye[1], view.eye[2]),
 						Vector3(view.focus[0], view.focus[1], view.focus[2]))
 			if view.has("station"):
-				_preview_arrivals(motion.rail_services, view.station)
+				_preview_arrivals(motion.actors, view.station)
 	elif id == "export":
 		if path.get_extension().is_empty(): path += ".tscn"
 		error = doc.export_scene(ProjectSettings.localize_path(path))
@@ -709,11 +709,16 @@ func _file_result(id: String, path: String) -> void:
 
 ## Let the trains enter the opening view on the two real approaches. Only
 ## the editor preview moves. Play and export keep the scheduled departure.
-static func _preview_arrivals(services: Array, station: String) -> void:
-	for train in services:
+static func _preview_arrivals(actors: Array, station: String) -> void:
+	for train in actors:
+		if train.mode != "rail":
+			continue
 		var line = train.path
-		var stop: int = line.station_names.find(station)
-		if stop < 0 or not line.loop or line.stations.size() < 2:
+		var names: Variant = line.get("station_names")
+		if names == null or not line.loop or line.stations.size() < 2:
+			continue
+		var stop: int = names.find(station)
+		if stop < 0 or stop >= line.stations.size():
 			continue
 		var platform: float = line.stations[stop]
 		var section := fposmod(platform - line.stations[stop - 1], line.length)

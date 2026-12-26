@@ -45,7 +45,8 @@ func _run() -> void:
 	var motion := district.motion
 	print("CENTRO_START ", player.position, " plants ", district.plan._planting_node.count)
 	_check(player.is_on_floor() and player.position.distance_to(start) < .15, "Walk from Suncrest Square")
-	_check(motion.rail_services.size() == 2, "Two scheduled trains")
+	var trains := motion.actors.filter(func(actor) -> bool: return actor.mode == "rail")
+	_check(trains.size() == 2, "Two scheduled trains")
 	var actors := {}
 	for actor in motion.actors:
 		actors[actor.mode] = actors.get(actor.mode, 0) + 1
@@ -77,7 +78,7 @@ func _run() -> void:
 	_scan(doc.presentation.walkers)
 	_check(game.select_vehicle("juniper") and game.player.vehicle != null
 			and game.player.vehicle.global_position.distance_to(start) < 80, "Drive from the avenue near the bank")
-	_station_preview(motion.rail_services, doc.presentation.camera.station)
+	_station_preview(trains, doc.presentation.camera.station)
 	print("CENTRO_CHECK ", JSON.stringify({"actors": actors, "walks": paths, "samples": samples, "errors": errors}))
 	game.free()
 	quit(0 if errors.is_empty() else 1)
