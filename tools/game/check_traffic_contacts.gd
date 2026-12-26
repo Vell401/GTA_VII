@@ -95,6 +95,7 @@ func _run() -> void:
 	await _route_turnover()
 	await _stationary_queue()
 	_catch_up_routes()
+	_contact_batches()
 	_index_order()
 	_distance_schedule()
 	_distant_signals()
@@ -628,6 +629,38 @@ func _catch_up_routes() -> void:
 	_check(not live._batches, "Release old groups when replacing a plan")
 	serial.free()
 	live.free()
+
+
+func _contact_batches() -> void:
+	if OS.get_processor_count() < 4 or OS.has_feature("web"):
+		return
+	var routes: Array[Actor] = []
+	var grid := Motion.MotionStep.Grid.new()
+	var steps := PackedFloat64Array()
+	var groups := Motion.RouteBatches.new()
+	for i in Motion.RouteBatches.MIN_ROUTES:
+		var actor := Actor.new()
+		actor.mode = "car"
+		actor.number = i
+		actor.at.x = 6.0 if i == 1 else i * 120.0
+		actor.active = true
+		actor.physical = i == 1
+		actor.dwell = 1.0
+		grid.insert(actor)
+		routes.append(actor)
+		steps.append(DT)
+	# Car 0 would normally lead the group. It must stay available to
+	# the main thread while car 1 resolves a physical contact.
+	_check(groups.run(grid, routes, DT, 0, steps, true) and groups._task != -1
+			and not groups.done[0] and not groups.done[1], "Hold the entire contact group until the live pass")
+	groups.finish()
+	_check(groups._task == -1 and routes[0].dwell == 1.0 and routes[2].dwell == 1.0 - DT,
+			"Only disjoint groups advance before joining")
+	routes[-1].active = false
+	grid.cells.erase(Motion.MotionStep.Grid.cell(routes[-1].at))
+	_check(groups.run(grid, routes, DT, 17, steps, true) and groups._task == -1 and groups.done[0]
+			and not groups.done[-1], "Finish all readers before an admission can change the grid")
+	groups.finish()
 
 
 func _index_order() -> void:

@@ -1,8 +1,9 @@
 extends RefCounted
 
 ## Independent groups for a physics tick without a usable prediction.
-## Only plain route data enters a worker. Contact resolution, visibility
-## and admissions still run on the main thread after every worker joins.
+## Only plain route data enters a worker. Main-thread contact work can
+## overlap independent groups. Admissions and the final contact solver
+## always see a fully joined grid.
 const Actor := preload("res://scripts/mobility/motion_actor.gd")
 const Grid := preload("res://scripts/mobility/motion_step.gd").Grid
 const MIN_ROUTES := 192
@@ -29,6 +30,7 @@ var _roots := PackedInt32Array()
 var _slots := PackedInt32Array()
 var _local := PackedByteArray()
 var _batches: Array[Batch] = []
+var _task := -1
 
 
 func _init() -> void:
@@ -118,7 +120,7 @@ func _rebuild(routes: Array[Actor]) -> void:
 
 
 func run(grid: Grid, routes: Array[Actor], delta: float, msec: int,
-		steps := PackedFloat64Array()) -> bool:
+		steps := PackedFloat64Array(), overlap := false) -> bool:
 	if not _valid(routes):
 		_rebuild(routes)
 	for batch in _batches:
@@ -126,6 +128,19 @@ func run(grid: Grid, routes: Array[Actor], delta: float, msec: int,
 		# Shared cell contents stay read-only. Each batch owns its near list.
 		batch.grid.cells = grid.cells
 	_local.fill(0)
+	if overlap:
+		# Let the main thread resolve contacts while other components move.
+		# Reserve the whole component, even the routes before its first
+		# contact. An admission can mutate the shared grid, so keep the
+		# synchronous path whenever a slot is vacant.
+		for i in routes.size():
+			var actor := routes[i]
+			if not actor.active:
+				_local.fill(0)
+				overlap = false
+				break
+			if actor.physical or (actor.finished and actor.mode != "walk" and actor.dwell <= 0.0):
+				_local[_roots[i]] = 1
 	var count := 0
 	# Within each component only the leading uninterrupted sequence of
 	# ordinary steps can precede the live pass. Preserve original order.
@@ -138,7 +153,8 @@ func run(grid: Grid, routes: Array[Actor], delta: float, msec: int,
 			done[i] = 1
 			continue
 		var root := _roots[i]
-		if actor.physical or not actor.active or (actor.finished and actor.mode != "walk" and actor.dwell <= 0.0):
+		if not overlap and (actor.physical or not actor.active or (
+				actor.finished and actor.mode != "walk" and actor.dwell <= 0.0)):
 			_local[root] = 1
 		done[i] = 1 - _local[root]
 		if done[i]:
@@ -150,6 +166,13 @@ func run(grid: Grid, routes: Array[Actor], delta: float, msec: int,
 		if batch.routes.size() * 4 > count * 3:
 			return false
 	var solve := func(i: int) -> void: _batches[i].advance(delta, msec, steps)
-	var task := WorkerThreadPool.add_group_task(solve, BATCHES, WORKERS, true)
-	WorkerThreadPool.wait_for_group_task_completion(task)
+	_task = WorkerThreadPool.add_group_task(solve, BATCHES, WORKERS, true)
+	if not overlap:
+		finish()
 	return true
+
+
+func finish() -> void:
+	if _task != -1:
+		WorkerThreadPool.wait_for_group_task_completion(_task)
+		_task = -1

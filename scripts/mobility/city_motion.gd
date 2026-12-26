@@ -444,11 +444,12 @@ func _advance(delta: float, msec: int, prepared: MotionStep = null) -> void:
 			and (not _contacts or _contacts._parallel):
 		if not _batches:
 			_batches = RouteBatches.new()
-		batched = _batches.run(_grid, actors, delta, msec, steps)
-	for actor in actors:
-		if batched and _batches.done[actor.number]:
+		batched = _batches.run(_grid, actors, delta, msec, steps, _contacts != null and not steps.is_empty())
+	for i in actors.size():
+		if batched and _batches.done[i]:
 			continue
-		var step := delta if steps.is_empty() else steps[actor.number]
+		var actor := actors[i]
+		var step := delta if steps.is_empty() else steps[i]
 		if step <= 0.0 and not steps.is_empty():
 			continue
 		if not actor.active:
@@ -477,6 +478,8 @@ func _advance(delta: float, msec: int, prepared: MotionStep = null) -> void:
 			actor.advance(step, msec, _near)
 		if prepared:
 			prepared.mark_after(actors, actor, indexed_at)
+	if batched:
+		_batches.finish()
 	if _contacts:
 		_contacts.solve(self, delta)
 
